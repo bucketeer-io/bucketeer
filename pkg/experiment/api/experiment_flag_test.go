@@ -213,7 +213,7 @@ func TestNewEnrollmentRejectsARolloutTheFlagDoesNotAccept(t *testing.T) {
 func TestStartOnFlagWritesTheRollout(t *testing.T) {
 	t.Parallel()
 	controller := gomock.NewController(t)
-	service := createExperimentService(controller, nil, nil, nil)
+	service := createExperimentService(controller)
 	feature := &featuredomain.Feature{Feature: experimentFlagWithFixedRule()}
 	var saved *featuredomain.Feature
 	service.featureStorage.(*featurestoragemock.MockFeatureStorage).EXPECT().UpdateFeature(
@@ -253,7 +253,7 @@ func TestStartOnFlagWritesTheRollout(t *testing.T) {
 
 func TestStartOnFlagLeavesARunningExperimentWhoseWindowHasNotEnded(t *testing.T) {
 	t.Parallel()
-	service := createExperimentService(gomock.NewController(t), nil, nil, nil)
+	service := createExperimentService(gomock.NewController(t))
 	feature := &featuredomain.Feature{Feature: experimentFlagWithFixedRule()}
 	service.experimentStorage.(*storagemock.MockExperimentStorage).EXPECT().ListExperiments(
 		gomock.Any(), gomock.Any(),
@@ -286,7 +286,7 @@ func TestStartOnFlagLeavesARunningExperimentWhoseWindowHasNotEnded(t *testing.T)
 
 func TestStartOnFlagWritesWhenTheOtherRunningExperimentHasEnded(t *testing.T) {
 	t.Parallel()
-	service := createExperimentService(gomock.NewController(t), nil, nil, nil)
+	service := createExperimentService(gomock.NewController(t))
 	feature := &featuredomain.Feature{Feature: experimentFlagWithFixedRule()}
 	service.experimentStorage.(*storagemock.MockExperimentStorage).EXPECT().ListExperiments(
 		gomock.Any(), gomock.Any(),
@@ -361,7 +361,7 @@ func TestStartOnFlagRejectsADeletedOrArchivedExperiment(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			feature := &featuredomain.Feature{Feature: experimentFlagWithFixedRule()}
-			service := createExperimentService(gomock.NewController(t), nil, nil, nil)
+			service := createExperimentService(gomock.NewController(t))
 			experiment := &domain.Experiment{Experiment: &experimentproto.Experiment{
 				Id:              "exp-id",
 				Name:            "launch",
@@ -381,7 +381,7 @@ func TestStartOnFlagRejectsADeletedOrArchivedExperiment(t *testing.T) {
 
 func TestStopOnVariationRejectsADeletedExperiment(t *testing.T) {
 	t.Parallel()
-	service := createExperimentService(gomock.NewController(t), nil, nil, nil)
+	service := createExperimentService(gomock.NewController(t))
 	feature := &featuredomain.Feature{Feature: experimentFlagWithFixedRule()}
 	experiment := &domain.Experiment{Experiment: &experimentproto.Experiment{
 		Id:        "exp-id",
@@ -403,7 +403,7 @@ func TestStopOnVariationRejectsADeletedExperiment(t *testing.T) {
 func TestStartOnFlagSkipsAnUnchangedStrategy(t *testing.T) {
 	t.Parallel()
 	controller := gomock.NewController(t)
-	service := createExperimentService(controller, nil, nil, nil)
+	service := createExperimentService(controller)
 	feature := lockedFlag(guardFlagVersion)
 	experiment := &domain.Experiment{Experiment: &experimentproto.Experiment{
 		Id:              "exp-id",
@@ -424,7 +424,7 @@ func TestStartOnFlagSkipsAnUnchangedStrategy(t *testing.T) {
 
 func TestStartOnFlagWithoutEnrollmentTakesTheLockedFlag(t *testing.T) {
 	t.Parallel()
-	service := createExperimentService(gomock.NewController(t), nil, nil, nil)
+	service := createExperimentService(gomock.NewController(t))
 	feature := lockedFlag(guardFlagVersion)
 	experiment := &domain.Experiment{Experiment: &experimentproto.Experiment{
 		Id:              "exp-id",
@@ -444,7 +444,7 @@ func TestStartOnFlagWithoutEnrollmentTakesTheLockedFlag(t *testing.T) {
 
 func TestStartOnFlagRejectsADisabledFlagAndAMissingBaseVariation(t *testing.T) {
 	t.Parallel()
-	service := createExperimentService(gomock.NewController(t), nil, nil, nil)
+	service := createExperimentService(gomock.NewController(t))
 	disabled := lockedFlag(guardFlagVersion)
 	disabled.Enabled = false
 	experiment := &domain.Experiment{Experiment: &experimentproto.Experiment{
@@ -503,7 +503,7 @@ func TestReplaceWaitingRollout(t *testing.T) {
 func TestStopOnVariationSetsAFixedStrategy(t *testing.T) {
 	t.Parallel()
 	controller := gomock.NewController(t)
-	service := createExperimentService(controller, nil, nil, nil)
+	service := createExperimentService(controller)
 	feature := &featuredomain.Feature{Feature: experimentFlagWithFixedRule()}
 	feature.Rules[0].Strategy = rolloutStrategy(experimentFlagRollout())
 	service.featureStorage.(*featurestoragemock.MockFeatureStorage).EXPECT().UpdateFeature(
@@ -545,7 +545,7 @@ func TestStopOnVariationSetsAFixedStrategy(t *testing.T) {
 
 func TestStartOnFlagRejectsAnExperimentWhosePeriodHasEnded(t *testing.T) {
 	t.Parallel()
-	service := createExperimentService(gomock.NewController(t), nil, nil, nil)
+	service := createExperimentService(gomock.NewController(t))
 	feature := &featuredomain.Feature{Feature: experimentFlagWithFixedRule()}
 	experiment := &domain.Experiment{Experiment: &experimentproto.Experiment{
 		Id:              "exp-id",
@@ -569,7 +569,7 @@ func TestStartOnFlagRejectsAnExperimentWhosePeriodHasEnded(t *testing.T) {
 
 func TestStopOnVariationLeavesALaterExperimentOnTheSameStrategy(t *testing.T) {
 	t.Parallel()
-	service := createExperimentService(gomock.NewController(t), nil, nil, nil)
+	service := createExperimentService(gomock.NewController(t))
 	feature := &featuredomain.Feature{Feature: experimentFlagWithFixedRule()}
 	feature.Rules[0].Strategy = rolloutStrategy(experimentFlagRollout())
 	service.experimentStorage.(*storagemock.MockExperimentStorage).EXPECT().ListExperiments(
@@ -618,7 +618,7 @@ func TestStopOnVariationLeavesALaterExperimentOnTheFlag(t *testing.T) {
 	}
 	for _, later := range laterExperiments {
 		t.Run(later.Id, func(t *testing.T) {
-			service := createExperimentService(gomock.NewController(t), nil, nil, nil)
+			service := createExperimentService(gomock.NewController(t))
 			feature := &featuredomain.Feature{Feature: experimentFlagWithFixedRule()}
 			feature.Rules[0].Strategy = rolloutStrategy(experimentFlagRollout())
 			service.experimentStorage.(*storagemock.MockExperimentStorage).EXPECT().ListExperiments(
@@ -646,7 +646,7 @@ func TestStopOnVariationLeavesALaterExperimentOnTheFlag(t *testing.T) {
 
 func TestStopOnVariationKeepsTheRunItStartedWith(t *testing.T) {
 	t.Parallel()
-	service := createExperimentService(gomock.NewController(t), nil, nil, nil)
+	service := createExperimentService(gomock.NewController(t))
 	feature := &featuredomain.Feature{Feature: experimentFlagWithFixedRule()}
 	feature.Rules[0].Strategy = rolloutStrategy(experimentFlagRollout())
 	service.experimentStorage.(*storagemock.MockExperimentStorage).EXPECT().ListExperiments(
@@ -683,7 +683,7 @@ func TestStopOnVariationKeepsTheRunItStartedWith(t *testing.T) {
 
 func TestStopOnVariationLeavesAnExperimentOnTheSameFlagVersion(t *testing.T) {
 	t.Parallel()
-	service := createExperimentService(gomock.NewController(t), nil, nil, nil)
+	service := createExperimentService(gomock.NewController(t))
 	feature := &featuredomain.Feature{Feature: experimentFlagWithFixedRule()}
 	feature.Rules[0].Strategy = rolloutStrategy(experimentFlagRollout())
 	service.experimentStorage.(*storagemock.MockExperimentStorage).EXPECT().ListExperiments(
@@ -717,7 +717,7 @@ func TestStopOnVariationLeavesAnExperimentOnTheSameFlagVersion(t *testing.T) {
 
 func TestUpdateExperimentEndsAWaitingExperimentWithoutRunning(t *testing.T) {
 	t.Parallel()
-	service := createExperimentService(gomock.NewController(t), nil, nil, nil)
+	service := createExperimentService(gomock.NewController(t))
 	service.dbClient.(*dbmock.MockClient).EXPECT().RunInTransactionV2(
 		gomock.Any(), gomock.Any(),
 	).DoAndReturn(func(ctx context.Context, fn func(ctx context.Context) error) error {
@@ -744,7 +744,7 @@ func TestUpdateExperimentEndsAWaitingExperimentWithoutRunning(t *testing.T) {
 		gomock.Any(), gomock.Any(),
 	).Return(nil)
 
-	_, err := service.UpdateExperiment(createContextWithToken(), &experimentproto.UpdateExperimentRequest{
+	_, err := service.UpdateExperiment(createContextWithEditor(), &experimentproto.UpdateExperimentRequest{
 		Id:            "id-1",
 		EnvironmentId: "ns0",
 		Status: &experimentproto.UpdateExperimentRequest_UpdatedStatus{
@@ -758,7 +758,7 @@ func TestUpdateExperimentEndsAWaitingExperimentWithoutRunning(t *testing.T) {
 
 func TestUpdateExperimentDoesNotEndAnExperimentWhosePeriodWasExtended(t *testing.T) {
 	t.Parallel()
-	service := createExperimentService(gomock.NewController(t), nil, nil, nil)
+	service := createExperimentService(gomock.NewController(t))
 	service.dbClient.(*dbmock.MockClient).EXPECT().RunInTransactionV2(
 		gomock.Any(), gomock.Any(),
 	).DoAndReturn(func(ctx context.Context, fn func(ctx context.Context) error) error {
@@ -774,7 +774,7 @@ func TestUpdateExperimentDoesNotEndAnExperimentWhosePeriodWasExtended(t *testing
 		Status:  experimentproto.Experiment_WAITING,
 	}}, nil)
 
-	_, err := service.UpdateExperiment(createContextWithToken(), &experimentproto.UpdateExperimentRequest{
+	_, err := service.UpdateExperiment(createContextWithEditor(), &experimentproto.UpdateExperimentRequest{
 		Id:            "id-1",
 		EnvironmentId: "ns0",
 		Status: &experimentproto.UpdateExperimentRequest_UpdatedStatus{
@@ -786,7 +786,7 @@ func TestUpdateExperimentDoesNotEndAnExperimentWhosePeriodWasExtended(t *testing
 
 func TestUpdateExperimentStopsAnExperimentThatStartedAfterTheList(t *testing.T) {
 	t.Parallel()
-	service := createExperimentService(gomock.NewController(t), nil, nil, nil)
+	service := createExperimentService(gomock.NewController(t))
 	service.dbClient.(*dbmock.MockClient).EXPECT().RunInTransactionV2(
 		gomock.Any(), gomock.Any(),
 	).DoAndReturn(func(ctx context.Context, fn func(ctx context.Context) error) error {
@@ -813,7 +813,7 @@ func TestUpdateExperimentStopsAnExperimentThatStartedAfterTheList(t *testing.T) 
 		gomock.Any(), gomock.Any(),
 	).Return(nil)
 
-	_, err := service.UpdateExperiment(createContextWithToken(), &experimentproto.UpdateExperimentRequest{
+	_, err := service.UpdateExperiment(createContextWithEditor(), &experimentproto.UpdateExperimentRequest{
 		Id:            "id-1",
 		EnvironmentId: "ns0",
 		Status: &experimentproto.UpdateExperimentRequest_UpdatedStatus{
@@ -827,7 +827,7 @@ func TestUpdateExperimentStopsAnExperimentThatStartedAfterTheList(t *testing.T) 
 
 func TestUpdateExperimentLeavesAnExperimentThatWasExtendedAndStarted(t *testing.T) {
 	t.Parallel()
-	service := createExperimentService(gomock.NewController(t), nil, nil, nil)
+	service := createExperimentService(gomock.NewController(t))
 	service.dbClient.(*dbmock.MockClient).EXPECT().RunInTransactionV2(
 		gomock.Any(), gomock.Any(),
 	).DoAndReturn(func(ctx context.Context, fn func(ctx context.Context) error) error {
@@ -843,7 +843,7 @@ func TestUpdateExperimentLeavesAnExperimentThatWasExtendedAndStarted(t *testing.
 		Status:  experimentproto.Experiment_RUNNING,
 	}}, nil)
 
-	_, err := service.UpdateExperiment(createContextWithToken(), &experimentproto.UpdateExperimentRequest{
+	_, err := service.UpdateExperiment(createContextWithEditor(), &experimentproto.UpdateExperimentRequest{
 		Id:            "id-1",
 		EnvironmentId: "ns0",
 		Status: &experimentproto.UpdateExperimentRequest_UpdatedStatus{
@@ -856,7 +856,7 @@ func TestUpdateExperimentLeavesAnExperimentThatWasExtendedAndStarted(t *testing.
 func TestUpdateExperimentStopWithAMovedPeriodLeavesTheLaterExperiment(t *testing.T) {
 	t.Parallel()
 	now := time.Now().Unix()
-	service := createExperimentService(gomock.NewController(t), nil, nil, nil)
+	service := createExperimentService(gomock.NewController(t))
 	feature := &featuredomain.Feature{Feature: experimentFlagWithFixedRule()}
 	feature.Rules[0].Strategy = rolloutStrategy(experimentFlagRollout())
 	current := &domain.Experiment{Experiment: &experimentproto.Experiment{
@@ -897,7 +897,7 @@ func TestUpdateExperimentStopWithAMovedPeriodLeavesTheLaterExperiment(t *testing
 		Enrollment:     &experimentproto.Enrollment{RuleId: "22222222-2222-4222-8222-222222222222"},
 	}}, 0, int64(0), nil).Times(2)
 
-	_, err := service.UpdateExperiment(createContextWithToken(), &experimentproto.UpdateExperimentRequest{
+	_, err := service.UpdateExperiment(createContextWithEditor(), &experimentproto.UpdateExperimentRequest{
 		Id:            "id-1",
 		EnvironmentId: "ns0",
 		StartAt:       wrapperspb.Int64(now + 10),
@@ -915,8 +915,8 @@ func TestUpdateExperimentStopWithAMovedPeriodLeavesTheLaterExperiment(t *testing
 
 func TestUpdateExperimentRejectsCombinedEnrollmentFields(t *testing.T) {
 	t.Parallel()
-	service := createExperimentService(gomock.NewController(t), nil, nil, nil)
-	ctx := createContextWithToken()
+	service := createExperimentService(gomock.NewController(t))
+	ctx := createContextWithEditor()
 	_, err := service.UpdateExperiment(ctx, &experimentproto.UpdateExperimentRequest{
 		Id:            "id-1",
 		EnvironmentId: "ns0",
@@ -951,7 +951,7 @@ func TestUpdateExperimentRejectsAVariationUnlessTheExperimentIsRunning(t *testin
 		experimentproto.Experiment_WAITING,
 		experimentproto.Experiment_RUNNING,
 	} {
-		service := createExperimentService(gomock.NewController(t), nil, nil, nil)
+		service := createExperimentService(gomock.NewController(t))
 		current := &domain.Experiment{Experiment: &experimentproto.Experiment{
 			Id:              "id-1",
 			FeatureId:       "fid",
@@ -975,7 +975,7 @@ func TestUpdateExperimentRejectsAVariationUnlessTheExperimentIsRunning(t *testin
 		service.experimentStorage.(*storagemock.MockExperimentStorage).EXPECT().GetExperimentForUpdate(
 			gomock.Any(), "id-1", "ns0",
 		).Return(current, nil)
-		_, err := service.UpdateExperiment(createContextWithToken(), &experimentproto.UpdateExperimentRequest{
+		_, err := service.UpdateExperiment(createContextWithEditor(), &experimentproto.UpdateExperimentRequest{
 			Id:            "id-1",
 			EnvironmentId: "ns0",
 			Status: &experimentproto.UpdateExperimentRequest_UpdatedStatus{
@@ -1002,7 +1002,7 @@ func TestUpdateExperimentPublishesBothEventsWhenOneFails(t *testing.T) {
 	for _, p := range patterns {
 		t.Run(p.desc, func(t *testing.T) {
 			t.Parallel()
-			service := createExperimentService(gomock.NewController(t), nil, nil, nil)
+			service := createExperimentService(gomock.NewController(t))
 			feature := &featuredomain.Feature{Feature: experimentFlagWithFixedRule()}
 			current := &domain.Experiment{Experiment: &experimentproto.Experiment{
 				Id:              "id-1",
@@ -1048,7 +1048,7 @@ func TestUpdateExperimentPublishesBothEventsWhenOneFails(t *testing.T) {
 				return nil
 			}).Times(2)
 
-			_, err := service.UpdateExperiment(createContextWithToken(), &experimentproto.UpdateExperimentRequest{
+			_, err := service.UpdateExperiment(createContextWithEditor(), &experimentproto.UpdateExperimentRequest{
 				Id:            "id-1",
 				EnvironmentId: "ns0",
 				Status: &experimentproto.UpdateExperimentRequest_UpdatedStatus{

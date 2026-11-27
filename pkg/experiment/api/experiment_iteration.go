@@ -24,6 +24,7 @@ import (
 	pb "google.golang.org/protobuf/proto"
 
 	"github.com/bucketeer-io/bucketeer/v2/pkg/api/api"
+	"github.com/bucketeer-io/bucketeer/v2/pkg/authz"
 	domainevent "github.com/bucketeer-io/bucketeer/v2/pkg/domainevent/domain"
 	pkgErr "github.com/bucketeer-io/bucketeer/v2/pkg/error"
 	"github.com/bucketeer-io/bucketeer/v2/pkg/experiment/domain"
@@ -31,7 +32,6 @@ import (
 	featuredomain "github.com/bucketeer-io/bucketeer/v2/pkg/feature/domain"
 	"github.com/bucketeer-io/bucketeer/v2/pkg/log"
 	"github.com/bucketeer-io/bucketeer/v2/pkg/uuid"
-	accountproto "github.com/bucketeer-io/bucketeer/v2/proto/account"
 	eventproto "github.com/bucketeer-io/bucketeer/v2/proto/event/domain"
 	proto "github.com/bucketeer-io/bucketeer/v2/proto/experiment"
 	featureproto "github.com/bucketeer-io/bucketeer/v2/proto/feature"
@@ -162,10 +162,7 @@ func (s *experimentService) StartExperimentIteration(
 	ctx context.Context,
 	req *proto.StartExperimentIterationRequest,
 ) (*proto.StartExperimentIterationResponse, error) {
-	editor, err := s.checkEnvironmentRole(ctx, accountproto.AccountV2_Role_Environment_EDITOR, req.EnvironmentId)
-	if err != nil {
-		return nil, err
-	}
+	editor := authz.EditorFrom(ctx)
 	if req.Id == "" {
 		return nil, statusExperimentIDRequired.Err()
 	}
@@ -330,10 +327,7 @@ func (s *experimentService) StopExperimentIteration(
 	ctx context.Context,
 	req *proto.StopExperimentIterationRequest,
 ) (*proto.StopExperimentIterationResponse, error) {
-	editor, err := s.checkEnvironmentRole(ctx, accountproto.AccountV2_Role_Environment_EDITOR, req.EnvironmentId)
-	if err != nil {
-		return nil, err
-	}
+	editor := authz.EditorFrom(ctx)
 	if req.Id == "" {
 		return nil, statusExperimentIDRequired.Err()
 	}
@@ -396,11 +390,6 @@ func (s *experimentService) ListExperimentIterations(
 	ctx context.Context,
 	req *proto.ListExperimentIterationsRequest,
 ) (*proto.ListExperimentIterationsResponse, error) {
-	if _, err := s.checkEnvironmentRole(
-		ctx, accountproto.AccountV2_Role_Environment_VIEWER, req.EnvironmentId,
-	); err != nil {
-		return nil, err
-	}
 	if req.Id == "" {
 		return nil, statusExperimentIDRequired.Err()
 	}
