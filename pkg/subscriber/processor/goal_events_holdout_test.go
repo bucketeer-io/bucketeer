@@ -38,6 +38,7 @@ import (
 	v2fs "github.com/bucketeer-io/bucketeer/v2/pkg/feature/storage/v2"
 	ftstoragemock "github.com/bucketeer-io/bucketeer/v2/pkg/feature/storage/v2/mock"
 	holdoutdomain "github.com/bucketeer-io/bucketeer/v2/pkg/holdout/domain"
+	v2hs "github.com/bucketeer-io/bucketeer/v2/pkg/holdout/storage/v2"
 	holdoutmock "github.com/bucketeer-io/bucketeer/v2/pkg/holdout/storage/v2/mock"
 	redismock "github.com/bucketeer-io/bucketeer/v2/pkg/redis/v3/mock"
 	dwhstoragemock "github.com/bucketeer-io/bucketeer/v2/pkg/subscriber/storage/dwhstorage/mock"
@@ -447,6 +448,9 @@ func TestGoalEvtWriterGroupWithoutGoals(t *testing.T) {
 		h.segmentUsers.EXPECT().GetSegmentUser(
 			gomock.Any(), "segment-1:member:INCLUDED", exposureEnvID,
 		).Return(ftdomain.NewSegmentUser("segment-1", "member", ftproto.SegmentUser_INCLUDED, false), nil).Times(1)
+		// The group is read once, for the user who is in the segment.
+		h.holdoutStorage.EXPECT().GetHoldoutGroup(gomock.Any(), exposureGroupID, exposureEnvID).
+			Return(&holdoutdomain.HoldoutGroup{HoldoutGroup: exposureSegmentGroup()}, nil).Times(1)
 		h.segmentUsers.EXPECT().GetSegmentUser(
 			gomock.Any(), "segment-1:stranger:INCLUDED", exposureEnvID,
 		).Return(nil, v2fs.ErrSegmentUserNotFound).Times(1)
@@ -885,6 +889,16 @@ func TestGoalEvtWriterUserHeldOutOfFlagByMeasuredGroup(t *testing.T) {
 		group.Status = ftproto.HoldoutGroup_STOPPED
 		group.StoppedAt = exposureGroupStopAt
 	}
+	// inSegment makes the segment of the group have the user "member".
+	inSegment := func(h *goalWriterHarness) {
+		h.segmentUsers.EXPECT().GetSegmentUser(gomock.Any(), "segment-1:member:INCLUDED", exposureEnvID).
+			Return(ftdomain.NewSegmentUser("segment-1", "member", ftproto.SegmentUser_INCLUDED, false), nil)
+	}
+	stoppedSegmentGroup := func() *holdoutdomain.HoldoutGroup {
+		group := exposureSegmentGroup()
+		stopped(group)
+		return &holdoutdomain.HoldoutGroup{HoldoutGroup: group}
+	}
 	runHeldOutCases(t, experiments, []heldOutCase{
 		{
 			name:    "the group served, the flag was a target and the user was held out",
@@ -1025,11 +1039,61 @@ func TestGoalEvtWriterUserHeldOutOfFlagByMeasuredGroup(t *testing.T) {
 		{
 			name: "the user is in the segment of a serving SEGMENT group",
 			setup: segment(func(h *goalWriterHarness, _ *ftproto.HoldoutGroup) {
-				h.segmentUsers.EXPECT().GetSegmentUser(gomock.Any(), "segment-1:member:INCLUDED", exposureEnvID).
-					Return(ftdomain.NewSegmentUser("segment-1", "member", ftproto.SegmentUser_INCLUDED, false), nil)
+				inSegment(h)
+				h.holdoutStorage.EXPECT().GetHoldoutGroup(gomock.Any(), exposureGroupID, exposureEnvID).
+					Return(&holdoutdomain.HoldoutGroup{HoldoutGroup: exposureSegmentGroup()}, nil)
 			}),
 			userID:  "member",
 			retried: false,
+		},
+		{
+			// The list says the group serves, and the group has stopped
+			// since. The segment can have been changed after the stop, so
+			// the user who is in it now is looked up in the snapshot.
+			name: "the group stopped after it was listed and the user is in the segment and not in the snapshot",
+			setup: segment(func(h *goalWriterHarness, _ *ftproto.HoldoutGroup) {
+				inSegment(h)
+				h.holdoutStorage.EXPECT().GetHoldoutGroup(gomock.Any(), exposureGroupID, exposureEnvID).
+					Return(stoppedSegmentGroup(), nil)
+				h.holdoutStorage.EXPECT().
+					IsInSegmentUserSnapshot(gomock.Any(), exposureGroupID, exposureEnvID, "member").
+					Return(false, nil)
+			}),
+			userID:  "member",
+			retried: true,
+		},
+		{
+			name: "the group stopped after it was listed and the user is in the segment and in the snapshot",
+			setup: segment(func(h *goalWriterHarness, _ *ftproto.HoldoutGroup) {
+				inSegment(h)
+				h.holdoutStorage.EXPECT().GetHoldoutGroup(gomock.Any(), exposureGroupID, exposureEnvID).
+					Return(stoppedSegmentGroup(), nil)
+				h.holdoutStorage.EXPECT().
+					IsInSegmentUserSnapshot(gomock.Any(), exposureGroupID, exposureEnvID, "member").
+					Return(true, nil)
+			}),
+			userID:  "member",
+			retried: false,
+		},
+		{
+			name: "the user is in the segment and the group cannot be read",
+			setup: segment(func(h *goalWriterHarness, _ *ftproto.HoldoutGroup) {
+				inSegment(h)
+				h.holdoutStorage.EXPECT().GetHoldoutGroup(gomock.Any(), exposureGroupID, exposureEnvID).
+					Return(nil, errors.New("mysql is down"))
+			}),
+			userID:  "member",
+			retried: true,
+		},
+		{
+			name: "the user is in the segment and the group is not found",
+			setup: segment(func(h *goalWriterHarness, _ *ftproto.HoldoutGroup) {
+				inSegment(h)
+				h.holdoutStorage.EXPECT().GetHoldoutGroup(gomock.Any(), exposureGroupID, exposureEnvID).
+					Return(nil, v2hs.ErrHoldoutGroupNotFound)
+			}),
+			userID:  "member",
+			retried: true,
 		},
 		{
 			name: "the user is not in the segment of a serving SEGMENT group",

@@ -26,6 +26,7 @@ import (
 	ftdomain "github.com/bucketeer-io/bucketeer/v2/pkg/feature/domain"
 	v2fs "github.com/bucketeer-io/bucketeer/v2/pkg/feature/storage/v2"
 	holdoutdomain "github.com/bucketeer-io/bucketeer/v2/pkg/holdout/domain"
+	v2hs "github.com/bucketeer-io/bucketeer/v2/pkg/holdout/storage/v2"
 	exproto "github.com/bucketeer-io/bucketeer/v2/proto/experiment"
 	ftproto "github.com/bucketeer-io/bucketeer/v2/proto/feature"
 	userproto "github.com/bucketeer-io/bucketeer/v2/proto/user"
@@ -278,6 +279,13 @@ func (h *goalHoldoutGroups) isMember(ctx context.Context, group *ftproto.Holdout
 // written has no other record. After the stop the segment can be changed,
 // and the members are the snapshot taken at the start. A group whose
 // snapshot has been deleted, or that never had one, has no member there.
+//
+// The group that is passed is from a cache and can be older than a stop, so
+// a user who is found in the segment is a member only when the group, read
+// from the storage after that, still serves: the segment can be changed
+// only after the stop is stored, so it was not changed before it was read.
+// Otherwise the snapshot answers. A user who is not found in the segment is
+// not checked that way: the goal event is retried.
 func (h *goalHoldoutGroups) readSegmentMember(
 	ctx context.Context,
 	group *ftproto.HoldoutGroup,
@@ -299,10 +307,24 @@ func (h *goalHoldoutGroups) readSegmentMember(
 	}
 	// Evaluation compares user IDs byte for byte. The lookup is by a key
 	// that MySQL compares without case, so the user ID is compared here.
-	return !segmentUser.Deleted &&
+	included := !segmentUser.Deleted &&
 		segmentUser.State == ftproto.SegmentUser_INCLUDED &&
 		segmentUser.SegmentId == group.SegmentId &&
-		segmentUser.UserId == userID, nil
+		segmentUser.UserId == userID
+	if !included {
+		return false, nil
+	}
+	current, err := h.w.holdoutStorage.GetHoldoutGroup(ctx, group.Id, h.environmentID)
+	if err != nil {
+		if errors.Is(err, v2hs.ErrHoldoutGroupNotFound) {
+			return false, nil
+		}
+		return false, err
+	}
+	if holdoutdomain.IsServing(current.Status) {
+		return true, nil
+	}
+	return h.w.holdoutStorage.IsInSegmentUserSnapshot(ctx, group.Id, h.environmentID, userID)
 }
 
 // holdoutGoalRowID is the ID of the goal_event row written for a holdout
