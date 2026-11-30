@@ -95,6 +95,19 @@ type HoldoutStorage interface {
 	// counted, excluded or deleted users, are still read on the way; no index
 	// covers state and deleted.
 	CountSegmentUsers(ctx context.Context, segmentID, environmentID string, limit int64) (int64, error)
+	// NextSegmentUserSnapshot returns the first group, in primary key order
+	// after the given one, that has rows in holdout_group_segment_user, and
+	// nil when there is none. The zero value of after gives the first group
+	// of the table. It is one seek in the primary key, so walking the table
+	// with it costs one read per group that has rows, whatever the number
+	// of rows. The group is read from the rows alone: it may be missing
+	// from holdout_group.
+	NextSegmentUserSnapshot(ctx context.Context, after SegmentUserSnapshot) (*SegmentUserSnapshot, error)
+	// DeleteSegmentUserSnapshot deletes at most limit rows of the group from
+	// holdout_group_segment_user, in one statement, and returns how many it
+	// deleted. A result below limit means the statement found no more rows
+	// of the group.
+	DeleteSegmentUserSnapshot(ctx context.Context, groupID, environmentID string, limit int64) (int64, error)
 	// ListLiveFeatureTargets returns current target rows of WAITING, RUNNING, or ANALYSIS groups.
 	ListLiveFeatureTargets(ctx context.Context, environmentID, featureID string) ([]domain.FeatureTarget, error)
 	// ListMeasuredGroups returns the groups that have an internal experiment
@@ -167,6 +180,13 @@ func clearedServingSnapshot(
 		return nil, err
 	}
 	return &proto.HoldoutGroup{UpdatedAt: updatedAt}, nil
+}
+
+// SegmentUserSnapshot names the group whose rows in
+// holdout_group_segment_user make one membership snapshot.
+type SegmentUserSnapshot struct {
+	GroupID       string
+	EnvironmentID string
 }
 
 type ListHoldoutGroupsParams struct {
