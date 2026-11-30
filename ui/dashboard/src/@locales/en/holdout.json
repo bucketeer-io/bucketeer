@@ -172,6 +172,7 @@
     "recommended-variation": "{{name}} (recommended)",
     "recommended-hint": "The recommended variation is the off variation of the flag, or the variation its default strategy serves. It is the behavior before the change that the flag rolls out.",
     "deselect-flag": "Do not add this flag",
+    "load-failed": "This flag could not be loaded, so its variation cannot be chosen.",
     "other-variation-warning": "These flags do not use the recommended variation. Held-out users may get a behavior that is not the one before the change:",
     "other-variation-item": "{{flag}}: {{variation}}",
     "other-variation-confirm": "I understand, and I want held-out users to get these variations.",

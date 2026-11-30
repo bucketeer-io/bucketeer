@@ -53,6 +53,25 @@ export const toHoldoutVariationChoices = (
     };
   });
 
+// What the row of a selected flag shows where its variation is chosen.
+// PICKER: the variations of the flag.
+// LOADING: the flag is being read.
+// FAILED: the flag could not be read. It can be read again.
+export type HoldoutSelectedFlagState = 'PICKER' | 'LOADING' | 'FAILED';
+
+// A flag the dialog opens with is read by itself. While it is known from
+// nowhere else, its row has no variation to choose from, so the row says
+// whether the flag is still being read or could not be read. A flag that
+// was selected in the list is known from the list and has no read.
+export const getHoldoutSelectedFlagState = (
+  isKnown: boolean,
+  read?: { isFetching: boolean; isError: boolean }
+): HoldoutSelectedFlagState => {
+  if (isKnown || !read) return 'PICKER';
+  if (read.isFetching) return 'LOADING';
+  return read.isError ? 'FAILED' : 'PICKER';
+};
+
 // The choices that differ from the recommendation of their flag. Each needs
 // the explicit confirmation of the administrator before it is submitted.
 export const getUnrecommendedHoldoutVariationChoices = (

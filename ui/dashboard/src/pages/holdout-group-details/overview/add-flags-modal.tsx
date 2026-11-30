@@ -10,6 +10,7 @@ import { useTranslation } from 'i18n';
 import { Feature, HoldoutGroup } from '@types';
 import {
   canSubmitHoldoutVariationChoices,
+  getHoldoutSelectedFlagState,
   getRecommendedHoldoutVariationId,
   getUnrecommendedHoldoutVariationChoices,
   toHoldoutFlagChoices,
@@ -22,6 +23,7 @@ import Checkbox from 'components/checkbox';
 import Icon from 'components/icon';
 import InfoMessage from 'components/info-message';
 import DialogModal from 'components/modal/dialog';
+import Spinner from 'components/spinner';
 import DropdownMenuWithSearch from 'elements/dropdown-with-search';
 
 const getVariationLabel = (
@@ -49,7 +51,7 @@ const AddFlagsModal = ({
   notice?: string;
   onClose: () => void;
 }) => {
-  const { t } = useTranslation(['holdout', 'common']);
+  const { t } = useTranslation(['holdout', 'common', 'message']);
   const { notify } = useToast();
   const holdoutErrorNotify = useHoldoutErrorNotify();
 
@@ -109,6 +111,13 @@ const AddFlagsModal = ({
     allAvailableFlags.find(flag => flag.id === id) ||
     initialFlagQueries.find(query => query.data?.feature.id === id)?.data
       ?.feature;
+
+  // The read of a flag the dialog opened with. The queries are in the order
+  // of the IDs.
+  const getInitialFlagQuery = (id: string) => {
+    const index = (initialFlagIds || []).indexOf(id);
+    return index < 0 ? undefined : initialFlagQueries[index];
+  };
 
   const choices = toHoldoutVariationChoices(
     selectedFlagIds,
@@ -203,6 +212,8 @@ const AddFlagsModal = ({
             </div>
             {choices.map(choice => {
               const flag = getFlag(choice.featureId);
+              const read = getInitialFlagQuery(choice.featureId);
+              const state = getHoldoutSelectedFlagState(!!flag, read);
               // The recommended variation carries its label in the list and
               // in the closed picker alike.
               const getOptionLabel = (variationId: string) => {
@@ -225,31 +236,52 @@ const AddFlagsModal = ({
                     </p>
                   </div>
                   <div className="w-[300px]">
-                    <DropdownMenuWithSearch
-                      hideSearchInput
-                      placeholder={t('flags.select-variation')}
-                      label={
-                        choice.holdoutVariationId
-                          ? getOptionLabel(choice.holdoutVariationId)
-                          : ''
-                      }
-                      options={(flag?.variations || []).map(variation => ({
-                        label: getOptionLabel(variation.id),
-                        value: variation.id
-                      }))}
-                      selectedOptions={
-                        choice.holdoutVariationId
-                          ? [choice.holdoutVariationId]
-                          : []
-                      }
-                      onSelectOption={value => {
-                        setConfirmed(false);
-                        setVariationIds({
-                          ...variationIds,
-                          [choice.featureId]: String(value)
-                        });
-                      }}
-                    />
+                    {state === 'LOADING' && <Spinner />}
+                    {state === 'FAILED' && (
+                      <div
+                        role="alert"
+                        className="flex items-center justify-between gap-x-2"
+                      >
+                        <p className="typo-para-small text-accent-red-500">
+                          {t('flags.load-failed')}
+                        </p>
+                        <Button
+                          type="button"
+                          variant="text"
+                          size="sm"
+                          onClick={() => read?.refetch()}
+                        >
+                          {t('message:retry')}
+                        </Button>
+                      </div>
+                    )}
+                    {state === 'PICKER' && (
+                      <DropdownMenuWithSearch
+                        hideSearchInput
+                        placeholder={t('flags.select-variation')}
+                        label={
+                          choice.holdoutVariationId
+                            ? getOptionLabel(choice.holdoutVariationId)
+                            : ''
+                        }
+                        options={(flag?.variations || []).map(variation => ({
+                          label: getOptionLabel(variation.id),
+                          value: variation.id
+                        }))}
+                        selectedOptions={
+                          choice.holdoutVariationId
+                            ? [choice.holdoutVariationId]
+                            : []
+                        }
+                        onSelectOption={value => {
+                          setConfirmed(false);
+                          setVariationIds({
+                            ...variationIds,
+                            [choice.featureId]: String(value)
+                          });
+                        }}
+                      />
+                    )}
                   </div>
                   <button
                     type="button"

@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { Feature, HoldoutGroupFeature, StrategyType } from '@types';
 import {
   canSubmitHoldoutVariationChoices,
+  getHoldoutSelectedFlagState,
   getUnrecommendedHoldoutVariationChoices,
   sortHoldoutGroupFeatures,
   toHoldoutFlagChoices,
@@ -112,6 +113,35 @@ describe('toHoldoutFlagChoices', () => {
     const choices = toHoldoutFlagChoices(page, ['a', 'b', 'c']);
     expect(choices).toHaveLength(page.length);
     expect(choices.every(choice => choice.isTarget)).toBe(true);
+  });
+});
+
+describe('getHoldoutSelectedFlagState', () => {
+  const READING = { isFetching: true, isError: false };
+  const FAILED = { isFetching: false, isError: true };
+  const RETRYING = { isFetching: true, isError: true };
+  const READ = { isFetching: false, isError: false };
+
+  it('shows the variations of a flag that is known, whatever its read does', () => {
+    [undefined, READING, FAILED, RETRYING, READ].forEach(read =>
+      expect(getHoldoutSelectedFlagState(true, read)).toBe('PICKER')
+    );
+  });
+
+  it('says that a flag the dialog opened with is being read', () => {
+    expect(getHoldoutSelectedFlagState(false, READING)).toBe('LOADING');
+  });
+
+  it('says that the flag could not be read, so that the row is not left without variations and without a reason', () => {
+    expect(getHoldoutSelectedFlagState(false, FAILED)).toBe('FAILED');
+  });
+
+  it('says that the flag is being read again after a retry', () => {
+    expect(getHoldoutSelectedFlagState(false, RETRYING)).toBe('LOADING');
+  });
+
+  it('shows the picker of a flag that was selected in the list, which has no read', () => {
+    expect(getHoldoutSelectedFlagState(false)).toBe('PICKER');
   });
 });
 
