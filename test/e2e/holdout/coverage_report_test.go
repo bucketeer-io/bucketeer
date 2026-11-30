@@ -16,6 +16,7 @@ package holdout
 
 import (
 	"context"
+	"reflect"
 	"testing"
 	"time"
 
@@ -126,6 +127,9 @@ func TestCoverageReport(t *testing.T) {
 	noted := createEnabledFeature(t, owner)
 	targeted := createEnabledFeature(t, owner)
 	withTarget := addHoldoutFeatures(t, owner, group.Id, target(targeted, "B"))
+	// The period of a running group ends now, exclusive, and created_at has
+	// second precision: a flag is listed from the second after its creation.
+	waitUntilUnix(t, targeted.CreatedAt)
 
 	t.Run("flags created during the period that are not targets are listed", func(t *testing.T) {
 		for _, client := range []featureproto.FeatureServiceClient{viewer, editor, owner} {
@@ -247,17 +251,47 @@ func TestCoverageReport(t *testing.T) {
 	})
 
 	t.Run("audit log has an entry per dismissal and restore", func(t *testing.T) {
-		requireAuditLogTypes(t, domainevent.Event_HOLDOUT_GROUP, group.Id, since,
-			domainevent.Event_HOLDOUT_GROUP_STARTED,
-			domainevent.Event_HOLDOUT_GROUP_COVERAGE_ENTRY_DISMISSED,
-			domainevent.Event_HOLDOUT_GROUP_COVERAGE_ENTRY_DISMISSED,
-			domainevent.Event_HOLDOUT_GROUP_COVERAGE_ENTRY_RESTORED,
-			domainevent.Event_HOLDOUT_GROUP_ANALYSIS_STARTED,
-			domainevent.Event_HOLDOUT_GROUP_COVERAGE_ENTRY_DISMISSED,
-			domainevent.Event_HOLDOUT_GROUP_COVERAGE_ENTRY_RESTORED,
-			domainevent.Event_HOLDOUT_GROUP_STOPPED,
-			domainevent.Event_HOLDOUT_GROUP_COVERAGE_ENTRY_DISMISSED,
-			domainevent.Event_HOLDOUT_GROUP_ARCHIVED,
+		// Five dismissals succeeded above: two of noted, and one of open in
+		// each of RUNNING, ANALYSIS and after the stop. Two were restored.
+		requireAuditLogTypeCounts(t, domainevent.Event_HOLDOUT_GROUP, group.Id, since,
+			map[domainevent.Event_Type]int{
+				domainevent.Event_HOLDOUT_GROUP_STARTED:                  1,
+				domainevent.Event_HOLDOUT_GROUP_COVERAGE_ENTRY_DISMISSED: 5,
+				domainevent.Event_HOLDOUT_GROUP_COVERAGE_ENTRY_RESTORED:  2,
+				domainevent.Event_HOLDOUT_GROUP_ANALYSIS_STARTED:         1,
+				domainevent.Event_HOLDOUT_GROUP_STOPPED:                  1,
+				domainevent.Event_HOLDOUT_GROUP_ARCHIVED:                 1,
+			},
 		)
 	})
+}
+
+// requireAuditLogTypeCounts waits until the audit log of entityID has, since
+// the given time, exactly the wanted number of events of each wanted type.
+// It does not look at their order: the audit log is ordered by a timestamp of
+// second precision, so events of the same second come back in any order.
+func requireAuditLogTypeCounts(
+	t *testing.T,
+	entityType domainevent.Event_EntityType,
+	entityID string,
+	since int64,
+	want map[domainevent.Event_Type]int,
+) {
+	t.Helper()
+	client := newAuditLogClient(t)
+	got := map[domainevent.Event_Type]int{}
+	require.Eventually(t, func() bool {
+		types, err := listAuditLogTypes(client, entityType, entityID, since)
+		if err != nil {
+			t.Logf("ListAuditLogs: %v", err)
+			return false
+		}
+		clear(got)
+		for _, eventType := range types {
+			if _, ok := want[eventType]; ok {
+				got[eventType]++
+			}
+		}
+		return reflect.DeepEqual(want, got)
+	}, auditLogTimeout, 2*time.Second, "audit log for %s: want %v, got %v", entityID, want, got)
 }
