@@ -449,6 +449,7 @@ func (s *linkedGeneratedScenario) writtenBySubscriber(
 		nil,
 		nil,
 		storage,
+		nil,
 		time.UTC,
 		redisClient,
 		lockClient,

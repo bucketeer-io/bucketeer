@@ -93,14 +93,33 @@ type measuredHoldoutGroup struct {
 	experiments []*exproto.Experiment
 }
 
-// holdoutExposureDeriver derives the holdoutExposure rows.
-type holdoutExposureDeriver struct {
+// measuredHoldoutGroupsReader reads the measured groups of an environment.
+// The writers of evaluation events and of goal events each have one.
+type measuredHoldoutGroupsReader struct {
 	storage     v2hs.HoldoutStorage
 	cache       cachev3.HoldoutMeasuredGroupsCache
-	lock        *lock.DistributedLock
 	flightgroup singleflight.Group
 	now         func() time.Time
 	logger      *zap.Logger
+}
+
+func newMeasuredHoldoutGroupsReader(
+	storage v2hs.HoldoutStorage,
+	cache cachev3.HoldoutMeasuredGroupsCache,
+	logger *zap.Logger,
+) *measuredHoldoutGroupsReader {
+	return &measuredHoldoutGroupsReader{
+		storage: storage,
+		cache:   cache,
+		now:     time.Now,
+		logger:  logger,
+	}
+}
+
+// holdoutExposureDeriver derives the holdoutExposure rows.
+type holdoutExposureDeriver struct {
+	*measuredHoldoutGroupsReader
+	lock *lock.DistributedLock
 }
 
 func newHoldoutExposureDeriver(
@@ -110,11 +129,8 @@ func newHoldoutExposureDeriver(
 	logger *zap.Logger,
 ) *holdoutExposureDeriver {
 	return &holdoutExposureDeriver{
-		storage: storage,
-		cache:   cache,
-		lock:    lock.NewDistributedLock(lockClient, holdoutExposureLockTTL),
-		now:     time.Now,
-		logger:  logger,
+		measuredHoldoutGroupsReader: newMeasuredHoldoutGroupsReader(storage, cache, logger),
+		lock:                        lock.NewDistributedLock(lockClient, holdoutExposureLockTTL),
 	}
 }
 
@@ -122,7 +138,7 @@ func newHoldoutExposureDeriver(
 // in experiments. When experiments has no internal experiment it returns nil
 // and reads nothing, so an environment whose groups have no goals costs
 // nothing here.
-func (d *holdoutExposureDeriver) measuredGroups(
+func (d *measuredHoldoutGroupsReader) measuredGroups(
 	ctx context.Context,
 	environmentID string,
 	experiments []*exproto.Experiment,
@@ -153,7 +169,7 @@ func (d *holdoutExposureDeriver) measuredGroups(
 // the storage instead, and writes the result to the cache, when the cache
 // cannot be read or when the cached list lacks the group of an internal
 // experiment, which means the list is older than the experiments list.
-func (d *holdoutExposureDeriver) listGroups(
+func (d *measuredHoldoutGroupsReader) listGroups(
 	ctx context.Context,
 	environmentID string,
 	internal map[string][]*exproto.Experiment,
@@ -190,7 +206,7 @@ type measuredGroupsRead struct {
 // has cached its list in the meantime, for example after the group stopped,
 // and the list read here may be from before that change. The cached list is
 // returned in its place.
-func (d *holdoutExposureDeriver) readGroups(
+func (d *measuredHoldoutGroupsReader) readGroups(
 	ctx context.Context,
 	environmentID string,
 ) (*measuredGroupsRead, error) {

@@ -89,6 +89,14 @@ type HoldoutStorage interface {
 	// in the database, and returns how many users it copied. The users are
 	// not loaded into the service.
 	CreateSegmentUserSnapshot(ctx context.Context, groupID, segmentID, environmentID string) (int64, error)
+	// IsInSegmentUserSnapshot reports whether holdout_group_segment_user
+	// has the user under the group: one read by the primary key. The user
+	// ID is compared byte for byte, so case and trailing spaces count. It
+	// is false for a user the segment did not include when the group
+	// started, and also for a group that has no rows: a HASH group, a
+	// group that started before the snapshot was written, and a group
+	// whose rows have been deleted. The result does not tell these apart.
+	IsInSegmentUserSnapshot(ctx context.Context, groupID, environmentID, userID string) (bool, error)
 	// CountSegmentUsers counts the users CreateSegmentUserSnapshot would copy
 	// for the segment and stops when it has counted limit of them: a result
 	// equal to limit means limit or more. Rows of the segment that are not
