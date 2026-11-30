@@ -30,3 +30,7 @@ export const HOLDOUT_GROUP_TARGET_FLAGS_PAGE_SIZE = 20;
 
 // Entries of the coverage report per page. The API returns at most 100.
 export const HOLDOUT_GROUP_COVERAGE_PAGE_SIZE = 50;
+
+// How often the coverage report of a group whose period has not begun is
+// read again, in milliseconds.
+export const HOLDOUT_GROUP_COVERAGE_REFETCH_INTERVAL_MS = 60 * 1000;

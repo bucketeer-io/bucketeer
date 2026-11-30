@@ -71,6 +71,17 @@ export const URL_TO_KEYS: readonly CacheInvalidationRule[] = [
     ]
   },
 
+  // Executing a scheduled flag change or a step of a progressive rollout
+  // writes the flag: a scheduled change can rename, enable, disable or
+  // archive it, and the first step of a rollout enables it. The coverage
+  // report of a holdout group shows the flag as it is now, so it goes stale
+  // with the flag. Creating, changing or deleting the schedule or the
+  // rollout writes no flag.
+  {
+    match: /\/v1\/(scheduled_flag_change|progressive_rollout)\/execute(\?|$)/,
+    keys: ['holdout-group-coverage-report']
+  },
+
   // Legacy schedule flag (create / update / delete)
   {
     match: /\/v1\/schedule_flag(\?|$)/,

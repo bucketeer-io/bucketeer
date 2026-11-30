@@ -1,3 +1,4 @@
+import { HOLDOUT_GROUP_COVERAGE_REFETCH_INTERVAL_MS } from 'constants/holdout-group';
 import { describe, expect, it } from 'vitest';
 import { HoldoutGroup, HoldoutGroupStatus } from '@types';
 import {
@@ -5,6 +6,8 @@ import {
   getHoldoutCoverageEntryActions,
   getHoldoutCoverageLastPage,
   getHoldoutCoverageNoteError,
+  getHoldoutCoveragePeriodKey,
+  getHoldoutCoverageRefetchInterval,
   getHoldoutCoverageReportLimit,
   HOLDOUT_COVERAGE_FILTERS,
   isHoldoutCoverageEntryGone,
@@ -131,6 +134,106 @@ describe('isHoldoutCoveragePeriodEmpty', () => {
         periodStartAt: '1800000000',
         periodEndAt: '1800000001'
       })
+    ).toBe(false);
+  });
+});
+
+describe('getHoldoutCoveragePeriodKey', () => {
+  const waiting = group('WAITING', {
+    startAt: '1800000000',
+    stopAt: '1810000000',
+    stoppedAt: '0'
+  });
+
+  it('changes with the status, so a start and a stop read the report again', () => {
+    const key = getHoldoutCoveragePeriodKey(waiting);
+    for (const status of STATUSES.filter(item => item !== 'WAITING')) {
+      expect(getHoldoutCoveragePeriodKey({ ...waiting, status })).not.toBe(key);
+    }
+  });
+
+  it('changes with each time that decides the period', () => {
+    const key = getHoldoutCoveragePeriodKey(waiting);
+    expect(
+      getHoldoutCoveragePeriodKey({ ...waiting, startAt: '1800000060' })
+    ).not.toBe(key);
+    expect(
+      getHoldoutCoveragePeriodKey({ ...waiting, stopAt: '1810000060' })
+    ).not.toBe(key);
+    expect(
+      getHoldoutCoveragePeriodKey({ ...waiting, stoppedAt: '1805000000' })
+    ).not.toBe(key);
+  });
+
+  it('does not change with what leaves the period as it is', () => {
+    const changed: HoldoutGroup = {
+      ...waiting,
+      name: 'renamed',
+      goalIds: ['goal-1'],
+      updatedAt: '1800000500',
+      startAnalysisAt: '1805000000',
+      lastScheduledTransitionFailure: {
+        transition: 'START',
+        reason: 'INTERNAL',
+        firstFailedAt: '1800000100',
+        lastFailedAt: '1800000100',
+        count: 1
+      }
+    };
+    expect(getHoldoutCoveragePeriodKey(changed)).toBe(
+      getHoldoutCoveragePeriodKey(waiting)
+    );
+  });
+});
+
+describe('getHoldoutCoverageRefetchInterval', () => {
+  const EMPTY = { periodStartAt: '1800000000', periodEndAt: '1800000000' };
+  const BEGUN = { periodStartAt: '1800000000', periodEndAt: '1800000060' };
+
+  it('reads a report whose period has not begun again until it has', () => {
+    expect(getHoldoutCoverageRefetchInterval(group('WAITING'), EMPTY)).toBe(
+      HOLDOUT_GROUP_COVERAGE_REFETCH_INTERVAL_MS
+    );
+    expect(getHoldoutCoverageRefetchInterval(group('WAITING'), BEGUN)).toBe(
+      false
+    );
+  });
+
+  // The period begins at the start of the group whether or not the group
+  // is started then, so the status does not say that it has begun.
+  it('goes by the period of the report, not by the status of the group', () => {
+    for (const status of ['WAITING', 'RUNNING', 'ANALYSIS'] as const) {
+      expect(getHoldoutCoverageRefetchInterval(group(status), EMPTY)).toBe(
+        HOLDOUT_GROUP_COVERAGE_REFETCH_INTERVAL_MS
+      );
+      expect(getHoldoutCoverageRefetchInterval(group(status), BEGUN)).toBe(
+        false
+      );
+    }
+  });
+
+  it('does not read the report again before it was read once', () => {
+    expect(getHoldoutCoverageRefetchInterval(group('WAITING'))).toBe(false);
+  });
+
+  it('does not wait for the period of a group that is stopped, archived or deleted', () => {
+    expect(getHoldoutCoverageRefetchInterval(group('STOPPED'), EMPTY)).toBe(
+      false
+    );
+    expect(
+      getHoldoutCoverageRefetchInterval(group('FORCE_STOPPED'), EMPTY)
+    ).toBe(false);
+    expect(
+      getHoldoutCoverageRefetchInterval(
+        group('WAITING', { archived: true }),
+        EMPTY
+      )
+    ).toBe(false);
+    expect(
+      getHoldoutCoverageRefetchInterval(
+        group('WAITING', { deleted: true }),
+        EMPTY
+      )
     ).toBe(false);
   });
 });

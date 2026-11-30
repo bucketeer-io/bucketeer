@@ -1,7 +1,8 @@
 import type { HoldoutGroupCoverageReportFetcherParams } from '@api/holdout-group';
 import {
   HOLDOUT_GROUP_COVERAGE_NOTE_MAX_LENGTH,
-  HOLDOUT_GROUP_COVERAGE_PAGE_SIZE
+  HOLDOUT_GROUP_COVERAGE_PAGE_SIZE,
+  HOLDOUT_GROUP_COVERAGE_REFETCH_INTERVAL_MS
 } from 'constants/holdout-group';
 import {
   HoldoutGroup,
@@ -54,6 +55,34 @@ export const getHoldoutCoverageLastPage = (totalCount: number): number =>
 export const isHoldoutCoveragePeriodEmpty = (
   report: Pick<HoldoutGroupCoverageReport, 'periodStartAt' | 'periodEndAt'>
 ): boolean => Number(report.periodEndAt) <= Number(report.periodStartAt);
+
+// The values of a group that decide the period of its coverage report: the
+// period begins at the start and ends at the scheduled stop, at the time of
+// the stop for a group that was stopped before it, and no later than now
+// while the group is not stopped. A report that was read for other values
+// is out of date.
+export const getHoldoutCoveragePeriodKey = (
+  group: Pick<HoldoutGroup, 'status' | 'startAt' | 'stopAt' | 'stoppedAt'>
+): string =>
+  [group.status, group.startAt, group.stopAt, group.stoppedAt].join(':');
+
+// How often the report is read again without a request of the account, in
+// milliseconds, or false when it is not.
+//
+// A report that was read before the start of the group has an empty period.
+// The period begins at the start, whether or not the group is started then,
+// and nothing on the group changes at that moment, so such a report is read
+// again until its period has begun. A group that is stopped does not begin.
+export const getHoldoutCoverageRefetchInterval = (
+  group: GroupState,
+  report?: Pick<HoldoutGroupCoverageReport, 'periodStartAt' | 'periodEndAt'>
+): number | false => {
+  if (!report || !isHoldoutCoveragePeriodEmpty(report)) return false;
+  if (group.archived || group.deleted) return false;
+  return ['WAITING', 'RUNNING', 'ANALYSIS'].includes(group.status)
+    ? HOLDOUT_GROUP_COVERAGE_REFETCH_INTERVAL_MS
+    : false;
+};
 
 export interface HoldoutCoverageEntryActions {
   // Add the flag to the group as a target flag.

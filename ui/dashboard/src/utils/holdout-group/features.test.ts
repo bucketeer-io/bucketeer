@@ -188,4 +188,51 @@ describe('toHoldoutVariationChoices', () => {
       )
     ).toEqual(['flag-b', 'flag-a']);
   });
+
+  // A flag ID may be the name of a property that every object inherits.
+  const INHERITED_IDS = [
+    'constructor',
+    'toString',
+    'valueOf',
+    'hasOwnProperty'
+  ];
+  const getAnyFlag = () => flags['flag-a'];
+
+  it('starts a flag whose ID every object has as a property with its recommended variation', () => {
+    const choices = toHoldoutVariationChoices(INHERITED_IDS, {}, getAnyFlag);
+    expect(choices).toEqual(
+      INHERITED_IDS.map(featureId => ({
+        featureId,
+        holdoutVariationId: 'var-off',
+        recommendedVariationId: 'var-off'
+      }))
+    );
+    // Nothing differs from the recommendation, so it is submitted as it is,
+    // and the request carries the variation of every flag.
+    expect(getUnrecommendedHoldoutVariationChoices(choices)).toEqual([]);
+    expect(canSubmitHoldoutVariationChoices(choices, false)).toBe(true);
+    expect(JSON.parse(JSON.stringify(choices))).toEqual(choices);
+  });
+
+  it('keeps the variation that was chosen for such a flag', () => {
+    expect(
+      toHoldoutVariationChoices(
+        ['constructor'],
+        { constructor: 'var-on' },
+        getAnyFlag
+      )[0].holdoutVariationId
+    ).toBe('var-on');
+  });
+
+  it('has no variation for such a flag while it is not loaded', () => {
+    const choices = toHoldoutVariationChoices(
+      INHERITED_IDS,
+      {},
+      () => undefined
+    );
+    expect(choices.map(choice => choice.holdoutVariationId)).toEqual(
+      INHERITED_IDS.map(() => '')
+    );
+    expect(canSubmitHoldoutVariationChoices(choices, true)).toBe(false);
+  });
 });

@@ -24,6 +24,9 @@ export interface HoldoutVariationChoice {
 // starts on its recommended variation and keeps the variation chosen for it
 // afterwards. A flag that is selected before it is loaded, as a flag the
 // dialog is opened for is, takes its recommended variation once it is.
+//
+// A flag ID can be the name of a property every object has, such as
+// "constructor", so a chosen variation is read as an own property only.
 export const toHoldoutVariationChoices = (
   selectedFlagIds: string[],
   chosenVariationIds: Record<string, string | undefined>,
@@ -37,10 +40,15 @@ export const toHoldoutVariationChoices = (
     const recommendedVariationId = flag
       ? getRecommendedHoldoutVariationId(flag)
       : undefined;
+    const chosenVariationId = Object.prototype.hasOwnProperty.call(
+      chosenVariationIds,
+      featureId
+    )
+      ? chosenVariationIds[featureId]
+      : undefined;
     return {
       featureId,
-      holdoutVariationId:
-        chosenVariationIds[featureId] || recommendedVariationId || '',
+      holdoutVariationId: chosenVariationId || recommendedVariationId || '',
       recommendedVariationId
     };
   });

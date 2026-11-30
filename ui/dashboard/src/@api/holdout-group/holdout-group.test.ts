@@ -214,6 +214,34 @@ describe('holdout group cache invalidation', () => {
       );
     }
   });
+
+  // Both write the flag: a scheduled change can rename, enable, disable or
+  // archive it, and the first step of a rollout enables it.
+  it('invalidates the coverage report after a scheduled flag change or a rollout step is executed', () => {
+    for (const url of [
+      '/v1/scheduled_flag_change/execute',
+      '/v1/progressive_rollout/execute'
+    ]) {
+      const keys = resolveInvalidationKeys(url);
+      expect(keys).toContain('holdout-group-coverage-report');
+      // The flag caches are still invalidated with it.
+      expect(keys).toEqual(expect.arrayContaining(['features', 'audit-logs']));
+    }
+  });
+
+  it('leaves the coverage report alone when a schedule or a rollout is created, changed or deleted', () => {
+    for (const url of [
+      '/v1/scheduled_flag_change',
+      '/v1/scheduled_flag_change?environmentId=env-1&id=change-1',
+      '/v1/progressive_rollout',
+      '/v1/progressive_rollout/stop',
+      '/v1/progressive_rollout?environmentId=env-1&id=rollout-1'
+    ]) {
+      expect(resolveInvalidationKeys(url)).not.toContain(
+        'holdout-group-coverage-report'
+      );
+    }
+  });
 });
 
 describe('coverage report cache invalidation', () => {

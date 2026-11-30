@@ -1,7 +1,14 @@
 import { useCallback, useEffect, useState } from 'react';
 import { holdoutGroupCoverageEntryRestorer } from '@api/holdout-group';
-import { useQueryHoldoutGroupCoverageReport } from '@queries/holdout-group-coverage-report';
-import { keepPreviousData, useMutation } from '@tanstack/react-query';
+import {
+  invalidateHoldoutGroupCoverageReports,
+  useQueryHoldoutGroupCoverageReport
+} from '@queries/holdout-group-coverage-report';
+import {
+  keepPreviousData,
+  useMutation,
+  useQueryClient
+} from '@tanstack/react-query';
 import { HOLDOUT_GROUP_COVERAGE_PAGE_SIZE } from 'constants/holdout-group';
 import { useToast } from 'hooks';
 import { useHoldoutErrorNotify } from 'hooks/use-holdout-error-notify';
@@ -9,6 +16,8 @@ import { useTranslation } from 'i18n';
 import { HoldoutGroupCoverageEntry } from '@types';
 import {
   getHoldoutCoverageLastPage,
+  getHoldoutCoveragePeriodKey,
+  getHoldoutCoverageRefetchInterval,
   getHoldoutCoverageReportLimit,
   HOLDOUT_COVERAGE_FILTERS,
   HoldoutCoverageFilter,
@@ -53,6 +62,7 @@ const Report = ({
   const { t } = useTranslation(['holdout', 'common']);
   const { notify } = useToast();
   const holdoutErrorNotify = useHoldoutErrorNotify();
+  const queryClient = useQueryClient();
 
   const [filter, setFilter] = useState<HoldoutCoverageFilter>('OPEN');
   const [page, setPage] = useState(1);
@@ -63,6 +73,10 @@ const Report = ({
   // While another filter or page is read, the report read before stays as
   // the data: its period is the one of the group, whatever entries are
   // asked for. Its entries are not shown.
+  //
+  // The page reads the group again while the batch job can move it, so a
+  // start, a stop or a new period arrives here as a changed group. The
+  // report is read again for it.
   const {
     data: report,
     isLoading,
@@ -71,7 +85,10 @@ const Report = ({
     refetch
   } = useQueryHoldoutGroupCoverageReport({
     params: toHoldoutCoverageReportParams(holdoutGroup, filter, page),
-    placeholderData: keepPreviousData
+    periodKey: getHoldoutCoveragePeriodKey(holdoutGroup),
+    placeholderData: keepPreviousData,
+    refetchInterval: query =>
+      getHoldoutCoverageRefetchInterval(holdoutGroup, query.state.data)
   });
 
   const isReading = isLoading || isPlaceholderData;
@@ -87,16 +104,17 @@ const Report = ({
   }, [report, isPlaceholderData, totalCount, page]);
 
   // A dismiss or restore request that names an entry the report no longer
-  // has says that the report on the page is out of date.
+  // has says that the report is out of date, under every filter and on
+  // every page that was read.
   const onEntryError = useCallback(
     (error: unknown) => {
       if (!isHoldoutCoverageEntryGone(error)) return holdoutErrorNotify(error);
       notify({ messageType: 'error', message: t('coverage.entry-gone') });
       setDismissing(undefined);
       setRestoring(undefined);
-      refetch();
+      invalidateHoldoutGroupCoverageReports(queryClient);
     },
-    [holdoutErrorNotify, notify, refetch, t]
+    [holdoutErrorNotify, notify, queryClient, t]
   );
 
   const restoreMutation = useMutation({
