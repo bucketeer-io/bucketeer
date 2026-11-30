@@ -245,6 +245,16 @@ func TestShadowDecisionsCounter(t *testing.T) {
 	}
 }
 
+func TestLookupFailureIsAFailedCheck(t *testing.T) {
+	interceptor, logs := newTestInterceptor(t, Shadow)
+	counter := shadowDecisionsCounter.WithLabelValues(getFeature, outcomeFailed)
+	before := testutil.ToFloat64(counter)
+	unavailable := status.Error(codes.Unavailable, "environment service")
+	interceptor.recordDecision(context.Background(), Caller{Email: "viewer@example.com"}, getFeature, unavailable, nil)
+	assert.Equal(t, before+1, testutil.ToFloat64(counter))
+	assert.Equal(t, []loggedEntry{{level: zapcore.ErrorLevel, message: "Rule failed"}}, entries(logs))
+}
+
 func TestWouldDenyNamesThePermissionAndScope(t *testing.T) {
 	t.Parallel()
 	interceptor, logs := newTestInterceptor(t, Shadow)

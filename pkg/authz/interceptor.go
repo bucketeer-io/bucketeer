@@ -243,6 +243,16 @@ func (i *Interceptor) authorize(
 	return i.authorizer.Authorize(ctx, caller, method, msg)
 }
 
+// decided says whether the authorizer reached a decision; a failure of the
+// account or environment service on the way is a failed check, not a denial.
+func decided(err error) bool {
+	switch status.Code(err) {
+	case codes.OK, codes.PermissionDenied, codes.Unauthenticated, codes.InvalidArgument, codes.NotFound:
+		return true
+	}
+	return false
+}
+
 // recordDecision counts a shadow decision by its outcome and logs one that
 // disagrees with the handler's success, Unauthenticated or PermissionDenied.
 // A request whose context has ended is skipped: its errors say the client
@@ -270,7 +280,7 @@ func (i *Interceptor) recordDecision(ctx context.Context, caller Caller, method 
 		if errors.As(authzErr, &d) {
 			fields = append(fields, zap.String("permission", string(d.permission)), zap.Stringer("scope", d.scope))
 		}
-		if status.Code(authzErr) == codes.Internal {
+		if !decided(authzErr) {
 			outcome(outcomeFailed)
 			// A panic was already logged with its stack.
 			if !errors.Is(authzErr, errRulePanicked) {
