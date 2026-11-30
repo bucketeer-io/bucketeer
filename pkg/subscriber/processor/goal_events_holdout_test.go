@@ -24,6 +24,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/prometheus/client_golang/prometheus/testutil"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/mock/gomock"
@@ -253,9 +254,15 @@ func newGoalWriterHarness(t *testing.T) *goalWriterHarness {
 		logger:                  logger,
 		maxRetryGoalEventPeriod: time.Hour,
 		retryGoalEventInterval:  time.Minute,
-		subscriberType:          subscriberGoalEventDWH,
+		// The counters of each test have their own label.
+		subscriberType: subscriberGoalEventDWH + ":" + t.Name(),
 	}
 	return h
+}
+
+// handled returns how many times the writer counted the code.
+func (h *goalWriterHarness) handled(code string) float64 {
+	return testutil.ToFloat64(subscriberHandledCounter.WithLabelValues(h.writer.subscriberType, code))
 }
 
 func (h *goalWriterHarness) withExperiments(experiments ...*exproto.Experiment) *goalWriterHarness {
@@ -635,6 +642,40 @@ func TestGoalEvtWriterLinksHoldoutGroup(t *testing.T) {
 		assert.Empty(t, fails)
 		assert.Empty(t, h.rows())
 	})
+
+	t.Run("a goal event in the last second of the internal experiment is linked", func(t *testing.T) {
+		t.Parallel()
+		h := newGoalWriterHarness(t).withExperiments(goalMeasurementExperiment()).
+			withMeasuredGroups(exposureHashGroup()).withAppend(nil, nil)
+		h.evaluations.addExposure(users.comparison, holdoutdomain.NotInHoldoutVariationID)
+		fails := h.write(eventDWHMap{holdoutGoalEvent: holdoutGoal(users.comparison, exposureGroupStopAt-1)})
+		assert.Empty(t, fails)
+		assert.Len(t, h.rows(), 1)
+	})
+
+	// The group does not serve at its stop_at and no row is derived for an
+	// evaluation at that time, so the internal experiment ends before it.
+	t.Run("a goal event at the stop of the internal experiment is not linked", func(t *testing.T) {
+		t.Parallel()
+		// No expectation on the measured groups or Redis: nothing is read
+		// and nothing is stored.
+		h := newGoalWriterHarness(t).withExperiments(goalMeasurementExperiment()).withAppend(nil, nil)
+		h.evaluations.addExposure(users.comparison, holdoutdomain.NotInHoldoutVariationID)
+		fails := h.write(eventDWHMap{holdoutGoalEvent: holdoutGoal(users.comparison, exposureGroupStopAt)})
+		assert.Empty(t, fails)
+		assert.Empty(t, h.evaluations.queries)
+		assert.Empty(t, h.rows())
+	})
+
+	t.Run("a stored goal event at the stop of the internal experiment is dropped", func(t *testing.T) {
+		t.Parallel()
+		h := newGoalWriterHarness(t).withExperiments(goalMeasurementExperiment()).withRetryStore()
+		h.evaluations.addExposure(users.comparison, holdoutdomain.NotInHoldoutVariationID)
+		h.retry(h.retryMessage(holdoutGoal(users.comparison, exposureGroupStopAt), exposureGroupID))
+		assert.Equal(t, []string{holdoutGoalRetryKey}, h.deleted)
+		assert.Empty(t, h.stored)
+		assert.Empty(t, h.evaluations.queries)
+	})
 }
 
 // An experiment of a flag and the internal experiment of a group have the
@@ -695,6 +736,21 @@ func TestGoalEvtWriterLinksFlagExperimentAndHoldoutGroup(t *testing.T) {
 			require.Len(t, rows, 1)
 			assert.Equal(t, exposureGroupID, rows[groupRowID].FeatureId)
 			assert.Equal(t, map[string][]string{holdoutGoalEvent: {"exp-flag"}}, h.pendingByEvent())
+		})
+
+		// The two experiments stop at the same time. The experiment of the
+		// flag includes that time and the internal experiment does not.
+		t.Run("at the stop of both, the flag is linked and the group is not: "+name, func(t *testing.T) {
+			t.Parallel()
+			h := newHarness(t)
+			h.evaluations.addFlag(users.comparison)
+			h.evaluations.addExposure(users.comparison, holdoutdomain.NotInHoldoutVariationID)
+			fails := h.write(eventDWHMap{holdoutGoalEvent: holdoutGoal(users.comparison, exposureGroupStopAt)})
+			assert.Empty(t, fails)
+			rows := h.rows()
+			require.Len(t, rows, 1)
+			assert.Equal(t, exposureFlagID, rows[holdoutGoalEvent].FeatureId)
+			assert.Empty(t, h.evaluations.queried(exposureGroupID))
 		})
 
 		t.Run("neither has an evaluation yet: "+name, func(t *testing.T) {
@@ -1347,6 +1403,103 @@ func TestGoalEvtWriterAppendFailuresOfHoldoutRows(t *testing.T) {
 		t.Parallel()
 		h := newHarness(t, nil, errors.New("the data warehouse is down"))
 		assert.Equal(t, map[string]bool{holdoutGoalEvent: true}, h.write(event()))
+	})
+}
+
+// HoldoutGoalLinked counts the rows that were written for a group, so it is
+// not counted for a row that was linked and not written.
+func TestGoalEvtWriterCountsWrittenHoldoutRows(t *testing.T) {
+	t.Parallel()
+	users := exposureUsers(t)
+	groupRowID := holdoutGoalEvent + ":" + exposureGroupID
+	// The internal experiment is first, so the group is linked before the
+	// experiment of the flag is looked up.
+	newHarness := func(t *testing.T, fails map[string]bool, err error) *goalWriterHarness {
+		h := newGoalWriterHarness(t).withExperiments(goalMeasurementExperiment(), goalFlagExperiment()).
+			withMeasuredGroups(exposureHashGroup()).withAppend(fails, err)
+		h.evaluations.addFlag(users.comparison)
+		h.evaluations.addExposure(users.comparison, holdoutdomain.NotInHoldoutVariationID)
+		return h
+	}
+	event := func() *eventproto.GoalEvent { return holdoutGoal(users.comparison, holdoutGoalAt) }
+	received := []struct {
+		name     string
+		fails    map[string]bool
+		err      error
+		flagErr  error
+		expected float64
+	}{
+		{name: "the rows of the flag and of the group are written", expected: 1},
+		{name: "the row of the group is not written", fails: map[string]bool{groupRowID: true}, expected: 0},
+		{name: "the row of the group cannot be written", fails: map[string]bool{groupRowID: false}, expected: 0},
+		{name: "the row of the flag is not written", fails: map[string]bool{holdoutGoalEvent: true}, expected: 1},
+		{name: "the batch is not written", err: errors.New("the data warehouse is down"), expected: 0},
+		{
+			name:     "the evaluation of the flag cannot be read after the group was linked",
+			flagErr:  errors.New("the data warehouse is down"),
+			expected: 0,
+		},
+	}
+	for _, c := range received {
+		t.Run("received: "+c.name, func(t *testing.T) {
+			t.Parallel()
+			h := newHarness(t, c.fails, c.err)
+			if c.flagErr != nil {
+				h.evaluations.errs[exposureFlagID] = c.flagErr
+			}
+			h.write(eventDWHMap{holdoutGoalEvent: event()})
+			assert.Equal(t, c.expected, h.handled(codeHoldoutGoalLinked))
+		})
+	}
+
+	t.Run("retried: the row of the group is written", func(t *testing.T) {
+		t.Parallel()
+		h := newHarness(t, nil, nil).withRetryStore()
+		h.retry(h.retryMessage(event(), exposureGroupID))
+		assert.Equal(t, []string{holdoutGoalRetryKey}, h.deleted)
+		assert.Equal(t, float64(1), h.handled(codeHoldoutGoalLinked))
+	})
+
+	t.Run("retried: the row of the group is not written", func(t *testing.T) {
+		t.Parallel()
+		h := newHarness(t, map[string]bool{groupRowID: true}, nil).withRetryStore()
+		h.retry(h.retryMessage(event(), exposureGroupID))
+		require.Len(t, h.stored, 1)
+		require.Len(t, h.stored[0].FailedEvents, 1)
+		assert.Equal(t, float64(0), h.handled(codeHoldoutGoalLinked))
+	})
+
+	t.Run("retried: the evaluation of the flag cannot be read after the group was linked", func(t *testing.T) {
+		t.Parallel()
+		h := newHarness(t, nil, nil).withRetryStore()
+		h.evaluations.errs[exposureFlagID] = errors.New("the data warehouse is down")
+		h.retry(h.retryMessage(event()))
+		assert.Empty(t, h.appended)
+		assert.Equal(t, float64(0), h.handled(codeHoldoutGoalLinked))
+	})
+
+	failedRows := func() []*epproto.GoalEvent {
+		return []*epproto.GoalEvent{{Id: holdoutGoalEvent}, {Id: groupRowID}}
+	}
+
+	t.Run("retried: the rows that failed are written", func(t *testing.T) {
+		t.Parallel()
+		h := newHarness(t, nil, nil).withRetryStore()
+		msg := h.retryMessage(event())
+		msg.FailedEvents = failedRows()
+		h.retry(msg)
+		assert.Equal(t, []string{holdoutGoalRetryKey}, h.deleted)
+		assert.Equal(t, float64(1), h.handled(codeHoldoutGoalLinked))
+	})
+
+	t.Run("retried: the row of the group fails again", func(t *testing.T) {
+		t.Parallel()
+		h := newHarness(t, map[string]bool{groupRowID: true}, nil).withRetryStore()
+		msg := h.retryMessage(event())
+		msg.FailedEvents = failedRows()
+		h.retry(msg)
+		require.Len(t, h.stored, 1)
+		assert.Equal(t, float64(0), h.handled(codeHoldoutGoalLinked))
 	})
 }
 

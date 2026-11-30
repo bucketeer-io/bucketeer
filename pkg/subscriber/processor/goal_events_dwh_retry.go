@@ -56,6 +56,13 @@ type retryMessage struct {
 
 func (m *retryMessage) GetID() string { return m.ID }
 
+// isHoldoutRow reports whether a row of the goal event of the message was
+// written for a holdout group: the row of the experiment of a flag has the
+// ID of the event.
+func (m *retryMessage) isHoldoutRow(row *epproto.GoalEvent) bool {
+	return row.Id != m.ID
+}
+
 // StartRetryProcessor kicks off a ticker to scan and process retry keys.
 func (w *goalEvtWriter) StartRetryProcessor(ctx context.Context) {
 	w.logger.Debug("Starting goal event retry processor",
@@ -152,6 +159,7 @@ func (w *goalEvtWriter) handleFailedBatch(ctx context.Context, msg *retryMessage
 		return
 	}
 
+	w.countWrittenHoldoutRows(msg.FailedEvents, failures, msg.isHoldoutRow)
 	// filter out successful ones
 	var still []*epproto.GoalEvent
 	for id, failed := range failures {
@@ -255,6 +263,7 @@ func (w *goalEvtWriter) handleNewRetry(ctx context.Context, msg *retryMessage, k
 		w.finishRetry(ctx, msg, key, events, result.pending, lg)
 		return
 	}
+	w.countWrittenHoldoutRows(events, fs, msg.isHoldoutRow)
 	var failed []*epproto.GoalEvent
 	for id, f := range fs {
 		if f {

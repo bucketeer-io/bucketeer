@@ -79,7 +79,9 @@ const (
 	// of a flag because a holdout group held the user out of the flag. The
 	// event is not retried for that experiment.
 	codeGoalEventHeldOut = "GoalEventHeldOut"
-	// HoldoutGoalLinked: a goal_event row is written for a holdout group.
+	// HoldoutGoalLinked: a goal_event row was written for a holdout group.
+	// It is counted after the write, for the rows that were not reported
+	// as failed.
 	codeHoldoutGoalLinked = "HoldoutGoalLinked"
 	// GoalEventNotMeasuredByHoldout: the user of the goal event is in
 	// neither variation of the internal experiments of a holdout group. The

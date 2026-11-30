@@ -228,12 +228,35 @@ func (w *goalEvtWriter) Write(
 		// An event is retried when one of its rows can be retried.
 		fails[eventID(id)] = fails[eventID(id)] || f
 	}
+	w.countWrittenHoldoutRows(goalEvents, fs, func(row *epproto.GoalEvent) bool {
+		_, ok := rowEvents[row.Id]
+		return ok
+	})
 	if len(failedToAppendMap) > 0 {
 		w.logger.Error("Failed to append goal events",
 			zap.Any("goalEvents", failedToAppendMap),
 		)
 	}
 	return fails
+}
+
+// countWrittenHoldoutRows counts the rows of one AppendRows call that were
+// written for a holdout group: the rows isHoldoutRow names that are not in
+// notWritten, the rows AppendRows reported.
+func (w *goalEvtWriter) countWrittenHoldoutRows(
+	rows []*epproto.GoalEvent,
+	notWritten map[string]bool,
+	isHoldoutRow func(row *epproto.GoalEvent) bool,
+) {
+	for _, row := range rows {
+		if !isHoldoutRow(row) {
+			continue
+		}
+		if _, ok := notWritten[row.Id]; ok {
+			continue
+		}
+		subscriberHandledCounter.WithLabelValues(w.subscriberType, codeHoldoutGoalLinked).Inc()
+	}
 }
 
 // linkAndConvert links a goal event that was just received and returns the
@@ -426,8 +449,15 @@ func (w *goalEvtWriter) goalLinks(
 			continue
 		}
 		// If the goal event was issued after the experiment ended,
-		// we ignore those events to avoid issues in the conversion rate
-		if exp.StopAt < event.Timestamp {
+		// we ignore those events to avoid issues in the conversion rate.
+		// The experiment of a flag includes its stop_at. An internal
+		// experiment does not: its group does not serve at stop_at, and no
+		// row is derived for an evaluation at that time.
+		ended := exp.StopAt < event.Timestamp
+		if exp.Kind == exproto.Experiment_HOLDOUT {
+			ended = exp.StopAt <= event.Timestamp
+		}
+		if ended {
 			subscriberHandledCounter.WithLabelValues(w.subscriberType, codeGoalEventIssuedAfterExperimentEnded).Inc()
 			continue
 		}
@@ -564,9 +594,6 @@ func (w *goalEvtWriter) linkGoalEventByExperiment(
 				zap.Any("evaluation", eval),
 			)
 			continue
-		}
-		if link.holdout {
-			subscriberHandledCounter.WithLabelValues(w.subscriberType, codeHoldoutGoalLinked).Inc()
 		}
 		result.linked = append(result.linked, &linkedGoalEvaluation{link: link, evaluation: eval})
 	}
