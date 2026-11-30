@@ -17,6 +17,12 @@ const toEpochSeconds = (date: Date) =>
 
 const hasTimestamp = (value?: string) => !!value && value !== NO_TIMESTAMP;
 
+// The value of a timestamp field for what its date picker holds: epoch
+// seconds, or nothing once the date is cleared, so that a required field
+// that was emptied fails validation instead of keeping its last date.
+export const toHoldoutGroupTimestampValue = (date: Date | null): string =>
+  date ? toEpochSeconds(date) : '';
+
 const sameIds = (a: string[], b: string[]) =>
   a.length === b.length && a.every(id => b.includes(id));
 
@@ -151,11 +157,16 @@ export const rebaseHoldoutGroupFormValues = (
   ): HoldoutGroupFormValues[K] =>
     canEdit && values[key] !== from[key] ? values[key] : to[key];
 
-  // The switch of the analysis period and its time are one choice.
+  // The switch of the analysis period and its time are one choice, and the
+  // time counts only while the switch is on: a time that was chosen and then
+  // switched off again is not a change.
+  const changedAnalysisPeriod =
+    values.hasAnalysisPeriod !== from.hasAnalysisPeriod ||
+    (values.hasAnalysisPeriod &&
+      values.startAnalysisAt !== from.startAnalysisAt);
   const keepsAnalysisPeriod =
     editable.startAnalysisAt &&
-    (values.hasAnalysisPeriod !== from.hasAnalysisPeriod ||
-      values.startAnalysisAt !== from.startAnalysisAt) &&
+    changedAnalysisPeriod &&
     (values.hasAnalysisPeriod || editable.clearStartAnalysisAt);
 
   return {

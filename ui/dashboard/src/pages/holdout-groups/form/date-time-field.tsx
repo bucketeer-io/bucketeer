@@ -2,6 +2,7 @@ import { useFormContext } from 'react-hook-form';
 import { ReactDatePicker } from 'components/date-time-picker';
 import Form from 'components/form';
 import { HoldoutGroupFormValues } from '../form-schema';
+import { toHoldoutGroupTimestampValue } from '../form-values';
 
 type TimestampField = 'startAt' | 'stopAt' | 'startAnalysisAt';
 
@@ -40,8 +41,7 @@ const DateTimeField = ({
               timeIntervals={30}
               selected={field.value ? new Date(+field.value * 1000) : null}
               onChange={date => {
-                if (!date) return;
-                field.onChange(String(Math.floor(date.getTime() / 1000)));
+                field.onChange(toHoldoutGroupTimestampValue(date));
                 trigger(PERIOD_FIELDS);
               }}
             />

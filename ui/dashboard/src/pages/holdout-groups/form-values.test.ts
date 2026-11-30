@@ -7,6 +7,7 @@ import {
   getHoldoutGroupCreateDefaultValues,
   rebaseHoldoutGroupFormValues,
   toHoldoutGroupCreatorParams,
+  toHoldoutGroupTimestampValue,
   toHoldoutGroupFormValues,
   toHoldoutGroupUpdaterParams
 } from './form-values';
@@ -588,6 +589,48 @@ describe('rebaseHoldoutGroupFormValues', () => {
     });
   });
 
+  it('does not take a time that was chosen and switched off again for a change', () => {
+    // The form switched the analysis period on, chose a time and switched
+    // it off again. Meanwhile the group was given an analysis period.
+    const opened = holdoutGroup({ status: 'RUNNING' });
+    const current = holdoutGroup({
+      status: 'RUNNING',
+      startAnalysisAt: '1805000000'
+    });
+    const values = rebase(opened, current, {
+      name: 'Renamed',
+      hasAnalysisPeriod: false,
+      startAnalysisAt: '1806000000'
+    });
+    expect(values).toEqual({
+      ...toHoldoutGroupFormValues(current),
+      name: 'Renamed'
+    });
+    expect(
+      toHoldoutGroupUpdaterParams(
+        current,
+        values,
+        getHoldoutGroupEditableFields(current),
+        current
+      )
+    ).toEqual({
+      id: 'group-1',
+      environmentId: ENVIRONMENT_ID,
+      name: 'Renamed'
+    });
+  });
+
+  it('keeps an analysis period the form switched off', () => {
+    const opened = holdoutGroup({ startAnalysisAt: '1805000000' });
+    const current = holdoutGroup({
+      startAnalysisAt: '1805000000',
+      stopAt: '1809000000'
+    });
+    expect(rebase(opened, current, { hasAnalysisPeriod: false })).toMatchObject(
+      { hasAnalysisPeriod: false, stopAt: '1809000000' }
+    );
+  });
+
   it('puts back an analysis period the status no longer lets the form remove', () => {
     const opened = holdoutGroup({
       status: 'RUNNING',
@@ -650,5 +693,43 @@ describe('rebaseHoldoutGroupFormValues', () => {
         opened
       )
     );
+  });
+});
+
+describe('toHoldoutGroupTimestampValue', () => {
+  it('is the date in epoch seconds', () => {
+    expect(toHoldoutGroupTimestampValue(new Date(1800000000 * 1000))).toBe(
+      '1800000000'
+    );
+    expect(
+      toHoldoutGroupTimestampValue(new Date(1800000000 * 1000 + 999))
+    ).toBe('1800000000');
+  });
+
+  it('is empty for a date that was cleared, which the form rejects', () => {
+    expect(toHoldoutGroupTimestampValue(null)).toBe('');
+    const schema = holdoutGroupFormSchema(
+      {
+        requiredMessage: 'required',
+        translation: ((key: string) => key) as FormSchemaProps['translation']
+      },
+      { now: () => 1790000000 }
+    );
+    expect(schema.isValidSync(formValues())).toBe(true);
+    for (const field of ['startAt', 'stopAt'] as const) {
+      expect(
+        schema.isValidSync(
+          formValues({ [field]: toHoldoutGroupTimestampValue(null) })
+        )
+      ).toBe(false);
+    }
+    expect(
+      schema.isValidSync(
+        formValues({
+          hasAnalysisPeriod: true,
+          startAnalysisAt: toHoldoutGroupTimestampValue(null)
+        })
+      )
+    ).toBe(false);
   });
 });
