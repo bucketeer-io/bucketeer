@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  getHoldoutGroupListPaths,
   toHoldoutGroupSearchQuery,
   toHoldoutGroupsFetcherParams,
   toHoldoutGroupStatuses
@@ -127,5 +128,24 @@ describe('toHoldoutGroupSearchQuery', () => {
     expect(toHoldoutGroupSearchQuery(undefined)).toBe('');
     expect(toHoldoutGroupSearchQuery(null)).toBe('');
     expect(toHoldoutGroupSearchQuery([])).toBe('');
+  });
+});
+
+describe('getHoldoutGroupListPaths', () => {
+  it('builds the URLs of the list and of its create form', () => {
+    expect(getHoldoutGroupListPaths('production')).toEqual({
+      base: '/production/holdouts',
+      list: '/production/holdouts',
+      create: '/production/holdouts/new'
+    });
+  });
+
+  it('keeps the search, the filters and the page on both', () => {
+    const queryString = '?page=2&searchQuery=program&statuses=RUNNING';
+    expect(getHoldoutGroupListPaths('production', queryString)).toEqual({
+      base: '/production/holdouts',
+      list: `/production/holdouts${queryString}`,
+      create: `/production/holdouts/new${queryString}`
+    });
   });
 });

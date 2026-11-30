@@ -74,6 +74,7 @@
   "measurement": {
     "bucketeer": "Measure in Bucketeer",
     "bucketeer-desc": "Bucketeer compares the held-out users with a comparison group of the same size on the goals you select.",
+    "bucketeer-desc-segment": "Bucketeer compares the users of the segment with all other users who evaluate the target flags, on the goals you select. The users are not chosen at random, so the result is an observation.",
     "external": "Analyze externally",
     "external-desc": "The group has no goals. Bucketeer holds the users out and stores nothing for the measurement.",
     "external-title": "How to analyze the group yourself",

@@ -74,6 +74,7 @@
   "measurement": {
     "bucketeer": "Bucketeerで測定する",
     "bucketeer-desc": "選択したゴールについて、ホールドアウトされたユーザーと同じ大きさの比較グループをBucketeerが比較します。",
+    "bucketeer-desc-segment": "選択したゴールについて、セグメントのユーザーと、対象フラグを評価したそれ以外のすべてのユーザーをBucketeerが比較します。ユーザーはランダムに選ばれていないため、結果は観察にとどまります。",
     "external": "外部で分析する",
     "external-desc": "グループにゴールを設定しません。Bucketeerはユーザーをホールドアウトするだけで、測定のためのデータは保存しません。",
     "external-title": "自分で分析する方法",

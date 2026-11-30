@@ -9,6 +9,7 @@ import { useHoldoutErrorNotify } from 'hooks/use-holdout-error-notify';
 import { useUnsavedLeavePage } from 'hooks/use-unsaved-leave-page';
 import { useTranslation } from 'i18n';
 import { HoldoutGroup } from '@types';
+import { getHoldoutGroupComparison } from 'utils/holdout-group';
 import { cn } from 'utils/style';
 import Button from 'components/button';
 import { ButtonBar } from 'components/button-bar';
@@ -89,6 +90,7 @@ const HoldoutGroupCreateModal = ({
   useUnsavedLeavePage({ isShow: isDirty && !isSubmitting });
 
   const measurement = watch('measurement');
+  const comparison = getHoldoutGroupComparison(watch('assignmentType'));
 
   const onNext = useCallback(async () => {
     if (await trigger(GROUP_STEP_FIELDS)) setStep('MEASUREMENT');
@@ -256,9 +258,11 @@ const HoldoutGroupCreateModal = ({
                               </span>
                               <span className="typo-para-small text-gray-600">
                                 {t(
-                                  item === 'BUCKETEER'
-                                    ? 'measurement.bucketeer-desc'
-                                    : 'measurement.external-desc'
+                                  item === 'EXTERNAL'
+                                    ? 'measurement.external-desc'
+                                    : comparison === 'MATCHED_RANGE'
+                                      ? 'measurement.bucketeer-desc'
+                                      : 'measurement.bucketeer-desc-segment'
                                 )}
                               </span>
                             </label>

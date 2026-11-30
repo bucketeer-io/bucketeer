@@ -1,12 +1,12 @@
 import { useCallback, useMemo } from 'react';
 import { Navigate, useNavigate } from 'react-router';
 import { getCurrentEnvironment, useAuth, useAuthAccess } from 'auth';
-import { PAGE_PATH_HOLDOUTS } from 'constants/routing';
 import useActionWithURL from 'hooks/use-action-with-url';
 import { HoldoutGroup } from '@types';
 import { isNotEmptyObject } from 'utils/data-type';
 import { stringifyParams, useSearchParams } from 'utils/search-params';
 import HoldoutGroupCreateModal from './create-modal';
+import { getHoldoutGroupListPaths } from './list-params';
 import PageContent from './page-content';
 
 const PageLoader = () => {
@@ -26,20 +26,24 @@ const PageLoader = () => {
     [searchOptions]
   );
 
-  const listPath = `/${currentEnvironment.urlCode}${PAGE_PATH_HOLDOUTS}`;
+  const paths = useMemo(
+    () => getHoldoutGroupListPaths(currentEnvironment.urlCode, queryString),
+    [currentEnvironment.urlCode, queryString]
+  );
 
   const { isAdd, onOpenAddModal, onCloseActionModal } = useActionWithURL({
-    closeModalPath: `${listPath}${queryString}`
+    addPath: paths.create,
+    closeModalPath: paths.list
   });
 
   // A new group has no target flags yet. They are added on its page.
   const onCreated = useCallback(
-    (group: HoldoutGroup) => navigate(`${listPath}/${group.id}/overview`),
-    [listPath, navigate]
+    (group: HoldoutGroup) => navigate(`${paths.base}/${group.id}/overview`),
+    [paths.base, navigate]
   );
 
   if (isAdd && !isOrganizationAdmin) {
-    return <Navigate to={`${listPath}${queryString}`} replace />;
+    return <Navigate to={paths.list} replace />;
   }
 
   return (
