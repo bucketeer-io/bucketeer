@@ -47,6 +47,26 @@ export const toHoldoutGroupSearchQuery = (value: unknown): string => {
   return first === undefined || first === null ? '' : String(first);
 };
 
+// The search, the filters and the page of the list for the query string of
+// its URL, as `queryString.parse` reads it. The URL is the only place they
+// are kept, so the list always shows what its URL says, whichever way the
+// URL was reached. A parameter that is missing or that the list does not
+// know takes its default.
+export const toHoldoutGroupFilters = (
+  options: Record<string, unknown>
+): HoldoutGroupFilters => {
+  const statuses = toHoldoutGroupStatuses(options.statuses);
+  const orderBy = ORDER_BYS.find(item => item === options.orderBy);
+  return {
+    page: Math.max(1, Math.floor(Number(options.page)) || 1),
+    orderBy: orderBy || HOLDOUT_GROUP_DEFAULT_FILTERS.orderBy,
+    orderDirection: options.orderDirection === 'ASC' ? 'ASC' : 'DESC',
+    searchQuery: toHoldoutGroupSearchQuery(options.searchQuery),
+    status: options.status === 'ARCHIVED' ? 'ARCHIVED' : 'ACTIVE',
+    ...(statuses.length ? { statuses } : {})
+  };
+};
+
 // The parameters of the list request for the filters of the page.
 export const toHoldoutGroupsFetcherParams = (
   filters: Partial<HoldoutGroupFilters>,

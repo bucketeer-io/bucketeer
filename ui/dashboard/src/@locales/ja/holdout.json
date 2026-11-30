@@ -60,6 +60,7 @@
     "measurement-desc": "ユーザーをホールドアウトした効果の測定方法を選択します。測定は任意で、測定しなくてもグループはユーザーをホールドアウトします。",
     "goals": "ゴール",
     "select-goals": "ゴールを選択",
+    "no-goals": "この環境には選択できるゴールがありません。先に<goalsLink>ゴールのページ</goalsLink>で作成してください。",
     "goals-selected_one": "{{count}}件のゴールを選択中",
     "goals-selected_other": "{{count}}件のゴールを選択中",
     "remove-goal": "ゴールを外す"

@@ -60,6 +60,7 @@
     "measurement-desc": "Choose how the effect of holding users out is measured. This is optional: a group holds users out with or without it.",
     "goals": "Goals",
     "select-goals": "Select goals",
+    "no-goals": "This environment has no goals to select. Create one on the <goalsLink>Goals page</goalsLink> first.",
     "goals-selected_one": "{{count}} goal selected",
     "goals-selected_other": "{{count}} goals selected",
     "remove-goal": "Remove goal"

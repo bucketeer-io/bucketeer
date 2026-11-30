@@ -1,11 +1,11 @@
-import { useEffect, useMemo } from 'react';
+import { useMemo } from 'react';
 import { IconAddOutlined } from 'react-icons-material-design';
 import { useLocation, useNavigate } from 'react-router';
-import { usePartialState, useToggleOpen } from 'hooks';
+import { useToggleOpen } from 'hooks';
 import { useTranslation } from 'i18n';
 import pickBy from 'lodash/pickBy';
 import { CollectionStatusType } from '@types';
-import { isEmptyObject, isNotEmpty } from 'utils/data-type';
+import { isNotEmpty } from 'utils/data-type';
 import { useSearchParams } from 'utils/search-params';
 import Button from 'components/button';
 import Icon from 'components/icon';
@@ -17,10 +17,8 @@ import TableListContainer from 'elements/table-list-container';
 import CollectionLoader from './collection-loader';
 import FilterHoldoutGroupModal from './filter-modal';
 import {
-  HOLDOUT_GROUP_DEFAULT_FILTERS,
-  toHoldoutGroupListQueryString,
-  toHoldoutGroupSearchQuery,
-  toHoldoutGroupStatuses
+  toHoldoutGroupFilters,
+  toHoldoutGroupListQueryString
 } from './list-params';
 import ReadOnlyNotice from './read-only-notice';
 import { HoldoutGroupFilters } from './types';
@@ -37,32 +35,27 @@ const PageContent = ({
   const navigate = useNavigate();
   const { pathname } = useLocation();
   const { searchOptions } = useSearchParams();
-  const searchFilters: Partial<HoldoutGroupFilters> = searchOptions;
 
-  const defaultFilters = {
-    ...HOLDOUT_GROUP_DEFAULT_FILTERS,
-    ...searchFilters,
-    searchQuery: toHoldoutGroupSearchQuery(searchOptions.searchQuery)
-  } as HoldoutGroupFilters;
-
-  const [filters, setFilters] =
-    usePartialState<HoldoutGroupFilters>(defaultFilters);
+  // The filters are read from the URL on every render and kept nowhere else:
+  // a change of a filter is a change of the URL, and the list follows the
+  // URL when it changes in any other way, such as going back.
+  const filters = useMemo(
+    () => toHoldoutGroupFilters(searchOptions),
+    [searchOptions]
+  );
 
   const [openFilterModal, onOpenFilterModal, onCloseFilterModal] =
     useToggleOpen(false);
 
-  const statuses = useMemo(
-    () => toHoldoutGroupStatuses(filters.statuses),
-    [filters.statuses]
-  );
-
+  // A change of anything but the page goes back to the first page.
   const onChangeFilters = (values: Partial<HoldoutGroupFilters>) => {
-    values.page = values?.page || 1;
-    const options = pickBy({ ...filters, ...values }, v => isNotEmpty(v));
+    const options = pickBy(
+      { ...filters, ...values, page: values.page || 1 },
+      v => isNotEmpty(v)
+    );
     navigate(`${pathname}${toHoldoutGroupListQueryString(options)}`, {
       replace: true
     });
-    setFilters({ ...values });
   };
 
   const onClearFilters = () => {
@@ -70,11 +63,11 @@ const PageContent = ({
     onCloseFilterModal();
   };
 
-  useEffect(() => {
-    if (isEmptyObject(searchOptions)) {
-      setFilters({ ...HOLDOUT_GROUP_DEFAULT_FILTERS, statuses: undefined });
-    }
-  }, [searchOptions]);
+  // The search field reports its text again after it was set from the URL.
+  // Only a text that differs from the one in the URL is a new search.
+  const onSearchChange = (searchQuery: string) => {
+    if (searchQuery !== filters.searchQuery) onChangeFilters({ searchQuery });
+  };
 
   return (
     <PageLayout.Content>
@@ -84,7 +77,7 @@ const PageContent = ({
         placeholder={t('form:name-desc-search-placeholder')}
         name="holdout-groups-list-search"
         onOpenFilter={onOpenFilterModal}
-        filterCount={statuses.length ? 1 : undefined}
+        filterCount={filters.statuses?.length ? 1 : undefined}
         action={
           <DisabledButtonTooltip
             type="admin"
@@ -102,12 +95,12 @@ const PageContent = ({
           />
         }
         searchValue={filters.searchQuery}
-        onSearchChange={searchQuery => onChangeFilters({ searchQuery })}
+        onSearchChange={onSearchChange}
       />
       {openFilterModal && (
         <FilterHoldoutGroupModal
           isOpen={openFilterModal}
-          filters={{ ...filters, statuses }}
+          filters={filters}
           onClose={onCloseFilterModal}
           onSubmit={value => {
             onChangeFilters(value);
@@ -132,7 +125,7 @@ const PageContent = ({
           <TableListContainer>
             <CollectionLoader
               isOrganizationAdmin={isOrganizationAdmin}
-              filters={{ ...filters, statuses }}
+              filters={filters}
               setFilters={onChangeFilters}
               onAdd={onAdd}
             />

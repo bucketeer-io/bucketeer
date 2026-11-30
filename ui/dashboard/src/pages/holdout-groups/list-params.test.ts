@@ -2,6 +2,8 @@ import queryString from 'query-string';
 import { describe, expect, it } from 'vitest';
 import {
   getHoldoutGroupListPaths,
+  HOLDOUT_GROUP_DEFAULT_FILTERS,
+  toHoldoutGroupFilters,
   toHoldoutGroupListQueryString,
   toHoldoutGroupSearchQuery,
   toHoldoutGroupsFetcherParams,
@@ -130,6 +132,68 @@ describe('toHoldoutGroupSearchQuery', () => {
     expect(toHoldoutGroupSearchQuery(undefined)).toBe('');
     expect(toHoldoutGroupSearchQuery(null)).toBe('');
     expect(toHoldoutGroupSearchQuery([])).toBe('');
+  });
+});
+
+describe('toHoldoutGroupFilters', () => {
+  const read = (search: string) =>
+    toHoldoutGroupFilters(queryString.parse(search, { parseBooleans: true }));
+
+  it('is the default list for a URL without a query string', () => {
+    expect(read('')).toEqual(HOLDOUT_GROUP_DEFAULT_FILTERS);
+  });
+
+  it('reads the search, the filters, the order and the page of the URL', () => {
+    expect(
+      read(
+        '?page=3&searchQuery=R%26D&status=ARCHIVED&statuses=RUNNING&statuses=ANALYSIS&orderBy=NAME&orderDirection=ASC'
+      )
+    ).toEqual({
+      page: 3,
+      orderBy: 'NAME',
+      orderDirection: 'ASC',
+      searchQuery: 'R&D',
+      status: 'ARCHIVED',
+      statuses: ['RUNNING', 'ANALYSIS']
+    });
+  });
+
+  it('reads a single status as a list and a search of true as text', () => {
+    expect(read('?statuses=WAITING&searchQuery=true')).toEqual({
+      ...HOLDOUT_GROUP_DEFAULT_FILTERS,
+      searchQuery: 'true',
+      statuses: ['WAITING']
+    });
+  });
+
+  it('takes the default for a value the list does not know', () => {
+    expect(
+      read(
+        '?page=0&orderBy=PRICE&orderDirection=UP&status=DELETED&statuses=PAUSED'
+      )
+    ).toEqual(HOLDOUT_GROUP_DEFAULT_FILTERS);
+    expect(read('?page=abc').page).toBe(1);
+    expect(read('?page=2.9').page).toBe(2);
+  });
+
+  it('reads back the URL the list writes for its filters', () => {
+    const lists: HoldoutGroupFilters[] = [
+      HOLDOUT_GROUP_DEFAULT_FILTERS,
+      { ...HOLDOUT_GROUP_DEFAULT_FILTERS, page: 4, searchQuery: 'step #1' },
+      {
+        page: 2,
+        orderBy: 'STATUS',
+        orderDirection: 'ASC',
+        searchQuery: 'a+b c',
+        status: 'ARCHIVED',
+        statuses: ['STOPPED', 'FORCE_STOPPED']
+      }
+    ];
+    for (const filters of lists) {
+      expect(read(toHoldoutGroupListQueryString({ ...filters }))).toEqual(
+        filters
+      );
+    }
   });
 });
 

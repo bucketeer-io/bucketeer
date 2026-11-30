@@ -1,7 +1,10 @@
 import { useCallback, useMemo } from 'react';
 import { useFormContext } from 'react-hook-form';
+import { Trans } from 'react-i18next';
+import { Link } from 'react-router';
 import { useQueryGoals } from '@queries/goals';
 import { getCurrentEnvironment, useAuth } from 'auth';
+import { PAGE_PATH_GOALS } from 'constants/routing';
 import { useTranslation } from 'i18n';
 import { IconClose } from '@icons';
 import Form from 'components/form';
@@ -106,6 +109,21 @@ const GoalsField = ({
                 </div>
               ))}
             </div>
+          )}
+          {!disabled && !!goalCollection && !goalOptions.length && (
+            <p className="typo-para-small text-gray-600 mt-2">
+              <Trans
+                i18nKey="holdout:form.no-goals"
+                components={{
+                  goalsLink: (
+                    <Link
+                      to={`/${currentEnvironment.urlCode}${PAGE_PATH_GOALS}`}
+                      className="text-primary-500 underline"
+                    />
+                  )
+                }}
+              />
+            </p>
           )}
           <Form.Message />
         </Form.Item>
