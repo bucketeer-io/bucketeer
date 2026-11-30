@@ -34,6 +34,9 @@ const Results = ({ holdoutGroup }: HoldoutGroupTabProps) => {
           <p className="typo-para-medium text-gray-700">
             {t('results.not-measured.how')}
           </p>
+          <p className="typo-para-medium text-gray-700">
+            {t('results.not-measured.sdk')}
+          </p>
           {getHoldoutGroupEditableFields(holdoutGroup).goals !== 'LOCKED' && (
             <p className="typo-para-medium text-gray-700">
               {t('results.not-measured.add-goals')}

@@ -200,6 +200,7 @@
       "title": "This group is analyzed externally",
       "desc": "The group has no goals, so Bucketeer stores nothing for the measurement and has no result to show.",
       "how": "The SDK returns the reason HOLDOUT for a held-out user on a target flag. Record that reason in your own analytics and compare those users with the rest.",
+      "sdk": "The server SDKs and the JavaScript SDK return this reason. The Android and iOS SDKs, and the Flutter SDK that is built on them, hold the user out but return another reason, so their held-out users cannot be found this way.",
       "add-goals": "Goals can still be added to this group. Bucketeer then measures it from that moment."
     },
     "not-started": {

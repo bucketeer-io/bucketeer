@@ -79,6 +79,13 @@ describe('the Results tab of a holdout group', () => {
     expect(html).toContain('results.not-measured.add-goals');
   });
 
+  it('says to a group without goals which SDKs return the reason', () => {
+    const html = render(group({ goalIds: [], experimentId: '' }));
+    expect(html.indexOf('results.not-measured.sdk')).toBeGreaterThan(
+      html.indexOf('results.not-measured.how')
+    );
+  });
+
   it('does not offer goals to a stopped group without goals', () => {
     const html = render(
       group({ goalIds: [], experimentId: '', status: 'STOPPED' })

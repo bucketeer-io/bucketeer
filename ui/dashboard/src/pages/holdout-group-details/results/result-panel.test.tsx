@@ -192,6 +192,18 @@ describe('a result of a holdout group', () => {
     });
   });
 
+  it('reads a cached experiment again when it is shown', () => {
+    setQueries({ data: { experiment: experiment() } }, notStored);
+    render();
+    expect(vi.mocked(useQueryExperimentDetails).mock.calls[0][0]).toMatchObject(
+      { refetchOnMount: 'always' }
+    );
+    // The result changes only when it is calculated, so it keeps the default.
+    expect(
+      vi.mocked(useQueryExperimentResultDetails).mock.calls[0][0]
+    ).not.toHaveProperty('refetchOnMount');
+  });
+
   it('does not ask again for a result that is not stored', () => {
     setQueries({ data: { experiment: experiment() } }, notStored);
     render();

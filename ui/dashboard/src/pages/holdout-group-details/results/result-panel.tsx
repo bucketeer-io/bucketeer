@@ -46,8 +46,12 @@ const ResultPanel = ({
   const { environmentId, assignmentType } = holdoutGroup;
   const isWholePeriod = period === 'WHOLE_PERIOD';
 
+  // The window of the result is read from the experiment, and the group can
+  // have changed it while the panel was not shown: a cached experiment is
+  // read again when the panel is shown.
   const experimentQuery = useQueryExperimentDetails({
-    params: { id: experimentId, environmentId }
+    params: { id: experimentId, environmentId },
+    refetchOnMount: 'always'
   });
   const resultQuery = useQueryExperimentResultDetails({
     params: { experimentId, environmentId },
@@ -56,7 +60,7 @@ const ResultPanel = ({
   });
 
   // Every change of the group is written to its internal experiments, so the
-  // experiment is read again when the group has changed.
+  // experiment is read again when the group changes while the panel is shown.
   const { refetch: refetchExperiment } = experimentQuery;
   const groupUpdatedAt = useRef(holdoutGroup.updatedAt);
   useEffect(() => {
