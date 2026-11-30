@@ -40,6 +40,7 @@ const (
 	requirePublic
 	requireAuthenticated
 	requireSystemAdmin
+	requireAPIKey
 )
 
 type need struct {
@@ -56,7 +57,12 @@ type Requirement struct {
 	kind   requirementKind
 	needs  []need
 	guards []Guard
-	err    error
+	// keyRoles are the lowest API key roles the row accepts; empty denies a
+	// request made with a key.
+	keyRoles []KeyRole
+	// keyScope is the scope a key must cover on a row that has no Need.
+	keyScope Scope
+	err      error
 }
 
 func (r Requirement) composable(op string) Requirement {
@@ -74,6 +80,8 @@ func (k requirementKind) String() string {
 		return "Authenticated"
 	case requireSystemAdmin:
 		return "SystemAdminOnly"
+	case requireAPIKey:
+		return "APIKeyOnly"
 	default:
 		return "Need"
 	}
@@ -107,6 +115,56 @@ func SystemAdminOnly() Requirement {
 	return Requirement{kind: requireSystemAdmin}
 }
 
+// APIKeyOnly needs a request made with an API key of one of roles, for the
+// RPCs the public API gateway serves itself.
+func APIKeyOnly(roles ...KeyRole) Requirement {
+	r := Requirement{kind: requireAPIKey, keyRoles: roles}
+	if len(roles) == 0 {
+		r.err = fmt.Errorf("%w: APIKeyOnly names no role", ErrRule)
+	}
+	return r
+}
+
+// ViaAPIKey lets the public API gateway relay the RPC for a key of role or
+// above. The request is judged as the key's maintainer and must stay within
+// the key's environment, or its organization for an organization scope; a
+// relayed request of a row without it is denied. A SystemAdminOnly row has
+// no Need, so it names the scope the key must cover.
+func (r Requirement) ViaAPIKey(role KeyRole, scope ...Scope) Requirement {
+	if r.err != nil {
+		return r
+	}
+	switch {
+	case !role.publicAPI():
+		r.err = fmt.Errorf("%w: %s is not a public API role", ErrRule, role)
+	case r.kind == requirePermission && len(scope) > 0:
+		r.err = fmt.Errorf("%w: ViaAPIKey takes its scope from Need", ErrRule)
+	case r.kind == requireSystemAdmin && len(scope) != 1:
+		r.err = fmt.Errorf("%w: ViaAPIKey on SystemAdminOnly needs the scope the key must cover", ErrRule)
+	case r.kind != requirePermission && r.kind != requireSystemAdmin:
+		r.err = fmt.Errorf("%w: ViaAPIKey is not allowed on %s", ErrRule, r.kind)
+	}
+	if r.err != nil {
+		return r
+	}
+	r.keyRoles = []KeyRole{role}
+	if len(scope) == 1 {
+		r.keyScope = scope[0]
+	}
+	return r
+}
+
+// AcceptsKey reports whether a key of role passes the row: the public API
+// gateway asks it for the RPCs it serves and for the ones it relays.
+func (r Requirement) AcceptsKey(role KeyRole) bool {
+	for _, accepted := range r.keyRoles {
+		if role.Allows(accepted) {
+			return true
+		}
+	}
+	return false
+}
+
 // Or adds an alternative to the last Need: the caller passes it when every
 // condition holds, even without the permission.
 func (r Requirement) Or(conditions ...Condition) Requirement {
@@ -131,6 +189,9 @@ func (r Requirement) And(other Requirement) Requirement {
 	}
 	r.needs = append(append([]need(nil), r.needs...), other.needs...)
 	r.guards = append(append([]Guard(nil), r.guards...), other.guards...)
+	if len(r.keyRoles) == 0 {
+		r.keyRoles = other.keyRoles
+	}
 	return r
 }
 
