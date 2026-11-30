@@ -1,11 +1,9 @@
-import { useMemo } from 'react';
+import { useEffect, useMemo, useRef } from 'react';
 import { IconAddOutlined } from 'react-icons-material-design';
 import { useLocation, useNavigate } from 'react-router';
 import { useToggleOpen } from 'hooks';
 import { useTranslation } from 'i18n';
-import pickBy from 'lodash/pickBy';
 import { CollectionStatusType } from '@types';
-import { isNotEmpty } from 'utils/data-type';
 import { useSearchParams } from 'utils/search-params';
 import Button from 'components/button';
 import Icon from 'components/icon';
@@ -18,7 +16,7 @@ import CollectionLoader from './collection-loader';
 import FilterHoldoutGroupModal from './filter-modal';
 import {
   toHoldoutGroupFilters,
-  toHoldoutGroupListQueryString
+  toHoldoutGroupListQueryStringAfterChange
 } from './list-params';
 import ReadOnlyNotice from './read-only-notice';
 import { HoldoutGroupFilters } from './types';
@@ -47,15 +45,22 @@ const PageContent = ({
   const [openFilterModal, onOpenFilterModal, onCloseFilterModal] =
     useToggleOpen(false);
 
-  // A change of anything but the page goes back to the first page.
+  // The URL a change of the filters starts from: the one the page is at when
+  // the change is made, not the one of the render that made the handler. The
+  // search field reports its text half a second after it was typed, through
+  // the handler it had then, and the tab or the create form may have changed
+  // the URL in between.
+  const shown = useRef({ pathname, filters });
+  useEffect(() => {
+    shown.current = { pathname, filters };
+  }, [pathname, filters]);
+
   const onChangeFilters = (values: Partial<HoldoutGroupFilters>) => {
-    const options = pickBy(
-      { ...filters, ...values, page: values.page || 1 },
-      v => isNotEmpty(v)
+    const search = toHoldoutGroupListQueryStringAfterChange(
+      shown.current.filters,
+      values
     );
-    navigate(`${pathname}${toHoldoutGroupListQueryString(options)}`, {
-      replace: true
-    });
+    navigate(`${shown.current.pathname}${search}`, { replace: true });
   };
 
   const onClearFilters = () => {
@@ -66,7 +71,8 @@ const PageContent = ({
   // The search field reports its text again after it was set from the URL.
   // Only a text that differs from the one in the URL is a new search.
   const onSearchChange = (searchQuery: string) => {
-    if (searchQuery !== filters.searchQuery) onChangeFilters({ searchQuery });
+    if (searchQuery !== shown.current.filters.searchQuery)
+      onChangeFilters({ searchQuery });
   };
 
   return (

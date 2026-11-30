@@ -5,8 +5,11 @@ import {
   HOLDOUT_GROUP_DEFAULT_FILTERS,
   toHoldoutGroupFilters,
   toHoldoutGroupListQueryString,
+  toHoldoutGroupListQueryStringAfterChange,
+  toHoldoutGroupOrder,
   toHoldoutGroupSearchQuery,
   toHoldoutGroupsFetcherParams,
+  toHoldoutGroupSorting,
   toHoldoutGroupStatuses
 } from './list-params';
 import { HoldoutGroupFilters } from './types';
@@ -194,6 +197,115 @@ describe('toHoldoutGroupFilters', () => {
         filters
       );
     }
+  });
+});
+
+describe('toHoldoutGroupSorting', () => {
+  const read = (search: string) =>
+    toHoldoutGroupSorting(
+      toHoldoutGroupFilters(queryString.parse(search, { parseBooleans: true }))
+    );
+
+  it('shows the order of the URL on the column the list is ordered by', () => {
+    expect(read('?orderBy=NAME&orderDirection=ASC')).toEqual([
+      { id: 'name', desc: false }
+    ]);
+    expect(read('?orderBy=STATUS&orderDirection=DESC')).toEqual([
+      { id: 'status', desc: true }
+    ]);
+  });
+
+  it('shows no sorting for an order that no column stands for', () => {
+    expect(read('')).toEqual([]);
+    expect(read('?orderBy=UPDATED_AT&orderDirection=ASC')).toEqual([]);
+    expect(read('?orderBy=PRICE')).toEqual([]);
+  });
+});
+
+describe('toHoldoutGroupOrder', () => {
+  it('orders the list by the sorted column', () => {
+    expect(toHoldoutGroupOrder([{ id: 'name', desc: false }])).toEqual({
+      orderBy: 'NAME',
+      orderDirection: 'ASC'
+    });
+    expect(toHoldoutGroupOrder([{ id: 'status', desc: true }])).toEqual({
+      orderBy: 'STATUS',
+      orderDirection: 'DESC'
+    });
+  });
+
+  it('orders the list by the first column of a sorting of several', () => {
+    expect(
+      toHoldoutGroupOrder([
+        { id: 'status', desc: false },
+        { id: 'name', desc: true }
+      ])
+    ).toEqual({ orderBy: 'STATUS', orderDirection: 'ASC' });
+  });
+
+  it('takes the default order when the table is not sorted', () => {
+    const order = { orderBy: 'CREATED_AT', orderDirection: 'DESC' };
+    expect(toHoldoutGroupOrder([])).toEqual(order);
+    expect(toHoldoutGroupOrder([{ id: 'goals', desc: false }])).toEqual(order);
+  });
+
+  it('is shown by the table as the sorting it was made from', () => {
+    const sortings = [
+      [],
+      [{ id: 'name', desc: false }],
+      [{ id: 'name', desc: true }],
+      [{ id: 'status', desc: false }],
+      [{ id: 'status', desc: true }]
+    ];
+    for (const sorting of sortings) {
+      expect(toHoldoutGroupSorting(toHoldoutGroupOrder(sorting))).toEqual(
+        sorting
+      );
+    }
+  });
+});
+
+describe('toHoldoutGroupListQueryStringAfterChange', () => {
+  const archived: HoldoutGroupFilters = {
+    page: 3,
+    orderBy: 'NAME',
+    orderDirection: 'ASC',
+    searchQuery: '',
+    status: 'ARCHIVED',
+    statuses: ['STOPPED']
+  };
+  const change = (
+    filters: HoldoutGroupFilters,
+    values: Partial<HoldoutGroupFilters>
+  ) =>
+    toHoldoutGroupFilters(
+      queryString.parse(
+        toHoldoutGroupListQueryStringAfterChange(filters, values),
+        { parseBooleans: true }
+      )
+    );
+
+  it('changes the search and leaves the tab, the filter and the order', () => {
+    expect(change(archived, { searchQuery: 'program' })).toEqual({
+      ...archived,
+      page: 1,
+      searchQuery: 'program'
+    });
+  });
+
+  it('goes back to the first page unless the page is what changes', () => {
+    expect(change(archived, { status: 'ACTIVE' }).page).toBe(1);
+    expect(change(archived, { orderDirection: 'DESC' }).page).toBe(1);
+    expect(change(archived, { page: 5 })).toEqual({ ...archived, page: 5 });
+  });
+
+  it('takes a cleared filter and an emptied search out of the URL', () => {
+    expect(
+      toHoldoutGroupListQueryStringAfterChange(
+        { ...archived, searchQuery: 'program' },
+        { searchQuery: '', statuses: undefined }
+      )
+    ).toBe('?orderBy=NAME&orderDirection=ASC&page=1&status=ARCHIVED');
   });
 });
 

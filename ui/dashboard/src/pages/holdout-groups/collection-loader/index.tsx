@@ -12,9 +12,9 @@ import TableListContent from 'elements/table-list-content';
 import { useColumns } from '../collection-layout/data-collection';
 import { EmptyCollection } from '../collection-layout/empty-collection';
 import {
-  HOLDOUT_GROUP_DEFAULT_FILTERS,
-  HOLDOUT_GROUP_SORTABLE_COLUMNS,
-  toHoldoutGroupsFetcherParams
+  toHoldoutGroupOrder,
+  toHoldoutGroupsFetcherParams,
+  toHoldoutGroupSorting
 } from '../list-params';
 import { HoldoutGroupFilters } from '../types';
 
@@ -82,19 +82,12 @@ const CollectionLoader = memo(
       return () => clearInterval(intervalId);
     }, [collection, refetch]);
 
-    const onSortingChangeHandler = (sorting: SortingState) => {
-      const orderBy = sorting.length
-        ? HOLDOUT_GROUP_SORTABLE_COLUMNS[sorting[0].id]
-        : undefined;
-      setFilters(
-        orderBy
-          ? { orderBy, orderDirection: sorting[0]?.desc ? 'DESC' : 'ASC' }
-          : {
-              orderBy: HOLDOUT_GROUP_DEFAULT_FILTERS.orderBy,
-              orderDirection: HOLDOUT_GROUP_DEFAULT_FILTERS.orderDirection
-            }
-      );
-    };
+    // The headers show the order the rows are in, which is the one of the
+    // filters, so the table keeps no sorting of its own.
+    const sorting = useMemo<SortingState>(
+      () => toHoldoutGroupSorting(filters),
+      [filters]
+    );
 
     const emptyState = (
       <CollectionEmpty
@@ -122,7 +115,8 @@ const CollectionLoader = memo(
           isLoading={isLoading}
           data={holdoutGroups}
           columns={columns}
-          onSortingChange={onSortingChangeHandler}
+          sorting={sorting}
+          onSortingChange={value => setFilters(toHoldoutGroupOrder(value))}
           emptyCollection={emptyState}
         />
         {!isLoading && (

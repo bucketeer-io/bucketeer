@@ -1,9 +1,12 @@
 import { HoldoutGroupsFetcherParams } from '@api/holdout-group';
+import type { SortingState } from '@tanstack/react-table';
 import { LIST_PAGE_SIZE } from 'constants/app';
 import { HOLDOUT_GROUP_STATUSES } from 'constants/holdout-group';
 import { PAGE_PATH_HOLDOUTS, PAGE_PATH_NEW } from 'constants/routing';
+import pickBy from 'lodash/pickBy';
 import queryString from 'query-string';
 import { HoldoutGroupOrderBy, HoldoutGroupStatus } from '@types';
+import { isNotEmpty } from 'utils/data-type';
 import { HoldoutGroupFilters } from './types';
 
 export const HOLDOUT_GROUP_DEFAULT_FILTERS: HoldoutGroupFilters = {
@@ -67,6 +70,41 @@ export const toHoldoutGroupFilters = (
   };
 };
 
+type HoldoutGroupOrder = Pick<
+  HoldoutGroupFilters,
+  'orderBy' | 'orderDirection'
+>;
+
+// The order of the list as the sorting of its table: the column the list is
+// ordered by and the direction. The table shows no sorting for an order none
+// of its columns stands for, such as the default one.
+export const toHoldoutGroupSorting = ({
+  orderBy,
+  orderDirection
+}: HoldoutGroupOrder): SortingState => {
+  const id = Object.keys(HOLDOUT_GROUP_SORTABLE_COLUMNS).find(
+    columnId => HOLDOUT_GROUP_SORTABLE_COLUMNS[columnId] === orderBy
+  );
+  return id ? [{ id, desc: orderDirection === 'DESC' }] : [];
+};
+
+// The order of the list for a sorting of its table. The list is ordered by
+// one column, the first of the sorting, and takes its default order when the
+// table is not sorted.
+export const toHoldoutGroupOrder = (
+  sorting: SortingState
+): HoldoutGroupOrder => {
+  const orderBy = sorting.length
+    ? HOLDOUT_GROUP_SORTABLE_COLUMNS[sorting[0].id]
+    : undefined;
+  return orderBy
+    ? { orderBy, orderDirection: sorting[0].desc ? 'DESC' : 'ASC' }
+    : {
+        orderBy: HOLDOUT_GROUP_DEFAULT_FILTERS.orderBy,
+        orderDirection: HOLDOUT_GROUP_DEFAULT_FILTERS.orderDirection
+      };
+};
+
 // The parameters of the list request for the filters of the page.
 export const toHoldoutGroupsFetcherParams = (
   filters: Partial<HoldoutGroupFilters>,
@@ -103,6 +141,20 @@ export const toHoldoutGroupListQueryString = (
   const query = queryString.stringify(options);
   return query ? `?${query}` : '';
 };
+
+// The query string of the list URL after a change of some of its filters:
+// the filters the list has, with the changed ones replaced. A change of
+// anything but the page goes back to the first page, and a filter that is
+// cleared leaves the URL.
+export const toHoldoutGroupListQueryStringAfterChange = (
+  filters: HoldoutGroupFilters,
+  values: Partial<HoldoutGroupFilters>
+): string =>
+  toHoldoutGroupListQueryString(
+    pickBy({ ...filters, ...values, page: values.page || 1 }, value =>
+      isNotEmpty(value)
+    )
+  );
 
 // The URLs of the list and of its create form in an environment.
 // `search` is the search, the filters and the page of the list as the URL
