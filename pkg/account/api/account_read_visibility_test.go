@@ -112,6 +112,17 @@ func setupVisibilityLookups(service *AccountService, accounts map[string]*domain
 		}).AnyTimes()
 }
 
+// visibilityEditor is the editor the authz interceptor stores for the given
+// account of visibilityAccounts.
+func visibilityEditor(email string) *eventproto.Editor {
+	account := visibilityAccounts()[email]
+	return &eventproto.Editor{
+		Email:            account.Email,
+		OrganizationRole: account.OrganizationRole,
+		EnvironmentRoles: account.EnvironmentRoles,
+	}
+}
+
 func TestGetAccountV2MemberVisibility(t *testing.T) {
 	t.Parallel()
 
@@ -148,7 +159,7 @@ func TestGetAccountV2MemberVisibility(t *testing.T) {
 			defer mockController.Finish()
 			service := createAccountService(t, mockController, nil)
 			setupVisibilityLookups(service, visibilityAccounts(), false)
-			ctx := metadata.NewIncomingContext(createContextWithEmailToken(t, tc.editorEmail, false), metadata.MD{})
+			ctx := metadata.NewIncomingContext(createContextWithEditor(t, visibilityEditor(tc.editorEmail)), metadata.MD{})
 
 			res, err := service.GetAccountV2(ctx, &accountproto.GetAccountV2Request{
 				Email: tc.target, OrganizationId: visibilityOrgID,
@@ -196,7 +207,7 @@ func TestGetAccountV2ByEnvironmentIDMemberVisibility(t *testing.T) {
 			defer mockController.Finish()
 			service := createAccountService(t, mockController, nil)
 			setupVisibilityLookups(service, visibilityAccounts(), false)
-			ctx := metadata.NewIncomingContext(createContextWithEmailToken(t, tc.editorEmail, false), metadata.MD{})
+			ctx := metadata.NewIncomingContext(createContextWithEditor(t, visibilityEditor(tc.editorEmail)), metadata.MD{})
 
 			res, err := service.GetAccountV2ByEnvironmentID(ctx, &accountproto.GetAccountV2ByEnvironmentIDRequest{
 				Email: tc.target, EnvironmentId: tc.environmentID,
@@ -230,7 +241,10 @@ func TestGetAccountV2OwnAccountCaseInsensitiveStore(t *testing.T) {
 		}},
 	}
 	setupVisibilityLookups(service, accounts, true)
-	ctx := metadata.NewIncomingContext(createContextWithEmailToken(t, "Member@Example.com", false), metadata.MD{})
+	ctx := metadata.NewIncomingContext(createContextWithEditor(t, &eventproto.Editor{
+		Email:            "Member@Example.com",
+		OrganizationRole: accountproto.AccountV2_Role_Organization_MEMBER,
+	}), metadata.MD{})
 
 	res, err := service.GetAccountV2(ctx, &accountproto.GetAccountV2Request{
 		Email: visibilityMemberEmail, OrganizationId: visibilityOrgID,

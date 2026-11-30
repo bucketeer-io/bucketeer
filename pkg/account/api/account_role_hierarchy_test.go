@@ -18,7 +18,6 @@ import (
 	"context"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -32,10 +31,7 @@ import (
 	alstoragemock "github.com/bucketeer-io/bucketeer/v2/pkg/auditlog/storage/v2/mock"
 	ecmock "github.com/bucketeer-io/bucketeer/v2/pkg/environment/client/mock"
 	publishermock "github.com/bucketeer-io/bucketeer/v2/pkg/pubsub/publisher/mock"
-	"github.com/bucketeer-io/bucketeer/v2/pkg/role"
-	"github.com/bucketeer-io/bucketeer/v2/pkg/rpc"
 	dbmock "github.com/bucketeer-io/bucketeer/v2/pkg/storage/v2/database/mock"
-	"github.com/bucketeer-io/bucketeer/v2/pkg/token"
 	accountproto "github.com/bucketeer-io/bucketeer/v2/proto/account"
 	environmentproto "github.com/bucketeer-io/bucketeer/v2/proto/environment"
 	eventproto "github.com/bucketeer-io/bucketeer/v2/proto/event/domain"
@@ -116,25 +112,28 @@ func setupHierarchyLookups(service *AccountService, ownerEmail string, opts ...f
 		}, nil).AnyTimes()
 }
 
-// createContextWithAPIKeyMaintainer returns the context the public API gateway
-// relays: the gateway's service token plus the metadata identifying the API
-// key and its maintainer.
-func createContextWithAPIKeyMaintainer(t *testing.T, maintainer string) context.Context {
-	t.Helper()
-	ctx := context.WithValue(context.TODO(), rpc.AccessTokenKey, &token.AccessToken{
-		Issuer:         "issuer",
-		Audience:       "audience",
-		Expiry:         time.Now().AddDate(100, 0, 0),
-		IssuedAt:       time.Now(),
-		Email:          "service@example.com",
-		IsSystemAdmin:  true,
-		IsServiceToken: true,
-	})
-	return metadata.NewIncomingContext(ctx, metadata.Pairs(
-		role.APIKeyTokenMDKey, "0123456789abcdef0123456789abcdef",
-		role.APIKeyMaintainerMDKey, maintainer,
-		role.APIKeyNameMDKey, "admin-key",
-	))
+// hierarchyEditor is the editor the authz interceptor stores for the given
+// account of hierarchyAccounts, a system admin when asked.
+func hierarchyEditor(email string, isSystemAdmin bool) *eventproto.Editor {
+	account := hierarchyAccounts()[email]
+	return &eventproto.Editor{
+		Email:            account.Email,
+		IsAdmin:          isSystemAdmin,
+		OrganizationRole: account.OrganizationRole,
+		EnvironmentRoles: account.EnvironmentRoles,
+	}
+}
+
+// hierarchyAPIKeyEditor is the editor of a request relayed by the public API
+// gateway: the API key's maintainer with the maintainer's roles.
+func hierarchyAPIKeyEditor(maintainer string) *eventproto.Editor {
+	editor := hierarchyEditor(maintainer, false)
+	editor.PublicApiEditor = &eventproto.Editor_PublicAPIEditor{
+		Token:      "0123456789abcdef0123456789abcdef",
+		Maintainer: maintainer,
+		Name:       "admin-key",
+	}
+	return editor
 }
 
 func TestCreateAccountV2OrganizationRoleHierarchy(t *testing.T) {
@@ -197,13 +196,13 @@ func TestCreateAccountV2OrganizationRoleHierarchy(t *testing.T) {
 			mockController := gomock.NewController(t)
 			defer mockController.Finish()
 
-			var ctx context.Context
+			var editor *eventproto.Editor
 			if tc.apiKeyMaintainer != "" {
-				ctx = createContextWithAPIKeyMaintainer(t, tc.apiKeyMaintainer)
+				editor = hierarchyAPIKeyEditor(tc.apiKeyMaintainer)
 			} else {
-				ctx = createContextWithEmailToken(t, tc.editorEmail, tc.isSystemAdmin)
-				ctx = metadata.NewIncomingContext(ctx, metadata.MD{})
+				editor = hierarchyEditor(tc.editorEmail, tc.isSystemAdmin)
 			}
+			ctx := metadata.NewIncomingContext(createContextWithEditor(t, editor), metadata.MD{})
 
 			service := createAccountService(t, mockController, nil)
 			setupHierarchyLookups(service, "")
@@ -474,7 +473,7 @@ func TestUpdateAccountV2OrganizationRoleHierarchy(t *testing.T) {
 			mockController := gomock.NewController(t)
 			defer mockController.Finish()
 
-			ctx := createContextWithEmailToken(t, tc.editorEmail, tc.isSystemAdmin)
+			ctx := createContextWithEditor(t, hierarchyEditor(tc.editorEmail, tc.isSystemAdmin))
 			ctx = metadata.NewIncomingContext(ctx, metadata.MD{})
 
 			service := createAccountService(t, mockController, nil)
@@ -601,7 +600,7 @@ func TestDisableAccountV2OrganizationRoleHierarchy(t *testing.T) {
 			mockController := gomock.NewController(t)
 			defer mockController.Finish()
 
-			ctx := createContextWithEmailToken(t, tc.editorEmail, tc.isSystemAdmin)
+			ctx := createContextWithEditor(t, hierarchyEditor(tc.editorEmail, tc.isSystemAdmin))
 			ctx = metadata.NewIncomingContext(ctx, metadata.MD{})
 
 			service := createAccountService(t, mockController, nil)
@@ -731,7 +730,7 @@ func TestDeleteAccountV2OrganizationRoleHierarchy(t *testing.T) {
 			mockController := gomock.NewController(t)
 			defer mockController.Finish()
 
-			ctx := createContextWithEmailToken(t, tc.editorEmail, tc.isSystemAdmin)
+			ctx := createContextWithEditor(t, hierarchyEditor(tc.editorEmail, tc.isSystemAdmin))
 			ctx = metadata.NewIncomingContext(ctx, metadata.MD{})
 
 			service := createAccountService(t, mockController, nil)

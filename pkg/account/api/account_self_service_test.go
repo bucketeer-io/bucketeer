@@ -30,6 +30,7 @@ import (
 	publishermock "github.com/bucketeer-io/bucketeer/v2/pkg/pubsub/publisher/mock"
 	dbmock "github.com/bucketeer-io/bucketeer/v2/pkg/storage/v2/database/mock"
 	accountproto "github.com/bucketeer-io/bucketeer/v2/proto/account"
+	eventproto "github.com/bucketeer-io/bucketeer/v2/proto/event/domain"
 )
 
 func TestUpdateAccountV2SelfServicePrivilegeFields(t *testing.T) {
@@ -147,7 +148,11 @@ func TestUpdateAccountV2SelfServicePrivilegeFields(t *testing.T) {
 			mockController := gomock.NewController(t)
 			defer mockController.Finish()
 
-			ctx := createContextWithEmailToken(t, "member@example.com", false)
+			ctx := createContextWithEditor(t, &eventproto.Editor{
+				Email:            "member@example.com",
+				OrganizationRole: accountproto.AccountV2_Role_Organization_MEMBER,
+				EnvironmentRoles: memberAccount().EnvironmentRoles,
+			})
 			ctx = metadata.NewIncomingContext(ctx, metadata.MD{})
 
 			service := createAccountService(t, mockController, nil)

@@ -28,6 +28,7 @@ import (
 	v2as "github.com/bucketeer-io/bucketeer/v2/pkg/account/storage/v2"
 	accstoragemock "github.com/bucketeer-io/bucketeer/v2/pkg/account/storage/v2/mock"
 	accountproto "github.com/bucketeer-io/bucketeer/v2/proto/account"
+	eventproto "github.com/bucketeer-io/bucketeer/v2/proto/event/domain"
 )
 
 // listScopeAccount returns the account of the caller for the environment
@@ -162,13 +163,14 @@ func TestListAPIKeysMemberEnvironmentScope(t *testing.T) {
 			mockController := gomock.NewController(t)
 			defer mockController.Finish()
 
-			ctx := createContextWithDefaultToken(t, false)
+			ctx := createContextWithEditor(t, &eventproto.Editor{
+				Email:            tc.account.Email,
+				OrganizationRole: tc.account.OrganizationRole,
+				EnvironmentRoles: tc.account.EnvironmentRoles,
+			})
 			ctx = metadata.NewIncomingContext(ctx, metadata.MD{})
 
 			service := createAccountService(t, mockController, nil)
-			service.accountStorage.(*accstoragemock.MockAccountStorage).EXPECT().
-				GetAccountV2(gomock.Any(), "bucketeer@example.com", "org0").
-				Return(tc.account, nil).AnyTimes()
 
 			var listed *v2as.ListAPIKeysParams
 			if tc.wantStorageCall {
@@ -354,13 +356,14 @@ func TestListAccountsV2MemberEnvironmentScope(t *testing.T) {
 			mockController := gomock.NewController(t)
 			defer mockController.Finish()
 
-			ctx := createContextWithDefaultToken(t, false)
+			ctx := createContextWithEditor(t, &eventproto.Editor{
+				Email:            tc.account.Email,
+				OrganizationRole: tc.account.OrganizationRole,
+				EnvironmentRoles: tc.account.EnvironmentRoles,
+			})
 			ctx = metadata.NewIncomingContext(ctx, metadata.MD{})
 
 			service := createAccountService(t, mockController, nil)
-			service.accountStorage.(*accstoragemock.MockAccountStorage).EXPECT().
-				GetAccountV2(gomock.Any(), "bucketeer@example.com", "org0").
-				Return(tc.account, nil).AnyTimes()
 
 			var listed *v2as.ListAccountsV2Params
 			if tc.wantStorageCall {
