@@ -22,7 +22,6 @@ import (
 	"google.golang.org/protobuf/types/known/wrapperspb"
 
 	"github.com/bucketeer-io/bucketeer/v2/pkg/log"
-	accountproto "github.com/bucketeer-io/bucketeer/v2/proto/account"
 	featureproto "github.com/bucketeer-io/bucketeer/v2/proto/feature"
 	gwproto "github.com/bucketeer-io/bucketeer/v2/proto/gateway"
 )
@@ -31,11 +30,7 @@ func (s *grpcGatewayService) DebugEvaluateFeatures(
 	ctx context.Context,
 	req *gwproto.DebugEvaluateFeaturesRequest,
 ) (*gwproto.DebugEvaluateFeaturesResponse, error) {
-	envAPIKey, err := s.checkRequest(ctx, []accountproto.APIKey_Role{
-		accountproto.APIKey_PUBLIC_API_READ_ONLY,
-		accountproto.APIKey_PUBLIC_API_WRITE,
-		accountproto.APIKey_PUBLIC_API_ADMIN,
-	})
+	envAPIKey, err := s.checkRequest(ctx, "DebugEvaluateFeatures")
 	if err != nil {
 		s.logger.Error("Failed to check DebugEvaluateFeatures request",
 			log.FieldsFromIncomingContext(ctx).AddFields(
@@ -76,10 +71,7 @@ func (s *grpcGatewayService) CreateFeature(
 	ctx context.Context,
 	req *gwproto.CreateFeatureRequest,
 ) (*gwproto.CreateFeatureResponse, error) {
-	envAPIKey, err := s.checkRequest(ctx, []accountproto.APIKey_Role{
-		accountproto.APIKey_PUBLIC_API_WRITE,
-		accountproto.APIKey_PUBLIC_API_ADMIN,
-	})
+	envAPIKey, err := s.checkRequest(ctx, "CreateFeature")
 	if err != nil {
 		s.logger.Error("Failed to check CreateFeature request",
 			log.FieldsFromIncomingContext(ctx).AddFields(
@@ -119,11 +111,7 @@ func (s *grpcGatewayService) GetFeature(
 	ctx context.Context,
 	req *gwproto.GetFeatureRequest,
 ) (*gwproto.GetFeatureResponse, error) {
-	envAPIKey, err := s.checkRequest(ctx, []accountproto.APIKey_Role{
-		accountproto.APIKey_PUBLIC_API_READ_ONLY,
-		accountproto.APIKey_PUBLIC_API_WRITE,
-		accountproto.APIKey_PUBLIC_API_ADMIN,
-	})
+	envAPIKey, err := s.checkRequest(ctx, "GetFeature")
 	if err != nil {
 		s.logger.Error("Failed to check GetFeature request",
 			log.FieldsFromIncomingContext(ctx).AddFields(
@@ -155,11 +143,7 @@ func (s *grpcGatewayService) ListFeatures(
 	ctx context.Context,
 	req *gwproto.ListFeaturesRequest,
 ) (*gwproto.ListFeaturesResponse, error) {
-	envAPIKey, err := s.checkRequest(ctx, []accountproto.APIKey_Role{
-		accountproto.APIKey_PUBLIC_API_READ_ONLY,
-		accountproto.APIKey_PUBLIC_API_WRITE,
-		accountproto.APIKey_PUBLIC_API_ADMIN,
-	})
+	envAPIKey, err := s.checkRequest(ctx, "ListFeatures")
 	if err != nil {
 		s.logger.Error("Failed to check ListFeatures request",
 			log.FieldsFromIncomingContext(ctx).AddFields(
@@ -192,10 +176,7 @@ func (s *grpcGatewayService) UpdateFeature(
 	ctx context.Context,
 	req *gwproto.UpdateFeatureRequest,
 ) (*gwproto.UpdateFeatureResponse, error) {
-	envAPIKey, err := s.checkRequest(ctx, []accountproto.APIKey_Role{
-		accountproto.APIKey_PUBLIC_API_WRITE,
-		accountproto.APIKey_PUBLIC_API_ADMIN,
-	})
+	envAPIKey, err := s.checkRequest(ctx, "UpdateFeature")
 	if err != nil {
 		s.logger.Error("Failed to check GetFeature request",
 			log.FieldsFromIncomingContext(ctx).AddFields(

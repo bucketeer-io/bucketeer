@@ -21,7 +21,6 @@ import (
 	"google.golang.org/grpc/metadata"
 
 	"github.com/bucketeer-io/bucketeer/v2/pkg/log"
-	accountproto "github.com/bucketeer-io/bucketeer/v2/proto/account"
 	gwproto "github.com/bucketeer-io/bucketeer/v2/proto/gateway"
 	"github.com/bucketeer-io/bucketeer/v2/proto/subscription"
 )
@@ -30,11 +29,7 @@ func (s *grpcGatewayService) GetSubscription(
 	ctx context.Context,
 	req *gwproto.GetSubscriptionRequest,
 ) (*gwproto.GetSubscriptionResponse, error) {
-	envAPIKey, err := s.checkRequest(ctx, []accountproto.APIKey_Role{
-		accountproto.APIKey_PUBLIC_API_READ_ONLY,
-		accountproto.APIKey_PUBLIC_API_WRITE,
-		accountproto.APIKey_PUBLIC_API_ADMIN,
-	})
+	envAPIKey, err := s.checkRequest(ctx, "GetSubscription")
 	if err != nil {
 		s.logger.Error("Failed to check GetSubscription request",
 			log.FieldsFromIncomingContext(ctx).AddFields(
@@ -78,11 +73,7 @@ func (s *grpcGatewayService) ListSubscriptions(
 	ctx context.Context,
 	req *gwproto.ListSubscriptionsRequest,
 ) (*gwproto.ListSubscriptionsResponse, error) {
-	envAPIKey, err := s.checkRequest(ctx, []accountproto.APIKey_Role{
-		accountproto.APIKey_PUBLIC_API_READ_ONLY,
-		accountproto.APIKey_PUBLIC_API_WRITE,
-		accountproto.APIKey_PUBLIC_API_ADMIN,
-	})
+	envAPIKey, err := s.checkRequest(ctx, "ListSubscriptions")
 	if err != nil {
 		s.logger.Error("Failed to check ListSubscriptions request",
 			log.FieldsFromIncomingContext(ctx).AddFields(
@@ -146,10 +137,7 @@ func (s *grpcGatewayService) CreateSubscription(
 	ctx context.Context,
 	req *gwproto.CreateSubscriptionRequest,
 ) (*gwproto.CreateSubscriptionResponse, error) {
-	envAPIKey, err := s.checkRequest(ctx, []accountproto.APIKey_Role{
-		accountproto.APIKey_PUBLIC_API_WRITE,
-		accountproto.APIKey_PUBLIC_API_ADMIN,
-	})
+	envAPIKey, err := s.checkRequest(ctx, "CreateSubscription")
 	if err != nil {
 		s.logger.Error("Failed to check CreateSubscription request",
 			log.FieldsFromIncomingContext(ctx).AddFields(
@@ -198,10 +186,7 @@ func (s *grpcGatewayService) DeleteSubscription(
 	ctx context.Context,
 	req *gwproto.DeleteSubscriptionRequest,
 ) (*gwproto.DeleteSubscriptionResponse, error) {
-	envAPIKey, err := s.checkRequest(ctx, []accountproto.APIKey_Role{
-		accountproto.APIKey_PUBLIC_API_WRITE,
-		accountproto.APIKey_PUBLIC_API_ADMIN,
-	})
+	envAPIKey, err := s.checkRequest(ctx, "DeleteSubscription")
 	if err != nil {
 		s.logger.Error("Failed to check DeleteSubscription request",
 			log.FieldsFromIncomingContext(ctx).AddFields(
@@ -238,10 +223,7 @@ func (s *grpcGatewayService) UpdateSubscription(
 	ctx context.Context,
 	req *gwproto.UpdateSubscriptionRequest,
 ) (*gwproto.UpdateSubscriptionResponse, error) {
-	envAPIKey, err := s.checkRequest(ctx, []accountproto.APIKey_Role{
-		accountproto.APIKey_PUBLIC_API_WRITE,
-		accountproto.APIKey_PUBLIC_API_ADMIN,
-	})
+	envAPIKey, err := s.checkRequest(ctx, "UpdateSubscription")
 	if err != nil {
 		s.logger.Error("Failed to check UpdateSubscription request",
 			log.FieldsFromIncomingContext(ctx).AddFields(

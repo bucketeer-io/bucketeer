@@ -23,7 +23,6 @@ import (
 	"google.golang.org/grpc/status"
 
 	"github.com/bucketeer-io/bucketeer/v2/pkg/log"
-	accountproto "github.com/bucketeer-io/bucketeer/v2/proto/account"
 	coderefproto "github.com/bucketeer-io/bucketeer/v2/proto/coderef"
 	gatewayproto "github.com/bucketeer-io/bucketeer/v2/proto/gateway"
 )
@@ -32,11 +31,7 @@ func (s *grpcGatewayService) GetCodeReference(
 	ctx context.Context,
 	req *gatewayproto.GetCodeReferenceRequest,
 ) (*gatewayproto.GetCodeReferenceResponse, error) {
-	envAPIKey, err := s.checkRequest(ctx, []accountproto.APIKey_Role{
-		accountproto.APIKey_PUBLIC_API_READ_ONLY,
-		accountproto.APIKey_PUBLIC_API_WRITE,
-		accountproto.APIKey_PUBLIC_API_ADMIN,
-	})
+	envAPIKey, err := s.checkRequest(ctx, "GetCodeReference")
 	if err != nil {
 		s.logger.Error("Failed to check GetCodeReference request",
 			log.FieldsFromIncomingContext(ctx).AddFields(
@@ -80,11 +75,7 @@ func (s *grpcGatewayService) ListCodeReferences(
 	ctx context.Context,
 	req *gatewayproto.ListCodeReferencesRequest,
 ) (*gatewayproto.ListCodeReferencesResponse, error) {
-	envAPIKey, err := s.checkRequest(ctx, []accountproto.APIKey_Role{
-		accountproto.APIKey_PUBLIC_API_READ_ONLY,
-		accountproto.APIKey_PUBLIC_API_WRITE,
-		accountproto.APIKey_PUBLIC_API_ADMIN,
-	})
+	envAPIKey, err := s.checkRequest(ctx, "ListCodeReferences")
 	if err != nil {
 		s.logger.Error("Failed to check ListCodeReferences request",
 			log.FieldsFromIncomingContext(ctx).AddFields(
@@ -124,10 +115,7 @@ func (s *grpcGatewayService) CreateCodeReference(
 	ctx context.Context,
 	req *gatewayproto.CreateCodeReferenceRequest,
 ) (*gatewayproto.CreateCodeReferenceResponse, error) {
-	envAPIKey, err := s.checkRequest(ctx, []accountproto.APIKey_Role{
-		accountproto.APIKey_PUBLIC_API_WRITE,
-		accountproto.APIKey_PUBLIC_API_ADMIN,
-	})
+	envAPIKey, err := s.checkRequest(ctx, "CreateCodeReference")
 	if err != nil {
 		s.logger.Error("Failed to check CreateCodeReference request",
 			log.FieldsFromIncomingContext(ctx).AddFields(
@@ -175,10 +163,7 @@ func (s *grpcGatewayService) UpdateCodeReference(
 	ctx context.Context,
 	req *gatewayproto.UpdateCodeReferenceRequest,
 ) (*gatewayproto.UpdateCodeReferenceResponse, error) {
-	envAPIKey, err := s.checkRequest(ctx, []accountproto.APIKey_Role{
-		accountproto.APIKey_PUBLIC_API_WRITE,
-		accountproto.APIKey_PUBLIC_API_ADMIN,
-	})
+	envAPIKey, err := s.checkRequest(ctx, "UpdateCodeReference")
 	if err != nil {
 		s.logger.Error("Failed to check UpdateCodeReference request",
 			log.FieldsFromIncomingContext(ctx).AddFields(
@@ -233,10 +218,7 @@ func (s *grpcGatewayService) DeleteCodeReference(
 	ctx context.Context,
 	req *gatewayproto.DeleteCodeReferenceRequest,
 ) (*gatewayproto.DeleteCodeReferenceResponse, error) {
-	envAPIKey, err := s.checkRequest(ctx, []accountproto.APIKey_Role{
-		accountproto.APIKey_PUBLIC_API_WRITE,
-		accountproto.APIKey_PUBLIC_API_ADMIN,
-	})
+	envAPIKey, err := s.checkRequest(ctx, "DeleteCodeReference")
 	if err != nil {
 		s.logger.Error("Failed to check DeleteCodeReference request",
 			log.FieldsFromIncomingContext(ctx).AddFields(

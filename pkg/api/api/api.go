@@ -122,7 +122,9 @@ func NewGatewayService(
 		dispatcher,
 		sseHeartbeatInterval,
 		s.evaluateFeaturesForStream,
-		s.checkRequest,
+		func(ctx context.Context, req *http.Request) (*accountproto.EnvironmentAPIKey, error) {
+			return s.checkRequest(ctx, req, "GetEvaluations")
+		},
 		requestTotal,
 		options.logger,
 	)
@@ -529,7 +531,7 @@ func (s *gatewayService) checkGetEvaluationsRequest(
 		)
 		return nil, getEvaluationsRequest{}, errInternal
 	}
-	envAPIKey, err := s.checkRequest(req.Context(), req)
+	envAPIKey, err := s.checkRequest(req.Context(), req, "GetEvaluations")
 	if err != nil {
 		s.logger.Error("Failed to check GetEvaluations request",
 			zap.Error(err),
@@ -567,7 +569,7 @@ func (s *gatewayService) checkGetEvaluationRequest(
 		)
 		return nil, getEvaluationRequest{}, errInternal
 	}
-	envAPIKey, err := s.checkRequest(req.Context(), req)
+	envAPIKey, err := s.checkRequest(req.Context(), req, "GetEvaluation")
 	if err != nil {
 		s.logger.Error("Failed to check GetEvaluation request",
 			zap.Error(err),
@@ -620,9 +622,12 @@ func (*gatewayService) validateGetEvaluationRequest(body *getEvaluationRequest) 
 	return nil
 }
 
+// checkRequest finds the API key of the request and checks that Table 2
+// accepts it for method, the gateway RPC the REST route serves.
 func (s *gatewayService) checkRequest(
 	ctx context.Context,
 	req *http.Request,
+	method string,
 ) (*accountproto.EnvironmentAPIKey, error) {
 	if isContextCanceled(ctx) {
 		s.logger.Warn(
@@ -635,7 +640,7 @@ func (s *gatewayService) checkRequest(
 	if err != nil {
 		return nil, err
 	}
-	if err := s.checkEnvironmentAPIKey(envAPIKey, accountproto.APIKey_SDK_CLIENT); err != nil {
+	if err := s.checkEnvironmentAPIKey(envAPIKey, method); err != nil {
 		return nil, err
 	}
 	return envAPIKey, nil
@@ -643,9 +648,9 @@ func (s *gatewayService) checkRequest(
 
 func (*gatewayService) checkEnvironmentAPIKey(
 	environmentAPIKey *accountproto.EnvironmentAPIKey,
-	role accountproto.APIKey_Role,
+	method string,
 ) error {
-	if environmentAPIKey.ApiKey.Role != role {
+	if !acceptsKey(method, environmentAPIKey.ApiKey) {
 		return errBadRole
 	}
 	if environmentAPIKey.EnvironmentDisabled {
@@ -1380,7 +1385,7 @@ func (s *gatewayService) checkRegisterEvents(
 		)
 		return nil, registerEventsRequest{}, errInternal
 	}
-	envAPIKey, err := s.checkRequest(req.Context(), req)
+	envAPIKey, err := s.checkRequest(req.Context(), req, "RegisterEvents")
 	if err != nil {
 		s.logger.Error("Failed to check RegisterEvents request",
 			zap.Error(err),

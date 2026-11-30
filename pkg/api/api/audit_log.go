@@ -20,7 +20,6 @@ import (
 	"go.uber.org/zap"
 
 	"github.com/bucketeer-io/bucketeer/v2/pkg/log"
-	accountproto "github.com/bucketeer-io/bucketeer/v2/proto/account"
 	auditlogproto "github.com/bucketeer-io/bucketeer/v2/proto/auditlog"
 	gwproto "github.com/bucketeer-io/bucketeer/v2/proto/gateway"
 )
@@ -29,11 +28,7 @@ func (s *grpcGatewayService) GetAuditLog(
 	ctx context.Context,
 	request *gwproto.GetAuditLogRequest,
 ) (*gwproto.GetAuditLogResponse, error) {
-	envAPIKey, err := s.checkRequest(ctx, []accountproto.APIKey_Role{
-		accountproto.APIKey_PUBLIC_API_READ_ONLY,
-		accountproto.APIKey_PUBLIC_API_WRITE,
-		accountproto.APIKey_PUBLIC_API_ADMIN,
-	})
+	envAPIKey, err := s.checkRequest(ctx, "GetAuditLog")
 	if err != nil {
 		s.logger.Error("Failed to check get auditlog request",
 			log.FieldsFromIncomingContext(ctx).AddFields(
@@ -80,11 +75,7 @@ func (s *grpcGatewayService) ListAuditLogs(
 	ctx context.Context,
 	request *gwproto.ListAuditLogsRequest,
 ) (*gwproto.ListAuditLogsResponse, error) {
-	envAPIKey, err := s.checkRequest(ctx, []accountproto.APIKey_Role{
-		accountproto.APIKey_PUBLIC_API_READ_ONLY,
-		accountproto.APIKey_PUBLIC_API_WRITE,
-		accountproto.APIKey_PUBLIC_API_ADMIN,
-	})
+	envAPIKey, err := s.checkRequest(ctx, "ListAuditLogs")
 	if err != nil {
 		s.logger.Error("Failed to check ListAuditLogs request",
 			log.FieldsFromIncomingContext(ctx).AddFields(
@@ -135,11 +126,7 @@ func (s *grpcGatewayService) ListFeatureHistory(
 	ctx context.Context,
 	request *gwproto.ListFeatureHistoryRequest,
 ) (*gwproto.ListFeatureHistoryResponse, error) {
-	envAPIKey, err := s.checkRequest(ctx, []accountproto.APIKey_Role{
-		accountproto.APIKey_PUBLIC_API_READ_ONLY,
-		accountproto.APIKey_PUBLIC_API_WRITE,
-		accountproto.APIKey_PUBLIC_API_ADMIN,
-	})
+	envAPIKey, err := s.checkRequest(ctx, "ListFeatureHistory")
 	if err != nil {
 		s.logger.Error("Failed to check ListFeatureHistory request",
 			log.FieldsFromIncomingContext(ctx).AddFields(

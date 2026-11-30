@@ -20,7 +20,6 @@ import (
 	"go.uber.org/zap"
 
 	"github.com/bucketeer-io/bucketeer/v2/pkg/log"
-	accountproto "github.com/bucketeer-io/bucketeer/v2/proto/account"
 	environmentproto "github.com/bucketeer-io/bucketeer/v2/proto/environment"
 	gwproto "github.com/bucketeer-io/bucketeer/v2/proto/gateway"
 )
@@ -29,11 +28,7 @@ func (s *grpcGatewayService) GetEnvironmentV2(
 	ctx context.Context,
 	req *gwproto.GetEnvironmentV2Request,
 ) (*gwproto.GetEnvironmentV2Response, error) {
-	envAPIKey, err := s.checkRequest(ctx, []accountproto.APIKey_Role{
-		accountproto.APIKey_PUBLIC_API_READ_ONLY,
-		accountproto.APIKey_PUBLIC_API_WRITE,
-		accountproto.APIKey_PUBLIC_API_ADMIN,
-	})
+	envAPIKey, err := s.checkRequest(ctx, "GetEnvironmentV2")
 	if err != nil {
 		s.logger.Error("Failed to check GetEnvironmentV2 request",
 			log.FieldsFromIncomingContext(ctx).AddFields(
@@ -89,11 +84,7 @@ func (s *grpcGatewayService) ListEnvironmentsV2(
 	ctx context.Context,
 	req *gwproto.ListEnvironmentsV2Request,
 ) (*gwproto.ListEnvironmentsV2Response, error) {
-	envAPIKey, err := s.checkRequest(ctx, []accountproto.APIKey_Role{
-		accountproto.APIKey_PUBLIC_API_READ_ONLY,
-		accountproto.APIKey_PUBLIC_API_WRITE,
-		accountproto.APIKey_PUBLIC_API_ADMIN,
-	})
+	envAPIKey, err := s.checkRequest(ctx, "ListEnvironmentsV2")
 	if err != nil {
 		s.logger.Error("Failed to check ListEnvironmentV2 request",
 			log.FieldsFromIncomingContext(ctx).AddFields(
@@ -141,11 +132,7 @@ func (s *grpcGatewayService) GetProject(
 	ctx context.Context,
 	req *gwproto.GetProjectRequest,
 ) (*gwproto.GetProjectResponse, error) {
-	envAPIKey, err := s.checkRequest(ctx, []accountproto.APIKey_Role{
-		accountproto.APIKey_PUBLIC_API_READ_ONLY,
-		accountproto.APIKey_PUBLIC_API_WRITE,
-		accountproto.APIKey_PUBLIC_API_ADMIN,
-	})
+	envAPIKey, err := s.checkRequest(ctx, "GetProject")
 	if err != nil {
 		s.logger.Error("Failed to check GetProject request",
 			log.FieldsFromIncomingContext(ctx).AddFields(
@@ -201,11 +188,7 @@ func (s *grpcGatewayService) ListProjects(
 	ctx context.Context,
 	req *gwproto.ListProjectsRequest,
 ) (*gwproto.ListProjectsResponse, error) {
-	envAPIKey, err := s.checkRequest(ctx, []accountproto.APIKey_Role{
-		accountproto.APIKey_PUBLIC_API_READ_ONLY,
-		accountproto.APIKey_PUBLIC_API_WRITE,
-		accountproto.APIKey_PUBLIC_API_ADMIN,
-	})
+	envAPIKey, err := s.checkRequest(ctx, "ListProjects")
 	if err != nil {
 		s.logger.Error("Failed to check ListProjects request",
 			log.FieldsFromIncomingContext(ctx).AddFields(
