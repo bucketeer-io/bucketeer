@@ -323,7 +323,7 @@ func TestGrpcCheckEnvironmentAPIKey(t *testing.T) {
 	patterns := []struct {
 		desc           string
 		inputEnvAPIKey *accountproto.EnvironmentAPIKey
-		inputRole      []accountproto.APIKey_Role
+		method         string
 		expected       error
 	}{
 		{
@@ -336,8 +336,8 @@ func TestGrpcCheckEnvironmentAPIKey(t *testing.T) {
 					Disabled: false,
 				},
 			},
-			inputRole: []accountproto.APIKey_Role{accountproto.APIKey_SDK_CLIENT},
-			expected:  ErrBadRole,
+			method:   "GetEvaluations",
+			expected: ErrBadRole,
 		},
 		{
 			desc: "ErrDisabledAPIKey: environment disabled",
@@ -350,8 +350,8 @@ func TestGrpcCheckEnvironmentAPIKey(t *testing.T) {
 				},
 				EnvironmentDisabled: true,
 			},
-			inputRole: []accountproto.APIKey_Role{accountproto.APIKey_SDK_CLIENT},
-			expected:  ErrDisabledAPIKey,
+			method:   "GetEvaluations",
+			expected: ErrDisabledAPIKey,
 		},
 		{
 			desc: "ErrDisabledAPIKey: api key disabled",
@@ -364,8 +364,8 @@ func TestGrpcCheckEnvironmentAPIKey(t *testing.T) {
 				},
 				EnvironmentDisabled: false,
 			},
-			inputRole: []accountproto.APIKey_Role{accountproto.APIKey_SDK_CLIENT},
-			expected:  ErrDisabledAPIKey,
+			method:   "GetEvaluations",
+			expected: ErrDisabledAPIKey,
 		},
 		{
 			desc: "no error",
@@ -377,12 +377,12 @@ func TestGrpcCheckEnvironmentAPIKey(t *testing.T) {
 					Disabled: false,
 				},
 			},
-			inputRole: []accountproto.APIKey_Role{accountproto.APIKey_SDK_CLIENT},
-			expected:  nil,
+			method:   "GetEvaluations",
+			expected: nil,
 		},
 	}
 	for _, p := range patterns {
-		actual := checkEnvironmentAPIKey(p.inputEnvAPIKey, p.inputRole)
+		actual := checkEnvironmentAPIKey(p.inputEnvAPIKey, p.method)
 		assert.Equal(t, p.expected, actual, "%s", p.desc)
 	}
 }

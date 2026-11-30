@@ -32,9 +32,7 @@ func (s *grpcGatewayService) CreateAccountV2(
 ) (*gwproto.CreateAccountV2Response, error) {
 	// Accounts carry organization roles and personal data, so only the key
 	// role meant for sensitive data may manage them.
-	envAPIKey, err := s.checkRequest(ctx, []accountproto.APIKey_Role{
-		accountproto.APIKey_PUBLIC_API_ADMIN,
-	})
+	envAPIKey, err := s.checkRequest(ctx, "CreateAccountV2")
 	if err != nil {
 		s.logger.Error("Failed to check create account request",
 			log.FieldsFromIncomingContext(ctx).AddFields(
@@ -96,9 +94,7 @@ func (s *grpcGatewayService) UpdateAccountV2(
 	ctx context.Context,
 	request *gwproto.UpdateAccountV2Request,
 ) (*gwproto.UpdateAccountV2Response, error) {
-	envAPIKey, err := s.checkRequest(ctx, []accountproto.APIKey_Role{
-		accountproto.APIKey_PUBLIC_API_ADMIN,
-	})
+	envAPIKey, err := s.checkRequest(ctx, "UpdateAccountV2")
 	if err != nil {
 		s.logger.Error("Failed to check update account request",
 			log.FieldsFromIncomingContext(ctx).AddFields(
@@ -179,11 +175,7 @@ func (s *grpcGatewayService) GetAccountV2(
 	ctx context.Context,
 	request *gwproto.GetAccountV2Request,
 ) (*gwproto.GetAccountV2Response, error) {
-	envAPIKey, err := s.checkRequest(ctx, []accountproto.APIKey_Role{
-		accountproto.APIKey_PUBLIC_API_READ_ONLY,
-		accountproto.APIKey_PUBLIC_API_WRITE,
-		accountproto.APIKey_PUBLIC_API_ADMIN,
-	})
+	envAPIKey, err := s.checkRequest(ctx, "GetAccountV2")
 	if err != nil {
 		s.logger.Error("Failed to check get account request",
 			log.FieldsFromIncomingContext(ctx).AddFields(
@@ -235,11 +227,7 @@ func (s *grpcGatewayService) GetAccountV2ByEnvironmentID(
 	ctx context.Context,
 	request *gwproto.GetAccountV2ByEnvironmentIDRequest,
 ) (*gwproto.GetAccountV2ByEnvironmentIDResponse, error) {
-	envAPIKey, err := s.checkRequest(ctx, []accountproto.APIKey_Role{
-		accountproto.APIKey_PUBLIC_API_READ_ONLY,
-		accountproto.APIKey_PUBLIC_API_WRITE,
-		accountproto.APIKey_PUBLIC_API_ADMIN,
-	})
+	envAPIKey, err := s.checkRequest(ctx, "GetAccountV2ByEnvironmentID")
 	if err != nil {
 		s.logger.Error("Failed to check get account by environment request",
 			log.FieldsFromIncomingContext(ctx).AddFields(
@@ -309,11 +297,7 @@ func (s *grpcGatewayService) GetMe(
 	ctx context.Context,
 	request *gwproto.GetMeRequest,
 ) (*gwproto.GetMeResponse, error) {
-	envAPIKey, err := s.checkRequest(ctx, []accountproto.APIKey_Role{
-		accountproto.APIKey_PUBLIC_API_READ_ONLY,
-		accountproto.APIKey_PUBLIC_API_WRITE,
-		accountproto.APIKey_PUBLIC_API_ADMIN,
-	})
+	envAPIKey, err := s.checkRequest(ctx, "GetMe")
 	if err != nil {
 		s.logger.Error("Failed to check get my account request",
 			log.FieldsFromIncomingContext(ctx).AddFields(
@@ -363,11 +347,7 @@ func (s *grpcGatewayService) ListAccountsV2(
 	ctx context.Context,
 	request *gwproto.ListAccountsV2Request,
 ) (*gwproto.ListAccountsV2Response, error) {
-	envAPIKey, err := s.checkRequest(ctx, []accountproto.APIKey_Role{
-		accountproto.APIKey_PUBLIC_API_READ_ONLY,
-		accountproto.APIKey_PUBLIC_API_WRITE,
-		accountproto.APIKey_PUBLIC_API_ADMIN,
-	})
+	envAPIKey, err := s.checkRequest(ctx, "ListAccountsV2")
 	if err != nil {
 		s.logger.Error("Failed to check list accounts request",
 			log.FieldsFromIncomingContext(ctx).AddFields(

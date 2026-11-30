@@ -21,7 +21,6 @@ import (
 	"google.golang.org/grpc/metadata"
 
 	"github.com/bucketeer-io/bucketeer/v2/pkg/log"
-	accountproto "github.com/bucketeer-io/bucketeer/v2/proto/account"
 	experimentproto "github.com/bucketeer-io/bucketeer/v2/proto/experiment"
 	gwproto "github.com/bucketeer-io/bucketeer/v2/proto/gateway"
 )
@@ -30,11 +29,7 @@ func (s *grpcGatewayService) GetGoal(
 	ctx context.Context,
 	req *gwproto.GetGoalRequest,
 ) (*gwproto.GetGoalResponse, error) {
-	envAPIKey, err := s.checkRequest(ctx, []accountproto.APIKey_Role{
-		accountproto.APIKey_PUBLIC_API_READ_ONLY,
-		accountproto.APIKey_PUBLIC_API_WRITE,
-		accountproto.APIKey_PUBLIC_API_ADMIN,
-	})
+	envAPIKey, err := s.checkRequest(ctx, "GetGoal")
 	if err != nil {
 		s.logger.Error("Failed to check GetGoal request",
 			log.FieldsFromIncomingContext(ctx).AddFields(
@@ -78,11 +73,7 @@ func (s *grpcGatewayService) ListGoals(
 	ctx context.Context,
 	req *gwproto.ListGoalsRequest,
 ) (*gwproto.ListGoalsResponse, error) {
-	envAPIKey, err := s.checkRequest(ctx, []accountproto.APIKey_Role{
-		accountproto.APIKey_PUBLIC_API_READ_ONLY,
-		accountproto.APIKey_PUBLIC_API_WRITE,
-		accountproto.APIKey_PUBLIC_API_ADMIN,
-	})
+	envAPIKey, err := s.checkRequest(ctx, "ListGoals")
 	if err != nil {
 		s.logger.Error("Failed to check ListGoals request",
 			log.FieldsFromIncomingContext(ctx).AddFields(
@@ -130,10 +121,7 @@ func (s *grpcGatewayService) CreateGoal(
 	ctx context.Context,
 	req *gwproto.CreateGoalRequest,
 ) (*gwproto.CreateGoalResponse, error) {
-	envAPIKey, err := s.checkRequest(ctx, []accountproto.APIKey_Role{
-		accountproto.APIKey_PUBLIC_API_WRITE,
-		accountproto.APIKey_PUBLIC_API_ADMIN,
-	})
+	envAPIKey, err := s.checkRequest(ctx, "CreateGoal")
 	if err != nil {
 		s.logger.Error("Failed to check CreateGoal request",
 			log.FieldsFromIncomingContext(ctx).AddFields(
@@ -178,10 +166,7 @@ func (s *grpcGatewayService) DeleteGoal(
 	ctx context.Context,
 	req *gwproto.DeleteGoalRequest,
 ) (*gwproto.DeleteGoalResponse, error) {
-	envAPIKey, err := s.checkRequest(ctx, []accountproto.APIKey_Role{
-		accountproto.APIKey_PUBLIC_API_WRITE,
-		accountproto.APIKey_PUBLIC_API_ADMIN,
-	})
+	envAPIKey, err := s.checkRequest(ctx, "DeleteGoal")
 	if err != nil {
 		s.logger.Error("Failed to check DeleteGoal request",
 			log.FieldsFromIncomingContext(ctx).AddFields(
@@ -215,10 +200,7 @@ func (s *grpcGatewayService) UpdateGoal(
 	ctx context.Context,
 	req *gwproto.UpdateGoalRequest,
 ) (*gwproto.UpdateGoalResponse, error) {
-	envAPIKey, err := s.checkRequest(ctx, []accountproto.APIKey_Role{
-		accountproto.APIKey_PUBLIC_API_WRITE,
-		accountproto.APIKey_PUBLIC_API_ADMIN,
-	})
+	envAPIKey, err := s.checkRequest(ctx, "UpdateGoal")
 	if err != nil {
 		s.logger.Error("Failed to check UpdateGoal request",
 			log.FieldsFromIncomingContext(ctx).AddFields(

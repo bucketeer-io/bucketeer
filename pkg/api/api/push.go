@@ -21,7 +21,6 @@ import (
 	"google.golang.org/grpc/metadata"
 
 	"github.com/bucketeer-io/bucketeer/v2/pkg/log"
-	accountproto "github.com/bucketeer-io/bucketeer/v2/proto/account"
 	gwproto "github.com/bucketeer-io/bucketeer/v2/proto/gateway"
 	pushproto "github.com/bucketeer-io/bucketeer/v2/proto/push"
 )
@@ -30,11 +29,7 @@ func (s *grpcGatewayService) ListPushes(
 	ctx context.Context,
 	req *gwproto.ListPushesRequest,
 ) (*gwproto.ListPushesResponse, error) {
-	envAPIKey, err := s.checkRequest(ctx, []accountproto.APIKey_Role{
-		accountproto.APIKey_PUBLIC_API_READ_ONLY,
-		accountproto.APIKey_PUBLIC_API_WRITE,
-		accountproto.APIKey_PUBLIC_API_ADMIN,
-	})
+	envAPIKey, err := s.checkRequest(ctx, "ListPushes")
 	if err != nil {
 		s.logger.Error("Failed to check ListPushes request",
 			log.FieldsFromIncomingContext(ctx).AddFields(
@@ -83,10 +78,7 @@ func (s *grpcGatewayService) CreatePush(
 	ctx context.Context,
 	req *gwproto.CreatePushRequest,
 ) (*gwproto.CreatePushResponse, error) {
-	envAPIKey, err := s.checkRequest(ctx, []accountproto.APIKey_Role{
-		accountproto.APIKey_PUBLIC_API_WRITE,
-		accountproto.APIKey_PUBLIC_API_ADMIN,
-	})
+	envAPIKey, err := s.checkRequest(ctx, "CreatePush")
 	if err != nil {
 		s.logger.Error("Failed to check CreatePush request",
 			log.FieldsFromIncomingContext(ctx).AddFields(
@@ -133,11 +125,7 @@ func (s *grpcGatewayService) GetPush(
 	ctx context.Context,
 	req *gwproto.GetPushRequest,
 ) (*gwproto.GetPushResponse, error) {
-	envAPIKey, err := s.checkRequest(ctx, []accountproto.APIKey_Role{
-		accountproto.APIKey_PUBLIC_API_READ_ONLY,
-		accountproto.APIKey_PUBLIC_API_WRITE,
-		accountproto.APIKey_PUBLIC_API_ADMIN,
-	})
+	envAPIKey, err := s.checkRequest(ctx, "GetPush")
 	if err != nil {
 		s.logger.Error("Failed to check GetPush request",
 			log.FieldsFromIncomingContext(ctx).AddFields(
@@ -180,10 +168,7 @@ func (s *grpcGatewayService) UpdatePush(
 	ctx context.Context,
 	req *gwproto.UpdatePushRequest,
 ) (*gwproto.UpdatePushResponse, error) {
-	envAPIKey, err := s.checkRequest(ctx, []accountproto.APIKey_Role{
-		accountproto.APIKey_PUBLIC_API_WRITE,
-		accountproto.APIKey_PUBLIC_API_ADMIN,
-	})
+	envAPIKey, err := s.checkRequest(ctx, "UpdatePush")
 	if err != nil {
 		s.logger.Error("Failed to check UpdatePush request",
 			log.FieldsFromIncomingContext(ctx).AddFields(

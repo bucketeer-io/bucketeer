@@ -21,7 +21,6 @@ import (
 	"google.golang.org/grpc/metadata"
 
 	"github.com/bucketeer-io/bucketeer/v2/pkg/log"
-	accountproto "github.com/bucketeer-io/bucketeer/v2/proto/account"
 	featureproto "github.com/bucketeer-io/bucketeer/v2/proto/feature"
 	gwproto "github.com/bucketeer-io/bucketeer/v2/proto/gateway"
 )
@@ -30,10 +29,7 @@ func (s *grpcGatewayService) CreateFlagTrigger(
 	ctx context.Context,
 	req *gwproto.CreateFlagTriggerRequest,
 ) (*gwproto.CreateFlagTriggerResponse, error) {
-	envAPIKey, err := s.checkRequest(ctx, []accountproto.APIKey_Role{
-		accountproto.APIKey_PUBLIC_API_WRITE,
-		accountproto.APIKey_PUBLIC_API_ADMIN,
-	})
+	envAPIKey, err := s.checkRequest(ctx, "CreateFlagTrigger")
 	if err != nil {
 		s.logger.Error("Failed to check create flag trigger request",
 			log.FieldsFromIncomingContext(ctx).AddFields(
@@ -83,10 +79,7 @@ func (s *grpcGatewayService) DeleteFlagTrigger(
 	ctx context.Context,
 	req *gwproto.DeleteFlagTriggerRequest,
 ) (*gwproto.DeleteFlagTriggerResponse, error) {
-	envAPIKey, err := s.checkRequest(ctx, []accountproto.APIKey_Role{
-		accountproto.APIKey_PUBLIC_API_WRITE,
-		accountproto.APIKey_PUBLIC_API_ADMIN,
-	})
+	envAPIKey, err := s.checkRequest(ctx, "DeleteFlagTrigger")
 	if err != nil {
 		s.logger.Error("Failed to check delete flag trigger request",
 			log.FieldsFromIncomingContext(ctx).AddFields(
@@ -123,10 +116,7 @@ func (s *grpcGatewayService) UpdateFlagTrigger(
 	ctx context.Context,
 	req *gwproto.UpdateFlagTriggerRequest,
 ) (*gwproto.UpdateFlagTriggerResponse, error) {
-	envAPIKey, err := s.checkRequest(ctx, []accountproto.APIKey_Role{
-		accountproto.APIKey_PUBLIC_API_WRITE,
-		accountproto.APIKey_PUBLIC_API_ADMIN,
-	})
+	envAPIKey, err := s.checkRequest(ctx, "UpdateFlagTrigger")
 	if err != nil {
 		s.logger.Error("Failed to check update flag trigger request",
 			log.FieldsFromIncomingContext(ctx).AddFields(
@@ -176,11 +166,7 @@ func (s *grpcGatewayService) GetFlagTrigger(
 	ctx context.Context,
 	req *gwproto.GetFlagTriggerRequest,
 ) (*gwproto.GetFlagTriggerResponse, error) {
-	envAPIKey, err := s.checkRequest(ctx, []accountproto.APIKey_Role{
-		accountproto.APIKey_PUBLIC_API_READ_ONLY,
-		accountproto.APIKey_PUBLIC_API_WRITE,
-		accountproto.APIKey_PUBLIC_API_ADMIN,
-	})
+	envAPIKey, err := s.checkRequest(ctx, "GetFlagTrigger")
 	if err != nil {
 		s.logger.Error("Failed to check get flag trigger request",
 			log.FieldsFromIncomingContext(ctx).AddFields(
@@ -225,11 +211,7 @@ func (s *grpcGatewayService) ListFlagTriggers(
 	ctx context.Context,
 	req *gwproto.ListFlagTriggersRequest,
 ) (*gwproto.ListFlagTriggersResponse, error) {
-	envAPIKey, err := s.checkRequest(ctx, []accountproto.APIKey_Role{
-		accountproto.APIKey_PUBLIC_API_READ_ONLY,
-		accountproto.APIKey_PUBLIC_API_WRITE,
-		accountproto.APIKey_PUBLIC_API_ADMIN,
-	})
+	envAPIKey, err := s.checkRequest(ctx, "ListFlagTriggers")
 	if err != nil {
 		s.logger.Error("Failed to check list flag triggers request",
 			log.FieldsFromIncomingContext(ctx).AddFields(

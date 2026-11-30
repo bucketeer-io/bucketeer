@@ -21,7 +21,6 @@ import (
 	"google.golang.org/grpc/metadata"
 
 	"github.com/bucketeer-io/bucketeer/v2/pkg/log"
-	accountproto "github.com/bucketeer-io/bucketeer/v2/proto/account"
 	autoopsproto "github.com/bucketeer-io/bucketeer/v2/proto/autoops"
 	gwproto "github.com/bucketeer-io/bucketeer/v2/proto/gateway"
 )
@@ -30,11 +29,7 @@ func (s *grpcGatewayService) GetAutoOpsRule(
 	ctx context.Context,
 	request *gwproto.GetAutoOpsRuleRequest,
 ) (*gwproto.GetAutoOpsRuleResponse, error) {
-	envAPIKey, err := s.checkRequest(ctx, []accountproto.APIKey_Role{
-		accountproto.APIKey_PUBLIC_API_READ_ONLY,
-		accountproto.APIKey_PUBLIC_API_WRITE,
-		accountproto.APIKey_PUBLIC_API_ADMIN,
-	})
+	envAPIKey, err := s.checkRequest(ctx, "GetAutoOpsRule")
 	if err != nil {
 		s.logger.Error("Failed to check GetAutoOpsRule request",
 			log.FieldsFromIncomingContext(ctx).AddFields(
@@ -82,10 +77,7 @@ func (s *grpcGatewayService) CreateAutoOpsRule(
 	ctx context.Context,
 	request *gwproto.CreateAutoOpsRuleRequest,
 ) (*gwproto.CreateAutoOpsRuleResponse, error) {
-	envAPIKey, err := s.checkRequest(ctx, []accountproto.APIKey_Role{
-		accountproto.APIKey_PUBLIC_API_WRITE,
-		accountproto.APIKey_PUBLIC_API_ADMIN,
-	})
+	envAPIKey, err := s.checkRequest(ctx, "CreateAutoOpsRule")
 	if err != nil {
 		s.logger.Error("Failed to check CreateAutoOpsRule request",
 			log.FieldsFromIncomingContext(ctx).AddFields(
@@ -142,11 +134,7 @@ func (s *grpcGatewayService) ListAutoOpsRules(
 	ctx context.Context,
 	request *gwproto.ListAutoOpsRulesRequest,
 ) (*gwproto.ListAutoOpsRulesResponse, error) {
-	envAPIKey, err := s.checkRequest(ctx, []accountproto.APIKey_Role{
-		accountproto.APIKey_PUBLIC_API_READ_ONLY,
-		accountproto.APIKey_PUBLIC_API_WRITE,
-		accountproto.APIKey_PUBLIC_API_ADMIN,
-	})
+	envAPIKey, err := s.checkRequest(ctx, "ListAutoOpsRules")
 	if err != nil {
 		s.logger.Error("Failed to check ListAutoOpsRules request",
 			log.FieldsFromIncomingContext(ctx).AddFields(
@@ -197,10 +185,7 @@ func (s *grpcGatewayService) StopAutoOpsRule(
 	ctx context.Context,
 	request *gwproto.StopAutoOpsRuleRequest,
 ) (*gwproto.StopAutoOpsRuleResponse, error) {
-	envAPIKey, err := s.checkRequest(ctx, []accountproto.APIKey_Role{
-		accountproto.APIKey_PUBLIC_API_WRITE,
-		accountproto.APIKey_PUBLIC_API_ADMIN,
-	})
+	envAPIKey, err := s.checkRequest(ctx, "StopAutoOpsRule")
 	if err != nil {
 		s.logger.Error("Failed to check StopAutoOpsRule request",
 			log.FieldsFromIncomingContext(ctx).AddFields(
@@ -240,10 +225,7 @@ func (s *grpcGatewayService) DeleteAutoOpsRule(
 	ctx context.Context,
 	request *gwproto.DeleteAutoOpsRuleRequest,
 ) (*gwproto.DeleteAutoOpsRuleResponse, error) {
-	envAPIKey, err := s.checkRequest(ctx, []accountproto.APIKey_Role{
-		accountproto.APIKey_PUBLIC_API_WRITE,
-		accountproto.APIKey_PUBLIC_API_ADMIN,
-	})
+	envAPIKey, err := s.checkRequest(ctx, "DeleteAutoOpsRule")
 	if err != nil {
 		s.logger.Error("Failed to check DeleteAutoOpsRule request",
 			log.FieldsFromIncomingContext(ctx).AddFields(
@@ -283,10 +265,7 @@ func (s *grpcGatewayService) UpdateAutoOpsRule(
 	ctx context.Context,
 	request *gwproto.UpdateAutoOpsRuleRequest,
 ) (*gwproto.UpdateAutoOpsRuleResponse, error) {
-	envAPIKey, err := s.checkRequest(ctx, []accountproto.APIKey_Role{
-		accountproto.APIKey_PUBLIC_API_WRITE,
-		accountproto.APIKey_PUBLIC_API_ADMIN,
-	})
+	envAPIKey, err := s.checkRequest(ctx, "UpdateAutoOpsRule")
 	if err != nil {
 		s.logger.Error("Failed to check UpdateAutoOpsRule request",
 			log.FieldsFromIncomingContext(ctx).AddFields(
@@ -328,10 +307,7 @@ func (s *grpcGatewayService) ExecuteAutoOps(
 	ctx context.Context,
 	request *gwproto.ExecuteAutoOpsRequest,
 ) (*gwproto.ExecuteAutoOpsResponse, error) {
-	envAPIKey, err := s.checkRequest(ctx, []accountproto.APIKey_Role{
-		accountproto.APIKey_PUBLIC_API_WRITE,
-		accountproto.APIKey_PUBLIC_API_ADMIN,
-	})
+	envAPIKey, err := s.checkRequest(ctx, "ExecuteAutoOps")
 	if err != nil {
 		s.logger.Error("Failed to check ExecuteAutoOps request",
 			log.FieldsFromIncomingContext(ctx).AddFields(
