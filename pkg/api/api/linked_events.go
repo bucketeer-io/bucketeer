@@ -225,6 +225,7 @@ func failLoad(messages []publisher.Message, errs map[string]error) []publisher.M
 // linkEvaluations returns the evaluations linked to experiments (DWH) and auto ops rules (OPS).
 // An evaluation is linked to experiments by the experiment of its flag or by the holdout rule.
 // The auto ops rules are matched apart from both.
+// The holdout rule is applied only when the topic it decides for is configured.
 func (p *LinkedEventPublisher) linkEvaluations(
 	experiments, autoOpsRules *linkedTargets,
 	environmentID string,
@@ -238,11 +239,13 @@ func (p *LinkedEventPublisher) linkEvaluations(
 		}
 		if experiments.hasFeature(fmt.Sprintf("%s:%d", e.FeatureId, e.FeatureVersion)) {
 			dwh = append(dwh, m)
-		} else if match := experiments.matchHoldoutEvaluation(e); match != linkedHoldoutNoMatch {
-			dwh = append(dwh, m)
-			holdoutLinked++
-			if match == linkedHoldoutUnreadMatch {
-				holdoutGroupNotRead++
+		} else if p.topics.EvaluationDWH != nil {
+			if match := experiments.matchHoldoutEvaluation(e); match != linkedHoldoutNoMatch {
+				dwh = append(dwh, m)
+				holdoutLinked++
+				if match == linkedHoldoutUnreadMatch {
+					holdoutGroupNotRead++
+				}
 			}
 		}
 		if autoOpsRules.hasFeature(e.FeatureId + ":" + e.VariationId) {
@@ -260,6 +263,7 @@ func (p *LinkedEventPublisher) linkEvaluations(
 
 // linkGoals returns the goals linked to experiments (DWH) and auto ops rules (OPS).
 // A goal that only internal experiments of holdout groups have is linked for the users those groups measure.
+// That test is applied only when the topic it decides for is configured.
 func (p *LinkedEventPublisher) linkGoals(
 	experiments, autoOpsRules *linkedTargets,
 	environmentID string,
@@ -272,7 +276,7 @@ func (p *LinkedEventPublisher) linkGoals(
 			continue
 		}
 		if experiments.hasGoal(e.GoalId) {
-			if experiments.skipsHoldoutGoal(e) {
+			if p.topics.GoalDWH != nil && experiments.skipsHoldoutGoal(e) {
 				holdoutOutOfRange++
 			} else {
 				dwh = append(dwh, m)

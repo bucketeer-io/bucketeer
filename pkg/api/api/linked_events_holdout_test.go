@@ -21,6 +21,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/prometheus/client_golang/prometheus/testutil"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/mock/gomock"
@@ -866,6 +867,95 @@ func TestLinkedEventPublisherHoldoutTopics(t *testing.T) {
 			m.expectPublish(nil)
 			assert.Empty(t, lp.Publish(context.Background(), linkedTestEnvID, goals, evaluations))
 			assert.Equal(t, p.expectedPublished, m.published)
+		})
+	}
+}
+
+// The counters of the holdout rule count what it decided for a topic that is
+// configured. The experiments are also loaded for a batch that needs them
+// for the other kind of event only, and the rule decides nothing then.
+//
+// The test is not parallel: the counters are shared by every test of the
+// package, and the parallel ones run after it.
+func TestLinkedEventPublisherHoldoutCounters(t *testing.T) {
+	group := newLinkedHoldoutHashGroup()
+	users := linkedHoldoutUsers(t, group)
+	evaluations := []publisher.Message{
+		newLinkedHoldoutEvaluation(t, "e-held-out", users.heldOut, nil),
+		newLinkedHoldoutEvaluation(t, "e-comparison", users.comparison, nil),
+		newLinkedHoldoutEvaluation(t, "e-outside", users.outside, nil),
+	}
+	goals := []publisher.Message{
+		newLinkedHoldoutGoal(t, "g-held-out", "goal-holdout", users.heldOut),
+		newLinkedHoldoutGoal(t, "g-outside", "goal-holdout", users.outside),
+	}
+	patterns := []struct {
+		desc       string
+		topics     func(*linkedTestMocks) LinkedEventTopics
+		groupRead  bool
+		linked     float64
+		notRead    float64
+		outOfRange float64
+	}{
+		{
+			desc: "both topics of the experiments",
+			topics: func(m *linkedTestMocks) LinkedEventTopics {
+				return LinkedEventTopics{EvaluationDWH: m.evalDWH, GoalDWH: m.goalDWH}
+			},
+			groupRead:  true,
+			linked:     2,
+			outOfRange: 1,
+		},
+		{
+			desc: "both topics of the experiments, the measured groups are not read",
+			topics: func(m *linkedTestMocks) LinkedEventTopics {
+				return LinkedEventTopics{EvaluationDWH: m.evalDWH, GoalDWH: m.goalDWH}
+			},
+			linked:  3,
+			notRead: 3,
+		},
+		{
+			desc: "no evaluation topic of the experiments: no evaluation event is counted",
+			topics: func(m *linkedTestMocks) LinkedEventTopics {
+				return LinkedEventTopics{GoalDWH: m.goalDWH, EvaluationOPS: m.evalOPS}
+			},
+			groupRead:  true,
+			outOfRange: 1,
+		},
+		{
+			desc: "no goal topic of the experiments: no goal event is counted",
+			topics: func(m *linkedTestMocks) LinkedEventTopics {
+				return LinkedEventTopics{EvaluationDWH: m.evalDWH, GoalOPS: m.goalOPS}
+			},
+			groupRead: true,
+			linked:    2,
+		},
+	}
+	linked := linkedHoldoutEventCounter.WithLabelValues(typeEvaluation, codeHoldoutLinked)
+	notRead := linkedHoldoutEventCounter.WithLabelValues(typeEvaluation, codeHoldoutGroupNotRead)
+	outOfRange := linkedHoldoutEventCounter.WithLabelValues(typeGoal, codeHoldoutOutOfRange)
+	for _, p := range patterns {
+		t.Run(p.desc, func(t *testing.T) {
+			ctrl := gomock.NewController(t)
+			m := newLinkedTestMocks(ctrl)
+			m.cache.EXPECT().Get(linkedTestExperimentsKey).Return(marshalLinkedTest(t, &experimentproto.Experiments{
+				Experiments: []*experimentproto.Experiment{newLinkedHoldoutExperiment(group)},
+			}), nil)
+			// Read only with a topic of the auto ops rules.
+			m.cache.EXPECT().Get(linkedTestAutoOpsRulesKey).Return(
+				marshalLinkedTest(t, &aoproto.AutoOpsRules{}), nil).AnyTimes()
+			if p.groupRead {
+				m.expectMeasuredGroups(t, group)
+			} else {
+				m.cache.EXPECT().Get(linkedTestMeasuredGroupKey).Return(nil, errors.New("redis error"))
+			}
+			m.expectPublish(nil)
+			lp := NewLinkedEventPublisher(p.topics(m), m.cache, m.expClient, m.autoOpsClient, zap.NewNop())
+			before := []float64{testutil.ToFloat64(linked), testutil.ToFloat64(notRead), testutil.ToFloat64(outOfRange)}
+			assert.Empty(t, lp.Publish(context.Background(), linkedTestEnvID, goals, evaluations))
+			assert.Equal(t, p.linked, testutil.ToFloat64(linked)-before[0], "linked")
+			assert.Equal(t, p.notRead, testutil.ToFloat64(notRead)-before[1], "group not read")
+			assert.Equal(t, p.outOfRange, testutil.ToFloat64(outOfRange)-before[2], "out of range")
 		})
 	}
 }
