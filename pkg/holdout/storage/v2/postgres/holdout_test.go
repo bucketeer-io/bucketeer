@@ -395,6 +395,52 @@ func TestCountSegmentUsers(t *testing.T) {
 	})
 }
 
+func TestIsInSegmentUserSnapshot(t *testing.T) {
+	t.Parallel()
+	controller := gomock.NewController(t)
+
+	t.Run("the user is in the snapshot", func(t *testing.T) {
+		storage := newHoldoutStorageWithMock(t, controller)
+		row := mock.NewMockRow(controller)
+		row.EXPECT().Scan(gomock.Any()).DoAndReturn(func(dest ...any) error {
+			*(dest[0].(*int)) = 1
+			return nil
+		})
+		storage.qe.(*mock.MockQueryExecer).EXPECT().QueryRowContext(
+			gomock.Any(),
+			selectHoldoutGroupSegmentUserSQL,
+			"hg", "env", "user",
+		).Return(row)
+		found, err := storage.IsInSegmentUserSnapshot(context.Background(), "hg", "env", "user")
+		require.NoError(t, err)
+		assert.True(t, found)
+	})
+	t.Run("no row: the user is not in the snapshot, or the group has no rows", func(t *testing.T) {
+		storage := newHoldoutStorageWithMock(t, controller)
+		row := mock.NewMockRow(controller)
+		row.EXPECT().Scan(gomock.Any()).Return(postgres.ErrNoRows)
+		storage.qe.(*mock.MockQueryExecer).EXPECT().QueryRowContext(
+			gomock.Any(),
+			selectHoldoutGroupSegmentUserSQL,
+			"hg", "env", "user",
+		).Return(row)
+		found, err := storage.IsInSegmentUserSnapshot(context.Background(), "hg", "env", "user")
+		require.NoError(t, err)
+		assert.False(t, found)
+	})
+	t.Run("statement error", func(t *testing.T) {
+		storage := newHoldoutStorageWithMock(t, controller)
+		row := mock.NewMockRow(controller)
+		row.EXPECT().Scan(gomock.Any()).Return(errors.New("db"))
+		storage.qe.(*mock.MockQueryExecer).EXPECT().QueryRowContext(
+			gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(),
+		).Return(row)
+		found, err := storage.IsInSegmentUserSnapshot(context.Background(), "hg", "env", "user")
+		assert.EqualError(t, err, "db")
+		assert.False(t, found)
+	})
+}
+
 func TestListActiveGroupsAndTargets(t *testing.T) {
 	t.Parallel()
 	controller := gomock.NewController(t)

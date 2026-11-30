@@ -175,6 +175,21 @@ func (mr *MockHoldoutStorageMockRecorder) GetLiveServingGroup(ctx, environmentID
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetLiveServingGroup", reflect.TypeOf((*MockHoldoutStorage)(nil).GetLiveServingGroup), ctx, environmentID)
 }
 
+// IsInSegmentUserSnapshot mocks base method.
+func (m *MockHoldoutStorage) IsInSegmentUserSnapshot(ctx context.Context, groupID, environmentID, userID string) (bool, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "IsInSegmentUserSnapshot", ctx, groupID, environmentID, userID)
+	ret0, _ := ret[0].(bool)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// IsInSegmentUserSnapshot indicates an expected call of IsInSegmentUserSnapshot.
+func (mr *MockHoldoutStorageMockRecorder) IsInSegmentUserSnapshot(ctx, groupID, environmentID, userID any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "IsInSegmentUserSnapshot", reflect.TypeOf((*MockHoldoutStorage)(nil).IsInSegmentUserSnapshot), ctx, groupID, environmentID, userID)
+}
+
 // ListActiveGroups mocks base method.
 func (m *MockHoldoutStorage) ListActiveGroups(ctx context.Context, environmentID string) ([]domain.GroupSnapshot, error) {
 	m.ctrl.T.Helper()
