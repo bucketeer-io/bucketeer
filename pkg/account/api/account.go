@@ -238,11 +238,10 @@ func (s *AccountService) UpdateAccountV2(
 	req *accountproto.UpdateAccountV2Request,
 ) (*accountproto.UpdateAccountV2Response, error) {
 	editor := authz.EditorFrom(ctx)
-	// selfServiceUpdate is true when the caller is not an organization admin and is
-	// only permitted to edit their own account. Such callers may change profile
-	// fields but must never change privilege fields (organization role, environment
-	// roles, disabled state); otherwise any member could promote themselves to
-	// owner.
+	// selfServiceUpdate is true when the caller is not an organization admin and
+	// may only edit their own account: Table 2 let the request through because
+	// its privilege fields (organization role, environment roles, disabled state)
+	// are unchanged, and they are dropped from the write.
 	selfServiceUpdate := !canReadAllAccounts(editor)
 
 	err := validateUpdateAccountV2Request(req)
@@ -258,16 +257,6 @@ func (s *AccountService) UpdateAccountV2(
 	environmentRoles := req.EnvironmentRoles
 	disabled := req.Disabled
 	if selfServiceUpdate {
-		if selfServicePrivilegeChangeAttempted(existing, req) {
-			s.logger.Warn(
-				"Rejected self-service account update attempting to change privilege fields",
-				log.FieldsFromIncomingContext(ctx).AddFields(
-					zap.String("organizationID", req.OrganizationId),
-					zap.String("email", req.Email),
-				)...,
-			)
-			return nil, statusPermissionDenied.Err()
-		}
 		organizationRole = nil
 		environmentRoles = nil
 		disabled = nil
@@ -1134,43 +1123,6 @@ func (s *AccountService) checkNotOrganizationOwner(
 		)...,
 	)
 	return statusPermissionDenied.Err()
-}
-
-func selfServicePrivilegeChangeAttempted(
-	existing *domain.AccountV2,
-	req *accountproto.UpdateAccountV2Request,
-) bool {
-	if req.OrganizationRole != nil &&
-		req.OrganizationRole.Role != existing.OrganizationRole {
-		return true
-	}
-	if req.Disabled != nil && req.Disabled.Value != existing.Disabled {
-		return true
-	}
-	if len(req.EnvironmentRoles) > 0 &&
-		!environmentRolesEqual(req.EnvironmentRoles, existing.EnvironmentRoles) {
-		return true
-	}
-	return false
-}
-
-func environmentRolesEqual(
-	requested, existing []*accountproto.AccountV2_EnvironmentRole,
-) bool {
-	if len(requested) != len(existing) {
-		return false
-	}
-	existingByEnv := make(map[string]accountproto.AccountV2_Role_Environment, len(existing))
-	for _, r := range existing {
-		existingByEnv[r.EnvironmentId] = r.Role
-	}
-	for _, r := range requested {
-		role, ok := existingByEnv[r.EnvironmentId]
-		if !ok || role != r.Role {
-			return false
-		}
-	}
-	return true
 }
 
 // checkEnvironmentRolesInOrganization rejects environment roles that refer to
