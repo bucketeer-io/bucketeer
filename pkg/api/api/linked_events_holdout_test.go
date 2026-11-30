@@ -691,6 +691,61 @@ func TestLinkedEventPublisherMeasuredGroupsNotRead(t *testing.T) {
 	}
 }
 
+// A list of measured groups that lacks the group of an internal experiment
+// is older than the experiments. It is not relied on for the groups it has
+// either: their targets may have changed since it was written.
+func TestLinkedEventPublisherMeasuredGroupsOlderThanExperiments(t *testing.T) {
+	t.Parallel()
+	// The list is from before "flag-added" became a target of the group and
+	// from before the next group, which starts after the group stopped, had
+	// an internal experiment.
+	listed := newLinkedHoldoutHashGroup()
+	users := linkedHoldoutUsers(t, listed)
+	next := newLinkedHoldoutHashGroup()
+	next.Id = "hg-next"
+	next.ExperimentId = "exp-next"
+	next.GoalIds = []string{"goal-next"}
+	next.StartAt, next.StopAt = linkedHoldoutStopAt+1000, linkedHoldoutStopAt+2000
+	experiments := &experimentproto.Experiments{Experiments: []*experimentproto.Experiment{
+		newLinkedHoldoutExperiment(listed),
+		newLinkedHoldoutExperiment(next),
+	}}
+	onAddedFlag := func(e *eventproto.EvaluationEvent) { e.FeatureId = "flag-added" }
+	evaluations := []publisher.Message{
+		// Inside the window of the listed group only.
+		newLinkedHoldoutEvaluation(t, "e-added-target", users.outside, onAddedFlag),
+		newLinkedHoldoutEvaluation(t, "e-listed-target", users.comparison, nil),
+		newLinkedHoldoutEvaluation(t, "e-next-window", users.outside, func(e *eventproto.EvaluationEvent) {
+			e.Timestamp = next.StartAt
+		}),
+		// Inside the window of no internal experiment.
+		newLinkedHoldoutEvaluation(t, "e-between-the-windows", users.outside, func(e *eventproto.EvaluationEvent) {
+			onAddedFlag(e)
+			e.Timestamp = linkedHoldoutStopAt
+		}),
+	}
+	goals := []publisher.Message{
+		newLinkedHoldoutGoal(t, "g-listed-outside", "goal-holdout", users.outside),
+		newLinkedHoldoutGoal(t, "g-next-outside", "goal-next", users.outside),
+	}
+	ctrl := gomock.NewController(t)
+	m := newLinkedTestMocks(ctrl)
+	m.expectRedis(t, experiments, &aoproto.AutoOpsRules{})
+	m.expectMeasuredGroups(t, listed)
+	m.expectPublish(nil)
+	lp := newLinkedHoldoutPublisher(m)
+	now := time.Unix(linkedHoldoutStartAt+100, 0)
+	lp.now = func() time.Time { return now }
+	assert.Empty(t, lp.Publish(context.Background(), linkedTestEnvID, goals, evaluations))
+	assert.ElementsMatch(t,
+		[]string{"e-added-target", "e-listed-target", "e-next-window"}, m.published[topicEvaluationDWH],
+	)
+	assert.ElementsMatch(t, []string{"g-listed-outside", "g-next-outside"}, m.published[topicGoalDWH])
+	targets := lp.targets[linkedTargetsKey(linkedTestEnvID, linkedTargetsExperiments)]
+	require.NotNil(t, targets)
+	assert.Equal(t, now.Add(linkedHoldoutUnreadMemoryCacheTTL), targets.expiresAt)
+}
+
 // The groups are read again once the shorter time has passed, and the rule
 // is then the one of the group.
 func TestLinkedEventPublisherReadsMeasuredGroupsAgain(t *testing.T) {

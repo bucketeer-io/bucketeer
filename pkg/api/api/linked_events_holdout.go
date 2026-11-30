@@ -31,18 +31,18 @@ import (
 const (
 	// linkedHoldoutUnreadMemoryCacheTTL is how long the experiment targets
 	// are kept in memory when the group of an internal experiment could not
-	// be read. Every evaluation event inside the window of that experiment
-	// is published in the meantime, so the groups are read again sooner
-	// than linkedEventsMemoryCacheTTL.
+	// be read. Every evaluation event inside the window of an internal
+	// experiment is published in the meantime, so the groups are read again
+	// sooner than linkedEventsMemoryCacheTTL.
 	linkedHoldoutUnreadMemoryCacheTTL = 10 * time.Second
 
 	typeHoldoutMeasuredGroups = "HoldoutMeasuredGroups"
 
 	// codeHoldoutLinked counts the evaluation events that only the holdout
 	// rule published, and codeHoldoutGroupNotRead the ones among them that
-	// were published because the group of an internal experiment could not
-	// be read. codeHoldoutOutOfRange counts the goal events the HASH range
-	// test kept off the dedicated topic.
+	// were published because the measured groups could not be relied on.
+	// codeHoldoutOutOfRange counts the goal events the HASH range test kept
+	// off the dedicated topic.
 	codeHoldoutLinked       = "Linked"
 	codeHoldoutGroupNotRead = "GroupNotRead"
 	codeHoldoutOutOfRange   = "OutOfRange"
@@ -60,18 +60,20 @@ const (
 // The subscriber decides what an event counts for. This rule only has to
 // publish every event the subscriber writes a row for, so it is wider where
 // the gateway knows less: it tests the window of the group in place of the
-// windows of its internal experiments, and it publishes whole windows when a
-// group could not be read.
+// windows of its internal experiments, and it publishes whole windows when
+// the measured groups cannot be relied on.
 type linkedHoldoutTargets struct {
 	// features holds, by flag ID, the periods in which a measured group
 	// targeted the flag.
 	features map[string][]linkedHoldoutTarget
-	// unread holds the windows of the internal experiments whose group is
-	// not in the measured groups that were read. The target flags and the
-	// ranges of such a group are not known.
+	// unread holds the windows of the internal experiments when the measured
+	// groups that were read cannot be relied on: the target flags and the
+	// ranges of their groups are then not known. It is empty when the groups
+	// were read and include the group of every internal experiment.
 	unread []linkedHoldoutWindow
 	// hashGoals holds, by goal ID, the HASH groups whose internal
-	// experiments are the only experiments that have the goal.
+	// experiments are the only experiments that have the goal. It is empty
+	// when unread is not.
 	hashGoals map[string][]*linkedHoldoutGroup
 }
 
@@ -109,7 +111,8 @@ const (
 	// group, of a user the group measures.
 	linkedHoldoutGroupMatch
 	// linkedHoldoutUnreadMatch is an event inside the window of an internal
-	// experiment whose group could not be read.
+	// experiment, published because the measured groups could not be relied
+	// on.
 	linkedHoldoutUnreadMatch
 )
 
@@ -223,9 +226,13 @@ func (t *linkedTargets) skipsHoldoutGoal(e *eventproto.GoalEvent) bool {
 //
 // The measured groups are read from the cache only. When they cannot be
 // read, or the list lacks the group of an internal experiment, which is also
-// what the empty list written after a failed read does, the rule publishes
-// every evaluation event inside the window of that experiment. It never
-// fails: the events of the environment are published without it.
+// what the empty list written after a failed read does, the list is older
+// than the experiments. The subscriber then reads every group again, so
+// what the list says about the other groups may be outdated as well. The
+// rule then publishes every evaluation event inside the window of any
+// internal experiment, and tests no goal. What the list has is still used,
+// because it can only add events. It never fails: the events of the
+// environment are published without it.
 func (p *LinkedEventPublisher) buildHoldoutTargets(
 	environmentID string,
 	experiments []*experimentproto.Experiment,
@@ -256,15 +263,25 @@ func (p *LinkedEventPublisher) buildHoldoutTargets(
 			})
 		}
 	}
+	notRead := 0
+	for _, exp := range experiments {
+		if exp.Kind != experimentproto.Experiment_HOLDOUT {
+			continue
+		}
+		if _, read := groups[exp.FeatureId]; !read {
+			notRead++
+		}
+	}
 	// A goal is tested against the ranges only when every experiment that
-	// has it is the internal experiment of a HASH group that was read.
+	// has it is the internal experiment of a HASH group, and the groups can
+	// be relied on.
 	untested := make(map[string]struct{})
 	for _, exp := range experiments {
 		var hashGroup *linkedHoldoutGroup
 		if exp.Kind == experimentproto.Experiment_HOLDOUT {
-			g, read := groups[exp.FeatureId]
+			g := groups[exp.FeatureId]
 			switch {
-			case !read:
+			case notRead > 0:
 				t.unread = append(t.unread, linkedHoldoutWindow{startAt: exp.StartAt, stopAt: exp.StopAt})
 			case g.group.AssignmentType == ftproto.HoldoutGroup_HASH:
 				hashGroup = g
@@ -282,10 +299,10 @@ func (p *LinkedEventPublisher) buildHoldoutTargets(
 	for goalID := range untested {
 		delete(t.hashGoals, goalID)
 	}
-	if len(t.unread) > 0 {
+	if notRead > 0 {
 		p.logger.Warn("The group of an internal experiment is not in the measured holdout groups",
 			zap.String("environmentId", environmentID),
-			zap.Int("internalExperiments", len(t.unread)),
+			zap.Int("internalExperiments", notRead),
 		)
 	}
 	return t

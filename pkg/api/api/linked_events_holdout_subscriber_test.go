@@ -69,6 +69,10 @@ const (
 	// The measured groups are from before the last group had an internal
 	// experiment.
 	linkedGeneratedGroupsOlder
+	// The measured groups are from before the last group had an internal
+	// experiment, and from before some targets of the other groups were
+	// added.
+	linkedGeneratedGroupsOlderWithoutTargets
 	// The experiments are from before the analysis period of a group
 	// started: they lack the internal experiment of that period.
 	linkedGeneratedExperimentsOlder
@@ -84,6 +88,7 @@ func (c linkedGeneratedCaches) String() string {
 		"measured groups have no entry",
 		"measured groups are the empty list",
 		"measured groups are older than the experiments",
+		"measured groups are older than the experiments and lack targets",
 		"experiments are older than the measured groups",
 		"experiments are from before the manual stop",
 	}[c]
@@ -126,6 +131,10 @@ func newLinkedGeneratedScenario(rng *rand.Rand, caches linkedGeneratedCaches) *l
 	timestamps = append(timestamps, s.experiments[0].StopAt)
 
 	groups := 1 + rng.Intn(3)
+	if caches == linkedGeneratedGroupsOlderWithoutTargets {
+		// A group besides the one the measured groups lack.
+		groups = 2 + rng.Intn(2)
+	}
 	for i := range groups {
 		last := i == groups-1
 		startAt := linkedGeneratedBase + int64(i)*10*linkedGeneratedDay
@@ -252,6 +261,18 @@ func newLinkedGeneratedScenario(rng *rand.Rand, caches linkedGeneratedCaches) *l
 		s.cachedGroups = &ftproto.HoldoutGroups{}
 	case linkedGeneratedGroupsOlder:
 		s.cachedGroups = &ftproto.HoldoutGroups{HoldoutGroups: s.groups[:len(s.groups)-1]}
+	case linkedGeneratedGroupsOlderWithoutTargets:
+		s.cachedGroups = &ftproto.HoldoutGroups{}
+		for _, group := range s.groups[:len(s.groups)-1] {
+			older := proto.Clone(group).(*ftproto.HoldoutGroup)
+			older.Features = nil
+			for _, f := range group.Features {
+				if rng.Intn(2) == 0 {
+					older.Features = append(older.Features, f)
+				}
+			}
+			s.cachedGroups.HoldoutGroups = append(s.cachedGroups.HoldoutGroups, older)
+		}
 	default:
 		s.cachedGroups = &ftproto.HoldoutGroups{HoldoutGroups: s.groups}
 	}
@@ -457,7 +478,7 @@ func TestLinkedEventPublisherPublishesEveryEventTheSubscriberWrites(t *testing.T
 		flagRows, inHoldout, notInHoldout    int
 		inHoldoutOutsideRange, bothRowsEvent int
 	}
-	const seeds = 36
+	const seeds = 42
 	results := make([]result, seeds)
 	t.Run("scenarios", func(t *testing.T) {
 		for seed := range seeds {
