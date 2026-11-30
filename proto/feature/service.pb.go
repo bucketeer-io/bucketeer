@@ -6033,7 +6033,7 @@ var file_proto_feature_service_proto_rawDesc = []byte{
 	0x54, 0x55, 0x53, 0x5f, 0x41, 0x4c, 0x52, 0x45, 0x41, 0x44, 0x59, 0x5f, 0x45, 0x58, 0x49, 0x53,
 	0x54, 0x53, 0x10, 0x02, 0x12, 0x24, 0x0a, 0x20, 0x42, 0x55, 0x4c, 0x4b, 0x5f, 0x43, 0x4c, 0x4f,
 	0x4e, 0x45, 0x5f, 0x46, 0x45, 0x41, 0x54, 0x55, 0x52, 0x45, 0x5f, 0x53, 0x54, 0x41, 0x54, 0x55,
-	0x53, 0x5f, 0x46, 0x41, 0x49, 0x4c, 0x45, 0x44, 0x10, 0x03, 0x32, 0xc9, 0xc1, 0x01, 0x0a, 0x0e,
+	0x53, 0x5f, 0x46, 0x41, 0x49, 0x4c, 0x45, 0x44, 0x10, 0x03, 0x32, 0xad, 0xcb, 0x01, 0x0a, 0x0e,
 	0x46, 0x65, 0x61, 0x74, 0x75, 0x72, 0x65, 0x53, 0x65, 0x72, 0x76, 0x69, 0x63, 0x65, 0x12, 0xb8,
 	0x07, 0x0a, 0x0a, 0x47, 0x65, 0x74, 0x46, 0x65, 0x61, 0x74, 0x75, 0x72, 0x65, 0x12, 0x24, 0x2e,
 	0x62, 0x75, 0x63, 0x6b, 0x65, 0x74, 0x65, 0x65, 0x72, 0x2e, 0x66, 0x65, 0x61, 0x74, 0x75, 0x72,
@@ -7582,11 +7582,89 @@ var file_proto_feature_service_proto_rawDesc = []byte{
 	0x67, 0x61, 0x6e, 0x69, 0x7a, 0x61, 0x74, 0x69, 0x6f, 0x6e, 0x20, 0x41, 0x64, 0x6d, 0x69, 0x6e,
 	0x2e, 0x2a, 0x24, 0x77, 0x65, 0x62, 0x2e, 0x76, 0x31, 0x2e, 0x68, 0x6f, 0x6c, 0x64, 0x6f, 0x75,
 	0x74, 0x5f, 0x67, 0x72, 0x6f, 0x75, 0x70, 0x2e, 0x72, 0x65, 0x6d, 0x6f, 0x76, 0x65, 0x5f, 0x66,
-	0x65, 0x61, 0x74, 0x75, 0x72, 0x65, 0x73, 0x42, 0x34, 0x5a, 0x32, 0x67, 0x69, 0x74, 0x68, 0x75,
-	0x62, 0x2e, 0x63, 0x6f, 0x6d, 0x2f, 0x62, 0x75, 0x63, 0x6b, 0x65, 0x74, 0x65, 0x65, 0x72, 0x2d,
-	0x69, 0x6f, 0x2f, 0x62, 0x75, 0x63, 0x6b, 0x65, 0x74, 0x65, 0x65, 0x72, 0x2f, 0x76, 0x32, 0x2f,
-	0x70, 0x72, 0x6f, 0x74, 0x6f, 0x2f, 0x66, 0x65, 0x61, 0x74, 0x75, 0x72, 0x65, 0x62, 0x06, 0x70,
-	0x72, 0x6f, 0x74, 0x6f, 0x33,
+	0x65, 0x61, 0x74, 0x75, 0x72, 0x65, 0x73, 0x12, 0x9b, 0x03, 0x0a, 0x1d, 0x47, 0x65, 0x74, 0x48,
+	0x6f, 0x6c, 0x64, 0x6f, 0x75, 0x74, 0x47, 0x72, 0x6f, 0x75, 0x70, 0x43, 0x6f, 0x76, 0x65, 0x72,
+	0x61, 0x67, 0x65, 0x52, 0x65, 0x70, 0x6f, 0x72, 0x74, 0x12, 0x37, 0x2e, 0x62, 0x75, 0x63, 0x6b,
+	0x65, 0x74, 0x65, 0x65, 0x72, 0x2e, 0x66, 0x65, 0x61, 0x74, 0x75, 0x72, 0x65, 0x2e, 0x47, 0x65,
+	0x74, 0x48, 0x6f, 0x6c, 0x64, 0x6f, 0x75, 0x74, 0x47, 0x72, 0x6f, 0x75, 0x70, 0x43, 0x6f, 0x76,
+	0x65, 0x72, 0x61, 0x67, 0x65, 0x52, 0x65, 0x70, 0x6f, 0x72, 0x74, 0x52, 0x65, 0x71, 0x75, 0x65,
+	0x73, 0x74, 0x1a, 0x38, 0x2e, 0x62, 0x75, 0x63, 0x6b, 0x65, 0x74, 0x65, 0x65, 0x72, 0x2e, 0x66,
+	0x65, 0x61, 0x74, 0x75, 0x72, 0x65, 0x2e, 0x47, 0x65, 0x74, 0x48, 0x6f, 0x6c, 0x64, 0x6f, 0x75,
+	0x74, 0x47, 0x72, 0x6f, 0x75, 0x70, 0x43, 0x6f, 0x76, 0x65, 0x72, 0x61, 0x67, 0x65, 0x52, 0x65,
+	0x70, 0x6f, 0x72, 0x74, 0x52, 0x65, 0x73, 0x70, 0x6f, 0x6e, 0x73, 0x65, 0x22, 0x86, 0x02, 0x82,
+	0xd3, 0xe4, 0x93, 0x02, 0x23, 0x12, 0x21, 0x2f, 0x76, 0x31, 0x2f, 0x68, 0x6f, 0x6c, 0x64, 0x6f,
+	0x75, 0x74, 0x5f, 0x67, 0x72, 0x6f, 0x75, 0x70, 0x2f, 0x63, 0x6f, 0x76, 0x65, 0x72, 0x61, 0x67,
+	0x65, 0x5f, 0x72, 0x65, 0x70, 0x6f, 0x72, 0x74, 0x92, 0x41, 0xd9, 0x01, 0x0a, 0x0d, 0x48, 0x6f,
+	0x6c, 0x64, 0x6f, 0x75, 0x74, 0x20, 0x47, 0x72, 0x6f, 0x75, 0x70, 0x12, 0x21, 0x47, 0x65, 0x74,
+	0x20, 0x48, 0x6f, 0x6c, 0x64, 0x6f, 0x75, 0x74, 0x20, 0x47, 0x72, 0x6f, 0x75, 0x70, 0x20, 0x43,
+	0x6f, 0x76, 0x65, 0x72, 0x61, 0x67, 0x65, 0x20, 0x52, 0x65, 0x70, 0x6f, 0x72, 0x74, 0x1a, 0x7b,
+	0x4c, 0x69, 0x73, 0x74, 0x20, 0x74, 0x68, 0x65, 0x20, 0x66, 0x6c, 0x61, 0x67, 0x73, 0x20, 0x63,
+	0x72, 0x65, 0x61, 0x74, 0x65, 0x64, 0x20, 0x64, 0x75, 0x72, 0x69, 0x6e, 0x67, 0x20, 0x74, 0x68,
+	0x65, 0x20, 0x70, 0x65, 0x72, 0x69, 0x6f, 0x64, 0x20, 0x6f, 0x66, 0x20, 0x61, 0x20, 0x68, 0x6f,
+	0x6c, 0x64, 0x6f, 0x75, 0x74, 0x20, 0x67, 0x72, 0x6f, 0x75, 0x70, 0x20, 0x74, 0x68, 0x61, 0x74,
+	0x20, 0x61, 0x72, 0x65, 0x20, 0x6e, 0x6f, 0x74, 0x20, 0x74, 0x61, 0x72, 0x67, 0x65, 0x74, 0x73,
+	0x20, 0x6f, 0x66, 0x20, 0x74, 0x68, 0x65, 0x20, 0x67, 0x72, 0x6f, 0x75, 0x70, 0x2e, 0x20, 0x52,
+	0x65, 0x71, 0x75, 0x69, 0x72, 0x65, 0x73, 0x20, 0x45, 0x6e, 0x76, 0x69, 0x72, 0x6f, 0x6e, 0x6d,
+	0x65, 0x6e, 0x74, 0x20, 0x56, 0x69, 0x65, 0x77, 0x65, 0x72, 0x2e, 0x2a, 0x28, 0x77, 0x65, 0x62,
+	0x2e, 0x76, 0x31, 0x2e, 0x68, 0x6f, 0x6c, 0x64, 0x6f, 0x75, 0x74, 0x5f, 0x67, 0x72, 0x6f, 0x75,
+	0x70, 0x2e, 0x63, 0x6f, 0x76, 0x65, 0x72, 0x61, 0x67, 0x65, 0x5f, 0x72, 0x65, 0x70, 0x6f, 0x72,
+	0x74, 0x2e, 0x67, 0x65, 0x74, 0x12, 0x9f, 0x03, 0x0a, 0x20, 0x44, 0x69, 0x73, 0x6d, 0x69, 0x73,
+	0x73, 0x48, 0x6f, 0x6c, 0x64, 0x6f, 0x75, 0x74, 0x47, 0x72, 0x6f, 0x75, 0x70, 0x43, 0x6f, 0x76,
+	0x65, 0x72, 0x61, 0x67, 0x65, 0x45, 0x6e, 0x74, 0x72, 0x79, 0x12, 0x3a, 0x2e, 0x62, 0x75, 0x63,
+	0x6b, 0x65, 0x74, 0x65, 0x65, 0x72, 0x2e, 0x66, 0x65, 0x61, 0x74, 0x75, 0x72, 0x65, 0x2e, 0x44,
+	0x69, 0x73, 0x6d, 0x69, 0x73, 0x73, 0x48, 0x6f, 0x6c, 0x64, 0x6f, 0x75, 0x74, 0x47, 0x72, 0x6f,
+	0x75, 0x70, 0x43, 0x6f, 0x76, 0x65, 0x72, 0x61, 0x67, 0x65, 0x45, 0x6e, 0x74, 0x72, 0x79, 0x52,
+	0x65, 0x71, 0x75, 0x65, 0x73, 0x74, 0x1a, 0x3b, 0x2e, 0x62, 0x75, 0x63, 0x6b, 0x65, 0x74, 0x65,
+	0x65, 0x72, 0x2e, 0x66, 0x65, 0x61, 0x74, 0x75, 0x72, 0x65, 0x2e, 0x44, 0x69, 0x73, 0x6d, 0x69,
+	0x73, 0x73, 0x48, 0x6f, 0x6c, 0x64, 0x6f, 0x75, 0x74, 0x47, 0x72, 0x6f, 0x75, 0x70, 0x43, 0x6f,
+	0x76, 0x65, 0x72, 0x61, 0x67, 0x65, 0x45, 0x6e, 0x74, 0x72, 0x79, 0x52, 0x65, 0x73, 0x70, 0x6f,
+	0x6e, 0x73, 0x65, 0x22, 0x81, 0x02, 0x82, 0xd3, 0xe4, 0x93, 0x02, 0x2e, 0x22, 0x29, 0x2f, 0x76,
+	0x31, 0x2f, 0x68, 0x6f, 0x6c, 0x64, 0x6f, 0x75, 0x74, 0x5f, 0x67, 0x72, 0x6f, 0x75, 0x70, 0x2f,
+	0x63, 0x6f, 0x76, 0x65, 0x72, 0x61, 0x67, 0x65, 0x5f, 0x72, 0x65, 0x70, 0x6f, 0x72, 0x74, 0x2f,
+	0x64, 0x69, 0x73, 0x6d, 0x69, 0x73, 0x73, 0x3a, 0x01, 0x2a, 0x92, 0x41, 0xc9, 0x01, 0x0a, 0x0d,
+	0x48, 0x6f, 0x6c, 0x64, 0x6f, 0x75, 0x74, 0x20, 0x47, 0x72, 0x6f, 0x75, 0x70, 0x12, 0x24, 0x44,
+	0x69, 0x73, 0x6d, 0x69, 0x73, 0x73, 0x20, 0x48, 0x6f, 0x6c, 0x64, 0x6f, 0x75, 0x74, 0x20, 0x47,
+	0x72, 0x6f, 0x75, 0x70, 0x20, 0x43, 0x6f, 0x76, 0x65, 0x72, 0x61, 0x67, 0x65, 0x20, 0x45, 0x6e,
+	0x74, 0x72, 0x79, 0x1a, 0x64, 0x44, 0x69, 0x73, 0x6d, 0x69, 0x73, 0x73, 0x20, 0x61, 0x6e, 0x20,
+	0x65, 0x6e, 0x74, 0x72, 0x79, 0x20, 0x6f, 0x66, 0x20, 0x74, 0x68, 0x65, 0x20, 0x63, 0x6f, 0x76,
+	0x65, 0x72, 0x61, 0x67, 0x65, 0x20, 0x72, 0x65, 0x70, 0x6f, 0x72, 0x74, 0x20, 0x6f, 0x66, 0x20,
+	0x61, 0x20, 0x68, 0x6f, 0x6c, 0x64, 0x6f, 0x75, 0x74, 0x20, 0x67, 0x72, 0x6f, 0x75, 0x70, 0x20,
+	0x77, 0x69, 0x74, 0x68, 0x20, 0x61, 0x20, 0x6e, 0x6f, 0x74, 0x65, 0x2e, 0x20, 0x52, 0x65, 0x71,
+	0x75, 0x69, 0x72, 0x65, 0x73, 0x20, 0x4f, 0x72, 0x67, 0x61, 0x6e, 0x69, 0x7a, 0x61, 0x74, 0x69,
+	0x6f, 0x6e, 0x20, 0x41, 0x64, 0x6d, 0x69, 0x6e, 0x2e, 0x2a, 0x2c, 0x77, 0x65, 0x62, 0x2e, 0x76,
+	0x31, 0x2e, 0x68, 0x6f, 0x6c, 0x64, 0x6f, 0x75, 0x74, 0x5f, 0x67, 0x72, 0x6f, 0x75, 0x70, 0x2e,
+	0x63, 0x6f, 0x76, 0x65, 0x72, 0x61, 0x67, 0x65, 0x5f, 0x72, 0x65, 0x70, 0x6f, 0x72, 0x74, 0x2e,
+	0x64, 0x69, 0x73, 0x6d, 0x69, 0x73, 0x73, 0x12, 0xa1, 0x03, 0x0a, 0x20, 0x52, 0x65, 0x73, 0x74,
+	0x6f, 0x72, 0x65, 0x48, 0x6f, 0x6c, 0x64, 0x6f, 0x75, 0x74, 0x47, 0x72, 0x6f, 0x75, 0x70, 0x43,
+	0x6f, 0x76, 0x65, 0x72, 0x61, 0x67, 0x65, 0x45, 0x6e, 0x74, 0x72, 0x79, 0x12, 0x3a, 0x2e, 0x62,
+	0x75, 0x63, 0x6b, 0x65, 0x74, 0x65, 0x65, 0x72, 0x2e, 0x66, 0x65, 0x61, 0x74, 0x75, 0x72, 0x65,
+	0x2e, 0x52, 0x65, 0x73, 0x74, 0x6f, 0x72, 0x65, 0x48, 0x6f, 0x6c, 0x64, 0x6f, 0x75, 0x74, 0x47,
+	0x72, 0x6f, 0x75, 0x70, 0x43, 0x6f, 0x76, 0x65, 0x72, 0x61, 0x67, 0x65, 0x45, 0x6e, 0x74, 0x72,
+	0x79, 0x52, 0x65, 0x71, 0x75, 0x65, 0x73, 0x74, 0x1a, 0x3b, 0x2e, 0x62, 0x75, 0x63, 0x6b, 0x65,
+	0x74, 0x65, 0x65, 0x72, 0x2e, 0x66, 0x65, 0x61, 0x74, 0x75, 0x72, 0x65, 0x2e, 0x52, 0x65, 0x73,
+	0x74, 0x6f, 0x72, 0x65, 0x48, 0x6f, 0x6c, 0x64, 0x6f, 0x75, 0x74, 0x47, 0x72, 0x6f, 0x75, 0x70,
+	0x43, 0x6f, 0x76, 0x65, 0x72, 0x61, 0x67, 0x65, 0x45, 0x6e, 0x74, 0x72, 0x79, 0x52, 0x65, 0x73,
+	0x70, 0x6f, 0x6e, 0x73, 0x65, 0x22, 0x83, 0x02, 0x82, 0xd3, 0xe4, 0x93, 0x02, 0x2e, 0x22, 0x29,
+	0x2f, 0x76, 0x31, 0x2f, 0x68, 0x6f, 0x6c, 0x64, 0x6f, 0x75, 0x74, 0x5f, 0x67, 0x72, 0x6f, 0x75,
+	0x70, 0x2f, 0x63, 0x6f, 0x76, 0x65, 0x72, 0x61, 0x67, 0x65, 0x5f, 0x72, 0x65, 0x70, 0x6f, 0x72,
+	0x74, 0x2f, 0x72, 0x65, 0x73, 0x74, 0x6f, 0x72, 0x65, 0x3a, 0x01, 0x2a, 0x92, 0x41, 0xcb, 0x01,
+	0x0a, 0x0d, 0x48, 0x6f, 0x6c, 0x64, 0x6f, 0x75, 0x74, 0x20, 0x47, 0x72, 0x6f, 0x75, 0x70, 0x12,
+	0x24, 0x52, 0x65, 0x73, 0x74, 0x6f, 0x72, 0x65, 0x20, 0x48, 0x6f, 0x6c, 0x64, 0x6f, 0x75, 0x74,
+	0x20, 0x47, 0x72, 0x6f, 0x75, 0x70, 0x20, 0x43, 0x6f, 0x76, 0x65, 0x72, 0x61, 0x67, 0x65, 0x20,
+	0x45, 0x6e, 0x74, 0x72, 0x79, 0x1a, 0x66, 0x55, 0x6e, 0x64, 0x6f, 0x20, 0x74, 0x68, 0x65, 0x20,
+	0x64, 0x69, 0x73, 0x6d, 0x69, 0x73, 0x73, 0x61, 0x6c, 0x20, 0x6f, 0x66, 0x20, 0x61, 0x6e, 0x20,
+	0x65, 0x6e, 0x74, 0x72, 0x79, 0x20, 0x6f, 0x66, 0x20, 0x74, 0x68, 0x65, 0x20, 0x63, 0x6f, 0x76,
+	0x65, 0x72, 0x61, 0x67, 0x65, 0x20, 0x72, 0x65, 0x70, 0x6f, 0x72, 0x74, 0x20, 0x6f, 0x66, 0x20,
+	0x61, 0x20, 0x68, 0x6f, 0x6c, 0x64, 0x6f, 0x75, 0x74, 0x20, 0x67, 0x72, 0x6f, 0x75, 0x70, 0x2e,
+	0x20, 0x52, 0x65, 0x71, 0x75, 0x69, 0x72, 0x65, 0x73, 0x20, 0x4f, 0x72, 0x67, 0x61, 0x6e, 0x69,
+	0x7a, 0x61, 0x74, 0x69, 0x6f, 0x6e, 0x20, 0x41, 0x64, 0x6d, 0x69, 0x6e, 0x2e, 0x2a, 0x2c, 0x77,
+	0x65, 0x62, 0x2e, 0x76, 0x31, 0x2e, 0x68, 0x6f, 0x6c, 0x64, 0x6f, 0x75, 0x74, 0x5f, 0x67, 0x72,
+	0x6f, 0x75, 0x70, 0x2e, 0x63, 0x6f, 0x76, 0x65, 0x72, 0x61, 0x67, 0x65, 0x5f, 0x72, 0x65, 0x70,
+	0x6f, 0x72, 0x74, 0x2e, 0x72, 0x65, 0x73, 0x74, 0x6f, 0x72, 0x65, 0x42, 0x34, 0x5a, 0x32, 0x67,
+	0x69, 0x74, 0x68, 0x75, 0x62, 0x2e, 0x63, 0x6f, 0x6d, 0x2f, 0x62, 0x75, 0x63, 0x6b, 0x65, 0x74,
+	0x65, 0x65, 0x72, 0x2d, 0x69, 0x6f, 0x2f, 0x62, 0x75, 0x63, 0x6b, 0x65, 0x74, 0x65, 0x65, 0x72,
+	0x2f, 0x76, 0x32, 0x2f, 0x70, 0x72, 0x6f, 0x74, 0x6f, 0x2f, 0x66, 0x65, 0x61, 0x74, 0x75, 0x72,
+	0x65, 0x62, 0x06, 0x70, 0x72, 0x6f, 0x74, 0x6f, 0x33,
 }
 
 var (
@@ -7730,17 +7808,23 @@ var file_proto_feature_service_proto_goTypes = []interface{}{
 	(*DeleteHoldoutGroupRequest)(nil),                   // 123: bucketeer.feature.DeleteHoldoutGroupRequest
 	(*AddHoldoutGroupFeaturesRequest)(nil),              // 124: bucketeer.feature.AddHoldoutGroupFeaturesRequest
 	(*RemoveHoldoutGroupFeaturesRequest)(nil),           // 125: bucketeer.feature.RemoveHoldoutGroupFeaturesRequest
-	(*CreateHoldoutGroupResponse)(nil),                  // 126: bucketeer.feature.CreateHoldoutGroupResponse
-	(*GetHoldoutGroupResponse)(nil),                     // 127: bucketeer.feature.GetHoldoutGroupResponse
-	(*ListHoldoutGroupsResponse)(nil),                   // 128: bucketeer.feature.ListHoldoutGroupsResponse
-	(*UpdateHoldoutGroupResponse)(nil),                  // 129: bucketeer.feature.UpdateHoldoutGroupResponse
-	(*StartHoldoutGroupResponse)(nil),                   // 130: bucketeer.feature.StartHoldoutGroupResponse
-	(*StartHoldoutGroupAnalysisResponse)(nil),           // 131: bucketeer.feature.StartHoldoutGroupAnalysisResponse
-	(*StopHoldoutGroupResponse)(nil),                    // 132: bucketeer.feature.StopHoldoutGroupResponse
-	(*ArchiveHoldoutGroupResponse)(nil),                 // 133: bucketeer.feature.ArchiveHoldoutGroupResponse
-	(*DeleteHoldoutGroupResponse)(nil),                  // 134: bucketeer.feature.DeleteHoldoutGroupResponse
-	(*AddHoldoutGroupFeaturesResponse)(nil),             // 135: bucketeer.feature.AddHoldoutGroupFeaturesResponse
-	(*RemoveHoldoutGroupFeaturesResponse)(nil),          // 136: bucketeer.feature.RemoveHoldoutGroupFeaturesResponse
+	(*GetHoldoutGroupCoverageReportRequest)(nil),        // 126: bucketeer.feature.GetHoldoutGroupCoverageReportRequest
+	(*DismissHoldoutGroupCoverageEntryRequest)(nil),     // 127: bucketeer.feature.DismissHoldoutGroupCoverageEntryRequest
+	(*RestoreHoldoutGroupCoverageEntryRequest)(nil),     // 128: bucketeer.feature.RestoreHoldoutGroupCoverageEntryRequest
+	(*CreateHoldoutGroupResponse)(nil),                  // 129: bucketeer.feature.CreateHoldoutGroupResponse
+	(*GetHoldoutGroupResponse)(nil),                     // 130: bucketeer.feature.GetHoldoutGroupResponse
+	(*ListHoldoutGroupsResponse)(nil),                   // 131: bucketeer.feature.ListHoldoutGroupsResponse
+	(*UpdateHoldoutGroupResponse)(nil),                  // 132: bucketeer.feature.UpdateHoldoutGroupResponse
+	(*StartHoldoutGroupResponse)(nil),                   // 133: bucketeer.feature.StartHoldoutGroupResponse
+	(*StartHoldoutGroupAnalysisResponse)(nil),           // 134: bucketeer.feature.StartHoldoutGroupAnalysisResponse
+	(*StopHoldoutGroupResponse)(nil),                    // 135: bucketeer.feature.StopHoldoutGroupResponse
+	(*ArchiveHoldoutGroupResponse)(nil),                 // 136: bucketeer.feature.ArchiveHoldoutGroupResponse
+	(*DeleteHoldoutGroupResponse)(nil),                  // 137: bucketeer.feature.DeleteHoldoutGroupResponse
+	(*AddHoldoutGroupFeaturesResponse)(nil),             // 138: bucketeer.feature.AddHoldoutGroupFeaturesResponse
+	(*RemoveHoldoutGroupFeaturesResponse)(nil),          // 139: bucketeer.feature.RemoveHoldoutGroupFeaturesResponse
+	(*GetHoldoutGroupCoverageReportResponse)(nil),       // 140: bucketeer.feature.GetHoldoutGroupCoverageReportResponse
+	(*DismissHoldoutGroupCoverageEntryResponse)(nil),    // 141: bucketeer.feature.DismissHoldoutGroupCoverageEntryResponse
+	(*RestoreHoldoutGroupCoverageEntryResponse)(nil),    // 142: bucketeer.feature.RestoreHoldoutGroupCoverageEntryResponse
 }
 var file_proto_feature_service_proto_depIdxs = []int32{
 	82,  // 0: bucketeer.feature.GetFeatureRequest.feature_version:type_name -> google.protobuf.Int32Value
@@ -7877,53 +7961,59 @@ var file_proto_feature_service_proto_depIdxs = []int32{
 	123, // 131: bucketeer.feature.FeatureService.DeleteHoldoutGroup:input_type -> bucketeer.feature.DeleteHoldoutGroupRequest
 	124, // 132: bucketeer.feature.FeatureService.AddHoldoutGroupFeatures:input_type -> bucketeer.feature.AddHoldoutGroupFeaturesRequest
 	125, // 133: bucketeer.feature.FeatureService.RemoveHoldoutGroupFeatures:input_type -> bucketeer.feature.RemoveHoldoutGroupFeaturesRequest
-	12,  // 134: bucketeer.feature.FeatureService.GetFeature:output_type -> bucketeer.feature.GetFeatureResponse
-	14,  // 135: bucketeer.feature.FeatureService.GetFeatures:output_type -> bucketeer.feature.GetFeaturesResponse
-	17,  // 136: bucketeer.feature.FeatureService.ListFeatures:output_type -> bucketeer.feature.ListFeaturesResponse
-	19,  // 137: bucketeer.feature.FeatureService.ListEnabledFeatures:output_type -> bucketeer.feature.ListEnabledFeaturesResponse
-	21,  // 138: bucketeer.feature.FeatureService.CreateFeature:output_type -> bucketeer.feature.CreateFeatureResponse
-	23,  // 139: bucketeer.feature.FeatureService.UpdateFeature:output_type -> bucketeer.feature.UpdateFeatureResponse
-	25,  // 140: bucketeer.feature.FeatureService.CreateScheduledFlagChange:output_type -> bucketeer.feature.CreateScheduledFlagChangeResponse
-	33,  // 141: bucketeer.feature.FeatureService.GetScheduledFlagChange:output_type -> bucketeer.feature.GetScheduledFlagChangeResponse
-	27,  // 142: bucketeer.feature.FeatureService.UpdateScheduledFlagChange:output_type -> bucketeer.feature.UpdateScheduledFlagChangeResponse
-	29,  // 143: bucketeer.feature.FeatureService.DeleteScheduledFlagChange:output_type -> bucketeer.feature.DeleteScheduledFlagChangeResponse
-	31,  // 144: bucketeer.feature.FeatureService.ListScheduledFlagChanges:output_type -> bucketeer.feature.ListScheduledFlagChangesResponse
-	35,  // 145: bucketeer.feature.FeatureService.ExecuteScheduledFlagChange:output_type -> bucketeer.feature.ExecuteScheduledFlagChangeResponse
-	37,  // 146: bucketeer.feature.FeatureService.GetScheduledFlagChangeSummary:output_type -> bucketeer.feature.GetScheduledFlagChangeSummaryResponse
-	39,  // 147: bucketeer.feature.FeatureService.DeleteFeature:output_type -> bucketeer.feature.DeleteFeatureResponse
-	41,  // 148: bucketeer.feature.FeatureService.CloneFeature:output_type -> bucketeer.feature.CloneFeatureResponse
-	44,  // 149: bucketeer.feature.FeatureService.BulkCloneFeature:output_type -> bucketeer.feature.BulkCloneFeatureResponse
-	46,  // 150: bucketeer.feature.FeatureService.CreateSegment:output_type -> bucketeer.feature.CreateSegmentResponse
-	48,  // 151: bucketeer.feature.FeatureService.GetSegment:output_type -> bucketeer.feature.GetSegmentResponse
-	50,  // 152: bucketeer.feature.FeatureService.ListSegments:output_type -> bucketeer.feature.ListSegmentsResponse
-	52,  // 153: bucketeer.feature.FeatureService.DeleteSegment:output_type -> bucketeer.feature.DeleteSegmentResponse
-	54,  // 154: bucketeer.feature.FeatureService.UpdateSegment:output_type -> bucketeer.feature.UpdateSegmentResponse
-	56,  // 155: bucketeer.feature.FeatureService.ListSegmentUsers:output_type -> bucketeer.feature.ListSegmentUsersResponse
-	58,  // 156: bucketeer.feature.FeatureService.BulkUploadSegmentUsers:output_type -> bucketeer.feature.BulkUploadSegmentUsersResponse
-	60,  // 157: bucketeer.feature.FeatureService.BulkDownloadSegmentUsers:output_type -> bucketeer.feature.BulkDownloadSegmentUsersResponse
-	62,  // 158: bucketeer.feature.FeatureService.EvaluateFeatures:output_type -> bucketeer.feature.EvaluateFeaturesResponse
-	64,  // 159: bucketeer.feature.FeatureService.DebugEvaluateFeatures:output_type -> bucketeer.feature.DebugEvaluateFeaturesResponse
-	66,  // 160: bucketeer.feature.FeatureService.ListTags:output_type -> bucketeer.feature.ListTagsResponse
-	68,  // 161: bucketeer.feature.FeatureService.CreateFlagTrigger:output_type -> bucketeer.feature.CreateFlagTriggerResponse
-	72,  // 162: bucketeer.feature.FeatureService.UpdateFlagTrigger:output_type -> bucketeer.feature.UpdateFlagTriggerResponse
-	70,  // 163: bucketeer.feature.FeatureService.DeleteFlagTrigger:output_type -> bucketeer.feature.DeleteFlagTriggerResponse
-	74,  // 164: bucketeer.feature.FeatureService.GetFlagTrigger:output_type -> bucketeer.feature.GetFlagTriggerResponse
-	76,  // 165: bucketeer.feature.FeatureService.ListFlagTriggers:output_type -> bucketeer.feature.ListFlagTriggersResponse
-	80,  // 166: bucketeer.feature.FeatureService.GetUserAttributeKeys:output_type -> bucketeer.feature.GetUserAttributeKeysResponse
-	78,  // 167: bucketeer.feature.FeatureService.FlagTriggerWebhook:output_type -> bucketeer.feature.FlagTriggerWebhookResponse
-	126, // 168: bucketeer.feature.FeatureService.CreateHoldoutGroup:output_type -> bucketeer.feature.CreateHoldoutGroupResponse
-	127, // 169: bucketeer.feature.FeatureService.GetHoldoutGroup:output_type -> bucketeer.feature.GetHoldoutGroupResponse
-	128, // 170: bucketeer.feature.FeatureService.ListHoldoutGroups:output_type -> bucketeer.feature.ListHoldoutGroupsResponse
-	129, // 171: bucketeer.feature.FeatureService.UpdateHoldoutGroup:output_type -> bucketeer.feature.UpdateHoldoutGroupResponse
-	130, // 172: bucketeer.feature.FeatureService.StartHoldoutGroup:output_type -> bucketeer.feature.StartHoldoutGroupResponse
-	131, // 173: bucketeer.feature.FeatureService.StartHoldoutGroupAnalysis:output_type -> bucketeer.feature.StartHoldoutGroupAnalysisResponse
-	132, // 174: bucketeer.feature.FeatureService.StopHoldoutGroup:output_type -> bucketeer.feature.StopHoldoutGroupResponse
-	133, // 175: bucketeer.feature.FeatureService.ArchiveHoldoutGroup:output_type -> bucketeer.feature.ArchiveHoldoutGroupResponse
-	134, // 176: bucketeer.feature.FeatureService.DeleteHoldoutGroup:output_type -> bucketeer.feature.DeleteHoldoutGroupResponse
-	135, // 177: bucketeer.feature.FeatureService.AddHoldoutGroupFeatures:output_type -> bucketeer.feature.AddHoldoutGroupFeaturesResponse
-	136, // 178: bucketeer.feature.FeatureService.RemoveHoldoutGroupFeatures:output_type -> bucketeer.feature.RemoveHoldoutGroupFeaturesResponse
-	134, // [134:179] is the sub-list for method output_type
-	89,  // [89:134] is the sub-list for method input_type
+	126, // 134: bucketeer.feature.FeatureService.GetHoldoutGroupCoverageReport:input_type -> bucketeer.feature.GetHoldoutGroupCoverageReportRequest
+	127, // 135: bucketeer.feature.FeatureService.DismissHoldoutGroupCoverageEntry:input_type -> bucketeer.feature.DismissHoldoutGroupCoverageEntryRequest
+	128, // 136: bucketeer.feature.FeatureService.RestoreHoldoutGroupCoverageEntry:input_type -> bucketeer.feature.RestoreHoldoutGroupCoverageEntryRequest
+	12,  // 137: bucketeer.feature.FeatureService.GetFeature:output_type -> bucketeer.feature.GetFeatureResponse
+	14,  // 138: bucketeer.feature.FeatureService.GetFeatures:output_type -> bucketeer.feature.GetFeaturesResponse
+	17,  // 139: bucketeer.feature.FeatureService.ListFeatures:output_type -> bucketeer.feature.ListFeaturesResponse
+	19,  // 140: bucketeer.feature.FeatureService.ListEnabledFeatures:output_type -> bucketeer.feature.ListEnabledFeaturesResponse
+	21,  // 141: bucketeer.feature.FeatureService.CreateFeature:output_type -> bucketeer.feature.CreateFeatureResponse
+	23,  // 142: bucketeer.feature.FeatureService.UpdateFeature:output_type -> bucketeer.feature.UpdateFeatureResponse
+	25,  // 143: bucketeer.feature.FeatureService.CreateScheduledFlagChange:output_type -> bucketeer.feature.CreateScheduledFlagChangeResponse
+	33,  // 144: bucketeer.feature.FeatureService.GetScheduledFlagChange:output_type -> bucketeer.feature.GetScheduledFlagChangeResponse
+	27,  // 145: bucketeer.feature.FeatureService.UpdateScheduledFlagChange:output_type -> bucketeer.feature.UpdateScheduledFlagChangeResponse
+	29,  // 146: bucketeer.feature.FeatureService.DeleteScheduledFlagChange:output_type -> bucketeer.feature.DeleteScheduledFlagChangeResponse
+	31,  // 147: bucketeer.feature.FeatureService.ListScheduledFlagChanges:output_type -> bucketeer.feature.ListScheduledFlagChangesResponse
+	35,  // 148: bucketeer.feature.FeatureService.ExecuteScheduledFlagChange:output_type -> bucketeer.feature.ExecuteScheduledFlagChangeResponse
+	37,  // 149: bucketeer.feature.FeatureService.GetScheduledFlagChangeSummary:output_type -> bucketeer.feature.GetScheduledFlagChangeSummaryResponse
+	39,  // 150: bucketeer.feature.FeatureService.DeleteFeature:output_type -> bucketeer.feature.DeleteFeatureResponse
+	41,  // 151: bucketeer.feature.FeatureService.CloneFeature:output_type -> bucketeer.feature.CloneFeatureResponse
+	44,  // 152: bucketeer.feature.FeatureService.BulkCloneFeature:output_type -> bucketeer.feature.BulkCloneFeatureResponse
+	46,  // 153: bucketeer.feature.FeatureService.CreateSegment:output_type -> bucketeer.feature.CreateSegmentResponse
+	48,  // 154: bucketeer.feature.FeatureService.GetSegment:output_type -> bucketeer.feature.GetSegmentResponse
+	50,  // 155: bucketeer.feature.FeatureService.ListSegments:output_type -> bucketeer.feature.ListSegmentsResponse
+	52,  // 156: bucketeer.feature.FeatureService.DeleteSegment:output_type -> bucketeer.feature.DeleteSegmentResponse
+	54,  // 157: bucketeer.feature.FeatureService.UpdateSegment:output_type -> bucketeer.feature.UpdateSegmentResponse
+	56,  // 158: bucketeer.feature.FeatureService.ListSegmentUsers:output_type -> bucketeer.feature.ListSegmentUsersResponse
+	58,  // 159: bucketeer.feature.FeatureService.BulkUploadSegmentUsers:output_type -> bucketeer.feature.BulkUploadSegmentUsersResponse
+	60,  // 160: bucketeer.feature.FeatureService.BulkDownloadSegmentUsers:output_type -> bucketeer.feature.BulkDownloadSegmentUsersResponse
+	62,  // 161: bucketeer.feature.FeatureService.EvaluateFeatures:output_type -> bucketeer.feature.EvaluateFeaturesResponse
+	64,  // 162: bucketeer.feature.FeatureService.DebugEvaluateFeatures:output_type -> bucketeer.feature.DebugEvaluateFeaturesResponse
+	66,  // 163: bucketeer.feature.FeatureService.ListTags:output_type -> bucketeer.feature.ListTagsResponse
+	68,  // 164: bucketeer.feature.FeatureService.CreateFlagTrigger:output_type -> bucketeer.feature.CreateFlagTriggerResponse
+	72,  // 165: bucketeer.feature.FeatureService.UpdateFlagTrigger:output_type -> bucketeer.feature.UpdateFlagTriggerResponse
+	70,  // 166: bucketeer.feature.FeatureService.DeleteFlagTrigger:output_type -> bucketeer.feature.DeleteFlagTriggerResponse
+	74,  // 167: bucketeer.feature.FeatureService.GetFlagTrigger:output_type -> bucketeer.feature.GetFlagTriggerResponse
+	76,  // 168: bucketeer.feature.FeatureService.ListFlagTriggers:output_type -> bucketeer.feature.ListFlagTriggersResponse
+	80,  // 169: bucketeer.feature.FeatureService.GetUserAttributeKeys:output_type -> bucketeer.feature.GetUserAttributeKeysResponse
+	78,  // 170: bucketeer.feature.FeatureService.FlagTriggerWebhook:output_type -> bucketeer.feature.FlagTriggerWebhookResponse
+	129, // 171: bucketeer.feature.FeatureService.CreateHoldoutGroup:output_type -> bucketeer.feature.CreateHoldoutGroupResponse
+	130, // 172: bucketeer.feature.FeatureService.GetHoldoutGroup:output_type -> bucketeer.feature.GetHoldoutGroupResponse
+	131, // 173: bucketeer.feature.FeatureService.ListHoldoutGroups:output_type -> bucketeer.feature.ListHoldoutGroupsResponse
+	132, // 174: bucketeer.feature.FeatureService.UpdateHoldoutGroup:output_type -> bucketeer.feature.UpdateHoldoutGroupResponse
+	133, // 175: bucketeer.feature.FeatureService.StartHoldoutGroup:output_type -> bucketeer.feature.StartHoldoutGroupResponse
+	134, // 176: bucketeer.feature.FeatureService.StartHoldoutGroupAnalysis:output_type -> bucketeer.feature.StartHoldoutGroupAnalysisResponse
+	135, // 177: bucketeer.feature.FeatureService.StopHoldoutGroup:output_type -> bucketeer.feature.StopHoldoutGroupResponse
+	136, // 178: bucketeer.feature.FeatureService.ArchiveHoldoutGroup:output_type -> bucketeer.feature.ArchiveHoldoutGroupResponse
+	137, // 179: bucketeer.feature.FeatureService.DeleteHoldoutGroup:output_type -> bucketeer.feature.DeleteHoldoutGroupResponse
+	138, // 180: bucketeer.feature.FeatureService.AddHoldoutGroupFeatures:output_type -> bucketeer.feature.AddHoldoutGroupFeaturesResponse
+	139, // 181: bucketeer.feature.FeatureService.RemoveHoldoutGroupFeatures:output_type -> bucketeer.feature.RemoveHoldoutGroupFeaturesResponse
+	140, // 182: bucketeer.feature.FeatureService.GetHoldoutGroupCoverageReport:output_type -> bucketeer.feature.GetHoldoutGroupCoverageReportResponse
+	141, // 183: bucketeer.feature.FeatureService.DismissHoldoutGroupCoverageEntry:output_type -> bucketeer.feature.DismissHoldoutGroupCoverageEntryResponse
+	142, // 184: bucketeer.feature.FeatureService.RestoreHoldoutGroupCoverageEntry:output_type -> bucketeer.feature.RestoreHoldoutGroupCoverageEntryResponse
+	137, // [137:185] is the sub-list for method output_type
+	89,  // [89:137] is the sub-list for method input_type
 	89,  // [89:89] is the sub-list for extension type_name
 	89,  // [89:89] is the sub-list for extension extendee
 	0,   // [0:89] is the sub-list for field type_name
@@ -8876,6 +8966,9 @@ type FeatureServiceClient interface {
 	DeleteHoldoutGroup(ctx context.Context, in *DeleteHoldoutGroupRequest, opts ...grpc.CallOption) (*DeleteHoldoutGroupResponse, error)
 	AddHoldoutGroupFeatures(ctx context.Context, in *AddHoldoutGroupFeaturesRequest, opts ...grpc.CallOption) (*AddHoldoutGroupFeaturesResponse, error)
 	RemoveHoldoutGroupFeatures(ctx context.Context, in *RemoveHoldoutGroupFeaturesRequest, opts ...grpc.CallOption) (*RemoveHoldoutGroupFeaturesResponse, error)
+	GetHoldoutGroupCoverageReport(ctx context.Context, in *GetHoldoutGroupCoverageReportRequest, opts ...grpc.CallOption) (*GetHoldoutGroupCoverageReportResponse, error)
+	DismissHoldoutGroupCoverageEntry(ctx context.Context, in *DismissHoldoutGroupCoverageEntryRequest, opts ...grpc.CallOption) (*DismissHoldoutGroupCoverageEntryResponse, error)
+	RestoreHoldoutGroupCoverageEntry(ctx context.Context, in *RestoreHoldoutGroupCoverageEntryRequest, opts ...grpc.CallOption) (*RestoreHoldoutGroupCoverageEntryResponse, error)
 }
 
 type featureServiceClient struct {
@@ -9291,6 +9384,33 @@ func (c *featureServiceClient) RemoveHoldoutGroupFeatures(ctx context.Context, i
 	return out, nil
 }
 
+func (c *featureServiceClient) GetHoldoutGroupCoverageReport(ctx context.Context, in *GetHoldoutGroupCoverageReportRequest, opts ...grpc.CallOption) (*GetHoldoutGroupCoverageReportResponse, error) {
+	out := new(GetHoldoutGroupCoverageReportResponse)
+	err := c.cc.Invoke(ctx, "/bucketeer.feature.FeatureService/GetHoldoutGroupCoverageReport", in, out, opts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *featureServiceClient) DismissHoldoutGroupCoverageEntry(ctx context.Context, in *DismissHoldoutGroupCoverageEntryRequest, opts ...grpc.CallOption) (*DismissHoldoutGroupCoverageEntryResponse, error) {
+	out := new(DismissHoldoutGroupCoverageEntryResponse)
+	err := c.cc.Invoke(ctx, "/bucketeer.feature.FeatureService/DismissHoldoutGroupCoverageEntry", in, out, opts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *featureServiceClient) RestoreHoldoutGroupCoverageEntry(ctx context.Context, in *RestoreHoldoutGroupCoverageEntryRequest, opts ...grpc.CallOption) (*RestoreHoldoutGroupCoverageEntryResponse, error) {
+	out := new(RestoreHoldoutGroupCoverageEntryResponse)
+	err := c.cc.Invoke(ctx, "/bucketeer.feature.FeatureService/RestoreHoldoutGroupCoverageEntry", in, out, opts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // FeatureServiceServer is the server API for FeatureService service.
 type FeatureServiceServer interface {
 	GetFeature(context.Context, *GetFeatureRequest) (*GetFeatureResponse, error)
@@ -9338,6 +9458,9 @@ type FeatureServiceServer interface {
 	DeleteHoldoutGroup(context.Context, *DeleteHoldoutGroupRequest) (*DeleteHoldoutGroupResponse, error)
 	AddHoldoutGroupFeatures(context.Context, *AddHoldoutGroupFeaturesRequest) (*AddHoldoutGroupFeaturesResponse, error)
 	RemoveHoldoutGroupFeatures(context.Context, *RemoveHoldoutGroupFeaturesRequest) (*RemoveHoldoutGroupFeaturesResponse, error)
+	GetHoldoutGroupCoverageReport(context.Context, *GetHoldoutGroupCoverageReportRequest) (*GetHoldoutGroupCoverageReportResponse, error)
+	DismissHoldoutGroupCoverageEntry(context.Context, *DismissHoldoutGroupCoverageEntryRequest) (*DismissHoldoutGroupCoverageEntryResponse, error)
+	RestoreHoldoutGroupCoverageEntry(context.Context, *RestoreHoldoutGroupCoverageEntryRequest) (*RestoreHoldoutGroupCoverageEntryResponse, error)
 }
 
 // UnimplementedFeatureServiceServer can be embedded to have forward compatible implementations.
@@ -9478,6 +9601,15 @@ func (*UnimplementedFeatureServiceServer) AddHoldoutGroupFeatures(context.Contex
 }
 func (*UnimplementedFeatureServiceServer) RemoveHoldoutGroupFeatures(context.Context, *RemoveHoldoutGroupFeaturesRequest) (*RemoveHoldoutGroupFeaturesResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method RemoveHoldoutGroupFeatures not implemented")
+}
+func (*UnimplementedFeatureServiceServer) GetHoldoutGroupCoverageReport(context.Context, *GetHoldoutGroupCoverageReportRequest) (*GetHoldoutGroupCoverageReportResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method GetHoldoutGroupCoverageReport not implemented")
+}
+func (*UnimplementedFeatureServiceServer) DismissHoldoutGroupCoverageEntry(context.Context, *DismissHoldoutGroupCoverageEntryRequest) (*DismissHoldoutGroupCoverageEntryResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method DismissHoldoutGroupCoverageEntry not implemented")
+}
+func (*UnimplementedFeatureServiceServer) RestoreHoldoutGroupCoverageEntry(context.Context, *RestoreHoldoutGroupCoverageEntryRequest) (*RestoreHoldoutGroupCoverageEntryResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method RestoreHoldoutGroupCoverageEntry not implemented")
 }
 
 func RegisterFeatureServiceServer(s *grpc.Server, srv FeatureServiceServer) {
@@ -10294,6 +10426,60 @@ func _FeatureService_RemoveHoldoutGroupFeatures_Handler(srv interface{}, ctx con
 	return interceptor(ctx, in, info, handler)
 }
 
+func _FeatureService_GetHoldoutGroupCoverageReport_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GetHoldoutGroupCoverageReportRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(FeatureServiceServer).GetHoldoutGroupCoverageReport(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: "/bucketeer.feature.FeatureService/GetHoldoutGroupCoverageReport",
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(FeatureServiceServer).GetHoldoutGroupCoverageReport(ctx, req.(*GetHoldoutGroupCoverageReportRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _FeatureService_DismissHoldoutGroupCoverageEntry_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(DismissHoldoutGroupCoverageEntryRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(FeatureServiceServer).DismissHoldoutGroupCoverageEntry(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: "/bucketeer.feature.FeatureService/DismissHoldoutGroupCoverageEntry",
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(FeatureServiceServer).DismissHoldoutGroupCoverageEntry(ctx, req.(*DismissHoldoutGroupCoverageEntryRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _FeatureService_RestoreHoldoutGroupCoverageEntry_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(RestoreHoldoutGroupCoverageEntryRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(FeatureServiceServer).RestoreHoldoutGroupCoverageEntry(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: "/bucketeer.feature.FeatureService/RestoreHoldoutGroupCoverageEntry",
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(FeatureServiceServer).RestoreHoldoutGroupCoverageEntry(ctx, req.(*RestoreHoldoutGroupCoverageEntryRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 var _FeatureService_serviceDesc = grpc.ServiceDesc{
 	ServiceName: "bucketeer.feature.FeatureService",
 	HandlerType: (*FeatureServiceServer)(nil),
@@ -10477,6 +10663,18 @@ var _FeatureService_serviceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "RemoveHoldoutGroupFeatures",
 			Handler:    _FeatureService_RemoveHoldoutGroupFeatures_Handler,
+		},
+		{
+			MethodName: "GetHoldoutGroupCoverageReport",
+			Handler:    _FeatureService_GetHoldoutGroupCoverageReport_Handler,
+		},
+		{
+			MethodName: "DismissHoldoutGroupCoverageEntry",
+			Handler:    _FeatureService_DismissHoldoutGroupCoverageEntry_Handler,
+		},
+		{
+			MethodName: "RestoreHoldoutGroupCoverageEntry",
+			Handler:    _FeatureService_RestoreHoldoutGroupCoverageEntry_Handler,
 		},
 	},
 	Streams:  []grpc.StreamDesc{},
