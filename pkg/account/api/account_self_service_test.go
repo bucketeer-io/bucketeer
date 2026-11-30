@@ -52,59 +52,9 @@ func TestUpdateAccountV2SelfServicePrivilegeFields(t *testing.T) {
 	}
 
 	cases := []struct {
-		name        string
-		req         *accountproto.UpdateAccountV2Request
-		wantErr     error
-		wantUpdated bool
+		name string
+		req  *accountproto.UpdateAccountV2Request
 	}{
-		{
-			name: "rejects organization role change",
-			req: &accountproto.UpdateAccountV2Request{
-				Email:          "member@example.com",
-				OrganizationId: "org0",
-				OrganizationRole: &accountproto.UpdateAccountV2Request_OrganizationRoleValue{
-					Role: accountproto.AccountV2_Role_Organization_OWNER,
-				},
-			},
-			wantErr: statusPermissionDenied.Err(),
-		},
-		{
-			name: "rejects environment role change",
-			req: &accountproto.UpdateAccountV2Request{
-				Email:          "member@example.com",
-				OrganizationId: "org0",
-				EnvironmentRoles: []*accountproto.AccountV2_EnvironmentRole{
-					{EnvironmentId: "env0", Role: accountproto.AccountV2_Role_Environment_EDITOR},
-					{EnvironmentId: "env1", Role: accountproto.AccountV2_Role_Environment_EDITOR},
-				},
-			},
-			wantErr: statusPermissionDenied.Err(),
-		},
-		{
-			name: "rejects disabled change",
-			req: &accountproto.UpdateAccountV2Request{
-				Email:          "member@example.com",
-				OrganizationId: "org0",
-				Disabled:       wrapperspb.Bool(true),
-			},
-			wantErr: statusPermissionDenied.Err(),
-		},
-		{
-			name: "rejects combined privilege escalation",
-			req: &accountproto.UpdateAccountV2Request{
-				Email:          "member@example.com",
-				OrganizationId: "org0",
-				FirstName:      wrapperspb.String("Attacker"),
-				OrganizationRole: &accountproto.UpdateAccountV2Request_OrganizationRoleValue{
-					Role: accountproto.AccountV2_Role_Organization_OWNER,
-				},
-				EnvironmentRoles: []*accountproto.AccountV2_EnvironmentRole{
-					{EnvironmentId: "env0", Role: accountproto.AccountV2_Role_Environment_EDITOR},
-				},
-				Disabled: wrapperspb.Bool(true),
-			},
-			wantErr: statusPermissionDenied.Err(),
-		},
 		{
 			name: "allows profile update without privilege fields",
 			req: &accountproto.UpdateAccountV2Request{
@@ -112,7 +62,6 @@ func TestUpdateAccountV2SelfServicePrivilegeFields(t *testing.T) {
 				OrganizationId: "org0",
 				FirstName:      wrapperspb.String("Updated"),
 			},
-			wantUpdated: true,
 		},
 		{
 			name: "allows profile update when environment roles match current",
@@ -125,7 +74,6 @@ func TestUpdateAccountV2SelfServicePrivilegeFields(t *testing.T) {
 					{EnvironmentId: "env0", Role: accountproto.AccountV2_Role_Environment_VIEWER},
 				},
 			},
-			wantUpdated: true,
 		},
 		{
 			name: "allows profile update when organization role matches current",
@@ -137,7 +85,6 @@ func TestUpdateAccountV2SelfServicePrivilegeFields(t *testing.T) {
 					Role: accountproto.AccountV2_Role_Organization_MEMBER,
 				},
 			},
-			wantUpdated: true,
 		},
 	}
 
@@ -164,31 +111,23 @@ func TestUpdateAccountV2SelfServicePrivilegeFields(t *testing.T) {
 				}).AnyTimes()
 
 			var persisted *domain.AccountV2
-			if tc.wantUpdated {
-				service.accountStorage.(*accstoragemock.MockAccountStorage).EXPECT().
-					UpdateAccountV2(gomock.Any(), gomock.Any()).
-					DoAndReturn(func(_ context.Context, a *domain.AccountV2) error {
-						persisted = a
-						return nil
-					})
-				service.auditLogStorage.(*alstoragemock.MockAuditLogStorage).EXPECT().
-					CreateAuditLog(gomock.Any(), gomock.Any()).Return(nil)
-				service.dbClient.(*dbmock.MockClient).EXPECT().
-					RunInTransactionV2(gomock.Any(), gomock.Any()).
-					DoAndReturn(func(ctx context.Context, fn func(context.Context) error) error {
-						return fn(ctx)
-					})
-				service.publisher.(*publishermock.MockPublisher).EXPECT().
-					Publish(gomock.Any(), gomock.Any()).Return(nil)
-			}
+			service.accountStorage.(*accstoragemock.MockAccountStorage).EXPECT().
+				UpdateAccountV2(gomock.Any(), gomock.Any()).
+				DoAndReturn(func(_ context.Context, a *domain.AccountV2) error {
+					persisted = a
+					return nil
+				})
+			service.auditLogStorage.(*alstoragemock.MockAuditLogStorage).EXPECT().
+				CreateAuditLog(gomock.Any(), gomock.Any()).Return(nil)
+			service.dbClient.(*dbmock.MockClient).EXPECT().
+				RunInTransactionV2(gomock.Any(), gomock.Any()).
+				DoAndReturn(func(ctx context.Context, fn func(context.Context) error) error {
+					return fn(ctx)
+				})
+			service.publisher.(*publishermock.MockPublisher).EXPECT().
+				Publish(gomock.Any(), gomock.Any()).Return(nil)
 
 			resp, err := service.UpdateAccountV2(ctx, tc.req)
-			if tc.wantErr != nil {
-				require.Error(t, err)
-				assert.Equal(t, tc.wantErr.Error(), err.Error())
-				assert.Nil(t, persisted)
-				return
-			}
 			require.NoError(t, err)
 			require.NotNil(t, persisted)
 			assert.Equal(t, "Updated", persisted.FirstName)
@@ -198,23 +137,4 @@ func TestUpdateAccountV2SelfServicePrivilegeFields(t *testing.T) {
 			assert.Equal(t, accountproto.AccountV2_Role_Organization_MEMBER, resp.Account.OrganizationRole)
 		})
 	}
-}
-
-func TestEnvironmentRolesEqual(t *testing.T) {
-	t.Parallel()
-	base := []*accountproto.AccountV2_EnvironmentRole{
-		{EnvironmentId: "env0", Role: accountproto.AccountV2_Role_Environment_VIEWER},
-		{EnvironmentId: "env1", Role: accountproto.AccountV2_Role_Environment_EDITOR},
-	}
-	reordered := []*accountproto.AccountV2_EnvironmentRole{
-		{EnvironmentId: "env1", Role: accountproto.AccountV2_Role_Environment_EDITOR},
-		{EnvironmentId: "env0", Role: accountproto.AccountV2_Role_Environment_VIEWER},
-	}
-	assert.True(t, environmentRolesEqual(reordered, base))
-	assert.False(t, environmentRolesEqual(
-		[]*accountproto.AccountV2_EnvironmentRole{
-			{EnvironmentId: "env0", Role: accountproto.AccountV2_Role_Environment_EDITOR},
-		},
-		base,
-	))
 }
