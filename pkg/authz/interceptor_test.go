@@ -355,36 +355,32 @@ func TestStreamInterceptor(t *testing.T) {
 func TestCallerFromContext(t *testing.T) {
 	t.Parallel()
 	patterns := []struct {
-		desc       string
-		ctx        context.Context
-		expected   Caller
-		expectedOK bool
+		desc     string
+		ctx      context.Context
+		expected Caller
 	}{
 		{desc: "no token", ctx: context.Background()},
-		{desc: "user", ctx: userCtx("viewer@example.com"), expected: user("viewer@example.com"), expectedOK: true},
-		{desc: "service", ctx: serviceCtx(""), expected: Caller{Email: "service@example.com", Service: LegacyService}, expectedOK: true},
+		{desc: "user", ctx: userCtx("viewer@example.com"), expected: user("viewer@example.com")},
+		{desc: "service", ctx: serviceCtx(""), expected: Caller{Email: "service@example.com", Service: LegacyService}},
 		{
 			desc: "service token without system admin is a user",
 			ctx: context.WithValue(context.Background(), rpc.AccessTokenKey, &token.AccessToken{
 				Email:          "service@example.com",
 				IsServiceToken: true,
 			}),
-			expected:   user("service@example.com"),
-			expectedOK: true,
+			expected: user("service@example.com"),
 		},
-		{desc: "relayed", ctx: serviceCtx("viewer@example.com"), expected: relayed("viewer@example.com"), expectedOK: true},
+		{desc: "relayed", ctx: serviceCtx("viewer@example.com"), expected: relayed("viewer@example.com")},
 	}
 	for _, p := range patterns {
 		t.Run(p.desc, func(t *testing.T) {
-			actual, ok := CallerFromContext(p.ctx)
-			assert.Equal(t, p.expectedOK, ok)
-			assert.Equal(t, p.expected, actual)
+			assert.Equal(t, p.expected, CallerFromContext(p.ctx))
 		})
 	}
 }
 
-func TestSkipped(t *testing.T) {
+func TestIsGRPCInternal(t *testing.T) {
 	t.Parallel()
-	assert.True(t, skipped(healthCheck))
-	assert.False(t, skipped(getFeature))
+	assert.True(t, isGRPCInternal(healthCheck))
+	assert.False(t, isGRPCInternal(getFeature))
 }

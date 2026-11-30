@@ -102,18 +102,18 @@ func serviceOf(method string) string {
 	return service
 }
 
-// CallerFromContext builds the caller from the verified access token; false for an anonymous request.
-func CallerFromContext(ctx context.Context) (Caller, bool) {
+// CallerFromContext builds the caller from the verified access token; empty for an anonymous request.
+func CallerFromContext(ctx context.Context) Caller {
 	t, ok := rpc.GetAccessToken(ctx)
 	if !ok || t == nil {
-		return Caller{}, false
+		return Caller{}
 	}
 	caller := Caller{Email: t.Email}
 	if t.IsServiceToken && t.IsSystemAdmin {
 		// Service tokens carry no name yet (RFC 0050 step 2).
 		caller.Service = LegacyService
 	}
-	return caller.Relayed(ctx), true
+	return caller.Relayed(ctx)
 }
 
 // Unary returns the interceptor for unary RPCs.
@@ -124,14 +124,14 @@ func (i *Interceptor) Unary() grpc.UnaryServerInterceptor {
 		info *grpc.UnaryServerInfo,
 		handler grpc.UnaryHandler,
 	) (interface{}, error) {
-		if skipped(info.FullMethod) {
+		if isGRPCInternal(info.FullMethod) {
 			return handler(ctx, req)
 		}
 		mode := i.mode(info.FullMethod)
 		if mode == Shadow && !i.sampled() {
 			return handler(ctx, req)
 		}
-		caller, _ := CallerFromContext(ctx)
+		caller := CallerFromContext(ctx)
 		editor, authzErr := i.authorize(ctx, caller, info.FullMethod, req)
 		if mode == Enforce {
 			if authzErr != nil {
@@ -140,7 +140,7 @@ func (i *Interceptor) Unary() grpc.UnaryServerInterceptor {
 			return handler(WithEditor(ctx, editor), req)
 		}
 		resp, err := handler(ctx, req)
-		i.compare(caller, info.FullMethod, authzErr, err)
+		i.logDisagreement(caller, info.FullMethod, authzErr, err)
 		return resp, err
 	}
 }
@@ -153,7 +153,7 @@ func (i *Interceptor) Stream() grpc.StreamServerInterceptor {
 		info *grpc.StreamServerInfo,
 		handler grpc.StreamHandler,
 	) error {
-		if skipped(info.FullMethod) {
+		if isGRPCInternal(info.FullMethod) {
 			return handler(srv, ss)
 		}
 		mode := i.mode(info.FullMethod)
@@ -165,8 +165,8 @@ func (i *Interceptor) Stream() grpc.StreamServerInterceptor {
 		if stream.denied != nil {
 			return stream.denied
 		}
-		if mode == Shadow && stream.authorized {
-			i.compare(stream.caller, info.FullMethod, stream.authzErr, err)
+		if mode == Shadow && stream.checked {
+			i.logDisagreement(stream.caller, info.FullMethod, stream.authzErr, err)
 		}
 		return err
 	}
@@ -178,7 +178,7 @@ type authorizedStream struct {
 	method      string
 	ctx         context.Context
 	caller      Caller
-	authorized  bool
+	checked     bool
 	authzErr    error
 	denied      error
 }
@@ -194,12 +194,12 @@ func (s *authorizedStream) RecvMsg(m interface{}) error {
 	if err := s.ServerStream.RecvMsg(m); err != nil {
 		return err
 	}
-	if s.authorized {
+	if s.checked {
 		return nil
 	}
-	s.authorized = true
+	s.checked = true
 	ctx := s.ServerStream.Context()
-	s.caller, _ = CallerFromContext(ctx)
+	s.caller = CallerFromContext(ctx)
 	editor, err := s.interceptor.authorize(ctx, s.caller, s.method, m)
 	s.authzErr = err
 	if s.interceptor.mode(s.method) != Enforce {
@@ -226,8 +226,8 @@ func (i *Interceptor) authorize(
 	return i.authorizer.Authorize(ctx, caller, method, msg)
 }
 
-// compare logs a decision that disagrees with the handler's success, Unauthenticated or PermissionDenied.
-func (i *Interceptor) compare(caller Caller, method string, authzErr, handlerErr error) {
+// logDisagreement logs a decision that disagrees with the handler's success, Unauthenticated or PermissionDenied.
+func (i *Interceptor) logDisagreement(caller Caller, method string, authzErr, handlerErr error) {
 	fields := []zap.Field{
 		zap.String("method", method),
 		zap.String("email", caller.Email),
@@ -258,7 +258,7 @@ func (i *Interceptor) compare(caller Caller, method string, authzErr, handlerErr
 	}
 }
 
-// skipped is true for the methods gRPC itself serves, such as the health check.
-func skipped(method string) bool {
+// isGRPCInternal is true for the methods gRPC itself serves, such as the health check.
+func isGRPCInternal(method string) bool {
 	return strings.HasPrefix(method, "/grpc.")
 }

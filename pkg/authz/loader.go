@@ -24,17 +24,22 @@ import (
 	environmentproto "github.com/bucketeer-io/bucketeer/v2/proto/environment"
 )
 
-type accountLoader struct {
+type accountServiceLoader struct {
 	client accountproto.AccountServiceClient
 }
 
 // NewAccountLoader loads accounts through the account service.
 func NewAccountLoader(client accountproto.AccountServiceClient) AccountLoader {
-	return &accountLoader{client: client}
+	return &accountServiceLoader{client: client}
 }
 
-func (l *accountLoader) Account(ctx context.Context, email string, scope ScopeID) (*accountproto.AccountV2, error) {
-	if scope.Kind == OrganizationScope {
+func (l *accountServiceLoader) Account(
+	ctx context.Context,
+	email string,
+	scope ScopeID,
+) (*accountproto.AccountV2, error) {
+	switch scope.Kind {
+	case OrganizationScope:
 		resp, err := l.client.GetAccountV2(ctx, &accountproto.GetAccountV2Request{
 			Email:          email,
 			OrganizationId: scope.ID,
@@ -42,20 +47,23 @@ func (l *accountLoader) Account(ctx context.Context, email string, scope ScopeID
 		if err != nil {
 			return nil, err
 		}
-		return resp.Account, nil
+		return resp.GetAccount(), nil
+	case EnvironmentScope, OrganizationOfEnvironmentScope:
+		resp, err := l.client.GetAccountV2ByEnvironmentID(ctx, &accountproto.GetAccountV2ByEnvironmentIDRequest{
+			Email:         email,
+			EnvironmentId: scope.ID,
+		})
+		if err != nil {
+			return nil, err
+		}
+		return resp.GetAccount(), nil
+	default:
+		return nil, status.Errorf(codes.Internal, "authz: no account lookup for the %s scope", scope.Kind)
 	}
-	resp, err := l.client.GetAccountV2ByEnvironmentID(ctx, &accountproto.GetAccountV2ByEnvironmentIDRequest{
-		Email:         email,
-		EnvironmentId: scope.ID,
-	})
-	if err != nil {
-		return nil, err
-	}
-	return resp.Account, nil
 }
 
 // SystemAdmin loads the caller's enabled account in a system admin organization.
-func (l *accountLoader) SystemAdmin(ctx context.Context, email string) (*accountproto.AccountV2, error) {
+func (l *accountServiceLoader) SystemAdmin(ctx context.Context, email string) (*accountproto.AccountV2, error) {
 	resp, err := l.client.GetMyOrganizationsByEmail(ctx, &accountproto.GetMyOrganizationsByEmailRequest{
 		Email: email,
 	})

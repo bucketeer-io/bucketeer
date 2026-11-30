@@ -274,7 +274,7 @@ var WebRules = merge(
 	}),
 )
 
-// auditLogScope is checkScopeRole of the audit log service.
+// auditLogScope requires AuditLogRead in the organization if set, or system admin; and in the environment if set.
 func auditLogScope() Requirement {
 	return Need(AuditLogRead, InOrg("organization_id").IfSet()).Or(SystemAdmin()).
 		And(Need(AuditLogRead, InEnv("environment_id").IfSet()))

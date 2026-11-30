@@ -85,6 +85,12 @@ func TestAccountLoader(t *testing.T) {
 			},
 			expectedErr: notFound,
 		},
+		{
+			desc:        "unknown scope kind",
+			scope:       ScopeID{Kind: ScopeKind(0), ID: "x"},
+			setup:       func(*accountclientmock.MockClient) {},
+			expectedErr: status.Error(codes.Internal, "authz: no account lookup for the ScopeKind(0) scope"),
+		},
 	}
 	for _, p := range patterns {
 		t.Run(p.desc, func(t *testing.T) {
