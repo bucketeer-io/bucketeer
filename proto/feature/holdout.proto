@@ -314,3 +314,77 @@ message RemoveHoldoutGroupFeaturesRequest {
 message RemoveHoldoutGroupFeaturesResponse {
   HoldoutGroup holdout_group = 1;
 }
+
+// HoldoutGroupCoverageEntry is a flag in the coverage report of a holdout
+// group: a flag created in the environment during the period of the group
+// that is not archived or deleted and is not a current target of the group.
+message HoldoutGroupCoverageEntry {
+  string feature_id = 1;
+  string feature_name = 2;
+  int64 feature_created_at = 3;
+  // Whether the flag is enabled now. When it was enabled is not stored.
+  bool feature_enabled = 4;
+  string feature_maintainer = 5;
+  // When the flag was last removed from the group. 0 means the flag has
+  // never been a target of the group.
+  int64 removed_at = 6;
+  // Another WAITING, RUNNING or ANALYSIS group that has the flag as a
+  // current target. Empty when there is none. AddHoldoutGroupFeatures
+  // rejects the flag while it is set.
+  string other_holdout_group_id = 7;
+  string other_holdout_group_name = 8;
+  // Unset when the entry is not dismissed.
+  HoldoutGroupCoverageDismissal dismissal = 9;
+}
+
+message HoldoutGroupCoverageDismissal {
+  string holdout_group_id = 1;
+  string feature_id = 2;
+  string environment_id = 3;
+  string note = 4;
+  string dismissed_by = 5;
+  int64 dismissed_at = 6;
+}
+
+message GetHoldoutGroupCoverageReportRequest {
+  string id = 1 [(google.api.field_behavior) = REQUIRED];
+  string environment_id = 2 [(google.api.field_behavior) = REQUIRED];
+  // 0 returns the maximum page size.
+  int64 page_size = 3;
+  string cursor = 4;
+  // Unset returns every entry, true the dismissed entries, and false the
+  // entries that are not dismissed.
+  google.protobuf.BoolValue dismissed = 5;
+}
+
+message GetHoldoutGroupCoverageReportResponse {
+  // The report covers the flags created in [period_start_at, period_end_at).
+  // The two are equal when the period has not begun.
+  int64 period_start_at = 1;
+  int64 period_end_at = 2;
+  // Newest flag first.
+  repeated HoldoutGroupCoverageEntry entries = 3;
+  string cursor = 4;
+  int64 total_count = 5;
+}
+
+message DismissHoldoutGroupCoverageEntryRequest {
+  string id = 1 [(google.api.field_behavior) = REQUIRED];
+  string environment_id = 2 [(google.api.field_behavior) = REQUIRED];
+  string feature_id = 3 [(google.api.field_behavior) = REQUIRED];
+  // Why the flag is left out of the group. Dismissing an entry that is
+  // already dismissed replaces its note.
+  string note = 4 [(google.api.field_behavior) = REQUIRED];
+}
+
+message DismissHoldoutGroupCoverageEntryResponse {
+  HoldoutGroupCoverageDismissal dismissal = 1;
+}
+
+message RestoreHoldoutGroupCoverageEntryRequest {
+  string id = 1 [(google.api.field_behavior) = REQUIRED];
+  string environment_id = 2 [(google.api.field_behavior) = REQUIRED];
+  string feature_id = 3 [(google.api.field_behavior) = REQUIRED];
+}
+
+message RestoreHoldoutGroupCoverageEntryResponse {}

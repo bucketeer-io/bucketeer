@@ -2418,6 +2418,599 @@ func (x *RemoveHoldoutGroupFeaturesResponse) GetHoldoutGroup() *HoldoutGroup {
 	return nil
 }
 
+// HoldoutGroupCoverageEntry is a flag in the coverage report of a holdout
+// group: a flag created in the environment during the period of the group
+// that is not archived or deleted and is not a current target of the group.
+type HoldoutGroupCoverageEntry struct {
+	state         protoimpl.MessageState
+	sizeCache     protoimpl.SizeCache
+	unknownFields protoimpl.UnknownFields
+
+	FeatureId        string `protobuf:"bytes,1,opt,name=feature_id,json=featureId,proto3" json:"feature_id"`
+	FeatureName      string `protobuf:"bytes,2,opt,name=feature_name,json=featureName,proto3" json:"feature_name"`
+	FeatureCreatedAt int64  `protobuf:"varint,3,opt,name=feature_created_at,json=featureCreatedAt,proto3" json:"feature_created_at"`
+	// Whether the flag is enabled now. When it was enabled is not stored.
+	FeatureEnabled    bool   `protobuf:"varint,4,opt,name=feature_enabled,json=featureEnabled,proto3" json:"feature_enabled"`
+	FeatureMaintainer string `protobuf:"bytes,5,opt,name=feature_maintainer,json=featureMaintainer,proto3" json:"feature_maintainer"`
+	// When the flag was last removed from the group. 0 means the flag has
+	// never been a target of the group.
+	RemovedAt int64 `protobuf:"varint,6,opt,name=removed_at,json=removedAt,proto3" json:"removed_at"`
+	// Another WAITING, RUNNING or ANALYSIS group that has the flag as a
+	// current target. Empty when there is none. AddHoldoutGroupFeatures
+	// rejects the flag while it is set.
+	OtherHoldoutGroupId   string `protobuf:"bytes,7,opt,name=other_holdout_group_id,json=otherHoldoutGroupId,proto3" json:"other_holdout_group_id"`
+	OtherHoldoutGroupName string `protobuf:"bytes,8,opt,name=other_holdout_group_name,json=otherHoldoutGroupName,proto3" json:"other_holdout_group_name"`
+	// Unset when the entry is not dismissed.
+	Dismissal *HoldoutGroupCoverageDismissal `protobuf:"bytes,9,opt,name=dismissal,proto3" json:"dismissal"`
+}
+
+func (x *HoldoutGroupCoverageEntry) Reset() {
+	*x = HoldoutGroupCoverageEntry{}
+	if protoimpl.UnsafeEnabled {
+		mi := &file_proto_feature_holdout_proto_msgTypes[27]
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		ms.StoreMessageInfo(mi)
+	}
+}
+
+func (x *HoldoutGroupCoverageEntry) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*HoldoutGroupCoverageEntry) ProtoMessage() {}
+
+func (x *HoldoutGroupCoverageEntry) ProtoReflect() protoreflect.Message {
+	mi := &file_proto_feature_holdout_proto_msgTypes[27]
+	if protoimpl.UnsafeEnabled && x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use HoldoutGroupCoverageEntry.ProtoReflect.Descriptor instead.
+func (*HoldoutGroupCoverageEntry) Descriptor() ([]byte, []int) {
+	return file_proto_feature_holdout_proto_rawDescGZIP(), []int{27}
+}
+
+func (x *HoldoutGroupCoverageEntry) GetFeatureId() string {
+	if x != nil {
+		return x.FeatureId
+	}
+	return ""
+}
+
+func (x *HoldoutGroupCoverageEntry) GetFeatureName() string {
+	if x != nil {
+		return x.FeatureName
+	}
+	return ""
+}
+
+func (x *HoldoutGroupCoverageEntry) GetFeatureCreatedAt() int64 {
+	if x != nil {
+		return x.FeatureCreatedAt
+	}
+	return 0
+}
+
+func (x *HoldoutGroupCoverageEntry) GetFeatureEnabled() bool {
+	if x != nil {
+		return x.FeatureEnabled
+	}
+	return false
+}
+
+func (x *HoldoutGroupCoverageEntry) GetFeatureMaintainer() string {
+	if x != nil {
+		return x.FeatureMaintainer
+	}
+	return ""
+}
+
+func (x *HoldoutGroupCoverageEntry) GetRemovedAt() int64 {
+	if x != nil {
+		return x.RemovedAt
+	}
+	return 0
+}
+
+func (x *HoldoutGroupCoverageEntry) GetOtherHoldoutGroupId() string {
+	if x != nil {
+		return x.OtherHoldoutGroupId
+	}
+	return ""
+}
+
+func (x *HoldoutGroupCoverageEntry) GetOtherHoldoutGroupName() string {
+	if x != nil {
+		return x.OtherHoldoutGroupName
+	}
+	return ""
+}
+
+func (x *HoldoutGroupCoverageEntry) GetDismissal() *HoldoutGroupCoverageDismissal {
+	if x != nil {
+		return x.Dismissal
+	}
+	return nil
+}
+
+type HoldoutGroupCoverageDismissal struct {
+	state         protoimpl.MessageState
+	sizeCache     protoimpl.SizeCache
+	unknownFields protoimpl.UnknownFields
+
+	HoldoutGroupId string `protobuf:"bytes,1,opt,name=holdout_group_id,json=holdoutGroupId,proto3" json:"holdout_group_id"`
+	FeatureId      string `protobuf:"bytes,2,opt,name=feature_id,json=featureId,proto3" json:"feature_id"`
+	EnvironmentId  string `protobuf:"bytes,3,opt,name=environment_id,json=environmentId,proto3" json:"environment_id"`
+	Note           string `protobuf:"bytes,4,opt,name=note,proto3" json:"note"`
+	DismissedBy    string `protobuf:"bytes,5,opt,name=dismissed_by,json=dismissedBy,proto3" json:"dismissed_by"`
+	DismissedAt    int64  `protobuf:"varint,6,opt,name=dismissed_at,json=dismissedAt,proto3" json:"dismissed_at"`
+}
+
+func (x *HoldoutGroupCoverageDismissal) Reset() {
+	*x = HoldoutGroupCoverageDismissal{}
+	if protoimpl.UnsafeEnabled {
+		mi := &file_proto_feature_holdout_proto_msgTypes[28]
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		ms.StoreMessageInfo(mi)
+	}
+}
+
+func (x *HoldoutGroupCoverageDismissal) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*HoldoutGroupCoverageDismissal) ProtoMessage() {}
+
+func (x *HoldoutGroupCoverageDismissal) ProtoReflect() protoreflect.Message {
+	mi := &file_proto_feature_holdout_proto_msgTypes[28]
+	if protoimpl.UnsafeEnabled && x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use HoldoutGroupCoverageDismissal.ProtoReflect.Descriptor instead.
+func (*HoldoutGroupCoverageDismissal) Descriptor() ([]byte, []int) {
+	return file_proto_feature_holdout_proto_rawDescGZIP(), []int{28}
+}
+
+func (x *HoldoutGroupCoverageDismissal) GetHoldoutGroupId() string {
+	if x != nil {
+		return x.HoldoutGroupId
+	}
+	return ""
+}
+
+func (x *HoldoutGroupCoverageDismissal) GetFeatureId() string {
+	if x != nil {
+		return x.FeatureId
+	}
+	return ""
+}
+
+func (x *HoldoutGroupCoverageDismissal) GetEnvironmentId() string {
+	if x != nil {
+		return x.EnvironmentId
+	}
+	return ""
+}
+
+func (x *HoldoutGroupCoverageDismissal) GetNote() string {
+	if x != nil {
+		return x.Note
+	}
+	return ""
+}
+
+func (x *HoldoutGroupCoverageDismissal) GetDismissedBy() string {
+	if x != nil {
+		return x.DismissedBy
+	}
+	return ""
+}
+
+func (x *HoldoutGroupCoverageDismissal) GetDismissedAt() int64 {
+	if x != nil {
+		return x.DismissedAt
+	}
+	return 0
+}
+
+type GetHoldoutGroupCoverageReportRequest struct {
+	state         protoimpl.MessageState
+	sizeCache     protoimpl.SizeCache
+	unknownFields protoimpl.UnknownFields
+
+	Id            string `protobuf:"bytes,1,opt,name=id,proto3" json:"id"`
+	EnvironmentId string `protobuf:"bytes,2,opt,name=environment_id,json=environmentId,proto3" json:"environment_id"`
+	// 0 returns the maximum page size.
+	PageSize int64  `protobuf:"varint,3,opt,name=page_size,json=pageSize,proto3" json:"page_size"`
+	Cursor   string `protobuf:"bytes,4,opt,name=cursor,proto3" json:"cursor"`
+	// Unset returns every entry, true the dismissed entries, and false the
+	// entries that are not dismissed.
+	Dismissed *wrapperspb.BoolValue `protobuf:"bytes,5,opt,name=dismissed,proto3" json:"dismissed"`
+}
+
+func (x *GetHoldoutGroupCoverageReportRequest) Reset() {
+	*x = GetHoldoutGroupCoverageReportRequest{}
+	if protoimpl.UnsafeEnabled {
+		mi := &file_proto_feature_holdout_proto_msgTypes[29]
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		ms.StoreMessageInfo(mi)
+	}
+}
+
+func (x *GetHoldoutGroupCoverageReportRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GetHoldoutGroupCoverageReportRequest) ProtoMessage() {}
+
+func (x *GetHoldoutGroupCoverageReportRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_proto_feature_holdout_proto_msgTypes[29]
+	if protoimpl.UnsafeEnabled && x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GetHoldoutGroupCoverageReportRequest.ProtoReflect.Descriptor instead.
+func (*GetHoldoutGroupCoverageReportRequest) Descriptor() ([]byte, []int) {
+	return file_proto_feature_holdout_proto_rawDescGZIP(), []int{29}
+}
+
+func (x *GetHoldoutGroupCoverageReportRequest) GetId() string {
+	if x != nil {
+		return x.Id
+	}
+	return ""
+}
+
+func (x *GetHoldoutGroupCoverageReportRequest) GetEnvironmentId() string {
+	if x != nil {
+		return x.EnvironmentId
+	}
+	return ""
+}
+
+func (x *GetHoldoutGroupCoverageReportRequest) GetPageSize() int64 {
+	if x != nil {
+		return x.PageSize
+	}
+	return 0
+}
+
+func (x *GetHoldoutGroupCoverageReportRequest) GetCursor() string {
+	if x != nil {
+		return x.Cursor
+	}
+	return ""
+}
+
+func (x *GetHoldoutGroupCoverageReportRequest) GetDismissed() *wrapperspb.BoolValue {
+	if x != nil {
+		return x.Dismissed
+	}
+	return nil
+}
+
+type GetHoldoutGroupCoverageReportResponse struct {
+	state         protoimpl.MessageState
+	sizeCache     protoimpl.SizeCache
+	unknownFields protoimpl.UnknownFields
+
+	// The report covers the flags created in [period_start_at, period_end_at).
+	// The two are equal when the period has not begun.
+	PeriodStartAt int64 `protobuf:"varint,1,opt,name=period_start_at,json=periodStartAt,proto3" json:"period_start_at"`
+	PeriodEndAt   int64 `protobuf:"varint,2,opt,name=period_end_at,json=periodEndAt,proto3" json:"period_end_at"`
+	// Newest flag first.
+	Entries    []*HoldoutGroupCoverageEntry `protobuf:"bytes,3,rep,name=entries,proto3" json:"entries"`
+	Cursor     string                       `protobuf:"bytes,4,opt,name=cursor,proto3" json:"cursor"`
+	TotalCount int64                        `protobuf:"varint,5,opt,name=total_count,json=totalCount,proto3" json:"total_count"`
+}
+
+func (x *GetHoldoutGroupCoverageReportResponse) Reset() {
+	*x = GetHoldoutGroupCoverageReportResponse{}
+	if protoimpl.UnsafeEnabled {
+		mi := &file_proto_feature_holdout_proto_msgTypes[30]
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		ms.StoreMessageInfo(mi)
+	}
+}
+
+func (x *GetHoldoutGroupCoverageReportResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GetHoldoutGroupCoverageReportResponse) ProtoMessage() {}
+
+func (x *GetHoldoutGroupCoverageReportResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_proto_feature_holdout_proto_msgTypes[30]
+	if protoimpl.UnsafeEnabled && x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GetHoldoutGroupCoverageReportResponse.ProtoReflect.Descriptor instead.
+func (*GetHoldoutGroupCoverageReportResponse) Descriptor() ([]byte, []int) {
+	return file_proto_feature_holdout_proto_rawDescGZIP(), []int{30}
+}
+
+func (x *GetHoldoutGroupCoverageReportResponse) GetPeriodStartAt() int64 {
+	if x != nil {
+		return x.PeriodStartAt
+	}
+	return 0
+}
+
+func (x *GetHoldoutGroupCoverageReportResponse) GetPeriodEndAt() int64 {
+	if x != nil {
+		return x.PeriodEndAt
+	}
+	return 0
+}
+
+func (x *GetHoldoutGroupCoverageReportResponse) GetEntries() []*HoldoutGroupCoverageEntry {
+	if x != nil {
+		return x.Entries
+	}
+	return nil
+}
+
+func (x *GetHoldoutGroupCoverageReportResponse) GetCursor() string {
+	if x != nil {
+		return x.Cursor
+	}
+	return ""
+}
+
+func (x *GetHoldoutGroupCoverageReportResponse) GetTotalCount() int64 {
+	if x != nil {
+		return x.TotalCount
+	}
+	return 0
+}
+
+type DismissHoldoutGroupCoverageEntryRequest struct {
+	state         protoimpl.MessageState
+	sizeCache     protoimpl.SizeCache
+	unknownFields protoimpl.UnknownFields
+
+	Id            string `protobuf:"bytes,1,opt,name=id,proto3" json:"id"`
+	EnvironmentId string `protobuf:"bytes,2,opt,name=environment_id,json=environmentId,proto3" json:"environment_id"`
+	FeatureId     string `protobuf:"bytes,3,opt,name=feature_id,json=featureId,proto3" json:"feature_id"`
+	// Why the flag is left out of the group. Dismissing an entry that is
+	// already dismissed replaces its note.
+	Note string `protobuf:"bytes,4,opt,name=note,proto3" json:"note"`
+}
+
+func (x *DismissHoldoutGroupCoverageEntryRequest) Reset() {
+	*x = DismissHoldoutGroupCoverageEntryRequest{}
+	if protoimpl.UnsafeEnabled {
+		mi := &file_proto_feature_holdout_proto_msgTypes[31]
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		ms.StoreMessageInfo(mi)
+	}
+}
+
+func (x *DismissHoldoutGroupCoverageEntryRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*DismissHoldoutGroupCoverageEntryRequest) ProtoMessage() {}
+
+func (x *DismissHoldoutGroupCoverageEntryRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_proto_feature_holdout_proto_msgTypes[31]
+	if protoimpl.UnsafeEnabled && x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use DismissHoldoutGroupCoverageEntryRequest.ProtoReflect.Descriptor instead.
+func (*DismissHoldoutGroupCoverageEntryRequest) Descriptor() ([]byte, []int) {
+	return file_proto_feature_holdout_proto_rawDescGZIP(), []int{31}
+}
+
+func (x *DismissHoldoutGroupCoverageEntryRequest) GetId() string {
+	if x != nil {
+		return x.Id
+	}
+	return ""
+}
+
+func (x *DismissHoldoutGroupCoverageEntryRequest) GetEnvironmentId() string {
+	if x != nil {
+		return x.EnvironmentId
+	}
+	return ""
+}
+
+func (x *DismissHoldoutGroupCoverageEntryRequest) GetFeatureId() string {
+	if x != nil {
+		return x.FeatureId
+	}
+	return ""
+}
+
+func (x *DismissHoldoutGroupCoverageEntryRequest) GetNote() string {
+	if x != nil {
+		return x.Note
+	}
+	return ""
+}
+
+type DismissHoldoutGroupCoverageEntryResponse struct {
+	state         protoimpl.MessageState
+	sizeCache     protoimpl.SizeCache
+	unknownFields protoimpl.UnknownFields
+
+	Dismissal *HoldoutGroupCoverageDismissal `protobuf:"bytes,1,opt,name=dismissal,proto3" json:"dismissal"`
+}
+
+func (x *DismissHoldoutGroupCoverageEntryResponse) Reset() {
+	*x = DismissHoldoutGroupCoverageEntryResponse{}
+	if protoimpl.UnsafeEnabled {
+		mi := &file_proto_feature_holdout_proto_msgTypes[32]
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		ms.StoreMessageInfo(mi)
+	}
+}
+
+func (x *DismissHoldoutGroupCoverageEntryResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*DismissHoldoutGroupCoverageEntryResponse) ProtoMessage() {}
+
+func (x *DismissHoldoutGroupCoverageEntryResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_proto_feature_holdout_proto_msgTypes[32]
+	if protoimpl.UnsafeEnabled && x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use DismissHoldoutGroupCoverageEntryResponse.ProtoReflect.Descriptor instead.
+func (*DismissHoldoutGroupCoverageEntryResponse) Descriptor() ([]byte, []int) {
+	return file_proto_feature_holdout_proto_rawDescGZIP(), []int{32}
+}
+
+func (x *DismissHoldoutGroupCoverageEntryResponse) GetDismissal() *HoldoutGroupCoverageDismissal {
+	if x != nil {
+		return x.Dismissal
+	}
+	return nil
+}
+
+type RestoreHoldoutGroupCoverageEntryRequest struct {
+	state         protoimpl.MessageState
+	sizeCache     protoimpl.SizeCache
+	unknownFields protoimpl.UnknownFields
+
+	Id            string `protobuf:"bytes,1,opt,name=id,proto3" json:"id"`
+	EnvironmentId string `protobuf:"bytes,2,opt,name=environment_id,json=environmentId,proto3" json:"environment_id"`
+	FeatureId     string `protobuf:"bytes,3,opt,name=feature_id,json=featureId,proto3" json:"feature_id"`
+}
+
+func (x *RestoreHoldoutGroupCoverageEntryRequest) Reset() {
+	*x = RestoreHoldoutGroupCoverageEntryRequest{}
+	if protoimpl.UnsafeEnabled {
+		mi := &file_proto_feature_holdout_proto_msgTypes[33]
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		ms.StoreMessageInfo(mi)
+	}
+}
+
+func (x *RestoreHoldoutGroupCoverageEntryRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RestoreHoldoutGroupCoverageEntryRequest) ProtoMessage() {}
+
+func (x *RestoreHoldoutGroupCoverageEntryRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_proto_feature_holdout_proto_msgTypes[33]
+	if protoimpl.UnsafeEnabled && x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RestoreHoldoutGroupCoverageEntryRequest.ProtoReflect.Descriptor instead.
+func (*RestoreHoldoutGroupCoverageEntryRequest) Descriptor() ([]byte, []int) {
+	return file_proto_feature_holdout_proto_rawDescGZIP(), []int{33}
+}
+
+func (x *RestoreHoldoutGroupCoverageEntryRequest) GetId() string {
+	if x != nil {
+		return x.Id
+	}
+	return ""
+}
+
+func (x *RestoreHoldoutGroupCoverageEntryRequest) GetEnvironmentId() string {
+	if x != nil {
+		return x.EnvironmentId
+	}
+	return ""
+}
+
+func (x *RestoreHoldoutGroupCoverageEntryRequest) GetFeatureId() string {
+	if x != nil {
+		return x.FeatureId
+	}
+	return ""
+}
+
+type RestoreHoldoutGroupCoverageEntryResponse struct {
+	state         protoimpl.MessageState
+	sizeCache     protoimpl.SizeCache
+	unknownFields protoimpl.UnknownFields
+}
+
+func (x *RestoreHoldoutGroupCoverageEntryResponse) Reset() {
+	*x = RestoreHoldoutGroupCoverageEntryResponse{}
+	if protoimpl.UnsafeEnabled {
+		mi := &file_proto_feature_holdout_proto_msgTypes[34]
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		ms.StoreMessageInfo(mi)
+	}
+}
+
+func (x *RestoreHoldoutGroupCoverageEntryResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RestoreHoldoutGroupCoverageEntryResponse) ProtoMessage() {}
+
+func (x *RestoreHoldoutGroupCoverageEntryResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_proto_feature_holdout_proto_msgTypes[34]
+	if protoimpl.UnsafeEnabled && x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RestoreHoldoutGroupCoverageEntryResponse.ProtoReflect.Descriptor instead.
+func (*RestoreHoldoutGroupCoverageEntryResponse) Descriptor() ([]byte, []int) {
+	return file_proto_feature_holdout_proto_rawDescGZIP(), []int{34}
+}
+
 var File_proto_feature_holdout_proto protoreflect.FileDescriptor
 
 var file_proto_feature_holdout_proto_rawDesc = []byte{
@@ -2815,11 +3408,113 @@ var file_proto_feature_holdout_proto_rawDesc = []byte{
 	0x18, 0x01, 0x20, 0x01, 0x28, 0x0b, 0x32, 0x1f, 0x2e, 0x62, 0x75, 0x63, 0x6b, 0x65, 0x74, 0x65,
 	0x65, 0x72, 0x2e, 0x66, 0x65, 0x61, 0x74, 0x75, 0x72, 0x65, 0x2e, 0x48, 0x6f, 0x6c, 0x64, 0x6f,
 	0x75, 0x74, 0x47, 0x72, 0x6f, 0x75, 0x70, 0x52, 0x0c, 0x68, 0x6f, 0x6c, 0x64, 0x6f, 0x75, 0x74,
-	0x47, 0x72, 0x6f, 0x75, 0x70, 0x42, 0x34, 0x5a, 0x32, 0x67, 0x69, 0x74, 0x68, 0x75, 0x62, 0x2e,
-	0x63, 0x6f, 0x6d, 0x2f, 0x62, 0x75, 0x63, 0x6b, 0x65, 0x74, 0x65, 0x65, 0x72, 0x2d, 0x69, 0x6f,
-	0x2f, 0x62, 0x75, 0x63, 0x6b, 0x65, 0x74, 0x65, 0x65, 0x72, 0x2f, 0x76, 0x32, 0x2f, 0x70, 0x72,
-	0x6f, 0x74, 0x6f, 0x2f, 0x66, 0x65, 0x61, 0x74, 0x75, 0x72, 0x65, 0x62, 0x06, 0x70, 0x72, 0x6f,
-	0x74, 0x6f, 0x33,
+	0x47, 0x72, 0x6f, 0x75, 0x70, 0x22, 0xc0, 0x03, 0x0a, 0x19, 0x48, 0x6f, 0x6c, 0x64, 0x6f, 0x75,
+	0x74, 0x47, 0x72, 0x6f, 0x75, 0x70, 0x43, 0x6f, 0x76, 0x65, 0x72, 0x61, 0x67, 0x65, 0x45, 0x6e,
+	0x74, 0x72, 0x79, 0x12, 0x1d, 0x0a, 0x0a, 0x66, 0x65, 0x61, 0x74, 0x75, 0x72, 0x65, 0x5f, 0x69,
+	0x64, 0x18, 0x01, 0x20, 0x01, 0x28, 0x09, 0x52, 0x09, 0x66, 0x65, 0x61, 0x74, 0x75, 0x72, 0x65,
+	0x49, 0x64, 0x12, 0x21, 0x0a, 0x0c, 0x66, 0x65, 0x61, 0x74, 0x75, 0x72, 0x65, 0x5f, 0x6e, 0x61,
+	0x6d, 0x65, 0x18, 0x02, 0x20, 0x01, 0x28, 0x09, 0x52, 0x0b, 0x66, 0x65, 0x61, 0x74, 0x75, 0x72,
+	0x65, 0x4e, 0x61, 0x6d, 0x65, 0x12, 0x2c, 0x0a, 0x12, 0x66, 0x65, 0x61, 0x74, 0x75, 0x72, 0x65,
+	0x5f, 0x63, 0x72, 0x65, 0x61, 0x74, 0x65, 0x64, 0x5f, 0x61, 0x74, 0x18, 0x03, 0x20, 0x01, 0x28,
+	0x03, 0x52, 0x10, 0x66, 0x65, 0x61, 0x74, 0x75, 0x72, 0x65, 0x43, 0x72, 0x65, 0x61, 0x74, 0x65,
+	0x64, 0x41, 0x74, 0x12, 0x27, 0x0a, 0x0f, 0x66, 0x65, 0x61, 0x74, 0x75, 0x72, 0x65, 0x5f, 0x65,
+	0x6e, 0x61, 0x62, 0x6c, 0x65, 0x64, 0x18, 0x04, 0x20, 0x01, 0x28, 0x08, 0x52, 0x0e, 0x66, 0x65,
+	0x61, 0x74, 0x75, 0x72, 0x65, 0x45, 0x6e, 0x61, 0x62, 0x6c, 0x65, 0x64, 0x12, 0x2d, 0x0a, 0x12,
+	0x66, 0x65, 0x61, 0x74, 0x75, 0x72, 0x65, 0x5f, 0x6d, 0x61, 0x69, 0x6e, 0x74, 0x61, 0x69, 0x6e,
+	0x65, 0x72, 0x18, 0x05, 0x20, 0x01, 0x28, 0x09, 0x52, 0x11, 0x66, 0x65, 0x61, 0x74, 0x75, 0x72,
+	0x65, 0x4d, 0x61, 0x69, 0x6e, 0x74, 0x61, 0x69, 0x6e, 0x65, 0x72, 0x12, 0x1d, 0x0a, 0x0a, 0x72,
+	0x65, 0x6d, 0x6f, 0x76, 0x65, 0x64, 0x5f, 0x61, 0x74, 0x18, 0x06, 0x20, 0x01, 0x28, 0x03, 0x52,
+	0x09, 0x72, 0x65, 0x6d, 0x6f, 0x76, 0x65, 0x64, 0x41, 0x74, 0x12, 0x33, 0x0a, 0x16, 0x6f, 0x74,
+	0x68, 0x65, 0x72, 0x5f, 0x68, 0x6f, 0x6c, 0x64, 0x6f, 0x75, 0x74, 0x5f, 0x67, 0x72, 0x6f, 0x75,
+	0x70, 0x5f, 0x69, 0x64, 0x18, 0x07, 0x20, 0x01, 0x28, 0x09, 0x52, 0x13, 0x6f, 0x74, 0x68, 0x65,
+	0x72, 0x48, 0x6f, 0x6c, 0x64, 0x6f, 0x75, 0x74, 0x47, 0x72, 0x6f, 0x75, 0x70, 0x49, 0x64, 0x12,
+	0x37, 0x0a, 0x18, 0x6f, 0x74, 0x68, 0x65, 0x72, 0x5f, 0x68, 0x6f, 0x6c, 0x64, 0x6f, 0x75, 0x74,
+	0x5f, 0x67, 0x72, 0x6f, 0x75, 0x70, 0x5f, 0x6e, 0x61, 0x6d, 0x65, 0x18, 0x08, 0x20, 0x01, 0x28,
+	0x09, 0x52, 0x15, 0x6f, 0x74, 0x68, 0x65, 0x72, 0x48, 0x6f, 0x6c, 0x64, 0x6f, 0x75, 0x74, 0x47,
+	0x72, 0x6f, 0x75, 0x70, 0x4e, 0x61, 0x6d, 0x65, 0x12, 0x4e, 0x0a, 0x09, 0x64, 0x69, 0x73, 0x6d,
+	0x69, 0x73, 0x73, 0x61, 0x6c, 0x18, 0x09, 0x20, 0x01, 0x28, 0x0b, 0x32, 0x30, 0x2e, 0x62, 0x75,
+	0x63, 0x6b, 0x65, 0x74, 0x65, 0x65, 0x72, 0x2e, 0x66, 0x65, 0x61, 0x74, 0x75, 0x72, 0x65, 0x2e,
+	0x48, 0x6f, 0x6c, 0x64, 0x6f, 0x75, 0x74, 0x47, 0x72, 0x6f, 0x75, 0x70, 0x43, 0x6f, 0x76, 0x65,
+	0x72, 0x61, 0x67, 0x65, 0x44, 0x69, 0x73, 0x6d, 0x69, 0x73, 0x73, 0x61, 0x6c, 0x52, 0x09, 0x64,
+	0x69, 0x73, 0x6d, 0x69, 0x73, 0x73, 0x61, 0x6c, 0x22, 0xe9, 0x01, 0x0a, 0x1d, 0x48, 0x6f, 0x6c,
+	0x64, 0x6f, 0x75, 0x74, 0x47, 0x72, 0x6f, 0x75, 0x70, 0x43, 0x6f, 0x76, 0x65, 0x72, 0x61, 0x67,
+	0x65, 0x44, 0x69, 0x73, 0x6d, 0x69, 0x73, 0x73, 0x61, 0x6c, 0x12, 0x28, 0x0a, 0x10, 0x68, 0x6f,
+	0x6c, 0x64, 0x6f, 0x75, 0x74, 0x5f, 0x67, 0x72, 0x6f, 0x75, 0x70, 0x5f, 0x69, 0x64, 0x18, 0x01,
+	0x20, 0x01, 0x28, 0x09, 0x52, 0x0e, 0x68, 0x6f, 0x6c, 0x64, 0x6f, 0x75, 0x74, 0x47, 0x72, 0x6f,
+	0x75, 0x70, 0x49, 0x64, 0x12, 0x1d, 0x0a, 0x0a, 0x66, 0x65, 0x61, 0x74, 0x75, 0x72, 0x65, 0x5f,
+	0x69, 0x64, 0x18, 0x02, 0x20, 0x01, 0x28, 0x09, 0x52, 0x09, 0x66, 0x65, 0x61, 0x74, 0x75, 0x72,
+	0x65, 0x49, 0x64, 0x12, 0x25, 0x0a, 0x0e, 0x65, 0x6e, 0x76, 0x69, 0x72, 0x6f, 0x6e, 0x6d, 0x65,
+	0x6e, 0x74, 0x5f, 0x69, 0x64, 0x18, 0x03, 0x20, 0x01, 0x28, 0x09, 0x52, 0x0d, 0x65, 0x6e, 0x76,
+	0x69, 0x72, 0x6f, 0x6e, 0x6d, 0x65, 0x6e, 0x74, 0x49, 0x64, 0x12, 0x12, 0x0a, 0x04, 0x6e, 0x6f,
+	0x74, 0x65, 0x18, 0x04, 0x20, 0x01, 0x28, 0x09, 0x52, 0x04, 0x6e, 0x6f, 0x74, 0x65, 0x12, 0x21,
+	0x0a, 0x0c, 0x64, 0x69, 0x73, 0x6d, 0x69, 0x73, 0x73, 0x65, 0x64, 0x5f, 0x62, 0x79, 0x18, 0x05,
+	0x20, 0x01, 0x28, 0x09, 0x52, 0x0b, 0x64, 0x69, 0x73, 0x6d, 0x69, 0x73, 0x73, 0x65, 0x64, 0x42,
+	0x79, 0x12, 0x21, 0x0a, 0x0c, 0x64, 0x69, 0x73, 0x6d, 0x69, 0x73, 0x73, 0x65, 0x64, 0x5f, 0x61,
+	0x74, 0x18, 0x06, 0x20, 0x01, 0x28, 0x03, 0x52, 0x0b, 0x64, 0x69, 0x73, 0x6d, 0x69, 0x73, 0x73,
+	0x65, 0x64, 0x41, 0x74, 0x22, 0xd6, 0x01, 0x0a, 0x24, 0x47, 0x65, 0x74, 0x48, 0x6f, 0x6c, 0x64,
+	0x6f, 0x75, 0x74, 0x47, 0x72, 0x6f, 0x75, 0x70, 0x43, 0x6f, 0x76, 0x65, 0x72, 0x61, 0x67, 0x65,
+	0x52, 0x65, 0x70, 0x6f, 0x72, 0x74, 0x52, 0x65, 0x71, 0x75, 0x65, 0x73, 0x74, 0x12, 0x13, 0x0a,
+	0x02, 0x69, 0x64, 0x18, 0x01, 0x20, 0x01, 0x28, 0x09, 0x42, 0x03, 0xe0, 0x41, 0x02, 0x52, 0x02,
+	0x69, 0x64, 0x12, 0x2a, 0x0a, 0x0e, 0x65, 0x6e, 0x76, 0x69, 0x72, 0x6f, 0x6e, 0x6d, 0x65, 0x6e,
+	0x74, 0x5f, 0x69, 0x64, 0x18, 0x02, 0x20, 0x01, 0x28, 0x09, 0x42, 0x03, 0xe0, 0x41, 0x02, 0x52,
+	0x0d, 0x65, 0x6e, 0x76, 0x69, 0x72, 0x6f, 0x6e, 0x6d, 0x65, 0x6e, 0x74, 0x49, 0x64, 0x12, 0x1b,
+	0x0a, 0x09, 0x70, 0x61, 0x67, 0x65, 0x5f, 0x73, 0x69, 0x7a, 0x65, 0x18, 0x03, 0x20, 0x01, 0x28,
+	0x03, 0x52, 0x08, 0x70, 0x61, 0x67, 0x65, 0x53, 0x69, 0x7a, 0x65, 0x12, 0x16, 0x0a, 0x06, 0x63,
+	0x75, 0x72, 0x73, 0x6f, 0x72, 0x18, 0x04, 0x20, 0x01, 0x28, 0x09, 0x52, 0x06, 0x63, 0x75, 0x72,
+	0x73, 0x6f, 0x72, 0x12, 0x38, 0x0a, 0x09, 0x64, 0x69, 0x73, 0x6d, 0x69, 0x73, 0x73, 0x65, 0x64,
+	0x18, 0x05, 0x20, 0x01, 0x28, 0x0b, 0x32, 0x1a, 0x2e, 0x67, 0x6f, 0x6f, 0x67, 0x6c, 0x65, 0x2e,
+	0x70, 0x72, 0x6f, 0x74, 0x6f, 0x62, 0x75, 0x66, 0x2e, 0x42, 0x6f, 0x6f, 0x6c, 0x56, 0x61, 0x6c,
+	0x75, 0x65, 0x52, 0x09, 0x64, 0x69, 0x73, 0x6d, 0x69, 0x73, 0x73, 0x65, 0x64, 0x22, 0xf4, 0x01,
+	0x0a, 0x25, 0x47, 0x65, 0x74, 0x48, 0x6f, 0x6c, 0x64, 0x6f, 0x75, 0x74, 0x47, 0x72, 0x6f, 0x75,
+	0x70, 0x43, 0x6f, 0x76, 0x65, 0x72, 0x61, 0x67, 0x65, 0x52, 0x65, 0x70, 0x6f, 0x72, 0x74, 0x52,
+	0x65, 0x73, 0x70, 0x6f, 0x6e, 0x73, 0x65, 0x12, 0x26, 0x0a, 0x0f, 0x70, 0x65, 0x72, 0x69, 0x6f,
+	0x64, 0x5f, 0x73, 0x74, 0x61, 0x72, 0x74, 0x5f, 0x61, 0x74, 0x18, 0x01, 0x20, 0x01, 0x28, 0x03,
+	0x52, 0x0d, 0x70, 0x65, 0x72, 0x69, 0x6f, 0x64, 0x53, 0x74, 0x61, 0x72, 0x74, 0x41, 0x74, 0x12,
+	0x22, 0x0a, 0x0d, 0x70, 0x65, 0x72, 0x69, 0x6f, 0x64, 0x5f, 0x65, 0x6e, 0x64, 0x5f, 0x61, 0x74,
+	0x18, 0x02, 0x20, 0x01, 0x28, 0x03, 0x52, 0x0b, 0x70, 0x65, 0x72, 0x69, 0x6f, 0x64, 0x45, 0x6e,
+	0x64, 0x41, 0x74, 0x12, 0x46, 0x0a, 0x07, 0x65, 0x6e, 0x74, 0x72, 0x69, 0x65, 0x73, 0x18, 0x03,
+	0x20, 0x03, 0x28, 0x0b, 0x32, 0x2c, 0x2e, 0x62, 0x75, 0x63, 0x6b, 0x65, 0x74, 0x65, 0x65, 0x72,
+	0x2e, 0x66, 0x65, 0x61, 0x74, 0x75, 0x72, 0x65, 0x2e, 0x48, 0x6f, 0x6c, 0x64, 0x6f, 0x75, 0x74,
+	0x47, 0x72, 0x6f, 0x75, 0x70, 0x43, 0x6f, 0x76, 0x65, 0x72, 0x61, 0x67, 0x65, 0x45, 0x6e, 0x74,
+	0x72, 0x79, 0x52, 0x07, 0x65, 0x6e, 0x74, 0x72, 0x69, 0x65, 0x73, 0x12, 0x16, 0x0a, 0x06, 0x63,
+	0x75, 0x72, 0x73, 0x6f, 0x72, 0x18, 0x04, 0x20, 0x01, 0x28, 0x09, 0x52, 0x06, 0x63, 0x75, 0x72,
+	0x73, 0x6f, 0x72, 0x12, 0x1f, 0x0a, 0x0b, 0x74, 0x6f, 0x74, 0x61, 0x6c, 0x5f, 0x63, 0x6f, 0x75,
+	0x6e, 0x74, 0x18, 0x05, 0x20, 0x01, 0x28, 0x03, 0x52, 0x0a, 0x74, 0x6f, 0x74, 0x61, 0x6c, 0x43,
+	0x6f, 0x75, 0x6e, 0x74, 0x22, 0xa7, 0x01, 0x0a, 0x27, 0x44, 0x69, 0x73, 0x6d, 0x69, 0x73, 0x73,
+	0x48, 0x6f, 0x6c, 0x64, 0x6f, 0x75, 0x74, 0x47, 0x72, 0x6f, 0x75, 0x70, 0x43, 0x6f, 0x76, 0x65,
+	0x72, 0x61, 0x67, 0x65, 0x45, 0x6e, 0x74, 0x72, 0x79, 0x52, 0x65, 0x71, 0x75, 0x65, 0x73, 0x74,
+	0x12, 0x13, 0x0a, 0x02, 0x69, 0x64, 0x18, 0x01, 0x20, 0x01, 0x28, 0x09, 0x42, 0x03, 0xe0, 0x41,
+	0x02, 0x52, 0x02, 0x69, 0x64, 0x12, 0x2a, 0x0a, 0x0e, 0x65, 0x6e, 0x76, 0x69, 0x72, 0x6f, 0x6e,
+	0x6d, 0x65, 0x6e, 0x74, 0x5f, 0x69, 0x64, 0x18, 0x02, 0x20, 0x01, 0x28, 0x09, 0x42, 0x03, 0xe0,
+	0x41, 0x02, 0x52, 0x0d, 0x65, 0x6e, 0x76, 0x69, 0x72, 0x6f, 0x6e, 0x6d, 0x65, 0x6e, 0x74, 0x49,
+	0x64, 0x12, 0x22, 0x0a, 0x0a, 0x66, 0x65, 0x61, 0x74, 0x75, 0x72, 0x65, 0x5f, 0x69, 0x64, 0x18,
+	0x03, 0x20, 0x01, 0x28, 0x09, 0x42, 0x03, 0xe0, 0x41, 0x02, 0x52, 0x09, 0x66, 0x65, 0x61, 0x74,
+	0x75, 0x72, 0x65, 0x49, 0x64, 0x12, 0x17, 0x0a, 0x04, 0x6e, 0x6f, 0x74, 0x65, 0x18, 0x04, 0x20,
+	0x01, 0x28, 0x09, 0x42, 0x03, 0xe0, 0x41, 0x02, 0x52, 0x04, 0x6e, 0x6f, 0x74, 0x65, 0x22, 0x7a,
+	0x0a, 0x28, 0x44, 0x69, 0x73, 0x6d, 0x69, 0x73, 0x73, 0x48, 0x6f, 0x6c, 0x64, 0x6f, 0x75, 0x74,
+	0x47, 0x72, 0x6f, 0x75, 0x70, 0x43, 0x6f, 0x76, 0x65, 0x72, 0x61, 0x67, 0x65, 0x45, 0x6e, 0x74,
+	0x72, 0x79, 0x52, 0x65, 0x73, 0x70, 0x6f, 0x6e, 0x73, 0x65, 0x12, 0x4e, 0x0a, 0x09, 0x64, 0x69,
+	0x73, 0x6d, 0x69, 0x73, 0x73, 0x61, 0x6c, 0x18, 0x01, 0x20, 0x01, 0x28, 0x0b, 0x32, 0x30, 0x2e,
+	0x62, 0x75, 0x63, 0x6b, 0x65, 0x74, 0x65, 0x65, 0x72, 0x2e, 0x66, 0x65, 0x61, 0x74, 0x75, 0x72,
+	0x65, 0x2e, 0x48, 0x6f, 0x6c, 0x64, 0x6f, 0x75, 0x74, 0x47, 0x72, 0x6f, 0x75, 0x70, 0x43, 0x6f,
+	0x76, 0x65, 0x72, 0x61, 0x67, 0x65, 0x44, 0x69, 0x73, 0x6d, 0x69, 0x73, 0x73, 0x61, 0x6c, 0x52,
+	0x09, 0x64, 0x69, 0x73, 0x6d, 0x69, 0x73, 0x73, 0x61, 0x6c, 0x22, 0x8e, 0x01, 0x0a, 0x27, 0x52,
+	0x65, 0x73, 0x74, 0x6f, 0x72, 0x65, 0x48, 0x6f, 0x6c, 0x64, 0x6f, 0x75, 0x74, 0x47, 0x72, 0x6f,
+	0x75, 0x70, 0x43, 0x6f, 0x76, 0x65, 0x72, 0x61, 0x67, 0x65, 0x45, 0x6e, 0x74, 0x72, 0x79, 0x52,
+	0x65, 0x71, 0x75, 0x65, 0x73, 0x74, 0x12, 0x13, 0x0a, 0x02, 0x69, 0x64, 0x18, 0x01, 0x20, 0x01,
+	0x28, 0x09, 0x42, 0x03, 0xe0, 0x41, 0x02, 0x52, 0x02, 0x69, 0x64, 0x12, 0x2a, 0x0a, 0x0e, 0x65,
+	0x6e, 0x76, 0x69, 0x72, 0x6f, 0x6e, 0x6d, 0x65, 0x6e, 0x74, 0x5f, 0x69, 0x64, 0x18, 0x02, 0x20,
+	0x01, 0x28, 0x09, 0x42, 0x03, 0xe0, 0x41, 0x02, 0x52, 0x0d, 0x65, 0x6e, 0x76, 0x69, 0x72, 0x6f,
+	0x6e, 0x6d, 0x65, 0x6e, 0x74, 0x49, 0x64, 0x12, 0x22, 0x0a, 0x0a, 0x66, 0x65, 0x61, 0x74, 0x75,
+	0x72, 0x65, 0x5f, 0x69, 0x64, 0x18, 0x03, 0x20, 0x01, 0x28, 0x09, 0x42, 0x03, 0xe0, 0x41, 0x02,
+	0x52, 0x09, 0x66, 0x65, 0x61, 0x74, 0x75, 0x72, 0x65, 0x49, 0x64, 0x22, 0x2a, 0x0a, 0x28, 0x52,
+	0x65, 0x73, 0x74, 0x6f, 0x72, 0x65, 0x48, 0x6f, 0x6c, 0x64, 0x6f, 0x75, 0x74, 0x47, 0x72, 0x6f,
+	0x75, 0x70, 0x43, 0x6f, 0x76, 0x65, 0x72, 0x61, 0x67, 0x65, 0x45, 0x6e, 0x74, 0x72, 0x79, 0x52,
+	0x65, 0x73, 0x70, 0x6f, 0x6e, 0x73, 0x65, 0x42, 0x34, 0x5a, 0x32, 0x67, 0x69, 0x74, 0x68, 0x75,
+	0x62, 0x2e, 0x63, 0x6f, 0x6d, 0x2f, 0x62, 0x75, 0x63, 0x6b, 0x65, 0x74, 0x65, 0x65, 0x72, 0x2d,
+	0x69, 0x6f, 0x2f, 0x62, 0x75, 0x63, 0x6b, 0x65, 0x74, 0x65, 0x65, 0x72, 0x2f, 0x76, 0x32, 0x2f,
+	0x70, 0x72, 0x6f, 0x74, 0x6f, 0x2f, 0x66, 0x65, 0x61, 0x74, 0x75, 0x72, 0x65, 0x62, 0x06, 0x70,
+	0x72, 0x6f, 0x74, 0x6f, 0x33,
 }
 
 var (
@@ -2835,7 +3530,7 @@ func file_proto_feature_holdout_proto_rawDescGZIP() []byte {
 }
 
 var file_proto_feature_holdout_proto_enumTypes = make([]protoimpl.EnumInfo, 9)
-var file_proto_feature_holdout_proto_msgTypes = make([]protoimpl.MessageInfo, 27)
+var file_proto_feature_holdout_proto_msgTypes = make([]protoimpl.MessageInfo, 35)
 var file_proto_feature_holdout_proto_goTypes = []interface{}{
 	(HoldoutGroup_Status)(0),                                  // 0: bucketeer.feature.HoldoutGroup.Status
 	(HoldoutGroup_AssignmentType)(0),                          // 1: bucketeer.feature.HoldoutGroup.AssignmentType
@@ -2873,11 +3568,19 @@ var file_proto_feature_holdout_proto_goTypes = []interface{}{
 	(*AddHoldoutGroupFeaturesResponse)(nil),                   // 33: bucketeer.feature.AddHoldoutGroupFeaturesResponse
 	(*RemoveHoldoutGroupFeaturesRequest)(nil),                 // 34: bucketeer.feature.RemoveHoldoutGroupFeaturesRequest
 	(*RemoveHoldoutGroupFeaturesResponse)(nil),                // 35: bucketeer.feature.RemoveHoldoutGroupFeaturesResponse
-	(*wrapperspb.DoubleValue)(nil),                            // 36: google.protobuf.DoubleValue
-	(*wrapperspb.StringValue)(nil),                            // 37: google.protobuf.StringValue
-	(*wrapperspb.BoolValue)(nil),                              // 38: google.protobuf.BoolValue
-	(*wrapperspb.Int64Value)(nil),                             // 39: google.protobuf.Int64Value
-	(*common.StringListValue)(nil),                            // 40: bucketeer.common.StringListValue
+	(*HoldoutGroupCoverageEntry)(nil),                         // 36: bucketeer.feature.HoldoutGroupCoverageEntry
+	(*HoldoutGroupCoverageDismissal)(nil),                     // 37: bucketeer.feature.HoldoutGroupCoverageDismissal
+	(*GetHoldoutGroupCoverageReportRequest)(nil),              // 38: bucketeer.feature.GetHoldoutGroupCoverageReportRequest
+	(*GetHoldoutGroupCoverageReportResponse)(nil),             // 39: bucketeer.feature.GetHoldoutGroupCoverageReportResponse
+	(*DismissHoldoutGroupCoverageEntryRequest)(nil),           // 40: bucketeer.feature.DismissHoldoutGroupCoverageEntryRequest
+	(*DismissHoldoutGroupCoverageEntryResponse)(nil),          // 41: bucketeer.feature.DismissHoldoutGroupCoverageEntryResponse
+	(*RestoreHoldoutGroupCoverageEntryRequest)(nil),           // 42: bucketeer.feature.RestoreHoldoutGroupCoverageEntryRequest
+	(*RestoreHoldoutGroupCoverageEntryResponse)(nil),          // 43: bucketeer.feature.RestoreHoldoutGroupCoverageEntryResponse
+	(*wrapperspb.DoubleValue)(nil),                            // 44: google.protobuf.DoubleValue
+	(*wrapperspb.StringValue)(nil),                            // 45: google.protobuf.StringValue
+	(*wrapperspb.BoolValue)(nil),                              // 46: google.protobuf.BoolValue
+	(*wrapperspb.Int64Value)(nil),                             // 47: google.protobuf.Int64Value
+	(*common.StringListValue)(nil),                            // 48: bucketeer.common.StringListValue
 }
 var file_proto_feature_holdout_proto_depIdxs = []int32{
 	1,  // 0: bucketeer.feature.HoldoutGroup.assignment_type:type_name -> bucketeer.feature.HoldoutGroup.AssignmentType
@@ -2888,21 +3591,21 @@ var file_proto_feature_holdout_proto_depIdxs = []int32{
 	3,  // 5: bucketeer.feature.HoldoutGroupScheduledTransitionFailure.reason:type_name -> bucketeer.feature.HoldoutGroupScheduledTransitionFailure.FailureReason
 	9,  // 6: bucketeer.feature.HoldoutGroups.holdout_groups:type_name -> bucketeer.feature.HoldoutGroup
 	1,  // 7: bucketeer.feature.CreateHoldoutGroupRequest.assignment_type:type_name -> bucketeer.feature.HoldoutGroup.AssignmentType
-	36, // 8: bucketeer.feature.CreateHoldoutGroupRequest.bucket_start:type_name -> google.protobuf.DoubleValue
-	37, // 9: bucketeer.feature.CreateHoldoutGroupRequest.sampling_seed:type_name -> google.protobuf.StringValue
+	44, // 8: bucketeer.feature.CreateHoldoutGroupRequest.bucket_start:type_name -> google.protobuf.DoubleValue
+	45, // 9: bucketeer.feature.CreateHoldoutGroupRequest.sampling_seed:type_name -> google.protobuf.StringValue
 	9,  // 10: bucketeer.feature.CreateHoldoutGroupResponse.holdout_group:type_name -> bucketeer.feature.HoldoutGroup
 	9,  // 11: bucketeer.feature.GetHoldoutGroupResponse.holdout_group:type_name -> bucketeer.feature.HoldoutGroup
 	4,  // 12: bucketeer.feature.ListHoldoutGroupsRequest.order_by:type_name -> bucketeer.feature.ListHoldoutGroupsRequest.OrderBy
 	5,  // 13: bucketeer.feature.ListHoldoutGroupsRequest.order_direction:type_name -> bucketeer.feature.ListHoldoutGroupsRequest.OrderDirection
 	0,  // 14: bucketeer.feature.ListHoldoutGroupsRequest.statuses:type_name -> bucketeer.feature.HoldoutGroup.Status
-	38, // 15: bucketeer.feature.ListHoldoutGroupsRequest.archived:type_name -> google.protobuf.BoolValue
+	46, // 15: bucketeer.feature.ListHoldoutGroupsRequest.archived:type_name -> google.protobuf.BoolValue
 	9,  // 16: bucketeer.feature.ListHoldoutGroupsResponse.holdout_groups:type_name -> bucketeer.feature.HoldoutGroup
-	37, // 17: bucketeer.feature.UpdateHoldoutGroupRequest.name:type_name -> google.protobuf.StringValue
-	37, // 18: bucketeer.feature.UpdateHoldoutGroupRequest.description:type_name -> google.protobuf.StringValue
-	39, // 19: bucketeer.feature.UpdateHoldoutGroupRequest.start_at:type_name -> google.protobuf.Int64Value
-	39, // 20: bucketeer.feature.UpdateHoldoutGroupRequest.stop_at:type_name -> google.protobuf.Int64Value
-	39, // 21: bucketeer.feature.UpdateHoldoutGroupRequest.start_analysis_at:type_name -> google.protobuf.Int64Value
-	40, // 22: bucketeer.feature.UpdateHoldoutGroupRequest.goal_ids:type_name -> bucketeer.common.StringListValue
+	45, // 17: bucketeer.feature.UpdateHoldoutGroupRequest.name:type_name -> google.protobuf.StringValue
+	45, // 18: bucketeer.feature.UpdateHoldoutGroupRequest.description:type_name -> google.protobuf.StringValue
+	47, // 19: bucketeer.feature.UpdateHoldoutGroupRequest.start_at:type_name -> google.protobuf.Int64Value
+	47, // 20: bucketeer.feature.UpdateHoldoutGroupRequest.stop_at:type_name -> google.protobuf.Int64Value
+	47, // 21: bucketeer.feature.UpdateHoldoutGroupRequest.start_analysis_at:type_name -> google.protobuf.Int64Value
+	48, // 22: bucketeer.feature.UpdateHoldoutGroupRequest.goal_ids:type_name -> bucketeer.common.StringListValue
 	9,  // 23: bucketeer.feature.UpdateHoldoutGroupResponse.holdout_group:type_name -> bucketeer.feature.HoldoutGroup
 	6,  // 24: bucketeer.feature.StartHoldoutGroupRequest.mode:type_name -> bucketeer.feature.StartHoldoutGroupRequest.Mode
 	9,  // 25: bucketeer.feature.StartHoldoutGroupResponse.holdout_group:type_name -> bucketeer.feature.HoldoutGroup
@@ -2914,11 +3617,15 @@ var file_proto_feature_holdout_proto_depIdxs = []int32{
 	13, // 31: bucketeer.feature.AddHoldoutGroupFeaturesRequest.features:type_name -> bucketeer.feature.HoldoutGroupFeatureInput
 	9,  // 32: bucketeer.feature.AddHoldoutGroupFeaturesResponse.holdout_group:type_name -> bucketeer.feature.HoldoutGroup
 	9,  // 33: bucketeer.feature.RemoveHoldoutGroupFeaturesResponse.holdout_group:type_name -> bucketeer.feature.HoldoutGroup
-	34, // [34:34] is the sub-list for method output_type
-	34, // [34:34] is the sub-list for method input_type
-	34, // [34:34] is the sub-list for extension type_name
-	34, // [34:34] is the sub-list for extension extendee
-	0,  // [0:34] is the sub-list for field type_name
+	37, // 34: bucketeer.feature.HoldoutGroupCoverageEntry.dismissal:type_name -> bucketeer.feature.HoldoutGroupCoverageDismissal
+	46, // 35: bucketeer.feature.GetHoldoutGroupCoverageReportRequest.dismissed:type_name -> google.protobuf.BoolValue
+	36, // 36: bucketeer.feature.GetHoldoutGroupCoverageReportResponse.entries:type_name -> bucketeer.feature.HoldoutGroupCoverageEntry
+	37, // 37: bucketeer.feature.DismissHoldoutGroupCoverageEntryResponse.dismissal:type_name -> bucketeer.feature.HoldoutGroupCoverageDismissal
+	38, // [38:38] is the sub-list for method output_type
+	38, // [38:38] is the sub-list for method input_type
+	38, // [38:38] is the sub-list for extension type_name
+	38, // [38:38] is the sub-list for extension extendee
+	0,  // [0:38] is the sub-list for field type_name
 }
 
 func init() { file_proto_feature_holdout_proto_init() }
@@ -3251,6 +3958,102 @@ func file_proto_feature_holdout_proto_init() {
 				return nil
 			}
 		}
+		file_proto_feature_holdout_proto_msgTypes[27].Exporter = func(v interface{}, i int) interface{} {
+			switch v := v.(*HoldoutGroupCoverageEntry); i {
+			case 0:
+				return &v.state
+			case 1:
+				return &v.sizeCache
+			case 2:
+				return &v.unknownFields
+			default:
+				return nil
+			}
+		}
+		file_proto_feature_holdout_proto_msgTypes[28].Exporter = func(v interface{}, i int) interface{} {
+			switch v := v.(*HoldoutGroupCoverageDismissal); i {
+			case 0:
+				return &v.state
+			case 1:
+				return &v.sizeCache
+			case 2:
+				return &v.unknownFields
+			default:
+				return nil
+			}
+		}
+		file_proto_feature_holdout_proto_msgTypes[29].Exporter = func(v interface{}, i int) interface{} {
+			switch v := v.(*GetHoldoutGroupCoverageReportRequest); i {
+			case 0:
+				return &v.state
+			case 1:
+				return &v.sizeCache
+			case 2:
+				return &v.unknownFields
+			default:
+				return nil
+			}
+		}
+		file_proto_feature_holdout_proto_msgTypes[30].Exporter = func(v interface{}, i int) interface{} {
+			switch v := v.(*GetHoldoutGroupCoverageReportResponse); i {
+			case 0:
+				return &v.state
+			case 1:
+				return &v.sizeCache
+			case 2:
+				return &v.unknownFields
+			default:
+				return nil
+			}
+		}
+		file_proto_feature_holdout_proto_msgTypes[31].Exporter = func(v interface{}, i int) interface{} {
+			switch v := v.(*DismissHoldoutGroupCoverageEntryRequest); i {
+			case 0:
+				return &v.state
+			case 1:
+				return &v.sizeCache
+			case 2:
+				return &v.unknownFields
+			default:
+				return nil
+			}
+		}
+		file_proto_feature_holdout_proto_msgTypes[32].Exporter = func(v interface{}, i int) interface{} {
+			switch v := v.(*DismissHoldoutGroupCoverageEntryResponse); i {
+			case 0:
+				return &v.state
+			case 1:
+				return &v.sizeCache
+			case 2:
+				return &v.unknownFields
+			default:
+				return nil
+			}
+		}
+		file_proto_feature_holdout_proto_msgTypes[33].Exporter = func(v interface{}, i int) interface{} {
+			switch v := v.(*RestoreHoldoutGroupCoverageEntryRequest); i {
+			case 0:
+				return &v.state
+			case 1:
+				return &v.sizeCache
+			case 2:
+				return &v.unknownFields
+			default:
+				return nil
+			}
+		}
+		file_proto_feature_holdout_proto_msgTypes[34].Exporter = func(v interface{}, i int) interface{} {
+			switch v := v.(*RestoreHoldoutGroupCoverageEntryResponse); i {
+			case 0:
+				return &v.state
+			case 1:
+				return &v.sizeCache
+			case 2:
+				return &v.unknownFields
+			default:
+				return nil
+			}
+		}
 	}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
@@ -3258,7 +4061,7 @@ func file_proto_feature_holdout_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: file_proto_feature_holdout_proto_rawDesc,
 			NumEnums:      9,
-			NumMessages:   27,
+			NumMessages:   35,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

@@ -39,13 +39,10 @@ var (
 	errMeasuredHoldoutGroupsChanged = errors.New(
 		"eventpersister: the measured holdout groups changed while they were read",
 	)
-	// ErrGoalEventOlderThanEvaluation is returned when the goal event timestamp is older
-	// than the user's latest evaluation timestamp. Because the client SDK sets both
-	// timestamps when the events are generated, this means the goal event was created
-	// before the user was evaluated (incorrect SDK implementation), so the event is
-	// discarded instead of retried.
-	ErrGoalEventOlderThanEvaluation = errors.New(
-		"eventpersister: goal event timestamp is older than the user's latest evaluation timestamp")
+	// errGoalEventEvaluationNotFound is returned for a goal event that was
+	// linked to nothing yet and is stored for the retry processor.
+	errGoalEventEvaluationNotFound = errors.New(
+		"eventpersister: no evaluation found to link the goal event, it is stored for a retry")
 	ErrFailedToEvaluateUser   = errors.New("eventpersister: failed to evaluate user")
 	ErrAutoOpsRuleNotFound    = errors.New("eventpersister: auto ops rule not found")
 	ErrFeatureEmptyList       = errors.New("eventpersister: list feature returned empty")

@@ -505,6 +505,16 @@ func (s *FeatureService) AddHoldoutGroupFeatures(
 		if err := s.holdoutStorage.CreateHoldoutGroupFeatures(txCtx, created); err != nil {
 			return err
 		}
+		// A target is not an entry of the coverage report, so the dismissal
+		// of an added flag goes with it. If the flag is removed later, it
+		// comes back to the report as an open entry.
+		addedIDs := make([]string, 0, len(created))
+		for _, row := range created {
+			addedIDs = append(addedIDs, row.FeatureId)
+		}
+		if err := s.holdoutStorage.DeleteCoverageDismissals(txCtx, req.EnvironmentId, group.Id, addedIDs); err != nil {
+			return err
+		}
 		updated = group
 		return s.holdoutStorage.UpdateHoldoutGroup(txCtx, group)
 	})
