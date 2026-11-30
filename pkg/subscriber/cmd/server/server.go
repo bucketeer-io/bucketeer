@@ -1324,6 +1324,7 @@ func (s *server) registerPubSubProcessorMap(
 				goalEventStorage,
 				experimentStorage,
 				holdoutStorage,
+				segmentUserStorage,
 				dwhLocation,
 				nonPersistentRedisClient, // use non-persistent redis instance here
 				// use persistent redis instance here for goal retry events and holdout exposure keys
