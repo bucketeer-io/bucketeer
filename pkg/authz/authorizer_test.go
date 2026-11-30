@@ -87,13 +87,19 @@ type fakeAccounts struct {
 	accounts     map[string]*accountproto.AccountV2
 	systemAdmins map[string]bool
 	err          error
-	calls        int
+	// targetErr fails the lookups of every account but the caller's.
+	targetErr error
+	calls     int
+	caller    string
 }
 
 func (f *fakeAccounts) Account(_ context.Context, email string, scope ScopeID) (*accountproto.AccountV2, error) {
 	f.calls++
 	if f.err != nil {
 		return nil, f.err
+	}
+	if f.targetErr != nil && email != f.caller {
+		return nil, f.targetErr
 	}
 	organizationID := scope.ID
 	if scope.Kind == EnvironmentScope {
@@ -157,6 +163,19 @@ func testAccounts() map[string]*accountproto.AccountV2 {
 			Name:             "Admin",
 			OrganizationId:   "org-1",
 			OrganizationRole: accountproto.AccountV2_Role_Organization_ADMIN,
+		},
+		"owner@example.com": {
+			Email:            "owner@example.com",
+			Name:             "Owner",
+			OrganizationId:   "org-1",
+			OrganizationRole: accountproto.AccountV2_Role_Organization_OWNER,
+		},
+		"founder@example.com": {
+			Email:            "founder@example.com",
+			Name:             "Founder",
+			OrganizationId:   "org-1",
+			OrganizationRole: accountproto.AccountV2_Role_Organization_OWNER,
+			Disabled:         true,
 		},
 		"disabled@example.com": {
 			Email:            "disabled@example.com",
