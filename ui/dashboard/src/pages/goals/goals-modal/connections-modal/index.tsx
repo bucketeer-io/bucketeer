@@ -14,6 +14,10 @@ import Button from 'components/button';
 import { ButtonBar } from 'components/button-bar';
 import Icon from 'components/icon';
 import DialogModal from 'components/modal/dialog';
+import {
+  HoldoutGoalGroups,
+  useGoalHoldoutGroups
+} from 'elements/holdout-indicator/goal-indicators';
 
 export type ConfirmModalProps = {
   goal: Goal;
@@ -22,21 +26,26 @@ export type ConfirmModalProps = {
 };
 
 const ConnectionsModal = ({ goal, isOpen, onClose }: ConfirmModalProps) => {
-  const { t } = useTranslation(['common']);
+  const { t } = useTranslation(['common', 'holdout']);
   const { consoleAccount } = useAuth();
   const currentEnvironment = getCurrentEnvironment(consoleAccount!);
 
   const connectionType = useMemo(() => goal?.connectionType, [goal]);
   const isExperimentType = connectionType === 'EXPERIMENT';
   const connections = isExperimentType ? goal.experiments : goal.autoOpsRules;
+  const hasConnections = !!connections?.length;
+  // The holdout groups that measure the goal. The goal does not list them.
+  const holdoutGroups = useGoalHoldoutGroups(goal?.id);
 
   return (
     <DialogModal
       className="w-[500px]"
       title={
-        isExperimentType
-          ? t(`experiments-connected`)
-          : t(`operations-connected`)
+        !hasConnections && holdoutGroups.length
+          ? t('holdout:indicators.goal.connected')
+          : isExperimentType
+            ? t(`experiments-connected`)
+            : t(`operations-connected`)
       }
       isOpen={isOpen}
       onClose={onClose}
@@ -53,7 +62,23 @@ const ConnectionsModal = ({ goal, isOpen, onClose }: ConfirmModalProps) => {
           />
         </div>
 
-        <div className="flex-center flex-col w-full gap-y-5">
+        {holdoutGroups.length > 0 && (
+          <div className="flex-center flex-col w-full gap-y-5">
+            <div className="flex-center w-full text-center px-[67px] text-gray-700">
+              {t('holdout:indicators.goal.connected-desc')}
+            </div>
+            <HoldoutGoalGroups
+              groups={holdoutGroups}
+              className="p-4 rounded bg-gray-100 max-h-[300px] overflow-auto"
+            />
+          </div>
+        )}
+
+        <div
+          className={
+            hasConnections ? 'flex-center flex-col w-full gap-y-5' : 'hidden'
+          }
+        >
           <div className="flex-center w-full text-center px-[67px] text-gray-700">
             <Trans
               i18nKey="goal-connected-desc"

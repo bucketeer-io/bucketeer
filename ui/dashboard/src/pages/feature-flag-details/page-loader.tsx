@@ -6,6 +6,7 @@ import { useTranslation } from 'i18n';
 import { FlagStatus } from 'pages/feature-flags/collection-layout/elements';
 import { getFlagStatus } from 'pages/feature-flags/collection-layout/elements/utils';
 import { Tooltip } from 'components/tooltip';
+import { HoldoutFlagBadge } from 'elements/holdout-indicator/flag-indicators';
 import PageDetailsHeader from 'elements/page-details-header';
 import HeaderDetailsID from 'elements/page-details-header/header-details-id';
 import PageLayout from 'elements/page-layout';
@@ -63,6 +64,7 @@ const PageLoader = () => {
         }
       >
         <HeaderDetailsID id={feature.id} />
+        <HoldoutFlagBadge feature={feature} className="mt-3 ml-10" />
       </PageDetailsHeader>
       <PageContent feature={feature} refetchFeature={refetch} />
     </>

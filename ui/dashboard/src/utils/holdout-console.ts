@@ -23,3 +23,13 @@ export const getHoldoutGroupNavigationPath = (
   environmentUrlCode: string
 ): string | null =>
   HOLDOUT_GROUPS_ENABLED ? `/${environmentUrlCode}${PAGE_PATH_HOLDOUTS}` : null;
+
+// The URL of the page of a holdout group, or null while the console does not
+// show holdout groups.
+export const getHoldoutGroupDetailsPath = (
+  environmentUrlCode: string,
+  holdoutGroupId: string
+): string | null =>
+  HOLDOUT_GROUPS_ENABLED
+    ? `/${environmentUrlCode}${PAGE_PATH_HOLDOUTS}/${holdoutGroupId}/overview`
+    : null;

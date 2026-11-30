@@ -1,9 +1,14 @@
 import { FormProvider, useForm } from 'react-hook-form';
 import { yupResolver } from '@hookform/resolvers/yup';
 import { getCurrentEnvironment, hasEditable, useAuth } from 'auth';
+import { useHoldoutIndicatorGroups } from 'hooks/use-holdout-indicator-groups';
 import { useTranslation } from 'i18n';
 import * as yup from 'yup';
 import { Feature } from '@types';
+import {
+  findHoldoutFlagTarget,
+  isFlagArchiveBlockedByHoldout
+} from 'utils/holdout-group';
 import { cn } from 'utils/style';
 import { DependentFlagWarning } from 'pages/feature-flag-details/targeting/prerequisite-rule';
 import Button from 'components/button';
@@ -11,6 +16,7 @@ import { ButtonBar } from 'components/button-bar';
 import Form from 'components/form';
 import DialogModal from 'components/modal/dialog';
 import TextArea from 'components/textarea';
+import { HoldoutFlagArchiveNotice } from 'elements/holdout-indicator/flag-indicators';
 import ArchiveWarning from './archive-warning';
 
 export type ArchiveModalProps = {
@@ -22,6 +28,8 @@ export type ArchiveModalProps = {
   className?: string;
   isLoading?: boolean;
   dependentFlags?: Feature[];
+  // The flag the dialog archives or unarchives.
+  feature?: Pick<Feature, 'id'>;
   onClose: () => void;
   onSubmit: ({ comment }: { comment?: string }) => Promise<void>;
 };
@@ -35,6 +43,7 @@ const ArchiveModal = ({
   className,
   isLoading,
   dependentFlags,
+  feature,
   onClose,
   onSubmit
 }: ArchiveModalProps) => {
@@ -42,6 +51,26 @@ const ArchiveModal = ({
   const { consoleAccount } = useAuth();
   const currentEnvironment = getCurrentEnvironment(consoleAccount!);
   const editable = hasEditable(consoleAccount!);
+
+  // The API rejects archiving a flag that is a current target of a waiting
+  // or serving holdout group. The groups are read again whenever the dialog
+  // opens, and the archive is not offered until they are.
+  const isCheckingHoldout = isArchiving && !!feature;
+  const {
+    groups: holdoutGroups,
+    isLoading: isLoadingHoldout,
+    isRefreshing: isRefreshingHoldout
+  } = useHoldoutIndicatorGroups('ACTIVE', {
+    enabled: isCheckingHoldout,
+    refetchOnOpen: true
+  });
+  const holdoutTarget = isCheckingHoldout
+    ? findHoldoutFlagTarget(holdoutGroups, feature?.id)
+    : undefined;
+  const isBlockedByHoldout = isFlagArchiveBlockedByHoldout(
+    holdoutTarget,
+    isCheckingHoldout && (isLoadingHoldout || isRefreshingHoldout)
+  );
 
   const formSchema = yup.object().shape({
     comment: currentEnvironment?.requireComment
@@ -79,6 +108,7 @@ const ArchiveModal = ({
         {dependentFlags && !!dependentFlags?.length && (
           <DependentFlagWarning dependentFlags={dependentFlags} />
         )}
+        {holdoutTarget && <HoldoutFlagArchiveNotice target={holdoutTarget} />}
         {isShowWarning && <ArchiveWarning />}
         <FormProvider {...form}>
           <Form className="w-full" onSubmit={form.handleSubmit(onSubmit)}>
@@ -110,7 +140,12 @@ const ArchiveModal = ({
         secondaryButton={
           <Button
             loading={isSubmitting || isLoading}
-            disabled={!isValid || !editable || !!dependentFlags?.length}
+            disabled={
+              !isValid ||
+              !editable ||
+              !!dependentFlags?.length ||
+              isBlockedByHoldout
+            }
             onClick={form.handleSubmit(onSubmit)}
           >
             {t(isArchiving ? `archive-flag` : 'unarchive-flag')}

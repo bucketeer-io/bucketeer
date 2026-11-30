@@ -9,9 +9,14 @@ import {
   PAGE_PATH_FEATURE_AUTOOPS,
   PAGE_PATH_FEATURES
 } from 'constants/routing';
+import { useHoldoutIndicatorGroups } from 'hooks/use-holdout-indicator-groups';
 import { useTranslation } from 'i18n';
 import { isNil } from 'lodash';
 import { Feature, FeatureRuleStrategy } from '@types';
+import {
+  findHoldoutFlagTarget,
+  getHoldoutFlagDisableWarning
+} from 'utils/holdout-group';
 import { IconArrowUpDown, IconInfo, IconToastWarning, IconWatch } from '@icons';
 import { TargetingSchema } from 'pages/feature-flag-details/targeting/form-schema';
 import {
@@ -33,6 +38,7 @@ import DialogModal from 'components/modal/dialog';
 import { RadioGroup, RadioGroupItem } from 'components/radio';
 import TextArea from 'components/textarea';
 import { Tooltip } from 'components/tooltip';
+import { HoldoutFlagDisableWarning } from 'elements/holdout-indicator/flag-indicators';
 import DiscardChangeItems from '../discard-change-items';
 import {
   CustomRuleDiscardItem,
@@ -53,6 +59,8 @@ export type ConfirmationRequiredModalProps = {
   isOpen: boolean;
   isShowScheduleSelect?: boolean;
   isShowRolloutWarning?: boolean;
+  // Whether the change being confirmed turns an enabled flag off.
+  isDisablingFlag?: boolean;
   onSegmentRuleDeleted?: () => DiscardChangesStateData[];
   onSegmentRuleChannge?: (
     index: number,
@@ -84,6 +92,7 @@ const ConfirmationRequiredModal = ({
   isOpen,
   isShowScheduleSelect,
   isShowRolloutWarning,
+  isDisablingFlag,
   onSegmentRuleDeleted,
   onSegmentRuleChannge,
   onSegmentRuleReorder,
@@ -108,6 +117,19 @@ const ConfirmationRequiredModal = ({
   const hasRolloutRunning = !!rolloutCollection?.progressiveRollouts?.find(
     item => ['WAITING', 'RUNNING'].includes(item.status)
   );
+
+  // Turning a flag off does not reach the users a holdout group holds out of
+  // it. The groups are read again whenever the confirmation opens, so the
+  // warning is about the groups as they are now.
+  const { groups: holdoutGroups } = useHoldoutIndicatorGroups('ACTIVE', {
+    enabled: !!isDisablingFlag,
+    refetchOnOpen: true
+  });
+  const holdoutTarget = findHoldoutFlagTarget(holdoutGroups, feature.id);
+  const holdoutDisableWarning = getHoldoutFlagDisableWarning({
+    isDisabling: !!isDisablingFlag,
+    target: holdoutTarget
+  });
 
   const individualChange = useMemo(
     () =>
@@ -626,6 +648,13 @@ const ConfirmationRequiredModal = ({
                       />
                     </p>
                   </div>
+                )}
+                {holdoutDisableWarning && holdoutTarget && (
+                  <HoldoutFlagDisableWarning
+                    feature={feature}
+                    target={holdoutTarget}
+                    className="mt-5"
+                  />
                 )}
               </div>
             </div>
