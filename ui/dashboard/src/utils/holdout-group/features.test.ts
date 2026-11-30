@@ -3,7 +3,8 @@ import { HoldoutGroupFeature } from '@types';
 import {
   canSubmitHoldoutVariationChoices,
   getUnrecommendedHoldoutVariationChoices,
-  sortHoldoutGroupFeatures
+  sortHoldoutGroupFeatures,
+  toHoldoutFlagChoices
 } from './features';
 
 const target = (featureId: string, addedAt: string): HoldoutGroupFeature => ({
@@ -86,5 +87,29 @@ describe('holdout variation choices', () => {
     expect(
       canSubmitHoldoutVariationChoices([recommended, unchosen], true)
     ).toBe(false);
+  });
+});
+
+describe('toHoldoutFlagChoices', () => {
+  const flag = (id: string, enabled = true) => ({
+    id,
+    name: `Flag ${id}`,
+    enabled
+  });
+
+  it('marks the flags that are targets of the group already', () => {
+    expect(
+      toHoldoutFlagChoices([flag('a'), flag('b', false)], ['b', 'c'])
+    ).toEqual([
+      { id: 'a', name: 'Flag a', enabled: true, isTarget: false },
+      { id: 'b', name: 'Flag b', enabled: false, isTarget: true }
+    ]);
+  });
+
+  it('keeps a loaded page that holds targets only, so the list can load the next one', () => {
+    const page = [flag('a'), flag('b'), flag('c')];
+    const choices = toHoldoutFlagChoices(page, ['a', 'b', 'c']);
+    expect(choices).toHaveLength(page.length);
+    expect(choices.every(choice => choice.isTarget)).toBe(true);
   });
 });

@@ -157,6 +157,7 @@
     "add-running-measured": "ホールドアウトされているユーザーには、次の評価からこれらのフラグのホールドアウト用のバリエーションが返されます。今追加したフラグは、今後の分だけが測定される効果に含まれます。",
     "flags": "フラグ",
     "select-flags": "フラグを選択",
+    "already-target": "{{name}}（追加済み）",
     "flags-selected_one": "{{count}}件のフラグを選択中",
     "flags-selected_other": "{{count}}件のフラグを選択中",
     "select-variation": "バリエーションを選択",

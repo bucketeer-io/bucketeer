@@ -110,13 +110,19 @@ export const toHoldoutGroupFormValues = (
   goalIds: [...(group.goalIds || [])]
 });
 
-// The request that updates the group to the values of the form, or null when
-// the form changes nothing. A field is sent only when it changed and the
-// status of the group lets an update change it.
+// The request that updates the group to what the form changed, or null when
+// the form changes nothing. `opened` is the group the form was filled from and
+// `group` is the group as it is now; they differ when the group was changed
+// elsewhere while the form was open. A field is sent only when the form
+// changed it from the value it was opened with, the group does not hold that
+// value already, and the status of the group lets an update change it. A
+// field the form left alone is never sent, so it cannot undo a change made
+// elsewhere.
 export const toHoldoutGroupUpdaterParams = (
   group: HoldoutGroup,
   values: HoldoutGroupFormValues,
-  editable: HoldoutGroupEditableFields
+  editable: HoldoutGroupEditableFields,
+  opened: HoldoutGroup = group
 ): HoldoutGroupUpdaterParams | null => {
   const params: HoldoutGroupUpdaterParams = {
     id: group.id,
@@ -124,47 +130,69 @@ export const toHoldoutGroupUpdaterParams = (
   };
   let changed = false;
 
+  const isEdited = <T>(value: T, openedValue: T, currentValue: T) =>
+    value !== openedValue && value !== currentValue;
+  const analysisStartOf = (source: HoldoutGroup) =>
+    hasTimestamp(source.startAnalysisAt)
+      ? source.startAnalysisAt
+      : NO_TIMESTAMP;
+
   const name = values.name.trim();
-  if (editable.name && name !== group.name) {
+  if (editable.name && isEdited(name, opened.name, group.name)) {
     params.name = name;
     changed = true;
   }
   if (
     editable.description &&
-    values.description !== (group.description || '')
+    isEdited(
+      values.description,
+      opened.description || '',
+      group.description || ''
+    )
   ) {
     params.description = values.description;
     changed = true;
   }
-  if (editable.startAt && values.startAt !== group.startAt) {
+  if (
+    editable.startAt &&
+    isEdited(values.startAt, opened.startAt, group.startAt)
+  ) {
     params.startAt = values.startAt;
     changed = true;
   }
-  if (editable.stopAt && values.stopAt !== group.stopAt) {
+  if (editable.stopAt && isEdited(values.stopAt, opened.stopAt, group.stopAt)) {
     params.stopAt = values.stopAt;
     changed = true;
   }
   if (editable.startAnalysisAt) {
-    const current = hasTimestamp(group.startAnalysisAt)
-      ? group.startAnalysisAt
-      : NO_TIMESTAMP;
     const next =
       values.hasAnalysisPeriod && hasTimestamp(values.startAnalysisAt)
         ? values.startAnalysisAt
         : NO_TIMESTAMP;
     const clears = next === NO_TIMESTAMP;
-    if (next !== current && (!clears || editable.clearStartAnalysisAt)) {
+    if (
+      isEdited(next, analysisStartOf(opened), analysisStartOf(group)) &&
+      (!clears || editable.clearStartAnalysisAt)
+    ) {
       params.startAnalysisAt = next;
       changed = true;
     }
   }
   if (editable.goals !== 'LOCKED') {
+    const openedGoals = opened.goalIds || [];
     const current = group.goalIds || [];
-    // While the group serves, its goals are kept whatever the form holds.
-    const next =
-      editable.goals === 'ADD_ONLY'
-        ? [...current, ...values.goalIds.filter(id => !current.includes(id))]
-        : [...values.goalIds];
+    // The goals the form added and removed are applied to the goals the
+    // group has now. While the group serves, no goal is removed whatever
+    // the form holds.
+    const added = values.goalIds.filter(id => !openedGoals.includes(id));
+    const removed =
+      editable.goals === 'REPLACE'
+        ? openedGoals.filter(id => !values.goalIds.includes(id))
+        : [];
+    const next = [
+      ...current.filter(id => !removed.includes(id)),
+      ...added.filter(id => !current.includes(id))
+    ];
     if (!sameIds(next, current)) {
       params.goalIds = { values: next };
       changed = true;

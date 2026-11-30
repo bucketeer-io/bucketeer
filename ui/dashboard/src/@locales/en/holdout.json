@@ -157,6 +157,7 @@
     "add-running-measured": "Held-out users get the holdout variation of these flags from their next evaluation. A flag added now counts toward the measured effect only from now on.",
     "flags": "Flags",
     "select-flags": "Select flags",
+    "already-target": "{{name}} (already a target)",
     "flags-selected_one": "{{count}} flag selected",
     "flags-selected_other": "{{count}} flags selected",
     "select-variation": "Select a variation",

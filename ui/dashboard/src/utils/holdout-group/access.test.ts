@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { HoldoutGroupStatus } from '@types';
 import {
+  canToggleHoldoutGroupAnalysisPeriod,
   getHoldoutGroupActionAvailability,
   getHoldoutGroupEditableFields,
   HoldoutGroupAction,
@@ -187,6 +188,69 @@ describe('holdout group editable fields by status', () => {
       expect(
         getHoldoutGroupEditableFields(group(status, { deleted: true }))
       ).toEqual(none);
+    }
+  });
+});
+
+describe('switching the analysis period of a holdout group on and off', () => {
+  const SCHEDULED = '1805000000';
+  const NOT_SCHEDULED = '0';
+
+  it('is free while the group is waiting or running', () => {
+    for (const status of ['WAITING', 'RUNNING'] as const) {
+      for (const startAnalysisAt of [SCHEDULED, NOT_SCHEDULED]) {
+        expect(
+          canToggleHoldoutGroupAnalysisPeriod({
+            ...group(status),
+            startAnalysisAt
+          })
+        ).toBe(true);
+      }
+    }
+  });
+
+  it('cannot switch off the scheduled analysis period of a group in analysis', () => {
+    expect(
+      canToggleHoldoutGroupAnalysisPeriod({
+        ...group('ANALYSIS'),
+        startAnalysisAt: SCHEDULED
+      })
+    ).toBe(false);
+  });
+
+  it('stays free for a group in analysis that has no scheduled analysis period', () => {
+    // The analysis was started by hand. Switching the period on in the form
+    // saves nothing, so it can be switched off again.
+    expect(
+      canToggleHoldoutGroupAnalysisPeriod({
+        ...group('ANALYSIS'),
+        startAnalysisAt: NOT_SCHEDULED
+      })
+    ).toBe(true);
+  });
+
+  it('is not possible once the group is stopped, archived or deleted', () => {
+    for (const startAnalysisAt of [SCHEDULED, NOT_SCHEDULED]) {
+      for (const status of ['STOPPED', 'FORCE_STOPPED'] as const) {
+        expect(
+          canToggleHoldoutGroupAnalysisPeriod({
+            ...group(status),
+            startAnalysisAt
+          })
+        ).toBe(false);
+      }
+      expect(
+        canToggleHoldoutGroupAnalysisPeriod({
+          ...group('RUNNING', { archived: true }),
+          startAnalysisAt
+        })
+      ).toBe(false);
+      expect(
+        canToggleHoldoutGroupAnalysisPeriod({
+          ...group('WAITING', { deleted: true }),
+          startAnalysisAt
+        })
+      ).toBe(false);
     }
   });
 });

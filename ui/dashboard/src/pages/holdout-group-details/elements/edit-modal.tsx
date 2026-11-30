@@ -1,4 +1,4 @@
-import { useCallback, useMemo } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import { FormProvider, SubmitHandler, useForm } from 'react-hook-form';
 import { holdoutGroupUpdater } from '@api/holdout-group';
 import { yupResolver } from '@hookform/resolvers/yup';
@@ -7,7 +7,10 @@ import useFormSchema, { FormSchemaProps } from 'hooks/use-form-schema';
 import { useHoldoutErrorNotify } from 'hooks/use-holdout-error-notify';
 import { useTranslation } from 'i18n';
 import { HoldoutGroup } from '@types';
-import { getHoldoutGroupEditableFields } from 'utils/holdout-group';
+import {
+  canToggleHoldoutGroupAnalysisPeriod,
+  getHoldoutGroupEditableFields
+} from 'utils/holdout-group';
 import {
   holdoutGroupFormSchema,
   HoldoutGroupFormValues
@@ -43,12 +46,25 @@ const EditModal = ({
   const { notify } = useToast();
   const holdoutErrorNotify = useHoldoutErrorNotify();
 
-  // The group is read again while the form is open, so a transition that
-  // happens meanwhile disables the fields its new status no longer accepts.
-  const { status, archived, deleted, goalIds } = holdoutGroup;
+  // The group the form was filled from. The group is read again while the
+  // form is open, so it can differ from this one: a transition that happens
+  // meanwhile disables the fields its new status no longer accepts, and a
+  // value changed elsewhere is not sent back unless the form changed it too.
+  const [openedGroup] = useState(holdoutGroup);
+  const { status, archived, deleted, goalIds, startAnalysisAt } = holdoutGroup;
   const editable = useMemo(
     () => getHoldoutGroupEditableFields({ status, archived, deleted }),
     [status, archived, deleted]
+  );
+  const canToggleAnalysisPeriod = useMemo(
+    () =>
+      canToggleHoldoutGroupAnalysisPeriod({
+        status,
+        archived,
+        deleted,
+        startAnalysisAt
+      }),
+    [status, archived, deleted, startAnalysisAt]
   );
   const lockedGoalIds = useMemo(
     () => (editable.goals === 'ADD_ONLY' ? goalIds || [] : []),
@@ -62,7 +78,7 @@ const EditModal = ({
 
   const form = useForm<HoldoutGroupFormValues>({
     resolver: yupResolver(formSchema),
-    defaultValues: toHoldoutGroupFormValues(holdoutGroup),
+    defaultValues: toHoldoutGroupFormValues(openedGroup),
     mode: 'onChange'
   });
   const {
@@ -75,7 +91,8 @@ const EditModal = ({
   const hasChanges = !!toHoldoutGroupUpdaterParams(
     holdoutGroup,
     values,
-    editable
+    editable,
+    openedGroup
   );
   const isPeriodEditable =
     editable.startAt || editable.stopAt || editable.startAnalysisAt;
@@ -85,7 +102,8 @@ const EditModal = ({
       const params = toHoldoutGroupUpdaterParams(
         holdoutGroup,
         formValues,
-        editable
+        editable,
+        openedGroup
       );
       if (!params) return;
       try {
@@ -101,7 +119,15 @@ const EditModal = ({
         holdoutErrorNotify(error);
       }
     },
-    [editable, holdoutErrorNotify, holdoutGroup, notify, onClose, t]
+    [
+      editable,
+      holdoutErrorNotify,
+      holdoutGroup,
+      notify,
+      onClose,
+      openedGroup,
+      t
+    ]
   );
 
   return (
@@ -168,9 +194,7 @@ const EditModal = ({
                 startAt: !editable.startAt,
                 stopAt: !editable.stopAt,
                 startAnalysisAt: !editable.startAnalysisAt,
-                analysisPeriod:
-                  !editable.startAnalysisAt ||
-                  (values.hasAnalysisPeriod && !editable.clearStartAnalysisAt)
+                analysisPeriod: !canToggleAnalysisPeriod
               }}
             />
             {!isPeriodEditable && (

@@ -395,4 +395,106 @@ describe('toHoldoutGroupUpdaterParams', () => {
       })
     ).toBeNull();
   });
+
+  describe('a group that was changed elsewhere while the form was open', () => {
+    // The request of a form that was opened with `opened`, holds `edits`, and
+    // is saved when the group has become `current`.
+    const updateOpened = (
+      opened: HoldoutGroup,
+      current: HoldoutGroup,
+      edits: Partial<HoldoutGroupFormValues>
+    ) =>
+      toHoldoutGroupUpdaterParams(
+        current,
+        { ...toHoldoutGroupFormValues(opened), ...edits },
+        getHoldoutGroupEditableFields(current),
+        opened
+      );
+
+    it('changes nothing when the form was left alone', () => {
+      const opened = holdoutGroup({ status: 'RUNNING' });
+      const current = holdoutGroup({
+        status: 'RUNNING',
+        name: 'Renamed elsewhere',
+        description: 'Changed elsewhere',
+        stopAt: '1809000000',
+        startAnalysisAt: '1805000000',
+        goalIds: ['goal-1', 'goal-2']
+      });
+      expect(updateOpened(opened, current, {})).toBeNull();
+    });
+
+    it('does not send back the stop the form was opened with', () => {
+      const opened = holdoutGroup({ status: 'RUNNING' });
+      const current = holdoutGroup({ status: 'RUNNING', stopAt: '1809000000' });
+      expect(updateOpened(opened, current, { name: 'Renamed' })).toEqual({
+        id: 'group-1',
+        environmentId: ENVIRONMENT_ID,
+        name: 'Renamed'
+      });
+    });
+
+    it('does not send back the analysis period the form was opened with', () => {
+      const opened = holdoutGroup({ startAnalysisAt: '1805000000' });
+      const current = holdoutGroup({ startAnalysisAt: '0' });
+      expect(updateOpened(opened, current, { name: 'Renamed' })).toEqual({
+        id: 'group-1',
+        environmentId: ENVIRONMENT_ID,
+        name: 'Renamed'
+      });
+    });
+
+    it('sends a field the form changed although it was changed elsewhere too', () => {
+      const opened = holdoutGroup();
+      const current = holdoutGroup({ stopAt: '1809000000' });
+      expect(updateOpened(opened, current, { stopAt: '1808000000' })).toEqual({
+        id: 'group-1',
+        environmentId: ENVIRONMENT_ID,
+        stopAt: '1808000000'
+      });
+    });
+
+    it('does not send a value the group already has', () => {
+      const opened = holdoutGroup();
+      const current = holdoutGroup({ stopAt: '1809000000' });
+      expect(
+        updateOpened(opened, current, { stopAt: '1809000000' })
+      ).toBeNull();
+    });
+
+    it('keeps a goal that was added elsewhere when the form adds another', () => {
+      const opened = holdoutGroup({ goalIds: ['goal-1'] });
+      const current = holdoutGroup({ goalIds: ['goal-1', 'goal-2'] });
+      expect(
+        updateOpened(opened, current, { goalIds: ['goal-1', 'goal-3'] })
+      ).toEqual({
+        id: 'group-1',
+        environmentId: ENVIRONMENT_ID,
+        goalIds: { values: ['goal-1', 'goal-2', 'goal-3'] }
+      });
+    });
+
+    it('removes only the goals the form removed', () => {
+      const opened = holdoutGroup({ goalIds: ['goal-1', 'goal-2'] });
+      const current = holdoutGroup({
+        goalIds: ['goal-1', 'goal-2', 'goal-3']
+      });
+      expect(updateOpened(opened, current, { goalIds: ['goal-1'] })).toEqual({
+        id: 'group-1',
+        environmentId: ENVIRONMENT_ID,
+        goalIds: { values: ['goal-1', 'goal-3'] }
+      });
+    });
+
+    it('follows the status the group has now', () => {
+      const opened = holdoutGroup({ status: 'WAITING' });
+      const current = holdoutGroup({ status: 'RUNNING' });
+      expect(
+        updateOpened(opened, current, {
+          startAt: '1800003600',
+          goalIds: []
+        })
+      ).toBeNull();
+    });
+  });
 });

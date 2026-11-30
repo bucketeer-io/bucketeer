@@ -17,6 +17,7 @@ import CollectionLoader from './collection-loader';
 import FilterHoldoutGroupModal from './filter-modal';
 import {
   HOLDOUT_GROUP_DEFAULT_FILTERS,
+  toHoldoutGroupSearchQuery,
   toHoldoutGroupStatuses
 } from './list-params';
 import ReadOnlyNotice from './read-only-notice';
@@ -36,7 +37,8 @@ const PageContent = ({
 
   const defaultFilters = {
     ...HOLDOUT_GROUP_DEFAULT_FILTERS,
-    ...searchFilters
+    ...searchFilters,
+    searchQuery: toHoldoutGroupSearchQuery(searchOptions.searchQuery)
   } as HoldoutGroupFilters;
 
   const [filters, setFilters] =

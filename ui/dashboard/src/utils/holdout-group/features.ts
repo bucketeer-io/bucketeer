@@ -1,4 +1,4 @@
-import { HoldoutGroupFeature } from '@types';
+import { Feature, HoldoutGroupFeature } from '@types';
 
 // The target flags of a group in the order the page lists them: the flag
 // added last first, and flags added together by ID.
@@ -41,3 +41,26 @@ export const canSubmitHoldoutVariationChoices = (
   if (choices.some(choice => !choice.holdoutVariationId)) return false;
   return !getUnrecommendedHoldoutVariationChoices(choices).length || confirmed;
 };
+
+export interface HoldoutFlagChoice {
+  id: string;
+  name: string;
+  enabled: boolean;
+  // Whether the flag is a target of the group already and cannot be added.
+  isTarget: boolean;
+}
+
+// The flags the add-flags dialog lists, in the order they were loaded. A flag
+// that is already a target of the group stays in the list, marked, instead of
+// being left out: the list loads its next page when it is scrolled, so a page
+// that holds targets only must still give it rows to scroll.
+export const toHoldoutFlagChoices = (
+  flags: Pick<Feature, 'id' | 'name' | 'enabled'>[],
+  targetFlagIds: string[]
+): HoldoutFlagChoice[] =>
+  flags.map(({ id, name, enabled }) => ({
+    id,
+    name,
+    enabled,
+    isTarget: targetFlagIds.includes(id)
+  }));

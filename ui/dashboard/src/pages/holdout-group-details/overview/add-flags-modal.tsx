@@ -10,7 +10,8 @@ import {
   canSubmitHoldoutVariationChoices,
   getRecommendedHoldoutVariationId,
   getUnrecommendedHoldoutVariationChoices,
-  HoldoutVariationChoice
+  HoldoutVariationChoice,
+  toHoldoutFlagChoices
 } from 'utils/holdout-group';
 import { IconClose } from '@icons';
 import Button from 'components/button';
@@ -69,14 +70,15 @@ const AddFlagsModal = ({
 
   const flagOptions = useMemo(
     () =>
-      filteredFlags
-        .filter(flag => !targetFlagIds.includes(flag.id))
-        .map(flag => ({
-          label: flag.name,
-          value: flag.id,
-          enabled: flag.enabled
-        })),
-    [filteredFlags, targetFlagIds]
+      toHoldoutFlagChoices(filteredFlags, targetFlagIds).map(flag => ({
+        label: flag.isTarget
+          ? t('flags.already-target', { name: flag.name })
+          : flag.name,
+        value: flag.id,
+        enabled: flag.enabled,
+        disabled: flag.isTarget
+      })),
+    [filteredFlags, targetFlagIds, t]
   );
 
   const getFlag = (id: string) =>
@@ -95,6 +97,7 @@ const AddFlagsModal = ({
   const unrecommended = getUnrecommendedHoldoutVariationChoices(choices);
 
   const onToggleFlag = (id: string) => {
+    if (targetFlagIds.includes(id)) return;
     setConfirmed(false);
     if (selectedFlagIds.includes(id)) {
       setSelectedFlagIds(selectedFlagIds.filter(item => item !== id));

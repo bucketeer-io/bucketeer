@@ -38,6 +38,13 @@ export const toHoldoutGroupStatuses = (
   return HOLDOUT_GROUP_STATUSES.filter(status => values.includes(status));
 };
 
+// The search text of a filter as a string. A filter read from the URL holds
+// `true` and `false` as booleans, and a repeated parameter as an array.
+export const toHoldoutGroupSearchQuery = (value: unknown): string => {
+  const first = Array.isArray(value) ? value[0] : value;
+  return first === undefined || first === null ? '' : String(first);
+};
+
 // The parameters of the list request for the filters of the page.
 export const toHoldoutGroupsFetcherParams = (
   filters: Partial<HoldoutGroupFilters>,
@@ -47,7 +54,7 @@ export const toHoldoutGroupsFetcherParams = (
   const merged = { ...HOLDOUT_GROUP_DEFAULT_FILTERS, ...filters };
   const page = Math.max(1, Math.floor(Number(merged.page)) || 1);
   const statuses = toHoldoutGroupStatuses(merged.statuses);
-  const searchKeyword = (merged.searchQuery || '').trim();
+  const searchKeyword = toHoldoutGroupSearchQuery(merged.searchQuery).trim();
 
   return {
     environmentId,

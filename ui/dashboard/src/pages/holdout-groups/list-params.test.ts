@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  toHoldoutGroupSearchQuery,
   toHoldoutGroupsFetcherParams,
   toHoldoutGroupStatuses
 } from './list-params';
@@ -49,6 +50,17 @@ describe('toHoldoutGroupsFetcherParams', () => {
     });
   });
 
+  it('searches for the words true and false, which the URL holds as booleans', () => {
+    for (const value of [true, false]) {
+      expect(
+        toHoldoutGroupsFetcherParams(
+          { searchQuery: value } as unknown as HoldoutGroupFilters,
+          ENVIRONMENT_ID
+        ).searchKeyword
+      ).toBe(String(value));
+    }
+  });
+
   it('turns the page into a cursor', () => {
     expect(
       toHoldoutGroupsFetcherParams({ page: 3 }, ENVIRONMENT_ID).cursor
@@ -93,5 +105,27 @@ describe('toHoldoutGroupStatuses', () => {
     expect(toHoldoutGroupStatuses(['RUNNING', 'DONE', 3])).toEqual(['RUNNING']);
     expect(toHoldoutGroupStatuses(undefined)).toEqual([]);
     expect(toHoldoutGroupStatuses(true)).toEqual([]);
+  });
+});
+
+describe('toHoldoutGroupSearchQuery', () => {
+  it('keeps a string as it is', () => {
+    expect(toHoldoutGroupSearchQuery('  program ')).toBe('  program ');
+    expect(toHoldoutGroupSearchQuery('')).toBe('');
+  });
+
+  it('reads a boolean as the word that was searched for', () => {
+    expect(toHoldoutGroupSearchQuery(true)).toBe('true');
+    expect(toHoldoutGroupSearchQuery(false)).toBe('false');
+  });
+
+  it('reads the first value of a repeated parameter', () => {
+    expect(toHoldoutGroupSearchQuery(['a', 'b'])).toBe('a');
+  });
+
+  it('is empty when there is no search', () => {
+    expect(toHoldoutGroupSearchQuery(undefined)).toBe('');
+    expect(toHoldoutGroupSearchQuery(null)).toBe('');
+    expect(toHoldoutGroupSearchQuery([])).toBe('');
   });
 });

@@ -2,6 +2,8 @@ import { HoldoutGroup } from '@types';
 
 type GroupState = Pick<HoldoutGroup, 'status' | 'archived' | 'deleted'>;
 
+const NO_TIMESTAMP = '0';
+
 export type HoldoutGroupAction =
   | 'UPDATE'
   | 'START'
@@ -131,4 +133,18 @@ export const getHoldoutGroupEditableFields = (
     default:
       return none;
   }
+};
+
+// Whether an update may switch the analysis period of the group on or off.
+// A scheduled analysis period that the status does not let an update remove
+// cannot be switched off. A group without one can have it switched on, and
+// off again before the update is sent.
+export const canToggleHoldoutGroupAnalysisPeriod = (
+  group: GroupState & Pick<HoldoutGroup, 'startAnalysisAt'>
+): boolean => {
+  const editable = getHoldoutGroupEditableFields(group);
+  if (!editable.startAnalysisAt) return false;
+  const isScheduled =
+    !!group.startAnalysisAt && group.startAnalysisAt !== NO_TIMESTAMP;
+  return !isScheduled || editable.clearStartAnalysisAt;
 };
