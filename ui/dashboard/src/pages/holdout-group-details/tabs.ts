@@ -1,5 +1,6 @@
 import { ComponentType } from 'react';
 import { HoldoutGroup } from '@types';
+import CoverageReport from './coverage-report';
 import Overview from './overview';
 
 export interface HoldoutGroupTabProps {
@@ -24,6 +25,11 @@ export const HOLDOUT_GROUP_DETAILS_TABS: HoldoutGroupDetailsTab[] = [
     value: 'overview',
     labelKey: 'holdout:tabs.overview',
     Component: Overview
+  },
+  {
+    value: 'coverage-report',
+    labelKey: 'holdout:tabs.coverage-report',
+    Component: CoverageReport
   }
 ];
 

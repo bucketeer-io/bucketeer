@@ -12,7 +12,9 @@ export type HoldoutGroupAction =
   | 'ARCHIVE'
   | 'DELETE'
   | 'ADD_FEATURES'
-  | 'REMOVE_FEATURES';
+  | 'REMOVE_FEATURES'
+  | 'DISMISS_COVERAGE_ENTRY'
+  | 'RESTORE_COVERAGE_ENTRY';
 
 // ENABLED: the API accepts the action from this account for this group.
 // NEEDS_ADMIN: the status of the group allows the action, the role of the
@@ -52,6 +54,11 @@ export const isHoldoutGroupActionAllowedByStatus = (
       return status === 'WAITING' || status === 'RUNNING';
     case 'REMOVE_FEATURES':
       return status === 'WAITING' || isHoldoutGroupServing(group);
+    case 'DISMISS_COVERAGE_ENTRY':
+    case 'RESTORE_COVERAGE_ENTRY':
+      // A dismissal is a note on the group: like the name and the
+      // description, it can change at every status.
+      return true;
   }
 };
 

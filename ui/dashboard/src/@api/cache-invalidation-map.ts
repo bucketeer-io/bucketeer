@@ -27,12 +27,15 @@ export type CacheInvalidationRule = {
 };
 
 export const URL_TO_KEYS: readonly CacheInvalidationRule[] = [
-  // Feature flags (create / update / clone / bulk_clone)
+  // Feature flags (create / update / clone / bulk_clone). The coverage report
+  // of a holdout group lists the flags created during its period that are
+  // not archived, with whether each is enabled, so a flag write changes it.
   {
     match: /\/v1\/feature(\/clone|\/bulk_clone)?(\?|$)/,
     keys: [
       'features',
       'feature-details',
+      'holdout-group-coverage-report',
       'experiments',
       'experiment-details',
       'evaluation-timeseries',
@@ -114,13 +117,15 @@ export const URL_TO_KEYS: readonly CacheInvalidationRule[] = [
   // archive / add and remove target flags). A transition creates or closes
   // the experiments that measure the group, a target flag is served by the
   // group, and the segment of a serving group is locked, so those caches go
-  // stale with the group.
+  // stale with the group. The coverage report follows the period and the
+  // target flags of the group.
   {
     match:
       /\/v1\/holdout_group(\/(start|start_analysis|stop|archive|features|remove_features))?(\?|$)/,
     keys: [
       'holdout-groups',
       'holdout-group-details',
+      'holdout-group-coverage-report',
       'experiments',
       'experiment-details',
       'experiment-result-details',
@@ -133,6 +138,13 @@ export const URL_TO_KEYS: readonly CacheInvalidationRule[] = [
       'histories',
       'audit-logs'
     ]
+  },
+
+  // Coverage report of a holdout group (dismiss / restore an entry). Neither
+  // changes the group, so the group caches are left alone.
+  {
+    match: /\/v1\/holdout_group\/coverage_report\/(dismiss|restore)(\?|$)/,
+    keys: ['holdout-group-coverage-report', 'histories', 'audit-logs']
   },
 
   // User segments

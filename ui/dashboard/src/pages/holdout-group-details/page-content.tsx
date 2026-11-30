@@ -4,6 +4,7 @@ import { useTranslation } from 'i18n';
 import ReadOnlyNotice from 'pages/holdout-groups/read-only-notice';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from 'components/tabs';
 import PageLayout from 'elements/page-layout';
+import ScheduledTransitionFailureNotice from './elements/scheduled-transition-failure-notice';
 import { HOLDOUT_GROUP_DETAILS_TABS, HoldoutGroupTabProps } from './tabs';
 
 const PageContent = ({
@@ -17,6 +18,11 @@ const PageContent = ({
   return (
     <PageLayout.Content className="p-6">
       {!isOrganizationAdmin && <ReadOnlyNotice className="pb-6" />}
+      <ScheduledTransitionFailureNotice
+        className="mb-6"
+        holdoutGroup={holdoutGroup}
+        isOrganizationAdmin={isOrganizationAdmin}
+      />
       <Tabs
         className="flex-1 flex h-full flex-col"
         value={currentTab}

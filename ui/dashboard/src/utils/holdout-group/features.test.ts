@@ -1,10 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { HoldoutGroupFeature } from '@types';
+import { Feature, HoldoutGroupFeature, StrategyType } from '@types';
 import {
   canSubmitHoldoutVariationChoices,
   getUnrecommendedHoldoutVariationChoices,
   sortHoldoutGroupFeatures,
-  toHoldoutFlagChoices
+  toHoldoutFlagChoices,
+  toHoldoutVariationChoices
 } from './features';
 
 const target = (featureId: string, addedAt: string): HoldoutGroupFeature => ({
@@ -111,5 +112,80 @@ describe('toHoldoutFlagChoices', () => {
     const choices = toHoldoutFlagChoices(page, ['a', 'b', 'c']);
     expect(choices).toHaveLength(page.length);
     expect(choices.every(choice => choice.isTarget)).toBe(true);
+  });
+});
+
+describe('toHoldoutVariationChoices', () => {
+  const flags: Record<
+    string,
+    Pick<Feature, 'variations' | 'offVariation' | 'defaultStrategy'>
+  > = {
+    'flag-a': {
+      variations: [
+        { id: 'var-on', value: 'true', name: 'on' },
+        { id: 'var-off', value: 'false', name: 'off' }
+      ],
+      offVariation: 'var-off',
+      defaultStrategy: {
+        type: StrategyType.FIXED,
+        fixedStrategy: { variation: 'var-on' },
+        rolloutStrategy: {
+          variations: [],
+          audience: { percentage: 0, defaultVariation: '' }
+        }
+      }
+    }
+  };
+  const getFlag = (id: string) => flags[id];
+
+  it('starts a selected flag with its recommended variation', () => {
+    expect(toHoldoutVariationChoices(['flag-a'], {}, getFlag)).toEqual([
+      {
+        featureId: 'flag-a',
+        holdoutVariationId: 'var-off',
+        recommendedVariationId: 'var-off'
+      }
+    ]);
+  });
+
+  it('keeps the variation that was chosen for a flag', () => {
+    expect(
+      toHoldoutVariationChoices(['flag-a'], { 'flag-a': 'var-on' }, getFlag)
+    ).toEqual([
+      {
+        featureId: 'flag-a',
+        holdoutVariationId: 'var-on',
+        recommendedVariationId: 'var-off'
+      }
+    ]);
+  });
+
+  it('has no variation for a flag that is not loaded yet, so it cannot be submitted', () => {
+    const choices = toHoldoutVariationChoices(['flag-b'], {}, getFlag);
+    expect(choices).toEqual([
+      {
+        featureId: 'flag-b',
+        holdoutVariationId: '',
+        recommendedVariationId: undefined
+      }
+    ]);
+    expect(canSubmitHoldoutVariationChoices(choices, true)).toBe(false);
+  });
+
+  it('takes the recommended variation once the flag is loaded', () => {
+    // The flag a dialog opens with is selected before it is read: no
+    // variation was chosen for it, and an empty choice does not count.
+    expect(
+      toHoldoutVariationChoices(['flag-a'], { 'flag-a': '' }, getFlag)[0]
+        .holdoutVariationId
+    ).toBe('var-off');
+  });
+
+  it('keeps the order the flags were selected in', () => {
+    expect(
+      toHoldoutVariationChoices(['flag-b', 'flag-a'], {}, getFlag).map(
+        choice => choice.featureId
+      )
+    ).toEqual(['flag-b', 'flag-a']);
   });
 });

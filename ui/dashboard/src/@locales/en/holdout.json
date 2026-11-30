@@ -90,7 +90,8 @@
     "goals-required": "Select at least one goal."
   },
   "tabs": {
-    "overview": "Overview"
+    "overview": "Overview",
+    "coverage-report": "Coverage report"
   },
   "actions": {
     "start": "Start",
@@ -119,7 +120,10 @@
     "deleted": "The holdout group has been deleted.",
     "flags-added_one": "{{count}} target flag has been added.",
     "flags-added_other": "{{count}} target flags have been added.",
-    "flag-removed": "The target flag has been removed."
+    "flag-removed": "The target flag has been removed.",
+    "entry-dismissed": "The entry has been dismissed.",
+    "note-updated": "The note has been updated.",
+    "entry-restored": "The entry has been restored."
   },
   "edit": {
     "title": "Edit Holdout Group",
@@ -178,6 +182,107 @@
     "remove-measured": "This changes what is measured: from now on the held-out users also get this flag, so the rest of the period no longer shows the effect of holding it out. The time of the removal is recorded.",
     "remove-not-measured": "If you analyze the group externally, take the time of the removal into account: from now on the held-out users also get this flag."
   },
+  "coverage": {
+    "title": "Flags created during the period that are not target flags",
+    "why": "Every flag listed here reaches the held-out users too. They get what the flag rolls out like everyone else, so the difference between them and the other users shrinks, and the result of the group understates the cumulative effect.",
+    "what-to-do": "Add a flag to the group to hold users out of it, or dismiss it with a note that says why it is left out on purpose.",
+    "period": "Flags created from {{from}} to {{to}} are listed.",
+    "period-not-begun": "The period of the group has not begun, so no flag is listed yet.",
+    "not-listed": "A flag that was created before the period and enabled for the first time during it is not listed. Archived flags are not listed either.",
+    "limit": {
+      "analysis": "The group is in its analysis period, so no target flag can be added. An entry can still be dismissed with a note, which records that the flag reached held-out users.",
+      "stopped": "The group has stopped, so no target flag can be added. An entry can still be dismissed with a note, which records that the flag reached held-out users.",
+      "archived": "The group is archived. The report can be read, and no longer changed."
+    },
+    "filter": {
+      "label": "Entries shown",
+      "open": "Open",
+      "dismissed": "Dismissed",
+      "all": "All"
+    },
+    "empty": {
+      "open": "There are no open entries.",
+      "dismissed": "No entry has been dismissed.",
+      "all": "No flag that is not a target flag was created during the period."
+    },
+    "created-at": "Flag created",
+    "details": "Details",
+    "enabled-now": "Enabled now",
+    "disabled-now": "Disabled now",
+    "dismissed": "Dismissed",
+    "dismissed-by": "Dismissed by {{account}} on {{time}}",
+    "removed-at": "Was a target flag of this group until {{time}}.",
+    "other-group": "A target flag of the holdout group <groupLink>{{name}}</groupLink>, so it cannot be added to this group.",
+    "maintainer": "Maintainer: {{account}}",
+    "add": "Add to group",
+    "dismiss": "Dismiss",
+    "edit-note": "Edit note",
+    "restore": "Restore",
+    "add-dismissed-notice": "{{flag}} is dismissed in the coverage report. Adding it to the group deletes the dismissal and its note.",
+    "dismiss-title": "Dismiss Entry",
+    "dismiss-desc": "Leave <bold>{{flag}}</bold> out of <bold>{{group}}</bold> on purpose? The flag keeps reaching held-out users. The entry stays in the report with your note.",
+    "edit-note-title": "Edit Note",
+    "edit-note-desc": "The note says why <bold>{{flag}}</bold> is left out of <bold>{{group}}</bold>. Saving replaces the note, and records your account and the current time on the dismissal.",
+    "note": "Note",
+    "note-placeholder": "Why is this flag left out of the group?",
+    "note-required": "Enter a note.",
+    "note-too-long": "The note can have at most {{max}} characters.",
+    "note-length": "{{length}} / {{max}}",
+    "restore-title": "Restore Entry",
+    "restore-desc": "Undo the dismissal of {{flag}}?",
+    "restore-note-deleted": "The entry becomes open again and its note is deleted. The audit log keeps the note.",
+    "entry-gone": "The report has changed: the flag is no longer listed, or is no longer dismissed. The report has been reloaded."
+  },
+  "failure": {
+    "title": {
+      "start": "The scheduled start failed",
+      "start-analysis": "The scheduled start of the analysis period failed",
+      "stop": "The scheduled stop failed",
+      "start-missed": "The group never started: its scheduled start failed",
+      "unknown": "A scheduled status change failed"
+    },
+    "label": {
+      "start": "Start failed",
+      "start-analysis": "Analysis start failed",
+      "stop": "Stop failed",
+      "start-missed": "Never started",
+      "unknown": "Schedule failed"
+    },
+    "when": "When",
+    "why": "Why",
+    "what-to-do": "What you can do",
+    "failed-once": "Failed on {{last}}.",
+    "failed-repeatedly": "Failed {{times}} times, first on {{first}} and last on {{last}}.",
+    "retried-start": "Bucketeer tries the start again automatically. If it has not succeeded by the scheduled stop, the group is stopped without having held any user out.",
+    "retried": "Bucketeer tries again automatically.",
+    "not-retried": "The start was tried until the scheduled stop, at which the group was stopped. It is not tried again.",
+    "reason": {
+      "internal": "An internal error. The details are only in the log of the Bucketeer server.",
+      "segment-not-found": "The user segment of the group does not exist.",
+      "segment-uploading": "The users of the segment were still being uploaded.",
+      "segment-too-large": "The user segment includes more than {{limit}} users, the limit for a holdout group.",
+      "serving-group-exists": "Another holdout group of the environment was running or in its analysis period. Only one group can hold users out at a time.",
+      "period-overlap": "The period overlaps the period of another holdout group of the environment.",
+      "timed-out": "The attempt did not finish in time."
+    },
+    "advice": {
+      "start": {
+        "internal": "Start the group yourself with Start. If that fails too, the message says why. If it keeps failing, contact the administrator of your Bucketeer.",
+        "segment-not-found": "The segment of a group cannot be changed. Delete this group and create a new one with another segment, or with a percentage.",
+        "segment-uploading": "Wait until the upload has finished: the next attempt starts the group. If the upload failed, upload the users of the segment again.",
+        "segment-too-large": "Remove users from the segment until it is within the limit: the next attempt starts the group. Or delete this group and create one that holds users out by percentage.",
+        "serving-group-exists": "Stop the other group: the next attempt starts this one. Or move the period of this group, in Edit, to after the other group stops.",
+        "period-overlap": "Change the period of this group in Edit so that it does not overlap the other group, or stop or delete the other group.",
+        "timed-out": "The next attempt may succeed. If it keeps failing, start the group yourself with Start, or contact the administrator of your Bucketeer."
+      },
+      "start-analysis": "Start the analysis period yourself with Start analysis. If that fails too, the message says why. To keep the group running without an analysis period for now, move or remove the start of the analysis period in Edit.",
+      "stop": "The group keeps holding users out until it stops. Stop it yourself with Stop. To keep it running instead, move the stop to a later time in Edit.",
+      "stop-waiting": "The group did not start before its scheduled stop, and stopping it failed. Delete the group, or give it a new period in Edit.",
+      "start-missed": "This group cannot be started again. Resolve the cause, then create a new group for a new period. This group can be archived.",
+      "unknown": "Check the schedule of the group in Edit. If the group does not move to its next status, contact the administrator of your Bucketeer."
+    },
+    "needs-admin": "Changing the group needs the organization admin role."
+  },
   "errors": {
     "HoldoutNameRequired": "Enter a name.",
     "HoldoutNameTooLong": "The name is too long.",
@@ -216,6 +321,8 @@
     "HoldoutFeatureUnavailable": "The flag {{featureId}} is archived or deleted and cannot be a target.",
     "HoldoutFeatureNotServable": "The flag {{featureId}} is disabled and has no off variation, so it cannot be a target.",
     "HoldoutVariationNotOnFeature": "The selected variation does not exist on the flag {{featureId}}. Reload the page and select it again.",
-    "HoldoutFeatureAlreadyAdded": "The flag {{featureId}} is already a target of this holdout group."
+    "HoldoutFeatureAlreadyAdded": "The flag {{featureId}} is already a target of this holdout group.",
+    "HoldoutCoverageNoteRequired": "Enter a note.",
+    "HoldoutCoverageNoteTooLong": "The note is too long. It can have at most 1,000 characters."
   }
 }

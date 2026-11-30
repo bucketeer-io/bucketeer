@@ -1,4 +1,5 @@
 import { Feature, HoldoutGroupFeature } from '@types';
+import { getRecommendedHoldoutVariationId } from './variation';
 
 // The target flags of a group in the order the page lists them: the flag
 // added last first, and flags added together by ID.
@@ -18,6 +19,31 @@ export interface HoldoutVariationChoice {
   // The variation the dialog recommends for the flag, if it has one.
   recommendedVariationId?: string;
 }
+
+// The choices of the add-flags dialog for the flags selected in it. A flag
+// starts on its recommended variation and keeps the variation chosen for it
+// afterwards. A flag that is selected before it is loaded, as a flag the
+// dialog is opened for is, takes its recommended variation once it is.
+export const toHoldoutVariationChoices = (
+  selectedFlagIds: string[],
+  chosenVariationIds: Record<string, string | undefined>,
+  getFlag: (
+    id: string
+  ) =>
+    Pick<Feature, 'variations' | 'offVariation' | 'defaultStrategy'> | undefined
+): HoldoutVariationChoice[] =>
+  selectedFlagIds.map(featureId => {
+    const flag = getFlag(featureId);
+    const recommendedVariationId = flag
+      ? getRecommendedHoldoutVariationId(flag)
+      : undefined;
+    return {
+      featureId,
+      holdoutVariationId:
+        chosenVariationIds[featureId] || recommendedVariationId || '',
+      recommendedVariationId
+    };
+  });
 
 // The choices that differ from the recommendation of their flag. Each needs
 // the explicit confirmation of the administrator before it is submitted.
