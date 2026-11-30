@@ -463,7 +463,7 @@ func (p *LinkedEventPublisher) buildTargets(ctx context.Context, environmentID, 
 		}
 	}
 	ttl := p.memoryCacheTTL
-	if t.holdout != nil && len(t.holdout.unread) > 0 {
+	if t.holdout != nil && t.holdout.groupsNotRead {
 		ttl = min(ttl, linkedHoldoutUnreadMemoryCacheTTL)
 	}
 	t.expiresAt = p.now().Add(ttl)

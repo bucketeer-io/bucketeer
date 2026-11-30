@@ -591,29 +591,35 @@ func TestLinkedEventPublisherGroupWithoutGoalsAddsNothing(t *testing.T) {
 	}
 }
 
-// When the group of an internal experiment cannot be read, the evaluation
-// events inside the window of that experiment are published, and nothing
-// fails.
+// When the measured groups cannot be read, or are not from the same state
+// as the experiments, every evaluation event of the environment that has a
+// user ID is published, whatever its flag, its user and its timestamp, and
+// nothing fails.
 func TestLinkedEventPublisherMeasuredGroupsNotRead(t *testing.T) {
 	t.Parallel()
 	group := newLinkedHoldoutHashGroup()
 	users := linkedHoldoutUsers(t, group)
 	other := newLinkedHoldoutHashGroup()
 	other.Id = "hg-other"
+	analysing := newLinkedHoldoutHashGroup()
+	analysing.Status = ftproto.HoldoutGroup_ANALYSIS
+	analysing.AnalysisExperimentId = "exp-analysis"
 	evaluations := []publisher.Message{
 		newLinkedHoldoutEvaluation(t, "e-target-outside", users.outside, nil),
 		newLinkedHoldoutEvaluation(t, "e-not-target", users.outside, func(e *eventproto.EvaluationEvent) {
 			e.FeatureId = "flag-other"
 		}),
-		newLinkedHoldoutEvaluation(t, "e-before-the-window", users.heldOut, func(e *eventproto.EvaluationEvent) {
+		// The window of the internal experiment in the experiments list is
+		// not applied: that list can be older than the group as well.
+		newLinkedHoldoutEvaluation(t, "e-before-the-window", users.outside, func(e *eventproto.EvaluationEvent) {
 			e.Timestamp = linkedHoldoutStartAt - 1
 		}),
-		newLinkedHoldoutEvaluation(t, "e-after-the-window", users.heldOut, func(e *eventproto.EvaluationEvent) {
+		newLinkedHoldoutEvaluation(t, "e-after-the-window", users.outside, func(e *eventproto.EvaluationEvent) {
 			e.Timestamp = linkedHoldoutStopAt
 		}),
 		newLinkedHoldoutEvaluation(t, "e-no-user", "", nil),
 	}
-	inWindow := []string{"e-target-outside", "e-not-target"}
+	withUser := []string{"e-target-outside", "e-not-target", "e-before-the-window", "e-after-the-window"}
 	patterns := []struct {
 		desc     string
 		setup    func(*linkedTestMocks)
@@ -626,7 +632,7 @@ func TestLinkedEventPublisherMeasuredGroupsNotRead(t *testing.T) {
 			setup: func(m *linkedTestMocks) {
 				m.cache.EXPECT().Get(linkedTestMeasuredGroupKey).Return(nil, errors.New("redis error"))
 			},
-			expected: inWindow,
+			expected: withUser,
 			unread:   true,
 		},
 		{
@@ -634,7 +640,7 @@ func TestLinkedEventPublisherMeasuredGroupsNotRead(t *testing.T) {
 			setup: func(m *linkedTestMocks) {
 				m.cache.EXPECT().Get(linkedTestMeasuredGroupKey).Return(nil, cache.ErrNotFound)
 			},
-			expected: inWindow,
+			expected: withUser,
 			unread:   true,
 		},
 		{
@@ -642,19 +648,25 @@ func TestLinkedEventPublisherMeasuredGroupsNotRead(t *testing.T) {
 			setup: func(m *linkedTestMocks) {
 				m.cache.EXPECT().Get(linkedTestMeasuredGroupKey).Return([]byte{0xff}, nil)
 			},
-			expected: inWindow,
+			expected: withUser,
 			unread:   true,
 		},
 		{
 			desc:     "the empty list written after a failed read",
 			setup:    func(m *linkedTestMocks) { m.expectMeasuredGroups(t) },
-			expected: inWindow,
+			expected: withUser,
 			unread:   true,
 		},
 		{
 			desc:     "a list from before the group had an internal experiment",
 			setup:    func(m *linkedTestMocks) { m.expectMeasuredGroups(t, other) },
-			expected: inWindow,
+			expected: withUser,
+			unread:   true,
+		},
+		{
+			desc:     "the group has an internal experiment that the experiments lack",
+			setup:    func(m *linkedTestMocks) { m.expectMeasuredGroups(t, analysing) },
+			expected: withUser,
 			unread:   true,
 		},
 		{
@@ -693,7 +705,8 @@ func TestLinkedEventPublisherMeasuredGroupsNotRead(t *testing.T) {
 
 // A list of measured groups that lacks the group of an internal experiment
 // is older than the experiments. It is not relied on for the groups it has
-// either: their targets may have changed since it was written.
+// either: their targets and their stop may have changed since it was
+// written.
 func TestLinkedEventPublisherMeasuredGroupsOlderThanExperiments(t *testing.T) {
 	t.Parallel()
 	// The list is from before "flag-added" became a target of the group and
@@ -718,11 +731,12 @@ func TestLinkedEventPublisherMeasuredGroupsOlderThanExperiments(t *testing.T) {
 		newLinkedHoldoutEvaluation(t, "e-next-window", users.outside, func(e *eventproto.EvaluationEvent) {
 			e.Timestamp = next.StartAt
 		}),
-		// Inside the window of no internal experiment.
-		newLinkedHoldoutEvaluation(t, "e-between-the-windows", users.outside, func(e *eventproto.EvaluationEvent) {
+		// The stop of the listed group may have been moved since.
+		newLinkedHoldoutEvaluation(t, "e-after-the-listed-stop", users.outside, func(e *eventproto.EvaluationEvent) {
 			onAddedFlag(e)
 			e.Timestamp = linkedHoldoutStopAt
 		}),
+		newLinkedHoldoutEvaluation(t, "e-no-user", "", nil),
 	}
 	goals := []publisher.Message{
 		newLinkedHoldoutGoal(t, "g-listed-outside", "goal-holdout", users.outside),
@@ -738,7 +752,8 @@ func TestLinkedEventPublisherMeasuredGroupsOlderThanExperiments(t *testing.T) {
 	lp.now = func() time.Time { return now }
 	assert.Empty(t, lp.Publish(context.Background(), linkedTestEnvID, goals, evaluations))
 	assert.ElementsMatch(t,
-		[]string{"e-added-target", "e-listed-target", "e-next-window"}, m.published[topicEvaluationDWH],
+		[]string{"e-added-target", "e-listed-target", "e-next-window", "e-after-the-listed-stop"},
+		m.published[topicEvaluationDWH],
 	)
 	assert.ElementsMatch(t, []string{"g-listed-outside", "g-next-outside"}, m.published[topicGoalDWH])
 	targets := lp.targets[linkedTargetsKey(linkedTestEnvID, linkedTargetsExperiments)]

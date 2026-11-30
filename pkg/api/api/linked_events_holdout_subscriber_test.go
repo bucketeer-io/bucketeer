@@ -79,6 +79,15 @@ const (
 	// The last group was stopped by hand, and the experiments still have its
 	// internal experiments with the window up to the scheduled stop.
 	linkedGeneratedExperimentsBeforeStop
+	// The measured groups have no entry, and the experiments are from
+	// before the last group had its stop moved later and started its
+	// analysis period.
+	linkedGeneratedGroupsMissingExperimentsOlder
+	// Both lists are from before the last group had an internal experiment.
+	// The measured groups also lack targets of the groups they have, and
+	// the experiments lack the experiment of the analysis period of the
+	// group before the last.
+	linkedGeneratedBothOlder
 	linkedGeneratedCachesCount
 )
 
@@ -91,6 +100,8 @@ func (c linkedGeneratedCaches) String() string {
 		"measured groups are older than the experiments and lack targets",
 		"experiments are older than the measured groups",
 		"experiments are from before the manual stop",
+		"measured groups have no entry and experiments are older",
+		"measured groups and experiments are older",
 	}[c]
 }
 
@@ -131,12 +142,14 @@ func newLinkedGeneratedScenario(rng *rand.Rand, caches linkedGeneratedCaches) *l
 	timestamps = append(timestamps, s.experiments[0].StopAt)
 
 	groups := 1 + rng.Intn(3)
-	if caches == linkedGeneratedGroupsOlderWithoutTargets {
+	if caches == linkedGeneratedGroupsOlderWithoutTargets || caches == linkedGeneratedBothOlder {
 		// A group besides the one the measured groups lack.
 		groups = 2 + rng.Intn(2)
 	}
 	for i := range groups {
 		last := i == groups-1
+		// The group whose analysis period the experiments are older than.
+		analysisNotListed := i == groups-2 && caches == linkedGeneratedBothOlder
 		startAt := linkedGeneratedBase + int64(i)*10*linkedGeneratedDay
 		group := &ftproto.HoldoutGroup{
 			Id:            fmt.Sprintf("hg-%d", i),
@@ -164,10 +177,11 @@ func newLinkedGeneratedScenario(rng *rand.Rand, caches linkedGeneratedCaches) *l
 		switch {
 		case last && caches == linkedGeneratedExperimentsBeforeStop:
 			group.Status = ftproto.HoldoutGroup_FORCE_STOPPED
-		case last && caches == linkedGeneratedExperimentsOlder:
+		case last && caches == linkedGeneratedExperimentsOlder,
+			last && caches == linkedGeneratedGroupsMissingExperimentsOlder:
 			group.Status = ftproto.HoldoutGroup_ANALYSIS
 		}
-		if group.Status == ftproto.HoldoutGroup_ANALYSIS || rng.Intn(2) == 0 {
+		if group.Status == ftproto.HoldoutGroup_ANALYSIS || analysisNotListed || rng.Intn(2) == 0 {
 			group.AnalysisStartedAt = startAt + linkedGeneratedDay + rng.Int63n(3*linkedGeneratedDay)
 		}
 		switch group.Status {
@@ -178,7 +192,9 @@ func newLinkedGeneratedScenario(rng *rand.Rand, caches linkedGeneratedCaches) *l
 			group.StoppedAt = group.StopAt + rng.Int63n(1800)
 		}
 		stopAt := holdoutdomain.InternalExperimentStopAt(group)
-		timestamps = append(timestamps, group.StartAt, group.StopAt, stopAt)
+		// The stop of the group before it was moved later.
+		earlierStopAt := group.StopAt - 2*linkedGeneratedDay
+		timestamps = append(timestamps, group.StartAt, group.StopAt, stopAt, earlierStopAt)
 
 		// The internal experiments. One that was created after its period
 		// began starts later than the period.
@@ -200,15 +216,22 @@ func newLinkedGeneratedScenario(rng *rand.Rand, caches linkedGeneratedCaches) *l
 		}
 		// A group that got its first goals in its analysis period has only
 		// the experiment of that period.
-		if group.AnalysisStartedAt == 0 || rng.Intn(5) != 0 {
+		olderExperiments := last && caches == linkedGeneratedGroupsMissingExperimentsOlder
+		notListed := last && caches == linkedGeneratedBothOlder
+		if group.AnalysisStartedAt == 0 || olderExperiments || analysisNotListed || rng.Intn(5) != 0 {
 			group.ExperimentId = group.Id + "-experiment"
 			e := newExperiment(group.ExperimentId, group.StartAt)
 			s.experiments = append(s.experiments, e)
 			cached := proto.Clone(e).(*experimentproto.Experiment)
-			if last && caches == linkedGeneratedExperimentsBeforeStop {
+			switch {
+			case last && caches == linkedGeneratedExperimentsBeforeStop:
 				cached.StopAt = group.StopAt
+			case olderExperiments:
+				cached.StopAt = max(cached.StartAt+1, earlierStopAt)
 			}
-			s.cachedExperiments = append(s.cachedExperiments, cached)
+			if !notListed {
+				s.cachedExperiments = append(s.cachedExperiments, cached)
+			}
 		}
 		if group.AnalysisStartedAt != 0 {
 			group.AnalysisExperimentId = group.Id + "-analysis-experiment"
@@ -216,7 +239,7 @@ func newLinkedGeneratedScenario(rng *rand.Rand, caches linkedGeneratedCaches) *l
 			s.experiments = append(s.experiments, e)
 			cached := proto.Clone(e).(*experimentproto.Experiment)
 			switch {
-			case last && caches == linkedGeneratedExperimentsOlder:
+			case last && caches == linkedGeneratedExperimentsOlder, olderExperiments, analysisNotListed, notListed:
 				cached = nil
 			case last && caches == linkedGeneratedExperimentsBeforeStop:
 				cached.StopAt = group.StopAt
@@ -256,12 +279,12 @@ func newLinkedGeneratedScenario(rng *rand.Rand, caches linkedGeneratedCaches) *l
 	}
 
 	switch caches {
-	case linkedGeneratedGroupsMissing:
+	case linkedGeneratedGroupsMissing, linkedGeneratedGroupsMissingExperimentsOlder:
 	case linkedGeneratedGroupsEmpty:
 		s.cachedGroups = &ftproto.HoldoutGroups{}
 	case linkedGeneratedGroupsOlder:
 		s.cachedGroups = &ftproto.HoldoutGroups{HoldoutGroups: s.groups[:len(s.groups)-1]}
-	case linkedGeneratedGroupsOlderWithoutTargets:
+	case linkedGeneratedGroupsOlderWithoutTargets, linkedGeneratedBothOlder:
 		s.cachedGroups = &ftproto.HoldoutGroups{}
 		for _, group := range s.groups[:len(s.groups)-1] {
 			older := proto.Clone(group).(*ftproto.HoldoutGroup)
@@ -478,7 +501,7 @@ func TestLinkedEventPublisherPublishesEveryEventTheSubscriberWrites(t *testing.T
 		flagRows, inHoldout, notInHoldout    int
 		inHoldoutOutsideRange, bothRowsEvent int
 	}
-	const seeds = 42
+	const seeds = 54
 	results := make([]result, seeds)
 	t.Run("scenarios", func(t *testing.T) {
 		for seed := range seeds {
