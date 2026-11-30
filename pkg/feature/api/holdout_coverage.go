@@ -148,6 +148,10 @@ func (s *FeatureService) DismissHoldoutGroupCoverageEntry(
 		if entry.FeatureId != req.FeatureId {
 			return holdoutdomain.ErrCoverageFeatureIDNotCanonical
 		}
+		// The dismissal carries the ID of the group as it is stored, which
+		// is not always the spelling of the request: MySQL matches IDs
+		// without regard to case.
+		dismissal.HoldoutGroupId = group.Id
 		// A nil interface, not a nil dismissal, leaves the previous entity
 		// data of the event empty when the entry was not dismissed before.
 		var previous interface{}

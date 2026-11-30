@@ -461,6 +461,37 @@ func TestDismissHoldoutGroupCoverageEntry(t *testing.T) {
 		assert.Empty(t, c.event.PreviousEntityData)
 	})
 
+	t.Run("the dismissal carries the stored id of the group", func(t *testing.T) {
+		t.Parallel()
+		c := newCoverageTest(t)
+		expectTx(c.service)
+		c.storage.EXPECT().LockEnvironment(gomock.Any(), "ns0").Return(nil)
+		c.storage.EXPECT().GetHoldoutGroupForUpdate(gomock.Any(), "HG", "ns0").Return(runningHoldout(now), nil)
+		c.storage.EXPECT().GetCoverageEntry(gomock.Any(), gomock.Any()).DoAndReturn(
+			func(_ context.Context, params v2hs.GetCoverageEntryParams) (*holdoutdomain.CoverageEntry, error) {
+				assert.Equal(t, "hg", params.GroupID)
+				return coverageEntry("flag", nil), nil
+			},
+		)
+		c.storage.EXPECT().UpsertCoverageDismissal(gomock.Any(), gomock.Any()).DoAndReturn(
+			func(_ context.Context, dismissal *holdoutdomain.CoverageDismissal) error {
+				assert.Equal(t, "hg", dismissal.HoldoutGroupId)
+				return nil
+			},
+		)
+		c.expectEvent(t, eventproto.Event_HOLDOUT_GROUP_COVERAGE_ENTRY_DISMISSED)
+
+		req := request()
+		req.Id = "HG"
+		resp, err := c.service.DismissHoldoutGroupCoverageEntry(createContextWithTokenRoleUnassigned(), req)
+		require.NoError(t, err)
+		assert.Equal(t, "hg", resp.Dismissal.HoldoutGroupId)
+		var current featureproto.HoldoutGroupCoverageDismissal
+		require.NoError(t, protojson.Unmarshal([]byte(c.event.EntityData), &current))
+		assert.Equal(t, "hg", current.HoldoutGroupId)
+		assert.Equal(t, "hg", c.event.EntityId)
+	})
+
 	t.Run("a second dismissal replaces the note", func(t *testing.T) {
 		t.Parallel()
 		c := newCoverageTest(t)
