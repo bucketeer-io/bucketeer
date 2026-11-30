@@ -394,6 +394,26 @@ func (mr *MockClientMockRecorder) DeleteSegment(ctx, in any, opts ...any) *gomoc
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "DeleteSegment", reflect.TypeOf((*MockClient)(nil).DeleteSegment), varargs...)
 }
 
+// DismissHoldoutGroupCoverageEntry mocks base method.
+func (m *MockClient) DismissHoldoutGroupCoverageEntry(ctx context.Context, in *feature.DismissHoldoutGroupCoverageEntryRequest, opts ...grpc.CallOption) (*feature.DismissHoldoutGroupCoverageEntryResponse, error) {
+	m.ctrl.T.Helper()
+	varargs := []any{ctx, in}
+	for _, a := range opts {
+		varargs = append(varargs, a)
+	}
+	ret := m.ctrl.Call(m, "DismissHoldoutGroupCoverageEntry", varargs...)
+	ret0, _ := ret[0].(*feature.DismissHoldoutGroupCoverageEntryResponse)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// DismissHoldoutGroupCoverageEntry indicates an expected call of DismissHoldoutGroupCoverageEntry.
+func (mr *MockClientMockRecorder) DismissHoldoutGroupCoverageEntry(ctx, in any, opts ...any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	varargs := append([]any{ctx, in}, opts...)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "DismissHoldoutGroupCoverageEntry", reflect.TypeOf((*MockClient)(nil).DismissHoldoutGroupCoverageEntry), varargs...)
+}
+
 // EvaluateFeatures mocks base method.
 func (m *MockClient) EvaluateFeatures(ctx context.Context, in *feature.EvaluateFeaturesRequest, opts ...grpc.CallOption) (*feature.EvaluateFeaturesResponse, error) {
 	m.ctrl.T.Helper()
@@ -532,6 +552,26 @@ func (mr *MockClientMockRecorder) GetHoldoutGroup(ctx, in any, opts ...any) *gom
 	mr.mock.ctrl.T.Helper()
 	varargs := append([]any{ctx, in}, opts...)
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetHoldoutGroup", reflect.TypeOf((*MockClient)(nil).GetHoldoutGroup), varargs...)
+}
+
+// GetHoldoutGroupCoverageReport mocks base method.
+func (m *MockClient) GetHoldoutGroupCoverageReport(ctx context.Context, in *feature.GetHoldoutGroupCoverageReportRequest, opts ...grpc.CallOption) (*feature.GetHoldoutGroupCoverageReportResponse, error) {
+	m.ctrl.T.Helper()
+	varargs := []any{ctx, in}
+	for _, a := range opts {
+		varargs = append(varargs, a)
+	}
+	ret := m.ctrl.Call(m, "GetHoldoutGroupCoverageReport", varargs...)
+	ret0, _ := ret[0].(*feature.GetHoldoutGroupCoverageReportResponse)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// GetHoldoutGroupCoverageReport indicates an expected call of GetHoldoutGroupCoverageReport.
+func (mr *MockClientMockRecorder) GetHoldoutGroupCoverageReport(ctx, in any, opts ...any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	varargs := append([]any{ctx, in}, opts...)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetHoldoutGroupCoverageReport", reflect.TypeOf((*MockClient)(nil).GetHoldoutGroupCoverageReport), varargs...)
 }
 
 // GetScheduledFlagChange mocks base method.
@@ -792,6 +832,26 @@ func (mr *MockClientMockRecorder) RemoveHoldoutGroupFeatures(ctx, in any, opts .
 	mr.mock.ctrl.T.Helper()
 	varargs := append([]any{ctx, in}, opts...)
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "RemoveHoldoutGroupFeatures", reflect.TypeOf((*MockClient)(nil).RemoveHoldoutGroupFeatures), varargs...)
+}
+
+// RestoreHoldoutGroupCoverageEntry mocks base method.
+func (m *MockClient) RestoreHoldoutGroupCoverageEntry(ctx context.Context, in *feature.RestoreHoldoutGroupCoverageEntryRequest, opts ...grpc.CallOption) (*feature.RestoreHoldoutGroupCoverageEntryResponse, error) {
+	m.ctrl.T.Helper()
+	varargs := []any{ctx, in}
+	for _, a := range opts {
+		varargs = append(varargs, a)
+	}
+	ret := m.ctrl.Call(m, "RestoreHoldoutGroupCoverageEntry", varargs...)
+	ret0, _ := ret[0].(*feature.RestoreHoldoutGroupCoverageEntryResponse)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// RestoreHoldoutGroupCoverageEntry indicates an expected call of RestoreHoldoutGroupCoverageEntry.
+func (mr *MockClientMockRecorder) RestoreHoldoutGroupCoverageEntry(ctx, in any, opts ...any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	varargs := append([]any{ctx, in}, opts...)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "RestoreHoldoutGroupCoverageEntry", reflect.TypeOf((*MockClient)(nil).RestoreHoldoutGroupCoverageEntry), varargs...)
 }
 
 // StartHoldoutGroup mocks base method.

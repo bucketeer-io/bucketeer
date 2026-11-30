@@ -100,6 +100,20 @@ func (mr *MockHoldoutStorageMockRecorder) CreateSegmentUserSnapshot(ctx, groupID
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "CreateSegmentUserSnapshot", reflect.TypeOf((*MockHoldoutStorage)(nil).CreateSegmentUserSnapshot), ctx, groupID, segmentID, environmentID)
 }
 
+// DeleteCoverageDismissals mocks base method.
+func (m *MockHoldoutStorage) DeleteCoverageDismissals(ctx context.Context, environmentID, groupID string, featureIDs []string) error {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "DeleteCoverageDismissals", ctx, environmentID, groupID, featureIDs)
+	ret0, _ := ret[0].(error)
+	return ret0
+}
+
+// DeleteCoverageDismissals indicates an expected call of DeleteCoverageDismissals.
+func (mr *MockHoldoutStorageMockRecorder) DeleteCoverageDismissals(ctx, environmentID, groupID, featureIDs any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "DeleteCoverageDismissals", reflect.TypeOf((*MockHoldoutStorage)(nil).DeleteCoverageDismissals), ctx, environmentID, groupID, featureIDs)
+}
+
 // GetClearedHoldoutUpdatedAt mocks base method.
 func (m *MockHoldoutStorage) GetClearedHoldoutUpdatedAt(ctx context.Context, environmentID string) (int64, error) {
 	m.ctrl.T.Helper()
@@ -113,6 +127,36 @@ func (m *MockHoldoutStorage) GetClearedHoldoutUpdatedAt(ctx context.Context, env
 func (mr *MockHoldoutStorageMockRecorder) GetClearedHoldoutUpdatedAt(ctx, environmentID any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetClearedHoldoutUpdatedAt", reflect.TypeOf((*MockHoldoutStorage)(nil).GetClearedHoldoutUpdatedAt), ctx, environmentID)
+}
+
+// GetCoverageDismissal mocks base method.
+func (m *MockHoldoutStorage) GetCoverageDismissal(ctx context.Context, environmentID, groupID, featureID string) (*domain.CoverageDismissal, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "GetCoverageDismissal", ctx, environmentID, groupID, featureID)
+	ret0, _ := ret[0].(*domain.CoverageDismissal)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// GetCoverageDismissal indicates an expected call of GetCoverageDismissal.
+func (mr *MockHoldoutStorageMockRecorder) GetCoverageDismissal(ctx, environmentID, groupID, featureID any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetCoverageDismissal", reflect.TypeOf((*MockHoldoutStorage)(nil).GetCoverageDismissal), ctx, environmentID, groupID, featureID)
+}
+
+// GetCoverageEntry mocks base method.
+func (m *MockHoldoutStorage) GetCoverageEntry(ctx context.Context, params v2.GetCoverageEntryParams) (*domain.CoverageEntry, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "GetCoverageEntry", ctx, params)
+	ret0, _ := ret[0].(*domain.CoverageEntry)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// GetCoverageEntry indicates an expected call of GetCoverageEntry.
+func (mr *MockHoldoutStorageMockRecorder) GetCoverageEntry(ctx, params any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetCoverageEntry", reflect.TypeOf((*MockHoldoutStorage)(nil).GetCoverageEntry), ctx, params)
 }
 
 // GetEnvironmentSamplingSeed mocks base method.
@@ -203,6 +247,23 @@ func (m *MockHoldoutStorage) ListActiveGroups(ctx context.Context, environmentID
 func (mr *MockHoldoutStorageMockRecorder) ListActiveGroups(ctx, environmentID any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ListActiveGroups", reflect.TypeOf((*MockHoldoutStorage)(nil).ListActiveGroups), ctx, environmentID)
+}
+
+// ListCoverageEntries mocks base method.
+func (m *MockHoldoutStorage) ListCoverageEntries(ctx context.Context, params v2.ListCoverageEntriesParams) ([]*domain.CoverageEntry, int, int64, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "ListCoverageEntries", ctx, params)
+	ret0, _ := ret[0].([]*domain.CoverageEntry)
+	ret1, _ := ret[1].(int)
+	ret2, _ := ret[2].(int64)
+	ret3, _ := ret[3].(error)
+	return ret0, ret1, ret2, ret3
+}
+
+// ListCoverageEntries indicates an expected call of ListCoverageEntries.
+func (mr *MockHoldoutStorageMockRecorder) ListCoverageEntries(ctx, params any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ListCoverageEntries", reflect.TypeOf((*MockHoldoutStorage)(nil).ListCoverageEntries), ctx, params)
 }
 
 // ListCurrentFeatures mocks base method.
@@ -307,4 +368,18 @@ func (m *MockHoldoutStorage) UpdateHoldoutGroup(ctx context.Context, group *doma
 func (mr *MockHoldoutStorageMockRecorder) UpdateHoldoutGroup(ctx, group any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "UpdateHoldoutGroup", reflect.TypeOf((*MockHoldoutStorage)(nil).UpdateHoldoutGroup), ctx, group)
+}
+
+// UpsertCoverageDismissal mocks base method.
+func (m *MockHoldoutStorage) UpsertCoverageDismissal(ctx context.Context, dismissal *domain.CoverageDismissal) error {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "UpsertCoverageDismissal", ctx, dismissal)
+	ret0, _ := ret[0].(error)
+	return ret0
+}
+
+// UpsertCoverageDismissal indicates an expected call of UpsertCoverageDismissal.
+func (mr *MockHoldoutStorageMockRecorder) UpsertCoverageDismissal(ctx, dismissal any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "UpsertCoverageDismissal", reflect.TypeOf((*MockHoldoutStorage)(nil).UpsertCoverageDismissal), ctx, dismissal)
 }

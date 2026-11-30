@@ -960,6 +960,49 @@ func TestCacheRefresherHoldoutEventDoesNotTouchFeatureCache(t *testing.T) {
 	}))
 }
 
+// A dismissal in the coverage report of a group, and its undo, change nothing
+// a cache holds. The refresher reads no storage, writes no cache, calls no
+// service and publishes no invalidation for them. The entity data does not
+// matter: the event of an undo has none, which the experiments check alone
+// would read as a group with internal experiments.
+func TestCacheRefresherHoldoutCoverageEventTouchesNothing(t *testing.T) {
+	t.Parallel()
+	patterns := []struct {
+		desc  string
+		event *domaineventproto.Event
+	}{
+		{
+			desc: "dismissed",
+			event: &domaineventproto.Event{
+				EntityType:    domaineventproto.Event_HOLDOUT_GROUP,
+				EnvironmentId: "env-1",
+				EntityId:      "hg",
+				Type:          domaineventproto.Event_HOLDOUT_GROUP_COVERAGE_ENTRY_DISMISSED,
+				EntityData:    `{"holdout_group_id": "hg", "feature_id": "flag", "note": "not user facing"}`,
+			},
+		},
+		{
+			desc: "restored",
+			event: &domaineventproto.Event{
+				EntityType:    domaineventproto.Event_HOLDOUT_GROUP,
+				EnvironmentId: "env-1",
+				EntityId:      "hg",
+				Type:          domaineventproto.Event_HOLDOUT_GROUP_COVERAGE_ENTRY_RESTORED,
+			},
+		},
+	}
+	for _, p := range patterns {
+		t.Run(p.desc, func(t *testing.T) {
+			t.Parallel()
+			// The mocks have no expectations: gomock fails the test when the
+			// holdout storage, a cache, the experiment service or the
+			// publisher is reached.
+			h := newHoldoutExperimentsRefresher(t)
+			require.NoError(t, h.refresher.refresh(context.Background(), p.event))
+		})
+	}
+}
+
 // holdoutEntityData encodes a group the way domainevent.NewEvent encodes the
 // entity of a HOLDOUT_GROUP event.
 func holdoutEntityData(t *testing.T, group *featureproto.HoldoutGroup) string {
