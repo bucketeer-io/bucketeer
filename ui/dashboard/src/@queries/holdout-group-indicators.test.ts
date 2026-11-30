@@ -1,6 +1,10 @@
 import { resolveInvalidationKeys } from '@api/cache-invalidation-map';
+import {
+  allHoldoutGroupsFetcher,
+  getRemainingReadTime
+} from '@api/holdout-group/holdout-groups-all-fetcher';
 import { QueryClient, QueryObserver } from '@tanstack/react-query';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   getHoldoutConfirmationGroupsQueryOptions,
   getHoldoutIndicatorGroupsQueryOptions,
@@ -240,12 +244,16 @@ describe('the groups a confirmation reads', () => {
 
   it('are the waiting and the serving groups, asked for with a time limit', async () => {
     await open(new QueryClient());
-    expect(client.get.mock.calls).toEqual([
-      [
-        '/v1/holdout_groups?cursor=0&environmentId=env-1&pageSize=100&statuses=WAITING&statuses=RUNNING&statuses=ANALYSIS',
-        { timeout: HOLDOUT_CONFIRMATION_READ_TIMEOUT_MS }
-      ]
-    ]);
+    expect(client.get).toHaveBeenCalledTimes(1);
+    const [url, options] = client.get.mock.calls[0];
+    expect(url).toBe(
+      '/v1/holdout_groups?cursor=0&environmentId=env-1&pageSize=100&statuses=WAITING&statuses=RUNNING&statuses=ANALYSIS'
+    );
+    // What is left of the limit when the request is sent.
+    expect(options.timeout).toBeGreaterThan(0);
+    expect(options.timeout).toBeLessThanOrEqual(
+      HOLDOUT_CONFIRMATION_READ_TIMEOUT_MS
+    );
   });
 
   it('are read at every opening, however recent the last read is', async () => {
@@ -326,5 +334,66 @@ describe('the groups a confirmation reads', () => {
     expect(resolveInvalidationKeys('/v1/holdout_group/stop', 'POST')).toContain(
       first
     );
+  });
+});
+
+describe('the time limit of a read of all groups', () => {
+  const START = 1_800_000_000_000;
+  const params = { environmentId: 'env-1' };
+  const firstOfTwoPages = {
+    data: { holdoutGroups: groupsOf(100), cursor: '100', totalCount: '130' }
+  };
+  const secondOfTwoPages = {
+    data: { holdoutGroups: groupsOf(30, 100), cursor: '130', totalCount: '130' }
+  };
+  // The clock reads the read takes: one when it starts, and one before
+  // each request.
+  const clock = (...times: number[]) => {
+    const now = vi.spyOn(Date, 'now');
+    times.forEach(time => now.mockReturnValueOnce(START + time));
+  };
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it('is one limit for all requests, not one for each', async () => {
+    clock(0, 0, 3000);
+    client.get
+      .mockResolvedValueOnce(firstOfTwoPages)
+      .mockResolvedValueOnce(secondOfTwoPages);
+    const groups = await allHoldoutGroupsFetcher(params, { timeout: 5000 });
+    expect(groups).toHaveLength(130);
+    // The first request took 3 of the 5 seconds, so the second has 2.
+    expect(client.get.mock.calls.map(([, options]) => options)).toEqual([
+      { timeout: 5000 },
+      { timeout: 2000 }
+    ]);
+  });
+
+  it('fails without another request once the limit is used up', async () => {
+    clock(0, 0, 5000);
+    client.get.mockResolvedValueOnce(firstOfTwoPages);
+    await expect(
+      allHoldoutGroupsFetcher(params, { timeout: 5000 })
+    ).rejects.toThrow();
+    expect(client.get).toHaveBeenCalledTimes(1);
+  });
+
+  it('is none for a read that sets none', async () => {
+    client.get
+      .mockResolvedValueOnce(firstOfTwoPages)
+      .mockResolvedValueOnce(secondOfTwoPages);
+    await allHoldoutGroupsFetcher(params);
+    // A request without a limit is sent without options.
+    expect(client.get.mock.calls.every(call => call.length === 1)).toBe(true);
+  });
+
+  it('leaves a request what is left of the limit', () => {
+    expect(getRemainingReadTime(undefined, START)).toBeUndefined();
+    expect(getRemainingReadTime(START + 5000, START)).toBe(5000);
+    expect(getRemainingReadTime(START + 5000, START + 4999)).toBe(1);
+    expect(() => getRemainingReadTime(START + 5000, START + 5000)).toThrow();
+    expect(() => getRemainingReadTime(START + 5000, START + 9000)).toThrow();
   });
 });

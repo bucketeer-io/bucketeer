@@ -52,7 +52,8 @@ export const getReadHoldoutGroups = ({
   isError: boolean;
 }): HoldoutGroup[] | undefined => (isError ? undefined : data);
 
-// How long a confirmation waits for a request of the groups.
+// How long a confirmation waits for the groups, however many requests the
+// read takes.
 export const HOLDOUT_CONFIRMATION_READ_TIMEOUT_MS = 5000;
 
 // The query of a confirmation that has to know the waiting and the serving
