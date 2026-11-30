@@ -32,6 +32,7 @@ import (
 
 	"github.com/bucketeer-io/bucketeer/v2/pkg/rpc"
 	"github.com/bucketeer-io/bucketeer/v2/pkg/token"
+	accountproto "github.com/bucketeer-io/bucketeer/v2/proto/account"
 	eventproto "github.com/bucketeer-io/bucketeer/v2/proto/event/domain"
 	featureproto "github.com/bucketeer-io/bucketeer/v2/proto/feature"
 )
@@ -199,6 +200,48 @@ func TestUnaryInterceptor(t *testing.T) {
 				assert.Equal(t, "response", resp)
 			}
 			assert.Equal(t, p.expectedEditor, editor)
+			assert.Equal(t, p.expectedLogs, entries(logs))
+		})
+	}
+}
+
+func TestInterceptorRecoversFromPanic(t *testing.T) {
+	t.Parallel()
+	req := &accountproto.UpdateAccountV2Request{OrganizationId: "org-1", Email: "editor@example.com"}
+	patterns := []struct {
+		desc            string
+		enforced        []string
+		expectedHandled bool
+		expectedCode    codes.Code
+		expectedLogs    []loggedEntry
+	}{
+		{
+			desc: "shadow: the handler runs and the panic is a log line", expectedHandled: true,
+			expectedLogs: []loggedEntry{
+				{level: zapcore.ErrorLevel, message: "Rule panicked"},
+				{level: zapcore.ErrorLevel, message: "Rule failed"},
+			},
+		},
+		{
+			desc: "enforce: the request fails with Internal", enforced: []string{AccountService},
+			expectedCode: codes.Internal,
+			expectedLogs: []loggedEntry{{level: zapcore.ErrorLevel, message: "Rule panicked"}},
+		},
+	}
+	for _, p := range patterns {
+		t.Run(p.desc, func(t *testing.T) {
+			core, logs := observer.New(zapcore.DebugLevel)
+			guard := guardFunc(func(context.Context, *Access) error { panic("guard") })
+			authorizer := New(testRules(guard), &fakeAccounts{accounts: testAccounts()})
+			interceptor := NewInterceptor(authorizer, p.enforced, zap.New(core))
+			handled := false
+			handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+				handled = true
+				return "response", nil
+			}
+			_, err := interceptor.Unary()(serviceCtx(""), req, &grpc.UnaryServerInfo{FullMethod: updateAccount}, handler)
+			assert.Equal(t, p.expectedCode, status.Code(err))
+			assert.Equal(t, p.expectedHandled, handled)
 			assert.Equal(t, p.expectedLogs, entries(logs))
 		})
 	}

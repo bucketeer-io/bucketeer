@@ -18,6 +18,7 @@ import (
 	"context"
 	"errors"
 	"math/rand"
+	"runtime/debug"
 	"strings"
 
 	"go.uber.org/zap"
@@ -213,12 +214,24 @@ func (s *authorizedStream) RecvMsg(m interface{}) error {
 	return nil
 }
 
+// authorize decides the request; a panic in a rule is logged and answered
+// with ErrInternal, so that it cannot take the whole server down.
 func (i *Interceptor) authorize(
 	ctx context.Context,
 	caller Caller,
 	method string,
 	req interface{},
-) (*eventproto.Editor, error) {
+) (editor *eventproto.Editor, err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			i.logger.Error("Rule panicked",
+				zap.String("method", method),
+				zap.Any("panic", r),
+				zap.String("stack", string(debug.Stack())),
+			)
+			editor, err = nil, ErrInternal
+		}
+	}()
 	msg, ok := req.(proto.Message)
 	if !ok {
 		return nil, ErrInternal

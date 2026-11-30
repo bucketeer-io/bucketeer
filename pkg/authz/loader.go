@@ -75,7 +75,7 @@ func (l *accountServiceLoader) SystemAdmin(ctx context.Context, email string) (*
 			continue
 		}
 		account, err := l.Account(ctx, email, ScopeID{Kind: OrganizationScope, ID: org.Id})
-		if status.Code(err) == codes.NotFound || (err == nil && account.Disabled) {
+		if status.Code(err) == codes.NotFound || (err == nil && account.GetDisabled()) {
 			continue
 		}
 		if err != nil {
@@ -100,5 +100,5 @@ func (l *lookups) OrganizationOfProject(ctx context.Context, projectID string) (
 	if err != nil {
 		return "", err
 	}
-	return resp.Project.OrganizationId, nil
+	return resp.GetProject().GetOrganizationId(), nil
 }
