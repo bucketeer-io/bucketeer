@@ -102,6 +102,7 @@ func newMeasuredHoldoutTest(
 		},
 	)
 	storage.EXPECT().ListCurrentFeatures(gomock.Any(), "ns0", []string{"hg"}).Return(nil, nil)
+	expectNoScheduledTransitionFailure(storage)
 	pub := publishermock.NewMockPublisher(controller)
 	service.domainPublisher = pub
 	pub.EXPECT().PublishMulti(gomock.Any(), gomock.Any()).DoAndReturn(
@@ -828,6 +829,9 @@ func TestStartHoldoutGroupSnapshotsSegmentUsers(t *testing.T) {
 			).Return(&featuredomain.Segment{Segment: &featureproto.Segment{Id: "seg"}}, nil, nil)
 			storage.EXPECT().CountSegmentUsers(gomock.Any(), "seg", "ns0", int64(holdoutdomain.MaxSegmentUsers+1)).
 				Return(int64(holdoutdomain.MaxSegmentUsers+1), nil)
+			if mode == featureproto.StartHoldoutGroupRequest_SCHEDULED {
+				storage.EXPECT().RecordScheduledTransitionFailure(gomock.Any(), gomock.Any()).Return(nil)
+			}
 			// No snapshot, no experiment write, no UpdateHoldoutGroup and no published event are expected.
 			_, err := service.StartHoldoutGroup(
 				createContextWithTokenRoleUnassigned(),

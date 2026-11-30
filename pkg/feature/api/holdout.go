@@ -164,6 +164,11 @@ func (s *FeatureService) GetHoldoutGroup(
 	if err != nil {
 		return nil, s.holdoutError(ctx, "Failed to get holdout group", req.EnvironmentId, err)
 	}
+	if err := s.attachScheduledTransitionFailures(
+		ctx, req.EnvironmentId, []*holdoutdomain.HoldoutGroup{group},
+	); err != nil {
+		return nil, s.holdoutError(ctx, "Failed to get holdout group", req.EnvironmentId, err)
+	}
 	return &featureproto.GetHoldoutGroupResponse{HoldoutGroup: group.HoldoutGroup}, nil
 }
 
@@ -197,6 +202,9 @@ func (s *FeatureService) ListHoldoutGroups(
 	}
 	if err := s.attachCurrentFeatures(ctx, req.EnvironmentId, groups); err != nil {
 		return nil, s.holdoutError(ctx, "Failed to list holdout group features", req.EnvironmentId, err)
+	}
+	if err := s.attachScheduledTransitionFailures(ctx, req.EnvironmentId, groups); err != nil {
+		return nil, s.holdoutError(ctx, "Failed to list holdout groups", req.EnvironmentId, err)
 	}
 	out := make([]*featureproto.HoldoutGroup, 0, len(groups))
 	for _, group := range groups {
@@ -292,6 +300,11 @@ func (s *FeatureService) UpdateHoldoutGroup(
 	if err := s.attachCurrentFeatures(ctx, req.EnvironmentId, []*holdoutdomain.HoldoutGroup{updated}); err != nil {
 		return nil, s.holdoutError(ctx, "Failed to load holdout group features", req.EnvironmentId, err)
 	}
+	if err := s.attachScheduledTransitionFailures(
+		ctx, req.EnvironmentId, []*holdoutdomain.HoldoutGroup{updated},
+	); err != nil {
+		return nil, s.holdoutError(ctx, "Failed to load holdout group", req.EnvironmentId, err)
+	}
 	return &featureproto.UpdateHoldoutGroupResponse{HoldoutGroup: updated.HoldoutGroup}, nil
 }
 
@@ -299,7 +312,11 @@ func (s *FeatureService) StartHoldoutGroup(
 	ctx context.Context,
 	req *featureproto.StartHoldoutGroupRequest,
 ) (*featureproto.StartHoldoutGroupResponse, error) {
-	group, err := s.transitionHoldout(ctx, req.Id, req.EnvironmentId, func(
+	scheduled := holdoutdomain.NoScheduledTransition
+	if req.Mode == featureproto.StartHoldoutGroupRequest_SCHEDULED {
+		scheduled = holdoutdomain.ScheduledStart
+	}
+	group, err := s.transitionHoldout(ctx, req.Id, req.EnvironmentId, scheduled, func(
 		group *holdoutdomain.HoldoutGroup, now int64, active []holdoutdomain.GroupSnapshot,
 	) error {
 		var err error
@@ -331,7 +348,11 @@ func (s *FeatureService) StartHoldoutGroupAnalysis(
 	ctx context.Context,
 	req *featureproto.StartHoldoutGroupAnalysisRequest,
 ) (*featureproto.StartHoldoutGroupAnalysisResponse, error) {
-	group, err := s.transitionHoldout(ctx, req.Id, req.EnvironmentId, func(
+	scheduled := holdoutdomain.NoScheduledTransition
+	if req.Mode == featureproto.StartHoldoutGroupAnalysisRequest_SCHEDULED {
+		scheduled = holdoutdomain.ScheduledStartAnalysis
+	}
+	group, err := s.transitionHoldout(ctx, req.Id, req.EnvironmentId, scheduled, func(
 		group *holdoutdomain.HoldoutGroup, now int64, _ []holdoutdomain.GroupSnapshot,
 	) error {
 		if req.Mode == featureproto.StartHoldoutGroupAnalysisRequest_SCHEDULED {
@@ -351,7 +372,11 @@ func (s *FeatureService) StopHoldoutGroup(
 	ctx context.Context,
 	req *featureproto.StopHoldoutGroupRequest,
 ) (*featureproto.StopHoldoutGroupResponse, error) {
-	group, err := s.transitionHoldout(ctx, req.Id, req.EnvironmentId, func(
+	scheduled := holdoutdomain.NoScheduledTransition
+	if req.Mode == featureproto.StopHoldoutGroupRequest_SCHEDULED {
+		scheduled = holdoutdomain.ScheduledStop
+	}
+	group, err := s.transitionHoldout(ctx, req.Id, req.EnvironmentId, scheduled, func(
 		group *holdoutdomain.HoldoutGroup, now int64, _ []holdoutdomain.GroupSnapshot,
 	) error {
 		if req.Mode == featureproto.StopHoldoutGroupRequest_SCHEDULED {
@@ -371,7 +396,7 @@ func (s *FeatureService) ArchiveHoldoutGroup(
 	ctx context.Context,
 	req *featureproto.ArchiveHoldoutGroupRequest,
 ) (*featureproto.ArchiveHoldoutGroupResponse, error) {
-	group, err := s.transitionHoldout(ctx, req.Id, req.EnvironmentId, func(
+	group, err := s.transitionHoldout(ctx, req.Id, req.EnvironmentId, holdoutdomain.NoScheduledTransition, func(
 		group *holdoutdomain.HoldoutGroup, now int64, _ []holdoutdomain.GroupSnapshot,
 	) error {
 		return group.Archive(now)
@@ -388,7 +413,7 @@ func (s *FeatureService) DeleteHoldoutGroup(
 	ctx context.Context,
 	req *featureproto.DeleteHoldoutGroupRequest,
 ) (*featureproto.DeleteHoldoutGroupResponse, error) {
-	_, err := s.transitionHoldout(ctx, req.Id, req.EnvironmentId, func(
+	_, err := s.transitionHoldout(ctx, req.Id, req.EnvironmentId, holdoutdomain.NoScheduledTransition, func(
 		group *holdoutdomain.HoldoutGroup, now int64, _ []holdoutdomain.GroupSnapshot,
 	) error {
 		return group.Delete(now)
@@ -489,6 +514,11 @@ func (s *FeatureService) AddHoldoutGroupFeatures(
 	if err := s.publishHoldoutEvents(ctx, events); err != nil {
 		return nil, err
 	}
+	if err := s.attachScheduledTransitionFailures(
+		ctx, req.EnvironmentId, []*holdoutdomain.HoldoutGroup{updated},
+	); err != nil {
+		return nil, s.holdoutError(ctx, "Failed to load holdout group", req.EnvironmentId, err)
+	}
 	return &featureproto.AddHoldoutGroupFeaturesResponse{HoldoutGroup: updated.HoldoutGroup}, nil
 }
 
@@ -572,12 +602,23 @@ func (s *FeatureService) RemoveHoldoutGroupFeatures(
 	if err := s.publishHoldoutEvents(ctx, events); err != nil {
 		return nil, err
 	}
+	if err := s.attachScheduledTransitionFailures(
+		ctx, req.EnvironmentId, []*holdoutdomain.HoldoutGroup{updated},
+	); err != nil {
+		return nil, s.holdoutError(ctx, "Failed to load holdout group", req.EnvironmentId, err)
+	}
 	return &featureproto.RemoveHoldoutGroupFeaturesResponse{HoldoutGroup: updated.HoldoutGroup}, nil
 }
 
+// transitionHoldout changes the status of a group in one transaction.
+// scheduled names the transition when the request is in SCHEDULED mode, and
+// is NoScheduledTransition otherwise. A scheduled transition that fails
+// leaves its failure on the group (recordScheduledTransitionFailure); the
+// caller of any other request gets the error and nothing is stored.
 func (s *FeatureService) transitionHoldout(
 	ctx context.Context,
 	id, environmentID string,
+	scheduled holdoutdomain.ScheduledTransition,
 	apply func(*holdoutdomain.HoldoutGroup, int64, []holdoutdomain.GroupSnapshot) error,
 	eventType eventproto.Event_Type,
 	eventMessage func(*holdoutdomain.HoldoutGroup) proto.Message,
@@ -592,6 +633,8 @@ func (s *FeatureService) transitionHoldout(
 	now := time.Now().Unix()
 	var updated *holdoutdomain.HoldoutGroup
 	var event *eventproto.Event
+	// read is the group as the transaction read it, before the transition.
+	var read *holdoutdomain.HoldoutGroup
 	err = s.dbClient.RunInTransactionV2(ctx, func(txCtx context.Context) error {
 		if err := s.holdoutStorage.LockEnvironment(txCtx, environmentID); err != nil {
 			return err
@@ -601,6 +644,7 @@ func (s *FeatureService) transitionHoldout(
 			return err
 		}
 		previous := group.Clone()
+		read = previous
 		active, err := s.holdoutStorage.ListActiveGroups(txCtx, environmentID)
 		if err != nil {
 			return err
@@ -617,6 +661,15 @@ func (s *FeatureService) transitionHoldout(
 		if err := s.syncHoldoutExperiments(txCtx, group, previous.Status, now); err != nil {
 			return err
 		}
+		// The group stops without having started. The failure of its start,
+		// if it has one, stays readable on the stopped group.
+		if holdoutdomain.MissesScheduledStart(previous.HoldoutGroup, group.HoldoutGroup) {
+			if err := s.holdoutStorage.MarkScheduledStartMissed(
+				txCtx, environmentID, group.Id, group.StartAt,
+			); err != nil {
+				return err
+			}
+		}
 		group.UpdatedBy = editor.Email
 		event, err = newHoldoutEvent(
 			editor, environmentID, group.Id, eventType, eventMessage(group), group.HoldoutGroup, previous.HoldoutGroup,
@@ -628,6 +681,9 @@ func (s *FeatureService) transitionHoldout(
 		return s.holdoutStorage.UpdateHoldoutGroup(txCtx, group)
 	})
 	if err != nil {
+		if scheduled != holdoutdomain.NoScheduledTransition {
+			s.recordScheduledTransitionFailure(ctx, id, environmentID, scheduled, read, now, err)
+		}
 		return nil, s.holdoutError(ctx, "Failed to update holdout group status", environmentID, err)
 	}
 	if err := s.publishHoldoutEvents(ctx, []*eventproto.Event{event}); err != nil {
@@ -636,7 +692,121 @@ func (s *FeatureService) transitionHoldout(
 	if err := s.attachCurrentFeatures(ctx, environmentID, []*holdoutdomain.HoldoutGroup{updated}); err != nil {
 		return nil, s.holdoutError(ctx, "Failed to load holdout group features", environmentID, err)
 	}
+	if err := s.attachScheduledTransitionFailures(
+		ctx, environmentID, []*holdoutdomain.HoldoutGroup{updated},
+	); err != nil {
+		return nil, s.holdoutError(ctx, "Failed to load holdout group", environmentID, err)
+	}
 	return updated.HoldoutGroup, nil
+}
+
+// scheduledTransitionFailureWriteTimeout bounds the write of a failure. The
+// write has a context of its own because the context of the request may have
+// ended: that is one of the failures it records.
+const scheduledTransitionFailureWriteTimeout = 5 * time.Second
+
+// recordScheduledTransitionFailure stores cause, the error of a scheduled
+// transition, as the last scheduled-transition failure of the group. The
+// transaction of the transition is rolled back by now, so this is a write of
+// its own. It writes a table of its own and publishes no event: the row of
+// the group, its updated_at and every cache built from it stay as they were,
+// so a group that fails on every run of the job changes nothing an SDK
+// fetches.
+//
+// group is the group as the transaction read it, or nil when the transaction
+// ended before that; it is then read here. Nothing is stored when the
+// transition was not due for the group: the request asked for a transition
+// its schedule does not ask for.
+//
+// A failed write is logged and nothing else: the caller returns the error of
+// the transition either way. The job runs the transition again on its next
+// run, and when that fails too it is recorded then.
+func (s *FeatureService) recordScheduledTransitionFailure(
+	ctx context.Context,
+	id, environmentID string,
+	transition holdoutdomain.ScheduledTransition,
+	group *holdoutdomain.HoldoutGroup,
+	now int64,
+	cause error,
+) {
+	reason := holdoutdomain.ReasonOfScheduledTransitionFailure(cause)
+	// The database driver does not always return the error of the context.
+	if reason == featureproto.HoldoutGroupScheduledTransitionFailure_INTERNAL && ctx.Err() != nil {
+		reason = featureproto.HoldoutGroupScheduledTransitionFailure_TIMED_OUT
+	}
+	writeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), scheduledTransitionFailureWriteTimeout)
+	defer cancel()
+	if group == nil {
+		var err error
+		group, err = s.holdoutStorage.GetHoldoutGroup(writeCtx, id, environmentID)
+		if err != nil {
+			if !errors.Is(err, v2hs.ErrHoldoutGroupNotFound) {
+				s.logScheduledTransitionFailureNotRecorded(ctx, id, environmentID, transition, reason, err)
+			}
+			return
+		}
+	}
+	failure, due := holdoutdomain.NewScheduledTransitionFailure(group.HoldoutGroup, transition, reason, now)
+	if !due {
+		return
+	}
+	if err := s.holdoutStorage.RecordScheduledTransitionFailure(writeCtx, failure); err != nil {
+		s.logScheduledTransitionFailureNotRecorded(ctx, id, environmentID, transition, reason, err)
+	}
+}
+
+func (s *FeatureService) logScheduledTransitionFailureNotRecorded(
+	ctx context.Context,
+	id, environmentID string,
+	transition holdoutdomain.ScheduledTransition,
+	reason holdoutdomain.ScheduledTransitionFailureReason,
+	err error,
+) {
+	s.logger.Error(
+		"Failed to record the scheduled transition failure of a holdout group",
+		log.FieldsFromIncomingContext(ctx).AddFields(
+			zap.Error(err),
+			zap.String("environmentId", environmentID),
+			zap.String("holdoutGroupId", id),
+			zap.String("transition", transition.String()),
+			zap.String("reason", reason.String()),
+		)...,
+	)
+}
+
+// attachScheduledTransitionFailures sets last_scheduled_transition_failure on
+// the groups of a response of this service. The failure is read from its own
+// table and kept only while it applies to the group as it is now. It is set
+// here and nowhere else, after the audit event of the request is built: the
+// serving snapshot, the list of measured groups and the audit log are built
+// from the group without it.
+func (s *FeatureService) attachScheduledTransitionFailures(
+	ctx context.Context,
+	environmentID string,
+	groups []*holdoutdomain.HoldoutGroup,
+) error {
+	if len(groups) == 0 {
+		return nil
+	}
+	ids := make([]string, 0, len(groups))
+	byID := make(map[string]*holdoutdomain.HoldoutGroup, len(groups))
+	for _, group := range groups {
+		ids = append(ids, group.Id)
+		byID[group.Id] = group
+		group.LastScheduledTransitionFailure = nil
+	}
+	failures, err := s.holdoutStorage.ListScheduledTransitionFailures(ctx, environmentID, ids)
+	if err != nil {
+		return err
+	}
+	for _, failure := range failures {
+		group := byID[failure.HoldoutGroupID]
+		if group == nil || !failure.AppliesTo(group.HoldoutGroup) {
+			continue
+		}
+		group.LastScheduledTransitionFailure = failure.Proto()
+	}
+	return nil
 }
 
 func (s *FeatureService) prepareHoldoutFeature(
@@ -752,17 +922,15 @@ func (s *FeatureService) revalidateSegmentForActivation(
 	segment, _, err := s.segmentStorage.GetSegmentForUpdate(ctx, group.SegmentId, group.EnvironmentId)
 	if err != nil {
 		if errors.Is(err, v2fs.ErrSegmentNotFound) {
-			return pkgErr.NewErrorNotFound(pkgErr.HoldoutPackageName, "segment not found", "segment_id")
+			return holdoutdomain.ErrSegmentNotFound
 		}
 		return err
 	}
 	if segment.Deleted {
-		return pkgErr.NewErrorNotFound(pkgErr.HoldoutPackageName, "segment not found", "segment_id")
+		return holdoutdomain.ErrSegmentNotFound
 	}
 	if segment.Status == featureproto.Segment_UPLOADING {
-		return pkgErr.NewErrorFailedPrecondition(
-			pkgErr.FeaturePackageName, "segment users already uploading",
-		).WithMessageKey("SegmentUsersAlreadyUploading")
+		return holdoutdomain.ErrSegmentUploading
 	}
 	return nil
 }
@@ -875,12 +1043,12 @@ func (s *FeatureService) ensureSegmentExists(
 	segment, _, err := s.segmentStorage.GetSegment(ctx, segmentID, environmentID)
 	if err != nil {
 		if errors.Is(err, v2fs.ErrSegmentNotFound) {
-			return nil, pkgErr.NewErrorNotFound(pkgErr.HoldoutPackageName, "segment not found", "segment_id")
+			return nil, holdoutdomain.ErrSegmentNotFound
 		}
 		return nil, err
 	}
 	if segment.Deleted {
-		return nil, pkgErr.NewErrorNotFound(pkgErr.HoldoutPackageName, "segment not found", "segment_id")
+		return nil, holdoutdomain.ErrSegmentNotFound
 	}
 	return segment, nil
 }

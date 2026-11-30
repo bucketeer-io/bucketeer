@@ -252,6 +252,21 @@ func (mr *MockHoldoutStorageMockRecorder) ListMeasuredGroups(ctx, environmentID,
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ListMeasuredGroups", reflect.TypeOf((*MockHoldoutStorage)(nil).ListMeasuredGroups), ctx, environmentID, endedSince)
 }
 
+// ListScheduledTransitionFailures mocks base method.
+func (m *MockHoldoutStorage) ListScheduledTransitionFailures(ctx context.Context, environmentID string, groupIDs []string) ([]*domain.ScheduledTransitionFailure, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "ListScheduledTransitionFailures", ctx, environmentID, groupIDs)
+	ret0, _ := ret[0].([]*domain.ScheduledTransitionFailure)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// ListScheduledTransitionFailures indicates an expected call of ListScheduledTransitionFailures.
+func (mr *MockHoldoutStorageMockRecorder) ListScheduledTransitionFailures(ctx, environmentID, groupIDs any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ListScheduledTransitionFailures", reflect.TypeOf((*MockHoldoutStorage)(nil).ListScheduledTransitionFailures), ctx, environmentID, groupIDs)
+}
+
 // LockEnvironment mocks base method.
 func (m *MockHoldoutStorage) LockEnvironment(ctx context.Context, environmentID string) error {
 	m.ctrl.T.Helper()
@@ -264,6 +279,34 @@ func (m *MockHoldoutStorage) LockEnvironment(ctx context.Context, environmentID 
 func (mr *MockHoldoutStorageMockRecorder) LockEnvironment(ctx, environmentID any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "LockEnvironment", reflect.TypeOf((*MockHoldoutStorage)(nil).LockEnvironment), ctx, environmentID)
+}
+
+// MarkScheduledStartMissed mocks base method.
+func (m *MockHoldoutStorage) MarkScheduledStartMissed(ctx context.Context, environmentID, groupID string, startAt int64) error {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "MarkScheduledStartMissed", ctx, environmentID, groupID, startAt)
+	ret0, _ := ret[0].(error)
+	return ret0
+}
+
+// MarkScheduledStartMissed indicates an expected call of MarkScheduledStartMissed.
+func (mr *MockHoldoutStorageMockRecorder) MarkScheduledStartMissed(ctx, environmentID, groupID, startAt any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "MarkScheduledStartMissed", reflect.TypeOf((*MockHoldoutStorage)(nil).MarkScheduledStartMissed), ctx, environmentID, groupID, startAt)
+}
+
+// RecordScheduledTransitionFailure mocks base method.
+func (m *MockHoldoutStorage) RecordScheduledTransitionFailure(ctx context.Context, failure *domain.ScheduledTransitionFailure) error {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "RecordScheduledTransitionFailure", ctx, failure)
+	ret0, _ := ret[0].(error)
+	return ret0
+}
+
+// RecordScheduledTransitionFailure indicates an expected call of RecordScheduledTransitionFailure.
+func (mr *MockHoldoutStorageMockRecorder) RecordScheduledTransitionFailure(ctx, failure any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "RecordScheduledTransitionFailure", reflect.TypeOf((*MockHoldoutStorage)(nil).RecordScheduledTransitionFailure), ctx, failure)
 }
 
 // RemoveHoldoutGroupFeature mocks base method.

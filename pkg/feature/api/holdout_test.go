@@ -252,6 +252,7 @@ func TestGetAndListHoldoutGroups(t *testing.T) {
 		}}, nil)
 		storage.EXPECT().ListHoldoutGroups(gomock.Any(), gomock.Any()).Return([]*holdoutdomain.HoldoutGroup{group}, 1, int64(1), nil)
 		storage.EXPECT().ListCurrentFeatures(gomock.Any(), "ns0", []string{"hg"}).Return(nil, nil)
+		expectNoScheduledTransitionFailure(storage).Times(2)
 
 		ctx := createContextWithTokenRoleUnassigned()
 		got, err := service.GetHoldoutGroup(ctx, &featureproto.GetHoldoutGroupRequest{Id: "hg", EnvironmentId: "ns0"})
@@ -290,6 +291,7 @@ func TestUpdateHoldoutGroup(t *testing.T) {
 	storage.EXPECT().GetHoldoutGroupForUpdate(gomock.Any(), "hg", "ns0").Return(waitingHoldout(time.Now().Unix()), nil)
 	storage.EXPECT().UpdateHoldoutGroup(gomock.Any(), gomock.Any()).Return(nil)
 	storage.EXPECT().ListCurrentFeatures(gomock.Any(), "ns0", []string{"hg"}).Return(nil, nil)
+	expectNoScheduledTransitionFailure(storage)
 
 	resp, err := service.UpdateHoldoutGroup(createContextWithTokenRoleUnassigned(), &featureproto.UpdateHoldoutGroupRequest{
 		Id:            "hg",
@@ -550,6 +552,7 @@ func TestAddAndRemoveHoldoutGroupFeatures(t *testing.T) {
 		storage.EXPECT().UpdateHoldoutGroup(gomock.Any(), gomock.Any()).Return(nil)
 		// The current targets are loaded before the change, inside the transaction.
 		storage.EXPECT().ListCurrentFeatures(gomock.Any(), "ns0", []string{"hg"}).Return(nil, nil)
+		expectNoScheduledTransitionFailure(storage)
 
 		resp, err := service.AddHoldoutGroupFeatures(createContextWithTokenRoleUnassigned(), &featureproto.AddHoldoutGroupFeaturesRequest{
 			Id: "hg", EnvironmentId: "ns0",
@@ -711,6 +714,7 @@ func TestAddAndRemoveHoldoutGroupFeatures(t *testing.T) {
 				HoldoutGroupId: "hg", FeatureId: "other", HoldoutVariationId: "var",
 			}},
 		}, nil)
+		expectNoScheduledTransitionFailure(storage)
 		resp, err := service.RemoveHoldoutGroupFeatures(createContextWithTokenRoleUnassigned(), &featureproto.RemoveHoldoutGroupFeaturesRequest{
 			Id: "hg", EnvironmentId: "ns0", FeatureIds: []string{"flag"},
 		})
@@ -1041,6 +1045,13 @@ func expectTransition(
 	storage.EXPECT().ListActiveGroups(gomock.Any(), "ns0").Return(active, nil)
 	storage.EXPECT().UpdateHoldoutGroup(gomock.Any(), gomock.Any()).Return(nil)
 	storage.EXPECT().ListCurrentFeatures(gomock.Any(), "ns0", []string{"hg"}).Return(nil, nil)
+	expectNoScheduledTransitionFailure(storage)
+}
+
+// expectNoScheduledTransitionFailure expects the read of the stored failure
+// that every response with the group "hg" makes, and returns none.
+func expectNoScheduledTransitionFailure(storage *holdoutmock.MockHoldoutStorage) *gomock.Call {
+	return storage.EXPECT().ListScheduledTransitionFailures(gomock.Any(), "ns0", []string{"hg"}).Return(nil, nil)
 }
 
 func expectGoal(service *FeatureService, goalID string) {

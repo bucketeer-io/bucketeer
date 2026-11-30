@@ -30045,6 +30045,58 @@
             ]
           },
           {
+            "name": "HoldoutGroupScheduledTransitionFailure.Transition",
+            "enum_fields": [
+              {
+                "name": "TRANSITION_UNSPECIFIED"
+              },
+              {
+                "name": "START",
+                "integer": 1
+              },
+              {
+                "name": "START_ANALYSIS",
+                "integer": 2
+              },
+              {
+                "name": "STOP",
+                "integer": 3
+              }
+            ]
+          },
+          {
+            "name": "HoldoutGroupScheduledTransitionFailure.FailureReason",
+            "enum_fields": [
+              {
+                "name": "INTERNAL"
+              },
+              {
+                "name": "SEGMENT_NOT_FOUND",
+                "integer": 1
+              },
+              {
+                "name": "SEGMENT_UPLOADING",
+                "integer": 2
+              },
+              {
+                "name": "SEGMENT_TOO_LARGE",
+                "integer": 3
+              },
+              {
+                "name": "SERVING_GROUP_EXISTS",
+                "integer": 4
+              },
+              {
+                "name": "PERIOD_OVERLAP",
+                "integer": 5
+              },
+              {
+                "name": "TIMED_OUT",
+                "integer": 6
+              }
+            ]
+          },
+          {
             "name": "ListHoldoutGroupsRequest.OrderBy",
             "enum_fields": [
               {
@@ -30247,6 +30299,41 @@
                 "name": "features",
                 "type": "HoldoutGroupFeature",
                 "is_repeated": true
+              },
+              {
+                "id": 26,
+                "name": "last_scheduled_transition_failure",
+                "type": "HoldoutGroupScheduledTransitionFailure"
+              }
+            ]
+          },
+          {
+            "name": "HoldoutGroupScheduledTransitionFailure",
+            "fields": [
+              {
+                "id": 1,
+                "name": "transition",
+                "type": "Transition"
+              },
+              {
+                "id": 2,
+                "name": "reason",
+                "type": "FailureReason"
+              },
+              {
+                "id": 3,
+                "name": "first_failed_at",
+                "type": "int64"
+              },
+              {
+                "id": 4,
+                "name": "last_failed_at",
+                "type": "int64"
+              },
+              {
+                "id": 5,
+                "name": "count",
+                "type": "int32"
               }
             ]
           },
