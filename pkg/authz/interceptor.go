@@ -17,6 +17,7 @@ package authz
 import (
 	"context"
 	"errors"
+	"fmt"
 	"math/rand"
 	"runtime/debug"
 	"strings"
@@ -141,7 +142,7 @@ func (i *Interceptor) Unary() grpc.UnaryServerInterceptor {
 			return handler(WithEditor(ctx, editor), req)
 		}
 		resp, err := handler(ctx, req)
-		i.logDisagreement(caller, info.FullMethod, authzErr, err)
+		i.recordDecision(ctx, caller, info.FullMethod, authzErr, err)
 		return resp, err
 	}
 }
@@ -167,7 +168,7 @@ func (i *Interceptor) Stream() grpc.StreamServerInterceptor {
 			return stream.denied
 		}
 		if mode == Shadow && stream.checked {
-			i.logDisagreement(stream.caller, info.FullMethod, stream.authzErr, err)
+			i.recordDecision(ss.Context(), stream.caller, info.FullMethod, stream.authzErr, err)
 		}
 		return err
 	}
@@ -214,6 +215,9 @@ func (s *authorizedStream) RecvMsg(m interface{}) error {
 	return nil
 }
 
+// errRulePanicked is the cause of the ErrInternal a panic in a rule is answered with.
+var errRulePanicked = errors.New("rule panicked")
+
 // authorize decides the request; a panic in a rule is logged and answered
 // with ErrInternal, so that it cannot take the whole server down.
 func (i *Interceptor) authorize(
@@ -229,7 +233,7 @@ func (i *Interceptor) authorize(
 				zap.Any("panic", r),
 				zap.String("stack", string(debug.Stack())),
 			)
-			editor, err = nil, ErrInternal
+			editor, err = nil, &internalError{cause: fmt.Errorf("%w: %v", errRulePanicked, r)}
 		}
 	}()
 	msg, ok := req.(proto.Message)
@@ -239,8 +243,15 @@ func (i *Interceptor) authorize(
 	return i.authorizer.Authorize(ctx, caller, method, msg)
 }
 
-// logDisagreement logs a decision that disagrees with the handler's success, Unauthenticated or PermissionDenied.
-func (i *Interceptor) logDisagreement(caller Caller, method string, authzErr, handlerErr error) {
+// recordDecision counts a shadow decision by its outcome and logs one that
+// disagrees with the handler's success, Unauthenticated or PermissionDenied.
+// A request whose context has ended is skipped: its errors say the client
+// left, not what the rule decided.
+func (i *Interceptor) recordDecision(ctx context.Context, caller Caller, method string, authzErr, handlerErr error) {
+	if ctx.Err() != nil {
+		return
+	}
+	outcome := func(o string) { shadowDecisionsCounter.WithLabelValues(method, o).Inc() }
 	fields := []zap.Field{
 		zap.String("method", method),
 		zap.String("email", caller.Email),
@@ -248,26 +259,41 @@ func (i *Interceptor) logDisagreement(caller Caller, method string, authzErr, ha
 		zap.Bool("publicAPI", caller.PublicAPI != nil),
 	}
 	if errors.Is(authzErr, ErrNoRule) {
+		outcome(outcomeNoRule)
 		i.logger.Error("No rule for method", fields...)
 		return
 	}
 	authzDenied := authzErr != nil
 	if authzDenied {
 		fields = append(fields, zap.Error(authzErr))
+		var d *denial
+		if errors.As(authzErr, &d) {
+			fields = append(fields, zap.String("permission", string(d.permission)), zap.Stringer("scope", d.scope))
+		}
 		if status.Code(authzErr) == codes.Internal {
-			i.logger.Error("Rule failed", fields...)
+			outcome(outcomeFailed)
+			// A panic was already logged with its stack.
+			if !errors.Is(authzErr, errRulePanicked) {
+				i.logger.Error("Rule failed", fields...)
+			}
 			return
 		}
 	}
 	switch status.Code(handlerErr) {
 	case codes.OK:
-		if authzDenied {
-			i.logger.Warn("Would deny", fields...)
-		}
-	case codes.Unauthenticated, codes.PermissionDenied:
 		if !authzDenied {
-			i.logger.Warn("Would allow", append(fields, zap.Error(handlerErr))...)
+			outcome(outcomeAgree)
+			return
 		}
+		outcome(outcomeWouldDeny)
+		i.logger.Warn("Would deny", fields...)
+	case codes.Unauthenticated, codes.PermissionDenied:
+		if authzDenied {
+			outcome(outcomeAgree)
+			return
+		}
+		outcome(outcomeWouldAllow)
+		i.logger.Warn("Would allow", append(fields, zap.Error(handlerErr))...)
 	}
 }
 

@@ -20,7 +20,9 @@ import (
 	"io"
 	"testing"
 
+	"github.com/prometheus/client_golang/prometheus/testutil"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	"go.uber.org/zap"
 	"go.uber.org/zap/zapcore"
 	"go.uber.org/zap/zaptest/observer"
@@ -47,6 +49,12 @@ var (
 // userCtx is a context after the auth interceptor verified a user's token.
 func userCtx(email string) context.Context {
 	return context.WithValue(context.Background(), rpc.AccessTokenKey, &token.AccessToken{Email: email})
+}
+
+func canceledCtx(ctx context.Context) context.Context {
+	ctx, cancel := context.WithCancel(ctx)
+	cancel()
+	return ctx
 }
 
 // serviceCtx is a context after the auth interceptor verified a service
@@ -142,6 +150,10 @@ func TestUnaryInterceptor(t *testing.T) {
 			expectedLogs:    []loggedEntry{{level: zapcore.ErrorLevel, message: "Rule failed"}},
 		},
 		{
+			desc: "shadow: a request the client left is not logged", mode: Shadow, method: getFeature,
+			ctx: canceledCtx(userCtx("member@example.com")), req: req, expectedHandled: true,
+		},
+		{
 			desc: "shadow: public", mode: Shadow, method: ping, ctx: context.Background(), req: req,
 			expectedHandled: true,
 		},
@@ -205,6 +217,48 @@ func TestUnaryInterceptor(t *testing.T) {
 	}
 }
 
+func TestShadowDecisionsCounter(t *testing.T) {
+	req := &featureproto.GetFeatureRequest{EnvironmentId: "env-1"}
+	patterns := []struct {
+		desc       string
+		method     string
+		ctx        context.Context
+		handlerErr error
+		outcome    string
+	}{
+		{desc: "agree on allow", method: getFeature, ctx: userCtx("viewer@example.com"), outcome: outcomeAgree},
+		{desc: "agree on deny", method: getFeature, ctx: userCtx("member@example.com"), handlerErr: errDenied, outcome: outcomeAgree},
+		{desc: "would deny", method: getFeature, ctx: userCtx("member@example.com"), outcome: outcomeWouldDeny},
+		{desc: "would allow", method: getFeature, ctx: userCtx("viewer@example.com"), handlerErr: errDenied, outcome: outcomeWouldAllow},
+		{desc: "no rule", method: "/bucketeer.feature.FeatureService/Unknown", ctx: userCtx("viewer@example.com"), outcome: outcomeNoRule},
+		{desc: "failed", method: invalidRule, ctx: userCtx("viewer@example.com"), outcome: outcomeFailed},
+	}
+	for _, p := range patterns {
+		t.Run(p.desc, func(t *testing.T) {
+			interceptor, _ := newTestInterceptor(t, Shadow)
+			counter := shadowDecisionsCounter.WithLabelValues(p.method, p.outcome)
+			before := testutil.ToFloat64(counter)
+			handler := func(context.Context, interface{}) (interface{}, error) { return "response", p.handlerErr }
+			_, _ = interceptor.Unary()(p.ctx, req, &grpc.UnaryServerInfo{FullMethod: p.method}, handler)
+			assert.Equal(t, before+1, testutil.ToFloat64(counter))
+		})
+	}
+}
+
+func TestWouldDenyNamesThePermissionAndScope(t *testing.T) {
+	t.Parallel()
+	interceptor, logs := newTestInterceptor(t, Shadow)
+	handler := func(context.Context, interface{}) (interface{}, error) { return "response", nil }
+	req := &featureproto.GetFeatureRequest{EnvironmentId: "env-1"}
+	_, err := interceptor.Unary()(userCtx("member@example.com"), req, &grpc.UnaryServerInfo{FullMethod: getFeature}, handler)
+	require.NoError(t, err)
+	require.Len(t, logs.All(), 1)
+	fields := logs.All()[0].ContextMap()
+	assert.Equal(t, "Would deny", logs.All()[0].Message)
+	assert.Equal(t, string(FeatureRead), fields["permission"])
+	assert.Equal(t, "environment:env-1", fields["scope"])
+}
+
 func TestInterceptorRecoversFromPanic(t *testing.T) {
 	t.Parallel()
 	req := &accountproto.UpdateAccountV2Request{OrganizationId: "org-1", Email: "editor@example.com"}
@@ -217,10 +271,7 @@ func TestInterceptorRecoversFromPanic(t *testing.T) {
 	}{
 		{
 			desc: "shadow: the handler runs and the panic is a log line", expectedHandled: true,
-			expectedLogs: []loggedEntry{
-				{level: zapcore.ErrorLevel, message: "Rule panicked"},
-				{level: zapcore.ErrorLevel, message: "Rule failed"},
-			},
+			expectedLogs: []loggedEntry{{level: zapcore.ErrorLevel, message: "Rule panicked"}},
 		},
 		{
 			desc: "enforce: the request fails with Internal", enforced: []string{AccountService},

@@ -685,6 +685,7 @@ func RegisterCommand(r cli.CommandRegistry, p cli.ParentCommand) cli.Command {
 
 func (s *server) Run(ctx context.Context, metrics metrics.Metrics, logger *zap.Logger) error {
 	registerer := metrics.DefaultRegisterer()
+	authz.RegisterMetrics(registerer)
 
 	// dataWarehouse config
 	dataWarehouseConfig, err := s.readDataWarehouseConfig(logger)
