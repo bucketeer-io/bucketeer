@@ -1,0 +1,66 @@
+import { HoldoutGroupsFetcherParams } from '@api/holdout-group';
+import { LIST_PAGE_SIZE } from 'constants/app';
+import { HOLDOUT_GROUP_STATUSES } from 'constants/holdout-group';
+import { HoldoutGroupOrderBy, HoldoutGroupStatus } from '@types';
+import { HoldoutGroupFilters } from './types';
+
+export const HOLDOUT_GROUP_DEFAULT_FILTERS: HoldoutGroupFilters = {
+  page: 1,
+  orderBy: 'CREATED_AT',
+  orderDirection: 'DESC',
+  searchQuery: '',
+  status: 'ACTIVE'
+};
+
+// The columns of the list the API can order by, keyed by column ID.
+export const HOLDOUT_GROUP_SORTABLE_COLUMNS: Record<
+  string,
+  HoldoutGroupOrderBy
+> = {
+  name: 'NAME',
+  status: 'STATUS'
+};
+
+const ORDER_BYS: readonly HoldoutGroupOrderBy[] = [
+  'DEFAULT',
+  'NAME',
+  'CREATED_AT',
+  'UPDATED_AT',
+  'STATUS'
+];
+
+// The statuses of a filter as a list. A filter read from the URL holds one
+// status as a string and several as an array, and may hold anything else.
+export const toHoldoutGroupStatuses = (
+  value: unknown
+): HoldoutGroupStatus[] => {
+  const values = Array.isArray(value) ? value : value ? [value] : [];
+  return HOLDOUT_GROUP_STATUSES.filter(status => values.includes(status));
+};
+
+// The parameters of the list request for the filters of the page.
+export const toHoldoutGroupsFetcherParams = (
+  filters: Partial<HoldoutGroupFilters>,
+  environmentId: string,
+  pageSize: number = LIST_PAGE_SIZE
+): HoldoutGroupsFetcherParams => {
+  const merged = { ...HOLDOUT_GROUP_DEFAULT_FILTERS, ...filters };
+  const page = Math.max(1, Math.floor(Number(merged.page)) || 1);
+  const statuses = toHoldoutGroupStatuses(merged.statuses);
+  const searchKeyword = (merged.searchQuery || '').trim();
+
+  return {
+    environmentId,
+    pageSize,
+    cursor: String((page - 1) * pageSize),
+    // The filters are read from the URL, so an order the API does not have
+    // falls back to the default one.
+    orderBy: ORDER_BYS.includes(merged.orderBy)
+      ? merged.orderBy
+      : HOLDOUT_GROUP_DEFAULT_FILTERS.orderBy,
+    orderDirection: merged.orderDirection === 'ASC' ? 'ASC' : 'DESC',
+    archived: merged.status === 'ARCHIVED',
+    ...(statuses.length ? { statuses } : {}),
+    ...(searchKeyword ? { searchKeyword } : {})
+  };
+};

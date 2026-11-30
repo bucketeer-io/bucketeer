@@ -8,6 +8,7 @@ export const PAGE_PATH_EDIT = '/' + ID_EDIT;
 export const PAGE_PATH_FEATURES = '/features';
 export const PAGE_PATH_ADMIN = '/admin';
 export const PAGE_PATH_EXPERIMENTS = '/experiments';
+export const PAGE_PATH_HOLDOUTS = '/holdouts';
 export const PAGE_PATH_GOALS = '/goals';
 export const PAGE_PATH_APIKEYS = '/api-keys';
 export const PAGE_PATH_USER_SEGMENTS = '/segments';

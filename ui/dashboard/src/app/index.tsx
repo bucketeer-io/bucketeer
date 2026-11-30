@@ -35,6 +35,7 @@ import {
   PAGE_PATH_EXPERIMENTS,
   PAGE_PATH_FEATURES,
   PAGE_PATH_GOALS,
+  PAGE_PATH_HOLDOUTS,
   PAGE_PATH_INSIGHTS,
   PAGE_PATH_MEMBERS,
   PAGE_PATH_NEW,
@@ -89,6 +90,7 @@ import Navigation from 'components/navigation';
 import Spinner from 'components/spinner';
 import {
   ExperimentsRoot,
+  HoldoutsRoot,
   OrganizationsRoot,
   ProjectsRoot,
   GoalsRoot,
@@ -295,6 +297,7 @@ export const EnvironmentRoot = memo(
         element: <UserSegmentsRoot />
       },
       { path: `${PAGE_PATH_EXPERIMENTS}/*`, element: <ExperimentsRoot /> },
+      { path: `${PAGE_PATH_HOLDOUTS}/*`, element: <HoldoutsRoot /> },
       { path: `${PAGE_PATH_AUDIT_LOGS}/*`, element: <AuditLogsPage /> },
       { path: `${PAGE_PATH_DEBUGGER}/*`, element: <DebuggerPage /> },
       { path: `${PAGE_PATH_INSIGHTS}/*`, element: <InsightsPage /> },

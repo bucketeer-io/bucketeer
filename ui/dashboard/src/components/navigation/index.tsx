@@ -1,4 +1,5 @@
 import { useEffect } from 'react';
+import { IconDonutLargeOutlined } from 'react-icons-material-design';
 import { Link, useLocation, useNavigate } from 'react-router';
 import logoIcon from 'assets/logos/logo-icon.svg';
 import logo from 'assets/logos/logo-white.svg';
@@ -143,6 +144,11 @@ const Navigation = ({ isCollapsed, onToggleCollapsed }: NavigationProps) => {
           label: t(`navigation.experiments`),
           icon: IconSystem.IconProton,
           href: `/${envUrlCode}${ROUTING.PAGE_PATH_EXPERIMENTS}`
+        },
+        {
+          label: t(`navigation.holdout-groups`),
+          icon: IconDonutLargeOutlined,
+          href: `/${envUrlCode}${ROUTING.PAGE_PATH_HOLDOUTS}`
         }
       ]
     }
