@@ -242,9 +242,32 @@ describe('a result of a holdout group', () => {
       { data: { experiment: experiment() } },
       { data: { experimentResult: experimentResult(0, 0) } }
     );
-    expect(render(group({ features: [] }))).toContain(
-      'results.no-data.no-target-flags'
+    const html = render(group({ features: [] }));
+    expect(html).toContain('results.no-data.no-target-flags');
+    expect(html).toContain('results.no-data.add-target-flags');
+  });
+
+  it.each(['ANALYSIS', 'STOPPED', 'FORCE_STOPPED'] as const)(
+    'does not say that target flags can be added to a group that is %s',
+    status => {
+      setQueries(
+        { data: { experiment: experiment() } },
+        { data: { experimentResult: experimentResult(0, 0) } }
+      );
+      const html = render(group({ features: [], status }));
+      expect(html).toContain('results.no-data.no-target-flags');
+      expect(html).not.toContain('results.no-data.add-target-flags');
+    }
+  );
+
+  it('does not say that target flags can be added to an archived group', () => {
+    setQueries(
+      { data: { experiment: experiment() } },
+      { data: { experimentResult: experimentResult(0, 0) } }
     );
+    const html = render(group({ features: [], archived: true }));
+    expect(html).toContain('results.no-data.no-target-flags');
+    expect(html).not.toContain('results.no-data.add-target-flags');
   });
 
   it('shows the users of a result that counts no goal event', () => {

@@ -239,7 +239,8 @@
       "title": "No data yet",
       "not-calculated": "The result has not been calculated yet. Bucketeer calculates it at regular intervals.",
       "no-users": "No user who evaluated a target flag has been counted in this period yet.",
-      "no-target-flags": "The group has no target flags, so no user is counted. Add target flags on the Overview tab.",
+      "no-target-flags": "The group has no target flags, so no user is counted.",
+      "add-target-flags": "Target flags can still be added on the Overview tab.",
       "no-goal-events-title": "No goal events yet",
       "no-goal-events": "Users are counted, but none of their goal events has been counted yet. The users of each variation are shown below."
     },

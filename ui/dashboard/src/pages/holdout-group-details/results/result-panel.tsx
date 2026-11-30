@@ -9,6 +9,7 @@ import {
   getHoldoutGroupResultWindow,
   HoldoutGroupResult,
   HoldoutVariationLabel,
+  isHoldoutGroupActionAllowedByStatus,
   isNotFoundError,
   withHoldoutVariationLabels
 } from 'utils/holdout-group';
@@ -98,6 +99,13 @@ const ResultPanel = ({
   const resultWindow =
     experiment && getHoldoutGroupResultWindow(period, holdoutGroup, experiment);
 
+  const hasNoTargetFlags = !holdoutGroup.features?.length;
+  // The target flags are frozen from the analysis period on.
+  const canAddTargetFlags = isHoldoutGroupActionAllowedByStatus(
+    'ADD_FEATURES',
+    holdoutGroup
+  );
+
   return (
     <div className="flex flex-col min-w-0 gap-y-4">
       <Card className="gap-y-3">
@@ -181,9 +189,14 @@ const ResultPanel = ({
                     : 'results.no-data.no-users'
                 )}
               </EmptyState.Description>
-              {!holdoutGroup.features?.length && (
+              {hasNoTargetFlags && (
                 <EmptyState.Description>
                   {t('results.no-data.no-target-flags')}
+                </EmptyState.Description>
+              )}
+              {hasNoTargetFlags && canAddTargetFlags && (
+                <EmptyState.Description>
+                  {t('results.no-data.add-target-flags')}
                 </EmptyState.Description>
               )}
             </EmptyState.Body>
