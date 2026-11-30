@@ -11,6 +11,7 @@ import { useTranslation } from 'i18n';
 import compact from 'lodash/compact';
 import flatMapDeep from 'lodash/flatMapDeep';
 import { setNavigationCollapsedStorage } from 'storage/navigation';
+import { getHoldoutGroupNavigationPath } from 'utils/holdout-console';
 import { cn } from 'utils/style';
 import * as IconSystem from '@icons';
 import Divider from 'components/divider';
@@ -100,6 +101,7 @@ const Navigation = ({ isCollapsed, onToggleCollapsed }: NavigationProps) => {
     }
   ];
 
+  const holdoutGroupsPath = getHoldoutGroupNavigationPath(envUrlCode);
   const mainMenuSections = [
     {
       title: t('management'),
@@ -145,11 +147,15 @@ const Navigation = ({ isCollapsed, onToggleCollapsed }: NavigationProps) => {
           icon: IconSystem.IconProton,
           href: `/${envUrlCode}${ROUTING.PAGE_PATH_EXPERIMENTS}`
         },
-        {
-          label: t(`navigation.holdout-groups`),
-          icon: IconDonutLargeOutlined,
-          href: `/${envUrlCode}${ROUTING.PAGE_PATH_HOLDOUTS}`
-        }
+        ...(holdoutGroupsPath
+          ? [
+              {
+                label: t(`navigation.holdout-groups`),
+                icon: IconDonutLargeOutlined,
+                href: holdoutGroupsPath
+              }
+            ]
+          : [])
       ]
     }
   ];

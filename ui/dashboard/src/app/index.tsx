@@ -36,8 +36,6 @@ import {
   PAGE_PATH_EXPERIMENTS,
   PAGE_PATH_FEATURES,
   PAGE_PATH_GOALS,
-  PAGE_PATH_HOLDOUTS,
-  PAGE_PATH_HOLDOUTS_NEW,
   PAGE_PATH_INSIGHTS,
   PAGE_PATH_MEMBERS,
   PAGE_PATH_NOTIFICATIONS,
@@ -68,6 +66,7 @@ import { getTokenStorage } from 'storage/token';
 import { ConsoleAccount, EnvironmentRole } from '@types';
 import { isNotEmpty } from 'utils/data-type';
 import { checkEnvironmentEmptyId } from 'utils/function';
+import { getHoldoutGroupRoutePaths } from 'utils/holdout-console';
 import { stringifyParams, useSearchParams } from 'utils/search-params';
 import { cn } from 'utils/style';
 import AccessDeniedPage from 'pages/access-denied';
@@ -275,13 +274,16 @@ export const EnvironmentRoot = memo(
       handleCheckEnvCodeOnInit();
     }, [account, envUrlCode]);
 
+    const holdoutPaths = getHoldoutGroupRoutePaths();
     const environmentRoutes: RouteObject[] = [
       ...(!editable
         ? [
             // Creating a holdout group depends on the organization role, not
             // on the role in the environment, and its page checks that
             // itself.
-            { path: PAGE_PATH_HOLDOUTS_NEW, element: <HoldoutGroupsPage /> },
+            ...(holdoutPaths
+              ? [{ path: holdoutPaths.create, element: <HoldoutGroupsPage /> }]
+              : []),
             { path: PAGE_PATH_ANY_NEW, element: <AccessDeniedPage /> }
           ]
         : []),
@@ -305,7 +307,9 @@ export const EnvironmentRoot = memo(
         element: <UserSegmentsRoot />
       },
       { path: `${PAGE_PATH_EXPERIMENTS}/*`, element: <ExperimentsRoot /> },
-      { path: `${PAGE_PATH_HOLDOUTS}/*`, element: <HoldoutsRoot /> },
+      ...(holdoutPaths
+        ? [{ path: holdoutPaths.all, element: <HoldoutsRoot /> }]
+        : []),
       { path: `${PAGE_PATH_AUDIT_LOGS}/*`, element: <AuditLogsPage /> },
       { path: `${PAGE_PATH_DEBUGGER}/*`, element: <DebuggerPage /> },
       { path: `${PAGE_PATH_INSIGHTS}/*`, element: <InsightsPage /> },
