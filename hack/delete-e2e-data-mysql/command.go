@@ -66,6 +66,7 @@ var (
 		"holdout_group_coverage_dismissal",
 		"holdout_group_feature",
 		"holdout_group_segment_user",
+		"holdout_group_scheduled_transition_failure",
 		"holdout_group",
 		"experiment_result",
 		"experiment",

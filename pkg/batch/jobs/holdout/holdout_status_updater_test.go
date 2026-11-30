@@ -25,6 +25,8 @@ import (
 	"go.uber.org/mock/gomock"
 	"go.uber.org/zap"
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/types/known/wrapperspb"
 
 	"github.com/bucketeer-io/bucketeer/v2/pkg/batch/jobs"
@@ -278,6 +280,52 @@ func TestRun(t *testing.T) {
 		).Return(&featureproto.StartHoldoutGroupResponse{}, nil)
 		gomock.InOrder(stopPredecessor, stopMissed, startSuccessor)
 		assert.NoError(t, updater.Run(context.Background()))
+	})
+
+	t.Run("a group whose transition failed is tried again on every run", func(t *testing.T) {
+		t.Parallel()
+		controller := gomock.NewController(t)
+		updater := newStatusUpdater(t, controller)
+		const runs = 3
+		updater.environmentClient.(*envmock.MockClient).EXPECT().ListEnvironmentsV2(
+			gomock.Any(), gomock.Any(),
+		).Return(&environmentproto.ListEnvironmentsV2Response{
+			Environments: []*environmentproto.EnvironmentV2{{Id: "env"}},
+		}, nil).Times(runs)
+		// The feature service returns the group with the failure of the
+		// run before. The job does not read it: the group is due, so it is
+		// started again, and the other group is not held back by it.
+		updater.featureClient.(*fcmock.MockClient).EXPECT().ListHoldoutGroups(
+			gomock.Any(), gomock.Any(),
+		).Return(&featureproto.ListHoldoutGroupsResponse{
+			HoldoutGroups: []*featureproto.HoldoutGroup{
+				{
+					Id: "failing", Status: featureproto.HoldoutGroup_WAITING, StartAt: past, StopAt: future,
+					LastScheduledTransitionFailure: &featureproto.HoldoutGroupScheduledTransitionFailure{
+						Transition:    featureproto.HoldoutGroupScheduledTransitionFailure_START,
+						Reason:        featureproto.HoldoutGroupScheduledTransitionFailure_PERIOD_OVERLAP,
+						FirstFailedAt: past + 10,
+						LastFailedAt:  past + 20,
+						Count:         2,
+					},
+				},
+				{Id: "expired", Status: featureproto.HoldoutGroup_ANALYSIS, StartAt: past - 100, StopAt: past},
+			},
+		}, nil).Times(runs)
+		startFailed := status.Error(codes.FailedPrecondition, "period overlaps holdout group")
+		updater.featureClient.(*fcmock.MockClient).EXPECT().StartHoldoutGroup(
+			gomock.Any(), &featureproto.StartHoldoutGroupRequest{
+				Id: "failing", EnvironmentId: "env", Mode: featureproto.StartHoldoutGroupRequest_SCHEDULED,
+			},
+		).Return(nil, startFailed).Times(runs)
+		updater.featureClient.(*fcmock.MockClient).EXPECT().StopHoldoutGroup(
+			gomock.Any(), &featureproto.StopHoldoutGroupRequest{
+				Id: "expired", EnvironmentId: "env", Mode: featureproto.StopHoldoutGroupRequest_SCHEDULED,
+			},
+		).Return(&featureproto.StopHoldoutGroupResponse{}, nil).Times(runs)
+		for run := 0; run < runs; run++ {
+			assert.Equal(t, startFailed, updater.Run(context.Background()))
+		}
 	})
 
 	t.Run("starts a SEGMENT group after the transitions of every environment", func(t *testing.T) {

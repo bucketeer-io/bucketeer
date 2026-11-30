@@ -1,4 +1,4 @@
-h1:lNCWqB6ND/YHgVVK0QPqWjqg7nyOD4+CU1SmIyHvGM8=
+h1:nb34KYdAFb90BnUWzWxS4ew6loYpGSvPyfb8f6xT1vw=
 20260226174000_initialization.sql h1:orWPjklxeOP046jFps+1UhJDdaSDPwDjlODiSe/479c=
 20260514000000_update_feature_variation_value_schema.sql h1:Jp91HETgQvAvqNGTgSBip8ipx3aAI5C4Tsa2z8eplB4=
 20260713000000_create_notification_tables.sql h1:TqsueyglKP41Towy2FsYTGyxI3+h4bRbpGS4MZLLNhw=
@@ -12,3 +12,4 @@ h1:lNCWqB6ND/YHgVVK0QPqWjqg7nyOD4+CU1SmIyHvGM8=
 20261125000000_create_holdout_group_segment_user_table.sql h1:MLHsOx7/I4j6LN80AHhOKIbn/ay3at1TKqISW1pZ3Gg=
 20261126000000_sync_organization_owner_role.sql h1:KwPXGnBZGy8/+Yti4+ui4ljsPZ5xHmZacirjYo24v8Q=
 20261202000000_create_holdout_group_coverage_dismissal_table.sql h1:x8dK+/jj0uM2sDOaBh9Iz33GaINLr3VhSJ30vyl4D1g=
+20261203000000_create_holdout_group_scheduled_transition_failure_table.sql h1:qxtsdnSj/J9isSvnOd7VGVfxM6y94x/dcYnHzHvR1Rg=

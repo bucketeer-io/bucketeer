@@ -121,6 +121,23 @@ type HoldoutStorage interface {
 	// The order is start_at, then id; target rows are in added_at, then id
 	// order.
 	ListMeasuredGroups(ctx context.Context, environmentID string, endedSince int64) ([]*domain.HoldoutGroup, error)
+	// UpsertScheduledTransitionFailure stores the failure as the one stored
+	// failure of its group, in place of the one stored before. It writes
+	// holdout_group_scheduled_transition_failure only: the row of the group,
+	// its updated_at included, is not touched. What to store is decided by
+	// domain.RecordScheduledTransitionFailure and
+	// domain.MarkScheduledStartMissed from the failure stored before, so the
+	// caller reads that one and writes this one while it holds the lock on
+	// the row of the group.
+	UpsertScheduledTransitionFailure(ctx context.Context, failure *domain.ScheduledTransitionFailure) error
+	// ListScheduledTransitionFailures returns the stored failures of the
+	// groups. A stored failure can be out of date: the reader keeps the ones
+	// ScheduledTransitionFailure.AppliesTo accepts.
+	ListScheduledTransitionFailures(
+		ctx context.Context,
+		environmentID string,
+		groupIDs []string,
+	) ([]*domain.ScheduledTransitionFailure, error)
 	// ListCoverageEntries returns one page of the coverage report of the
 	// group, the newest flag first, with the offset of the next page and
 	// the number of entries the filter matches. An entry is a flag of the
