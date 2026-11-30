@@ -1,6 +1,7 @@
 import { resolveInvalidationKeys } from '@api/cache-invalidation-map';
 import {
   allHoldoutGroupsFetcher,
+  failAfter,
   getRemainingReadTime
 } from '@api/holdout-group/holdout-groups-all-fetcher';
 import { QueryClient, QueryObserver } from '@tanstack/react-query';
@@ -355,6 +356,63 @@ describe('the time limit of a read of all groups', () => {
 
   afterEach(() => {
     vi.restoreAllMocks();
+    vi.useRealTimers();
+  });
+
+  // What a request looks like while the client renews the access token and
+  // the renewal gets no answer: it neither returns nor fails, and its own
+  // time limit does not end it.
+  const neverAnswered = () => new Promise<never>(() => {});
+  // Whether a promise has settled, and how.
+  const stateOf = (promise: Promise<unknown>) => {
+    let state = 'pending';
+    promise.then(
+      () => (state = 'read'),
+      () => (state = 'failed')
+    );
+    return () => state;
+  };
+
+  it('ends a read whose request is held up without an answer', async () => {
+    vi.useFakeTimers();
+    client.get.mockImplementation(neverAnswered);
+    const state = stateOf(allHoldoutGroupsFetcher(params, { timeout: 5000 }));
+    await vi.advanceTimersByTimeAsync(4999);
+    expect(state()).toBe('pending');
+    await vi.advanceTimersByTimeAsync(1);
+    expect(state()).toBe('failed');
+    expect(client.get).toHaveBeenCalledTimes(1);
+  });
+
+  it('ends the read of a confirmation that is held up, as a failed read', async () => {
+    vi.useFakeTimers();
+    config.holdoutGroupsEnabled = true;
+    client.get.mockImplementation(neverAnswered);
+    const queryClient = new QueryClient();
+    const observer = new QueryObserver(
+      queryClient,
+      getHoldoutConfirmationGroupsQueryOptions({ environmentId: 'env-1' })
+    );
+    const unsubscribe = observer.subscribe(() => {});
+    await vi.advanceTimersByTimeAsync(HOLDOUT_CONFIRMATION_READ_TIMEOUT_MS - 1);
+    // The confirmation is still held back.
+    expect(observer.getCurrentResult().isFetching).toBe(true);
+    await vi.advanceTimersByTimeAsync(1);
+    const result = observer.getCurrentResult();
+    expect(result.isFetching).toBe(false);
+    expect(result.isError).toBe(true);
+    expect(getReadHoldoutGroups(result)).toBeUndefined();
+    unsubscribe();
+    queryClient.clear();
+  });
+
+  it('does not hold a read back that is in time, nor change what it fails with', async () => {
+    await expect(failAfter(Promise.resolve('read'), 5000)).resolves.toBe(
+      'read'
+    );
+    await expect(
+      failAfter(Promise.reject(new Error('unavailable')), 5000)
+    ).rejects.toThrow('unavailable');
   });
 
   it('is one limit for all requests, not one for each', async () => {
