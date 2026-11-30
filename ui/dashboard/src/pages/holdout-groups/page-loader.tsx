@@ -1,10 +1,8 @@
 import { useCallback, useMemo } from 'react';
-import { Navigate, useNavigate } from 'react-router';
+import { Navigate, useLocation, useNavigate } from 'react-router';
 import { getCurrentEnvironment, useAuth, useAuthAccess } from 'auth';
 import useActionWithURL from 'hooks/use-action-with-url';
 import { HoldoutGroup } from '@types';
-import { isNotEmptyObject } from 'utils/data-type';
-import { stringifyParams, useSearchParams } from 'utils/search-params';
 import HoldoutGroupCreateModal from './create-modal';
 import { getHoldoutGroupListPaths } from './list-params';
 import PageContent from './page-content';
@@ -16,19 +14,11 @@ const PageLoader = () => {
   // Every write of a holdout group needs the organization admin role. The
   // environment role is not part of that check.
   const { isOrganizationAdmin } = useAuthAccess();
-  const { searchOptions } = useSearchParams();
-
-  const queryString = useMemo(
-    () =>
-      isNotEmptyObject(searchOptions)
-        ? `?${decodeURIComponent(stringifyParams(searchOptions))}`
-        : '',
-    [searchOptions]
-  );
+  const { search } = useLocation();
 
   const paths = useMemo(
-    () => getHoldoutGroupListPaths(currentEnvironment.urlCode, queryString),
-    [currentEnvironment.urlCode, queryString]
+    () => getHoldoutGroupListPaths(currentEnvironment.urlCode, search),
+    [currentEnvironment.urlCode, search]
   );
 
   const { isAdd, onOpenAddModal, onCloseActionModal } = useActionWithURL({

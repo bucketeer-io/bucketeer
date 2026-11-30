@@ -1,6 +1,8 @@
+import queryString from 'query-string';
 import { describe, expect, it } from 'vitest';
 import {
   getHoldoutGroupListPaths,
+  toHoldoutGroupListQueryString,
   toHoldoutGroupSearchQuery,
   toHoldoutGroupsFetcherParams,
   toHoldoutGroupStatuses
@@ -140,12 +142,41 @@ describe('getHoldoutGroupListPaths', () => {
     });
   });
 
-  it('keeps the search, the filters and the page on both', () => {
-    const queryString = '?page=2&searchQuery=program&statuses=RUNNING';
-    expect(getHoldoutGroupListPaths('production', queryString)).toEqual({
+  it('keeps the search, the filters and the page on both, unchanged', () => {
+    const search = '?page=2&searchQuery=R%26D%20%231&statuses=RUNNING';
+    expect(getHoldoutGroupListPaths('production', search)).toEqual({
       base: '/production/holdouts',
-      list: `/production/holdouts${queryString}`,
-      create: `/production/holdouts/new${queryString}`
+      list: `/production/holdouts${search}`,
+      create: `/production/holdouts/new${search}`
     });
+  });
+});
+
+describe('toHoldoutGroupListQueryString', () => {
+  it('is empty when the list has no search, filter or page', () => {
+    expect(toHoldoutGroupListQueryString({})).toBe('');
+  });
+
+  it('writes the filters of the list', () => {
+    expect(
+      toHoldoutGroupListQueryString({
+        page: 2,
+        status: 'ACTIVE',
+        statuses: ['RUNNING', 'ANALYSIS']
+      })
+    ).toBe('?page=2&status=ACTIVE&statuses=RUNNING&statuses=ANALYSIS');
+  });
+
+  it('keeps a search with characters that have a meaning in a URL as one value', () => {
+    for (const searchQuery of ['R&D', 'a=b', 'step #1', '100%', 'a+b c']) {
+      const search = toHoldoutGroupListQueryString({
+        searchQuery,
+        status: 'ACTIVE'
+      });
+      expect(queryString.parse(search)).toEqual({
+        searchQuery,
+        status: 'ACTIVE'
+      });
+    }
   });
 });

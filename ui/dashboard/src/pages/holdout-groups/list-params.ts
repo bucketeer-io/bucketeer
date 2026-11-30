@@ -2,6 +2,7 @@ import { HoldoutGroupsFetcherParams } from '@api/holdout-group';
 import { LIST_PAGE_SIZE } from 'constants/app';
 import { HOLDOUT_GROUP_STATUSES } from 'constants/holdout-group';
 import { PAGE_PATH_HOLDOUTS, PAGE_PATH_NEW } from 'constants/routing';
+import queryString from 'query-string';
 import { HoldoutGroupOrderBy, HoldoutGroupStatus } from '@types';
 import { HoldoutGroupFilters } from './types';
 
@@ -73,18 +74,28 @@ export const toHoldoutGroupsFetcherParams = (
   };
 };
 
+// The query string of the list URL for the search, the filters and the page
+// of the list, with its leading `?`, or nothing when there are none. The
+// values are encoded, so a search for `R&D` stays one value.
+export const toHoldoutGroupListQueryString = (
+  options: Record<string, unknown>
+): string => {
+  const query = queryString.stringify(options);
+  return query ? `?${query}` : '';
+};
+
 // The URLs of the list and of its create form in an environment.
-// `queryString` is the search, the filters and the page of the list as the
-// URL holds them, with its leading `?`. Both URLs carry it, so opening the
-// create form and closing it again leaves the list as it was.
+// `search` is the search, the filters and the page of the list as the URL
+// holds them, with its leading `?`. Both URLs carry it unchanged, so opening
+// the create form and closing it again leaves the list as it was.
 export const getHoldoutGroupListPaths = (
   environmentUrlCode: string,
-  queryString: string = ''
+  search: string = ''
 ) => {
   const base = `/${environmentUrlCode}${PAGE_PATH_HOLDOUTS}`;
   return {
     base,
-    list: `${base}${queryString}`,
-    create: `${base}${PAGE_PATH_NEW}${queryString}`
+    list: `${base}${search}`,
+    create: `${base}${PAGE_PATH_NEW}${search}`
   };
 };

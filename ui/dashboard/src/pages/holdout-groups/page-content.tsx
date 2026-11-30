@@ -1,5 +1,6 @@
 import { useEffect, useMemo } from 'react';
 import { IconAddOutlined } from 'react-icons-material-design';
+import { useLocation, useNavigate } from 'react-router';
 import { usePartialState, useToggleOpen } from 'hooks';
 import { useTranslation } from 'i18n';
 import pickBy from 'lodash/pickBy';
@@ -17,6 +18,7 @@ import CollectionLoader from './collection-loader';
 import FilterHoldoutGroupModal from './filter-modal';
 import {
   HOLDOUT_GROUP_DEFAULT_FILTERS,
+  toHoldoutGroupListQueryString,
   toHoldoutGroupSearchQuery,
   toHoldoutGroupStatuses
 } from './list-params';
@@ -32,7 +34,9 @@ const PageContent = ({
 }) => {
   const { t } = useTranslation(['holdout', 'common', 'form']);
 
-  const { searchOptions, onChangSearchParams } = useSearchParams();
+  const navigate = useNavigate();
+  const { pathname } = useLocation();
+  const { searchOptions } = useSearchParams();
   const searchFilters: Partial<HoldoutGroupFilters> = searchOptions;
 
   const defaultFilters = {
@@ -55,7 +59,9 @@ const PageContent = ({
   const onChangeFilters = (values: Partial<HoldoutGroupFilters>) => {
     values.page = values?.page || 1;
     const options = pickBy({ ...filters, ...values }, v => isNotEmpty(v));
-    onChangSearchParams(options);
+    navigate(`${pathname}${toHoldoutGroupListQueryString(options)}`, {
+      replace: true
+    });
     setFilters({ ...values });
   };
 
