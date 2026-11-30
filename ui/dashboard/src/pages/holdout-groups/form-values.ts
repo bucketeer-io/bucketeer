@@ -20,6 +20,27 @@ const hasTimestamp = (value?: string) => !!value && value !== NO_TIMESTAMP;
 const sameIds = (a: string[], b: string[]) =>
   a.length === b.length && a.every(id => b.includes(id));
 
+// The goals the group has now with what the form added and removed since it
+// was opened. While the group serves, no goal is removed whatever the form
+// holds.
+const mergeGoalIds = (
+  formGoalIds: string[],
+  openedGoalIds: string[],
+  currentGoalIds: string[],
+  mode: HoldoutGroupEditableFields['goals']
+): string[] => {
+  if (mode === 'LOCKED') return [...currentGoalIds];
+  const added = formGoalIds.filter(id => !openedGoalIds.includes(id));
+  const removed =
+    mode === 'REPLACE'
+      ? openedGoalIds.filter(id => !formGoalIds.includes(id))
+      : [];
+  return [
+    ...currentGoalIds.filter(id => !removed.includes(id)),
+    ...added.filter(id => !currentGoalIds.includes(id))
+  ];
+};
+
 // The same day and time `months` later, or the last day of that month when
 // it has no such day.
 const addMonths = (date: Date, months: number) => {
@@ -110,6 +131,54 @@ export const toHoldoutGroupFormValues = (
   goalIds: [...(group.goalIds || [])]
 });
 
+// The values of an open edit form once the group was changed elsewhere:
+// `opened` is the group the form was filled from and `current` the group as
+// it is now. A field the form left alone takes the value the group has now,
+// so the form shows it and validates against it. A field the form changed
+// keeps its value, unless the status of the group no longer lets an update
+// change it.
+export const rebaseHoldoutGroupFormValues = (
+  values: HoldoutGroupFormValues,
+  opened: HoldoutGroup,
+  current: HoldoutGroup,
+  editable: HoldoutGroupEditableFields
+): HoldoutGroupFormValues => {
+  const from = toHoldoutGroupFormValues(opened);
+  const to = toHoldoutGroupFormValues(current);
+  const pick = <K extends keyof HoldoutGroupFormValues>(
+    key: K,
+    canEdit: boolean
+  ): HoldoutGroupFormValues[K] =>
+    canEdit && values[key] !== from[key] ? values[key] : to[key];
+
+  // The switch of the analysis period and its time are one choice.
+  const keepsAnalysisPeriod =
+    editable.startAnalysisAt &&
+    (values.hasAnalysisPeriod !== from.hasAnalysisPeriod ||
+      values.startAnalysisAt !== from.startAnalysisAt) &&
+    (values.hasAnalysisPeriod || editable.clearStartAnalysisAt);
+
+  return {
+    ...to,
+    name: pick('name', editable.name),
+    description: pick('description', editable.description),
+    startAt: pick('startAt', editable.startAt),
+    stopAt: pick('stopAt', editable.stopAt),
+    hasAnalysisPeriod: keepsAnalysisPeriod
+      ? values.hasAnalysisPeriod
+      : to.hasAnalysisPeriod,
+    startAnalysisAt: keepsAnalysisPeriod
+      ? values.startAnalysisAt
+      : to.startAnalysisAt,
+    goalIds: mergeGoalIds(
+      values.goalIds,
+      from.goalIds,
+      to.goalIds,
+      editable.goals
+    )
+  };
+};
+
 // The request that updates the group to what the form changed, or null when
 // the form changes nothing. `opened` is the group the form was filled from and
 // `group` is the group as it is now; they differ when the group was changed
@@ -179,20 +248,13 @@ export const toHoldoutGroupUpdaterParams = (
     }
   }
   if (editable.goals !== 'LOCKED') {
-    const openedGoals = opened.goalIds || [];
     const current = group.goalIds || [];
-    // The goals the form added and removed are applied to the goals the
-    // group has now. While the group serves, no goal is removed whatever
-    // the form holds.
-    const added = values.goalIds.filter(id => !openedGoals.includes(id));
-    const removed =
-      editable.goals === 'REPLACE'
-        ? openedGoals.filter(id => !values.goalIds.includes(id))
-        : [];
-    const next = [
-      ...current.filter(id => !removed.includes(id)),
-      ...added.filter(id => !current.includes(id))
-    ];
+    const next = mergeGoalIds(
+      values.goalIds,
+      opened.goalIds || [],
+      current,
+      editable.goals
+    );
     if (!sameIds(next, current)) {
       params.goalIds = { values: next };
       changed = true;

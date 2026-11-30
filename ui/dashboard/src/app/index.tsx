@@ -25,6 +25,7 @@ import { AI_CHAT_ENABLED } from 'configs';
 import { queryClient } from 'configs/query-client';
 import { ENVIRONMENT_WITH_EMPTY_ID } from 'constants/app';
 import {
+  PAGE_PATH_ANY_NEW,
   PAGE_PATH_APIKEYS,
   PAGE_PATH_AUDIT_LOGS,
   PAGE_PATH_AUTH_CALLBACK,
@@ -36,9 +37,9 @@ import {
   PAGE_PATH_FEATURES,
   PAGE_PATH_GOALS,
   PAGE_PATH_HOLDOUTS,
+  PAGE_PATH_HOLDOUTS_NEW,
   PAGE_PATH_INSIGHTS,
   PAGE_PATH_MEMBERS,
-  PAGE_PATH_NEW,
   PAGE_PATH_NOTIFICATIONS,
   PAGE_PATH_NOTIFICATION_FEED,
   PAGE_PATH_ORGANIZATIONS,
@@ -75,6 +76,7 @@ import AuditLogsPage from 'pages/audit-logs';
 import DebuggerPage from 'pages/debugger';
 import AccessDemoPage from 'pages/demo';
 import CreateDemoPage from 'pages/demo/demo-create';
+import HoldoutGroupsPage from 'pages/holdout-groups';
 import InsightsPage from 'pages/insights';
 import NotFoundPage from 'pages/not-found';
 import NotificationFeedPage from 'pages/notification-feed';
@@ -275,7 +277,13 @@ export const EnvironmentRoot = memo(
 
     const environmentRoutes: RouteObject[] = [
       ...(!editable
-        ? [{ path: `/:any${PAGE_PATH_NEW}`, element: <AccessDeniedPage /> }]
+        ? [
+            // Creating a holdout group depends on the organization role, not
+            // on the role in the environment, and its page checks that
+            // itself.
+            { path: PAGE_PATH_HOLDOUTS_NEW, element: <HoldoutGroupsPage /> },
+            { path: PAGE_PATH_ANY_NEW, element: <AccessDeniedPage /> }
+          ]
         : []),
       { path: `${PAGE_PATH_FEATURES}/*`, element: <FeatureFlagsRoot /> },
       { path: PAGE_PATH_SETTINGS, element: <SettingsPage /> },

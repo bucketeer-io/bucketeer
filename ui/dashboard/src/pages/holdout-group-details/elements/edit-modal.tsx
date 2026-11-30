@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { FormProvider, SubmitHandler, useForm } from 'react-hook-form';
 import { holdoutGroupUpdater } from '@api/holdout-group';
 import { yupResolver } from '@hookform/resolvers/yup';
@@ -6,6 +6,7 @@ import { useToast } from 'hooks';
 import useFormSchema, { FormSchemaProps } from 'hooks/use-form-schema';
 import { useHoldoutErrorNotify } from 'hooks/use-holdout-error-notify';
 import { useTranslation } from 'i18n';
+import isEqual from 'lodash/isEqual';
 import { HoldoutGroup } from '@types';
 import {
   canToggleHoldoutGroupAnalysisPeriod,
@@ -16,6 +17,7 @@ import {
   HoldoutGroupFormValues
 } from 'pages/holdout-groups/form-schema';
 import {
+  rebaseHoldoutGroupFormValues,
   toHoldoutGroupFormValues,
   toHoldoutGroupUpdaterParams
 } from 'pages/holdout-groups/form-values';
@@ -46,11 +48,12 @@ const EditModal = ({
   const { notify } = useToast();
   const holdoutErrorNotify = useHoldoutErrorNotify();
 
-  // The group the form was filled from. The group is read again while the
-  // form is open, so it can differ from this one: a transition that happens
-  // meanwhile disables the fields its new status no longer accepts, and a
-  // value changed elsewhere is not sent back unless the form changed it too.
-  const [openedGroup] = useState(holdoutGroup);
+  // The group the values of the form are based on. The group is read again
+  // while the form is open, so it can differ from this one: a transition
+  // that happens meanwhile disables the fields its new status no longer
+  // accepts, and a value changed elsewhere replaces the one in the form
+  // unless the form changed that field too.
+  const [baseGroup, setBaseGroup] = useState(holdoutGroup);
   const { status, archived, deleted, goalIds, startAnalysisAt } = holdoutGroup;
   const editable = useMemo(
     () => getHoldoutGroupEditableFields({ status, archived, deleted }),
@@ -78,21 +81,40 @@ const EditModal = ({
 
   const form = useForm<HoldoutGroupFormValues>({
     resolver: yupResolver(formSchema),
-    defaultValues: toHoldoutGroupFormValues(openedGroup),
+    defaultValues: toHoldoutGroupFormValues(baseGroup),
     mode: 'onChange'
   });
   const {
     control,
     watch,
+    getValues,
+    setValue,
     formState: { isSubmitting }
   } = form;
+
+  useEffect(() => {
+    if (holdoutGroup === baseGroup) return;
+    const current = getValues();
+    const next = rebaseHoldoutGroupFormValues(
+      current,
+      baseGroup,
+      holdoutGroup,
+      editable
+    );
+    (Object.keys(next) as (keyof HoldoutGroupFormValues)[]).forEach(key => {
+      if (!isEqual(next[key], current[key])) {
+        setValue(key, next[key], { shouldValidate: true });
+      }
+    });
+    setBaseGroup(holdoutGroup);
+  }, [holdoutGroup, baseGroup, editable, getValues, setValue]);
 
   const values = watch();
   const hasChanges = !!toHoldoutGroupUpdaterParams(
     holdoutGroup,
     values,
     editable,
-    openedGroup
+    baseGroup
   );
   const isPeriodEditable =
     editable.startAt || editable.stopAt || editable.startAnalysisAt;
@@ -103,7 +125,7 @@ const EditModal = ({
         holdoutGroup,
         formValues,
         editable,
-        openedGroup
+        baseGroup
       );
       if (!params) return;
       try {
@@ -119,15 +141,7 @@ const EditModal = ({
         holdoutErrorNotify(error);
       }
     },
-    [
-      editable,
-      holdoutErrorNotify,
-      holdoutGroup,
-      notify,
-      onClose,
-      openedGroup,
-      t
-    ]
+    [editable, holdoutErrorNotify, holdoutGroup, notify, onClose, baseGroup, t]
   );
 
   return (

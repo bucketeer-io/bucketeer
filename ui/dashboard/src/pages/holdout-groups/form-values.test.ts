@@ -1,9 +1,11 @@
+import { FormSchemaProps } from 'hooks/use-form-schema';
 import { describe, expect, it } from 'vitest';
 import { HoldoutGroup, HoldoutGroupStatus } from '@types';
 import { getHoldoutGroupEditableFields } from 'utils/holdout-group';
-import { HoldoutGroupFormValues } from './form-schema';
+import { holdoutGroupFormSchema, HoldoutGroupFormValues } from './form-schema';
 import {
   getHoldoutGroupCreateDefaultValues,
+  rebaseHoldoutGroupFormValues,
   toHoldoutGroupCreatorParams,
   toHoldoutGroupFormValues,
   toHoldoutGroupUpdaterParams
@@ -496,5 +498,157 @@ describe('toHoldoutGroupUpdaterParams', () => {
         })
       ).toBeNull();
     });
+  });
+});
+
+describe('rebaseHoldoutGroupFormValues', () => {
+  // The values of a form that was opened with `opened`, holds `edits`, and
+  // is still open when the group has become `current`.
+  const rebase = (
+    opened: HoldoutGroup,
+    current: HoldoutGroup,
+    edits: Partial<HoldoutGroupFormValues> = {}
+  ) =>
+    rebaseHoldoutGroupFormValues(
+      { ...toHoldoutGroupFormValues(opened), ...edits },
+      opened,
+      current,
+      getHoldoutGroupEditableFields(current)
+    );
+
+  it('shows what the group has now in a form that was left alone', () => {
+    const opened = holdoutGroup({ status: 'RUNNING' });
+    const current = holdoutGroup({
+      status: 'RUNNING',
+      name: 'Renamed elsewhere',
+      description: 'Changed elsewhere',
+      stopAt: '1809000000',
+      startAnalysisAt: '1805000000',
+      goalIds: ['goal-1', 'goal-2']
+    });
+    expect(rebase(opened, current)).toEqual(toHoldoutGroupFormValues(current));
+  });
+
+  it('keeps what the form changed and takes the rest from the group', () => {
+    const opened = holdoutGroup({ status: 'RUNNING' });
+    const current = holdoutGroup({ status: 'RUNNING', stopAt: '1809000000' });
+    expect(rebase(opened, current, { name: 'Renamed' })).toEqual({
+      ...toHoldoutGroupFormValues(current),
+      name: 'Renamed'
+    });
+  });
+
+  it('leaves a schedule that passes the validation of a name-only edit', () => {
+    // The stop the form was opened with has passed, and the group was
+    // given a later one elsewhere.
+    const opened = holdoutGroup({ status: 'RUNNING', stopAt: '1807776000' });
+    const current = holdoutGroup({ status: 'RUNNING', stopAt: '1809000000' });
+    const values = rebase(opened, current, { name: 'Renamed' });
+    const schema = holdoutGroupFormSchema(
+      {
+        requiredMessage: 'required',
+        translation: ((key: string) => key) as FormSchemaProps['translation']
+      },
+      {
+        editable: getHoldoutGroupEditableFields(current),
+        now: () => 1808000000
+      }
+    );
+    expect(schema.isValidSync(values)).toBe(true);
+    expect(
+      schema.isValidSync({
+        ...toHoldoutGroupFormValues(opened),
+        name: 'Renamed'
+      })
+    ).toBe(false);
+  });
+
+  it('takes the start of a group that was started elsewhere', () => {
+    const opened = holdoutGroup({ status: 'WAITING', startAt: '1800000000' });
+    const current = holdoutGroup({ status: 'RUNNING', startAt: '1799990000' });
+    expect(
+      rebase(opened, current, { startAt: '1800003600', stopAt: '1808000000' })
+    ).toEqual({
+      ...toHoldoutGroupFormValues(current),
+      stopAt: '1808000000'
+    });
+  });
+
+  it('keeps the analysis period the form set', () => {
+    const opened = holdoutGroup();
+    const current = holdoutGroup({ startAnalysisAt: '1805000000' });
+    expect(
+      rebase(opened, current, {
+        hasAnalysisPeriod: true,
+        startAnalysisAt: '1806000000'
+      })
+    ).toMatchObject({
+      hasAnalysisPeriod: true,
+      startAnalysisAt: '1806000000'
+    });
+  });
+
+  it('puts back an analysis period the status no longer lets the form remove', () => {
+    const opened = holdoutGroup({
+      status: 'RUNNING',
+      startAnalysisAt: '1805000000'
+    });
+    const current = holdoutGroup({
+      status: 'ANALYSIS',
+      startAnalysisAt: '1805000000'
+    });
+    expect(rebase(opened, current, { hasAnalysisPeriod: false })).toMatchObject(
+      {
+        hasAnalysisPeriod: true,
+        startAnalysisAt: '1805000000'
+      }
+    );
+  });
+
+  it('applies the goals the form added and removed to the goals of the group', () => {
+    const opened = holdoutGroup({ goalIds: ['goal-1', 'goal-2'] });
+    const current = holdoutGroup({ goalIds: ['goal-1', 'goal-2', 'goal-3'] });
+    expect(
+      rebase(opened, current, { goalIds: ['goal-1', 'goal-4'] }).goalIds
+    ).toEqual(['goal-1', 'goal-3', 'goal-4']);
+  });
+
+  it('puts back the goals a serving group cannot lose', () => {
+    const opened = holdoutGroup({
+      status: 'WAITING',
+      goalIds: ['goal-1', 'goal-2']
+    });
+    const current = holdoutGroup({
+      status: 'RUNNING',
+      goalIds: ['goal-1', 'goal-2']
+    });
+    expect(
+      rebase(opened, current, { goalIds: ['goal-1', 'goal-3'] }).goalIds
+    ).toEqual(['goal-1', 'goal-2', 'goal-3']);
+  });
+
+  it('sends the same request as the values it replaces', () => {
+    const opened = holdoutGroup({ goalIds: ['goal-1'] });
+    const current = holdoutGroup({
+      stopAt: '1809000000',
+      goalIds: ['goal-1', 'goal-2']
+    });
+    const edits = { name: 'Renamed', goalIds: ['goal-1', 'goal-3'] };
+    const editable = getHoldoutGroupEditableFields(current);
+    expect(
+      toHoldoutGroupUpdaterParams(
+        current,
+        rebase(opened, current, edits),
+        editable,
+        current
+      )
+    ).toEqual(
+      toHoldoutGroupUpdaterParams(
+        current,
+        { ...toHoldoutGroupFormValues(opened), ...edits },
+        editable,
+        opened
+      )
+    );
   });
 });

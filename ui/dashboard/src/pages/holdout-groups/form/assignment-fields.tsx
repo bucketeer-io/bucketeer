@@ -1,11 +1,10 @@
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 import { useFormContext } from 'react-hook-form';
 import { getCurrentEnvironment, useAuth } from 'auth';
 import {
   HOLDOUT_GROUP_PERCENTAGE_MAX,
   HOLDOUT_GROUP_SEGMENT_MAX_USERS
 } from 'constants/holdout-group';
-import { useUserSegmentsLoader } from 'hooks/use-user-segments-loading-more';
 import { useTranslation } from 'i18n';
 import { HoldoutGroupAssignmentType } from '@types';
 import Form from 'components/form';
@@ -14,6 +13,7 @@ import Input from 'components/input';
 import { RadioGroup, RadioGroupItem } from 'components/radio';
 import DropdownMenuWithSearch from 'elements/dropdown-with-search';
 import { HoldoutGroupFormValues } from '../form-schema';
+import { useSegmentPicker } from './use-segment-picker';
 
 const ASSIGNMENT_TYPES: HoldoutGroupAssignmentType[] = ['HASH', 'SEGMENT'];
 
@@ -28,17 +28,23 @@ const AssignmentFields = () => {
   const assignmentType = watch('assignmentType');
   const segmentId = watch('segmentId');
 
-  const { userSegments, isInitialLoading, hasMore, isLoadingMore, loadMore } =
-    useUserSegmentsLoader({
-      environmentId: currentEnvironment.id,
-      enabled: assignmentType === 'SEGMENT',
-      selectedSegmentIds: segmentId ? [segmentId] : []
-    });
+  const {
+    segments,
+    isInitialLoading,
+    isSearching,
+    hasMore,
+    isLoadingMore,
+    loadMore,
+    onSearchChange
+  } = useSegmentPicker({
+    environmentId: currentEnvironment.id,
+    enabled: assignmentType === 'SEGMENT'
+  });
 
   // The size is part of the choice: the API rejects a segment over the limit.
   const segmentOptions = useMemo(
     () =>
-      userSegments.map(segment => {
+      segments.map(segment => {
         const count = Number(segment.includedUserCount || 0);
         return {
           label: t('form.segment-option', {
@@ -49,8 +55,17 @@ const AssignmentFields = () => {
           value: segment.id
         };
       }),
-    [userSegments, t]
+    [segments, t]
   );
+
+  // The option that was chosen. The options follow the search, so they can
+  // leave it out, and the picker still has to name it.
+  const [chosenOption, setChosenOption] = useState<{
+    label: string;
+    value: string;
+  }>();
+  const chosenLabel =
+    chosenOption?.value === segmentId ? chosenOption.label : '';
 
   const maxUsers = HOLDOUT_GROUP_SEGMENT_MAX_USERS.toLocaleString();
 
@@ -166,18 +181,20 @@ const AssignmentFields = () => {
                 <Form.Control>
                   <DropdownMenuWithSearch
                     isLoading={isInitialLoading}
+                    isSearching={isSearching}
                     isHasMore={hasMore || isLoadingMore}
                     isLoadingMore={isLoadingMore}
                     onHasMoreOptions={loadMore}
+                    onSearchChange={onSearchChange}
                     placeholder={t('form.select-segment')}
-                    label={
-                      segmentOptions.find(item => item.value === field.value)
-                        ?.label || ''
-                    }
+                    label={field.value ? chosenLabel : ''}
                     options={segmentOptions}
                     selectedOptions={field.value ? [field.value] : []}
                     onSelectOption={value => {
                       field.onChange(String(value));
+                      setChosenOption(
+                        segmentOptions.find(item => item.value === value)
+                      );
                       trigger('segmentId');
                     }}
                   />
