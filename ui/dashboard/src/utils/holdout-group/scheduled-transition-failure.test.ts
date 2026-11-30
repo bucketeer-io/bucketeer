@@ -9,7 +9,8 @@ import {
 } from '@types';
 import {
   getHoldoutScheduledTransitionFailure,
-  HoldoutScheduledTransitionFailureSummary
+  HoldoutScheduledTransitionFailureSummary,
+  toHoldoutScheduledTransitionFailureTexts
 } from './scheduled-transition-failure';
 
 const STATUSES: HoldoutGroupStatus[] = [
@@ -282,6 +283,77 @@ describe('the texts of a scheduled-transition failure', () => {
         placeholders(textOf(tree, summary.whenKey) || '').forEach(name =>
           expect(['times', 'first', 'last']).toContain(name)
         );
+      })
+    );
+  });
+
+  // Translates as the dashboard does, from the texts of one language.
+  const translator =
+    (tree: Tree) =>
+    (key: string, values: Record<string, string> = {}) =>
+      (textOf(tree, key) ?? key).replace(
+        /{{(\w+)}}/g,
+        (placeholder, name) => values[name] ?? placeholder
+      );
+  const formatDateTime = (value: string) => `at ${value}`;
+
+  // The page of the group and the list render these texts, and nothing
+  // else about the failure.
+  it('says when, what happens next, why and what can be done', () => {
+    const texts = toHoldoutScheduledTransitionFailureTexts(
+      summarize('WAITING', { reason: 'SEGMENT_TOO_LARGE', count: 8 }),
+      translator(enHoldout),
+      formatDateTime
+    );
+    expect(texts).toEqual({
+      title: enHoldout.failure.title.start,
+      label: enHoldout.failure.label.start,
+      when: [
+        'Failed 8 times, first on at 1800000000 and last on at 1800003600.',
+        enHoldout.failure['retried-start']
+      ],
+      why: [
+        'The user segment includes more than 100,000 users, the limit for a holdout group.'
+      ],
+      whatToDo: [enHoldout.failure.advice.start['segment-too-large']]
+    });
+  });
+
+  it('says what happens next for every failure', () => {
+    const en = translator(enHoldout);
+    const next = (
+      status: HoldoutGroupStatus,
+      transition: HoldoutGroupScheduledTransition
+    ) =>
+      toHoldoutScheduledTransitionFailureTexts(
+        summarize(status, { transition }),
+        en,
+        formatDateTime
+      ).when[1];
+    expect(next('WAITING', 'START')).toBe(enHoldout.failure['retried-start']);
+    expect(next('STOPPED', 'START')).toBe(enHoldout.failure['not-retried']);
+    expect(next('RUNNING', 'START_ANALYSIS')).toBe(enHoldout.failure.retried);
+    expect(next('ANALYSIS', 'STOP')).toBe(enHoldout.failure.retried);
+  });
+
+  it('fills every placeholder in both languages', () => {
+    Object.values(locales).forEach(tree =>
+      summaries.forEach(summary => {
+        const texts = toHoldoutScheduledTransitionFailureTexts(
+          summary,
+          translator(tree),
+          formatDateTime
+        );
+        [
+          texts.title,
+          texts.label,
+          ...texts.when,
+          ...texts.why,
+          ...texts.whatToDo
+        ].forEach(text => {
+          expect(text).toMatch(/\S/);
+          expect(text).not.toMatch(/{{|}}|^holdout:/);
+        });
       })
     );
   });

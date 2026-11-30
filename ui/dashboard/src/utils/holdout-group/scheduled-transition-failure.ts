@@ -149,3 +149,38 @@ export const getHoldoutScheduledTransitionFailure = (
     values: { limit: HOLDOUT_GROUP_SEGMENT_MAX_USERS.toLocaleString() }
   };
 };
+
+// What the dashboard says about a failure. The page of the group and the
+// list say the same, the page under a heading for each part and the list in
+// the tooltip of the label.
+export interface HoldoutScheduledTransitionFailureTexts {
+  // Which transition failed, as a sentence and as the label of the list.
+  title: string;
+  label: string;
+  // When it failed, and what happens next without the administrator.
+  when: string[];
+  // Why the last attempt failed.
+  why: string[];
+  // What the administrator can do.
+  whatToDo: string[];
+}
+
+export const toHoldoutScheduledTransitionFailureTexts = (
+  failure: HoldoutScheduledTransitionFailureSummary,
+  translate: (key: string, values?: Record<string, string>) => string,
+  // Formats a time in epoch seconds.
+  formatDateTime: (value: string) => string
+): HoldoutScheduledTransitionFailureTexts => ({
+  title: translate(failure.titleKey),
+  label: translate(failure.labelKey),
+  when: [
+    translate(failure.whenKey, {
+      times: failure.count.toLocaleString(),
+      first: formatDateTime(failure.firstFailedAt),
+      last: formatDateTime(failure.lastFailedAt)
+    }),
+    translate(failure.retryKey)
+  ],
+  why: [translate(failure.reasonKey, failure.values)],
+  whatToDo: [translate(failure.adviceKey, failure.values)]
+});

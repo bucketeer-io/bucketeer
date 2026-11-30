@@ -1,7 +1,10 @@
 import { ReactNode } from 'react';
 import { useTranslation } from 'i18n';
 import { HoldoutGroup } from '@types';
-import { getHoldoutScheduledTransitionFailure } from 'utils/holdout-group';
+import {
+  getHoldoutScheduledTransitionFailure,
+  toHoldoutScheduledTransitionFailureTexts
+} from 'utils/holdout-group';
 import { cn } from 'utils/style';
 import { IconToastError } from '@icons';
 import { formatHoldoutGroupDateTime } from 'pages/holdout-groups/format';
@@ -34,6 +37,14 @@ const ScheduledTransitionFailureNotice = ({
   const failure = getHoldoutScheduledTransitionFailure(holdoutGroup);
   if (!failure) return null;
 
+  const texts = toHoldoutScheduledTransitionFailureTexts(
+    failure,
+    (key, values) => t(key, values),
+    formatHoldoutGroupDateTime
+  );
+  const paragraphs = (items: string[]) =>
+    items.map(text => <p key={text}>{text}</p>);
+
   return (
     <div
       role="alert"
@@ -46,25 +57,14 @@ const ScheduledTransitionFailureNotice = ({
       <div className="flex items-center w-full gap-x-2">
         <Icon icon={IconToastError} size="xxs" color="accent-red-500" />
         <p className="typo-para-medium font-bold text-accent-red-500">
-          {t(failure.titleKey)}
+          {texts.title}
         </p>
       </div>
       <dl className="flex flex-col gap-y-2 pl-6">
-        <Row label={t('failure.when')}>
-          <p>
-            {t(failure.whenKey, {
-              times: failure.count.toLocaleString(),
-              first: formatHoldoutGroupDateTime(failure.firstFailedAt),
-              last: formatHoldoutGroupDateTime(failure.lastFailedAt)
-            })}
-          </p>
-          <p>{t(failure.retryKey)}</p>
-        </Row>
-        <Row label={t('failure.why')}>
-          <p>{t(failure.reasonKey, failure.values)}</p>
-        </Row>
+        <Row label={t('failure.when')}>{paragraphs(texts.when)}</Row>
+        <Row label={t('failure.why')}>{paragraphs(texts.why)}</Row>
         <Row label={t('failure.what-to-do')}>
-          <p>{t(failure.adviceKey, failure.values)}</p>
+          {paragraphs(texts.whatToDo)}
           {!isOrganizationAdmin && <p>{t('failure.needs-admin')}</p>}
         </Row>
       </dl>
