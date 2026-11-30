@@ -189,6 +189,14 @@ var (
 			Name:      "api_linked_events_total",
 			Help:      "Total number of events published to the dedicated linked event topics",
 		}, []string{"topic", "code"})
+	linkedHoldoutEventCounter = prometheus.NewCounterVec(
+		prometheus.CounterOpts{
+			Namespace: "bucketeer",
+			Subsystem: "gateway",
+			Name:      "api_linked_holdout_events_total",
+			Help: "Total number of events the holdout rule of the linked event publisher decided on: " +
+				"evaluation events only that rule published, and goal events it kept off the dedicated topic",
+		}, []string{"type", "code"})
 	metricsQueueDepthGauge = prometheus.NewGauge(
 		prometheus.GaugeOpts{
 			Namespace: "bucketeer",
@@ -375,6 +383,7 @@ func registerMetrics(r metrics.Registerer) {
 			cacheCounter,
 			eventCounter,
 			linkedEventCounter,
+			linkedHoldoutEventCounter,
 			metricsQueueDepthGauge,
 			metricsWorkerPanicCounter,
 			metricsOverflowCounter,
