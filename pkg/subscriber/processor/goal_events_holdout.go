@@ -127,6 +127,11 @@ func (h *goalHoldoutGroups) servingGroup() *ftproto.HoldoutGroup {
 //     nor the comparison range. That is decided from the group and the user
 //     ID alone.
 //
+// The hash of a group is set when the group is created and is not changed,
+// and an evaluation gives the HOLDOUT reason of a HASH group only to a user
+// in its holdout range. A user outside both ranges therefore gets neither
+// the row derived from that reason nor the row of the comparison range.
+//
 // Every user of a SEGMENT group is in one of the two variations. When the
 // group cannot be read the answer is false: the evaluation is looked up and
 // a missing one is retried.
@@ -147,20 +152,27 @@ func (h *goalHoldoutGroups) isNeverMeasured(ctx context.Context, groupID, userID
 	return false
 }
 
-// isHeldOutOfFlag reports whether a holdout group held the user out of the
-// flag at timestamp. The experiment of the flag then has no evaluation of
-// the user to wait for: an evaluation event with the HOLDOUT reason is not
-// written for it. All three must be known for timestamp:
+// isHeldOutOfFlag reports whether one holdout group held the user out of the
+// flag from the time from up to timestamp, the time of the goal event. from
+// is the start of the window the evaluation of the user is looked up in. The
+// experiment of the flag then has no evaluation of the user to wait for: an
+// evaluation event with the HOLDOUT reason is not written for it, and the
+// user got no other evaluation in that time. All three must be known for
+// the whole of that time:
 //   - a group was serving,
 //   - the flag was a target of that group, and
 //   - the user was a member of that group.
+//
+// Holding at timestamp is not enough. A user who was evaluated in the window
+// before the group held the user out has an evaluation, and the goal event
+// can be processed before that evaluation is written.
 //
 // It returns false when one of them does not hold or cannot be told, and
 // the caller keeps retrying the goal event.
 func (h *goalHoldoutGroups) isHeldOutOfFlag(
 	ctx context.Context,
 	featureID, userID string,
-	timestamp int64,
+	from, timestamp int64,
 ) bool {
 	if userID == "" {
 		return false
@@ -170,11 +182,13 @@ func (h *goalHoldoutGroups) isHeldOutOfFlag(
 		if holdoutdomain.IsServing(m.group.Status) {
 			measuredIsServing = true
 		}
-		if timestamp < measuredGroupServingSince(m) ||
-			timestamp >= holdoutdomain.InternalExperimentStopAt(m.group) {
+		servingSince := measuredGroupServingSince(m)
+		if timestamp < servingSince || timestamp >= holdoutdomain.InternalExperimentStopAt(m.group) {
 			continue
 		}
-		return isHoldoutTargetAt(m.group, featureID, timestamp) && h.isMember(ctx, m.group, userID)
+		return from >= servingSince &&
+			isHoldoutTargetDuring(m.group, featureID, from, timestamp) &&
+			h.isMember(ctx, m.group, userID)
 	}
 	// One group serves at a time, so the serving snapshot has nothing to
 	// add when a measured group is serving.
@@ -188,12 +202,29 @@ func (h *goalHoldoutGroups) isHeldOutOfFlag(
 	// The snapshot is the group as its last change left it: serving, with
 	// the targets it has now. That is known to hold from updated_at on. A
 	// scheduled start does not record when the group began to serve, and a
-	// removed target is not in the snapshot, so an earlier timestamp is
-	// left undecided.
-	if timestamp < group.UpdatedAt || timestamp >= group.StopAt {
+	// removed target is not in the snapshot, so an earlier time is left
+	// undecided.
+	if from < group.UpdatedAt || timestamp >= group.StopAt {
 		return false
 	}
-	return isHoldoutTargetAt(group, featureID, timestamp) && h.isMember(ctx, group, userID)
+	return isHoldoutTargetDuring(group, featureID, from, timestamp) && h.isMember(ctx, group, userID)
+}
+
+// isHoldoutTargetDuring reports whether the flag was a target of the group
+// from the time from up to the time to, without a gap: one target row was
+// added at or before from, and is not removed, or was removed after to. A
+// flag that was removed and added again in between has two rows, and
+// neither covers the time.
+func isHoldoutTargetDuring(group *ftproto.HoldoutGroup, featureID string, from, to int64) bool {
+	for _, f := range group.Features {
+		if f.FeatureId != featureID || f.AddedAt > from {
+			continue
+		}
+		if f.RemovedAt == 0 || to < f.RemovedAt {
+			return true
+		}
+	}
+	return false
 }
 
 // measuredGroupServingSince returns a time from which the group is known to

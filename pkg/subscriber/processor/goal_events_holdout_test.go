@@ -897,15 +897,54 @@ func TestGoalEvtWriterUserHeldOutOfFlagByMeasuredGroup(t *testing.T) {
 		{
 			// A scheduled group starts when the batch job runs, which is
 			// after its start_at. The internal experiment is created then.
-			name: "the internal experiment was created at the goal event",
+			// The user can have been evaluated for the experiment of the
+			// flag before that, so the goal event waits for the evaluation.
+			name: "the experiment of the flag started before the group is known to have served",
 			experiments: func() []*exproto.Experiment {
 				internal := otherGoalMeasurementExperiment()
-				internal.CreatedAt = holdoutGoalAt
+				internal.CreatedAt = holdoutExposedAt
 				return []*exproto.Experiment{goalFlagExperiment(), internal}
 			}(),
 			setup:   measured(func(*ftproto.HoldoutGroup) {}),
 			userID:  users.heldOut,
+			retried: true,
+		},
+		{
+			name: "the experiment of the flag started when the group is known to have served",
+			experiments: func() []*exproto.Experiment {
+				internal := otherGoalMeasurementExperiment()
+				internal.CreatedAt = holdoutExposedAt
+				flag := goalFlagExperiment()
+				flag.StartAt = holdoutExposedAt
+				return []*exproto.Experiment{flag, internal}
+			}(),
+			setup:   measured(func(*ftproto.HoldoutGroup) {}),
+			userID:  users.heldOut,
 			retried: false,
+		},
+		{
+			// The user can have been evaluated for the experiment before
+			// the flag became a target.
+			name: "the flag became a target after the experiment of the flag started",
+			setup: measured(func(group *ftproto.HoldoutGroup) {
+				group.Features[0].AddedAt = holdoutExposedAt
+			}),
+			userID:  users.heldOut,
+			retried: true,
+		},
+		{
+			name: "the flag was removed from the targets and added again before the goal event",
+			setup: measured(func(group *ftproto.HoldoutGroup) {
+				group.Features[0].RemovedAt = holdoutExposedAt
+				group.Features = append(group.Features, &ftproto.HoldoutGroupFeature{
+					Id:             "target-2",
+					HoldoutGroupId: exposureGroupID,
+					FeatureId:      exposureFlagID,
+					AddedAt:        holdoutExposedAt + 10,
+				})
+			}),
+			userID:  users.heldOut,
+			retried: true,
 		},
 		{
 			name:    "the group has stopped since, after the goal event",
@@ -1055,6 +1094,24 @@ func TestGoalEvtWriterUserHeldOutOfFlagByGroupWithoutGoals(t *testing.T) {
 			retried: true,
 		},
 		{
+			// The group is not known before its last change, and the user
+			// can have been evaluated for the experiment then.
+			name: "the experiment of the flag started before the last change of the group",
+			setup: serving(func(group *ftproto.HoldoutGroup) {
+				group.UpdatedAt = holdoutExposedAt
+			}),
+			userID:  users.heldOut,
+			retried: true,
+		},
+		{
+			name: "the flag became a target after the experiment of the flag started",
+			setup: serving(func(group *ftproto.HoldoutGroup) {
+				group.Features[0].AddedAt = holdoutExposedAt
+			}),
+			userID:  users.heldOut,
+			retried: true,
+		},
+		{
 			name:      "the goal event is at the stop of the group",
 			setup:     serving(func(*ftproto.HoldoutGroup) {}),
 			userID:    users.heldOut,
@@ -1113,9 +1170,17 @@ func TestGoalEvtWriterUserHeldOutOfFlagSources(t *testing.T) {
 		group.Features[0].AddedAt = nextStartAt
 		return group
 	}
+	// startedWithNext are the experiments when the experiment of the flag
+	// started with the next group.
+	startedWithNext := func() []*exproto.Experiment {
+		flag := goalFlagExperiment()
+		flag.StartAt = nextStartAt
+		return []*exproto.Experiment{flag, otherGoalMeasurementExperiment()}
+	}
 	runHeldOutCases(t, experiments, []heldOutCase{
 		{
-			name: "the measured group stopped before the goal event and the next group holds the user out",
+			name:        "the measured group stopped before the goal event and the next group holds the user out",
+			experiments: startedWithNext(),
 			setup: func(h *goalWriterHarness) {
 				group := exposureHashGroup()
 				group.Status = ftproto.HoldoutGroup_FORCE_STOPPED
@@ -1124,6 +1189,20 @@ func TestGoalEvtWriterUserHeldOutOfFlagSources(t *testing.T) {
 			},
 			userID:  users.heldOut,
 			retried: false,
+		},
+		{
+			// The two groups have the same hash here, so the user is in
+			// the holdout range of both. Each held the user out for a part
+			// of the time only, and no group served in between.
+			name: "the experiment of the flag started under the measured group and the next group holds the user out",
+			setup: func(h *goalWriterHarness) {
+				group := exposureHashGroup()
+				group.Status = ftproto.HoldoutGroup_FORCE_STOPPED
+				group.StoppedAt = nextStartAt - 10
+				h.withMeasuredGroups(group).withServingGroup(next())
+			},
+			userID:  users.heldOut,
+			retried: true,
 		},
 		{
 			name: "the measured group stopped before the goal event and no group serves",
@@ -1151,6 +1230,82 @@ func TestGoalEvtWriterUserHeldOutOfFlagSources(t *testing.T) {
 			retried: false,
 		},
 	})
+}
+
+// The user was evaluated for the experiment of the flag, and the flag
+// became a target of the group after that and before the goal event. The
+// goal event is linked with that evaluation, whichever of the two is
+// processed first.
+func TestGoalEvtWriterEvaluationBeforeTheUserWasHeldOut(t *testing.T) {
+	t.Parallel()
+	users := exposureUsers(t)
+	experiments := []*exproto.Experiment{goalFlagExperiment(), otherGoalMeasurementExperiment()}
+	// heldOutSince is when the flag became a target, after the evaluation
+	// of the user at holdoutExposedAt.
+	heldOutSince := holdoutExposedAt + 10
+	sources := []struct {
+		name  string
+		setup func(h *goalWriterHarness)
+	}{
+		{
+			name: "measured group",
+			setup: func(h *goalWriterHarness) {
+				group := exposureHashGroup()
+				group.Features[0].AddedAt = heldOutSince
+				h.withExperiments(experiments...).withMeasuredGroups(group)
+			},
+		},
+		{
+			name: "group without goals",
+			setup: func(h *goalWriterHarness) {
+				group := groupWithoutGoals(exposureHashGroup())
+				group.Features[0].AddedAt = heldOutSince
+				group.UpdatedAt = heldOutSince
+				h.withExperiments(goalFlagExperiment()).withServingGroup(group)
+			},
+		},
+	}
+	for _, s := range sources {
+		t.Run(s.name+": the evaluation is written before the goal event is received", func(t *testing.T) {
+			t.Parallel()
+			h := newGoalWriterHarness(t).withAppend(nil, nil)
+			s.setup(h)
+			h.evaluations.addFlag(users.heldOut)
+			fails := h.write(eventDWHMap{holdoutGoalEvent: holdoutGoal(users.heldOut, holdoutGoalAt)})
+			assert.Empty(t, fails)
+			rows := h.rows()
+			require.Len(t, rows, 1)
+			require.Contains(t, rows, holdoutGoalEvent)
+			assert.Equal(t, exposureFlagID, rows[holdoutGoalEvent].FeatureId)
+		})
+		t.Run(s.name+": the evaluation is written after the goal event is received", func(t *testing.T) {
+			t.Parallel()
+			h := newGoalWriterHarness(t).withAppend(nil, nil).withRetryStore()
+			s.setup(h)
+			event := holdoutGoal(users.heldOut, holdoutGoalAt)
+			// Received: the event is stored for the experiment of the flag.
+			fails := h.write(eventDWHMap{holdoutGoalEvent: event})
+			assert.Equal(t, map[string]bool{holdoutGoalEvent: false}, fails)
+			require.Len(t, h.stored, 1)
+			assert.Equal(t, []string{"exp-flag"}, h.stored[0].PendingLinks)
+			// Retried without the evaluation: the event is kept.
+			h.retry(h.retryMessage(event, "exp-flag"))
+			assert.Empty(t, h.deleted)
+			require.Len(t, h.stored, 2)
+			assert.Equal(t, []string{"exp-flag"}, h.stored[1].PendingLinks)
+			assert.Empty(t, h.rows())
+			// Retried with the evaluation: the event is linked.
+			h.evaluations.addFlag(users.heldOut)
+			h.retry(h.retryMessage(event, "exp-flag"))
+			assert.Equal(t, []string{holdoutGoalRetryKey}, h.deleted)
+			require.Len(t, h.stored, 2)
+			rows := h.rows()
+			require.Len(t, rows, 1)
+			require.Contains(t, rows, holdoutGoalEvent)
+			assert.Equal(t, exposureFlagID, rows[holdoutGoalEvent].FeatureId)
+			assert.Equal(t, "variation-served", rows[holdoutGoalEvent].VariationId)
+		})
+	}
 }
 
 func TestGoalEvtWriterAppendFailuresOfHoldoutRows(t *testing.T) {

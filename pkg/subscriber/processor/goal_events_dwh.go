@@ -470,8 +470,9 @@ func (w *goalEvtWriter) goalLinks(
 // The experiment of a flag is linked through the latest evaluation of the
 // user for the flag version inside the window of the experiment. When there
 // is none, the link is pending, unless a holdout group held the user out of
-// the flag when the goal event was issued: the evaluation events of such a
-// user are not written for the experiment, so the link can never be made.
+// the flag from the start of the experiment up to the goal event: the
+// evaluation events of such a user are not written for the experiment, so
+// the link can never be made.
 //
 // A holdout group is linked through the latest row derived for the user
 // under the ID of the group, inside the windows of its internal experiments.
@@ -521,7 +522,8 @@ func (w *goalEvtWriter) linkGoalEventByExperiment(
 				subscriberHandledCounter.WithLabelValues(w.subscriberType, codeFailedToGetUserEvaluation).Inc()
 				return nil, err
 			}
-			if !link.holdout && holdouts.isHeldOutOfFlag(ctx, link.featureID, userID, event.Timestamp) {
+			if !link.holdout &&
+				holdouts.isHeldOutOfFlag(ctx, link.featureID, userID, link.startAt, event.Timestamp) {
 				w.logger.Debug("Goal event of a user held out of the flag, not linking it to the experiment",
 					zap.String("environmentId", environmentID),
 					zap.String("featureId", link.featureID),
