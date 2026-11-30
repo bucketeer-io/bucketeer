@@ -476,6 +476,24 @@ func TestDispatcherHandleEvent(t *testing.T) {
 			clientTag: "android",
 		},
 		{
+			desc: "holdout coverage entry dismissed is ignored",
+			event: &domaineventproto.Event{
+				EntityType:    domaineventproto.Event_HOLDOUT_GROUP,
+				Type:          domaineventproto.Event_HOLDOUT_GROUP_COVERAGE_ENTRY_DISMISSED,
+				EnvironmentId: envID,
+			},
+			clientTag: "android",
+		},
+		{
+			desc: "holdout coverage entry restored is ignored",
+			event: &domaineventproto.Event{
+				EntityType:    domaineventproto.Event_HOLDOUT_GROUP,
+				Type:          domaineventproto.Event_HOLDOUT_GROUP_COVERAGE_ENTRY_RESTORED,
+				EnvironmentId: envID,
+			},
+			clientTag: "android",
+		},
+		{
 			desc: "unknown entity type is ignored",
 			event: &domaineventproto.Event{
 				EntityType:    domaineventproto.Event_GOAL,

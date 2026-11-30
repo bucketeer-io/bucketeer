@@ -317,9 +317,26 @@ func (c *cacheRefresher) refresh(ctx context.Context, event *domaineventproto.Ev
 	case domaineventproto.Event_AUTOOPS_RULE:
 		return c.refreshAutoOpsRules(ctx, event)
 	case domaineventproto.Event_HOLDOUT_GROUP:
+		if holdoutCoverageEvent(event.Type) {
+			return nil
+		}
 		return c.refreshHoldoutGroup(ctx, event)
 	default:
 		return nil
+	}
+}
+
+// holdoutCoverageEvent reports whether a HOLDOUT_GROUP event is a dismissal
+// in the coverage report of a group or the undo of one. Neither changes the
+// group, its targets or its internal experiments, so no cache is refreshed
+// and no invalidation is published for them.
+func holdoutCoverageEvent(t domaineventproto.Event_Type) bool {
+	switch t {
+	case domaineventproto.Event_HOLDOUT_GROUP_COVERAGE_ENTRY_DISMISSED,
+		domaineventproto.Event_HOLDOUT_GROUP_COVERAGE_ENTRY_RESTORED:
+		return true
+	default:
+		return false
 	}
 }
 

@@ -1608,6 +1608,10 @@ func LocalizedMessage(eventType proto.Event_Type, localizer locale.Localizer) *p
 		return holdoutMessage(localizer, locale.ArchivedTemplate, locale.HoldoutGroup)
 	case proto.Event_HOLDOUT_GROUP_DELETED:
 		return holdoutMessage(localizer, locale.DeletedTemplate, locale.HoldoutGroup)
+	case proto.Event_HOLDOUT_GROUP_COVERAGE_ENTRY_DISMISSED:
+		return holdoutMessage(localizer, locale.DismissedTemplate, locale.HoldoutGroupCoverageEntry)
+	case proto.Event_HOLDOUT_GROUP_COVERAGE_ENTRY_RESTORED:
+		return holdoutMessage(localizer, locale.RestoredTemplate, locale.HoldoutGroupCoverageEntry)
 	}
 
 	return &proto.LocalizedMessage{

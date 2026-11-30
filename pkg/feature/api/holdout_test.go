@@ -547,6 +547,8 @@ func TestAddAndRemoveHoldoutGroupFeatures(t *testing.T) {
 		expectFeature(service, "flag", "var", false)
 		storage.EXPECT().ListLiveFeatureTargets(gomock.Any(), "ns0", "flag").Return(nil, nil)
 		storage.EXPECT().CreateHoldoutGroupFeatures(gomock.Any(), gomock.Any()).Return(nil)
+		// A dismissal of the added flag in the coverage report goes with the add.
+		storage.EXPECT().DeleteCoverageDismissals(gomock.Any(), "ns0", "hg", []string{"flag"}).Return(nil)
 		storage.EXPECT().UpdateHoldoutGroup(gomock.Any(), gomock.Any()).Return(nil)
 		// The current targets are loaded before the change, inside the transaction.
 		storage.EXPECT().ListCurrentFeatures(gomock.Any(), "ns0", []string{"hg"}).Return(nil, nil)

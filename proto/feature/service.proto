@@ -1875,4 +1875,42 @@ service FeatureService {
       operation_id: "web.v1.holdout_group.remove_features"
     };
   }
+  rpc GetHoldoutGroupCoverageReport(GetHoldoutGroupCoverageReportRequest)
+      returns (GetHoldoutGroupCoverageReportResponse) {
+    option (google.api.http) = {
+      get: "/v1/holdout_group/coverage_report"
+    };
+    option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
+      summary: "Get Holdout Group Coverage Report"
+      description: "List the flags created during the period of a holdout group that are not targets of the group. Requires Environment Viewer."
+      tags: "Holdout Group"
+      operation_id: "web.v1.holdout_group.coverage_report.get"
+    };
+  }
+  rpc DismissHoldoutGroupCoverageEntry(DismissHoldoutGroupCoverageEntryRequest)
+      returns (DismissHoldoutGroupCoverageEntryResponse) {
+    option (google.api.http) = {
+      post: "/v1/holdout_group/coverage_report/dismiss"
+      body: "*"
+    };
+    option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
+      summary: "Dismiss Holdout Group Coverage Entry"
+      description: "Dismiss an entry of the coverage report of a holdout group with a note. Requires Organization Admin."
+      tags: "Holdout Group"
+      operation_id: "web.v1.holdout_group.coverage_report.dismiss"
+    };
+  }
+  rpc RestoreHoldoutGroupCoverageEntry(RestoreHoldoutGroupCoverageEntryRequest)
+      returns (RestoreHoldoutGroupCoverageEntryResponse) {
+    option (google.api.http) = {
+      post: "/v1/holdout_group/coverage_report/restore"
+      body: "*"
+    };
+    option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
+      summary: "Restore Holdout Group Coverage Entry"
+      description: "Undo the dismissal of an entry of the coverage report of a holdout group. Requires Organization Admin."
+      tags: "Holdout Group"
+      operation_id: "web.v1.holdout_group.coverage_report.restore"
+    };
+  }
 }
