@@ -29,7 +29,7 @@ import (
 	proto "github.com/bucketeer-io/bucketeer/v2/proto/feature"
 )
 
-func TestRecordScheduledTransitionFailure(t *testing.T) {
+func TestUpsertScheduledTransitionFailure(t *testing.T) {
 	t.Parallel()
 	controller := gomock.NewController(t)
 	failure := &domain.ScheduledTransitionFailure{
@@ -39,11 +39,12 @@ func TestRecordScheduledTransitionFailure(t *testing.T) {
 		Reason:         proto.HoldoutGroupScheduledTransitionFailure_SEGMENT_NOT_FOUND,
 		ScheduledAt:    900,
 		FirstFailedAt:  1_000,
-		LastFailedAt:   1_000,
-		Count:          1,
+		LastFailedAt:   1_600,
+		Count:          3,
+		StartMissed:    true,
 	}
 
-	t.Run("one statement on the failure table", func(t *testing.T) {
+	t.Run("one statement that writes every column of the failure", func(t *testing.T) {
 		storage := newHoldoutStorageWithMock(t, controller)
 		storage.qe.(*mock.MockQueryExecer).EXPECT().ExecContext(
 			gomock.Any(),
@@ -51,59 +52,33 @@ func TestRecordScheduledTransitionFailure(t *testing.T) {
 			"hg", "env",
 			int32(proto.HoldoutGroupScheduledTransitionFailure_START),
 			int32(proto.HoldoutGroupScheduledTransitionFailure_SEGMENT_NOT_FOUND),
-			int64(900), int64(1_000), int64(1_000),
+			int64(900), int64(1_000), int64(1_600), int32(3), true,
 		).Return(mock.NewMockResult(controller), nil)
-		require.NoError(t, storage.RecordScheduledTransitionFailure(context.Background(), failure))
+		require.NoError(t, storage.UpsertScheduledTransitionFailure(context.Background(), failure))
 	})
 	t.Run("statement error", func(t *testing.T) {
 		storage := newHoldoutStorageWithMock(t, controller)
 		storage.qe.(*mock.MockQueryExecer).EXPECT().ExecContext(
 			gomock.Any(), upsertScheduledTransitionFailureSQL, gomock.Any(), gomock.Any(), gomock.Any(),
-			gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(),
+			gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(),
 		).Return(nil, errors.New("db"))
-		assert.EqualError(t, storage.RecordScheduledTransitionFailure(context.Background(), failure), "db")
+		assert.EqualError(t, storage.UpsertScheduledTransitionFailure(context.Background(), failure), "db")
 	})
 }
 
-// Recording a failure must leave the row of the group alone: its updated_at
-// is what change detection reads. The only table the statements name is
+// Storing a failure must leave the row of the group alone: its updated_at
+// is what change detection reads. The only table the statement names is
 // holdout_group_scheduled_transition_failure.
-func TestScheduledTransitionFailureStatementsDoNotTouchTheGroup(t *testing.T) {
+func TestUpsertScheduledTransitionFailureDoesNotTouchTheGroup(t *testing.T) {
 	t.Parallel()
-	for name, statement := range map[string]string{
-		"upsert": upsertScheduledTransitionFailureSQL,
-		"mark":   updateScheduledStartMissedSQL,
-	} {
-		assert.Contains(t, statement, "holdout_group_scheduled_transition_failure", name)
-		for _, word := range strings.FieldsFunc(statement, func(r rune) bool {
-			return r != '_' && (r < 'a' || r > 'z') && (r < 'A' || r > 'Z') && (r < '0' || r > '9')
-		}) {
-			assert.NotEqual(t, "holdout_group", word, name)
-			assert.NotEqual(t, "updated_at", word, name)
-		}
+	statement := upsertScheduledTransitionFailureSQL
+	assert.Contains(t, statement, "holdout_group_scheduled_transition_failure")
+	for _, word := range strings.FieldsFunc(statement, func(r rune) bool {
+		return r != '_' && (r < 'a' || r > 'z') && (r < 'A' || r > 'Z') && (r < '0' || r > '9')
+	}) {
+		assert.NotEqual(t, "holdout_group", word)
+		assert.NotEqual(t, "updated_at", word)
 	}
-}
-
-func TestMarkScheduledStartMissed(t *testing.T) {
-	t.Parallel()
-	controller := gomock.NewController(t)
-
-	t.Run("marks the start failure of that start_at", func(t *testing.T) {
-		storage := newHoldoutStorageWithMock(t, controller)
-		storage.qe.(*mock.MockQueryExecer).EXPECT().ExecContext(
-			gomock.Any(),
-			updateScheduledStartMissedSQL,
-			"hg", "env", int32(proto.HoldoutGroupScheduledTransitionFailure_START), int64(900),
-		).Return(mock.NewMockResult(controller), nil)
-		require.NoError(t, storage.MarkScheduledStartMissed(context.Background(), "env", "hg", 900))
-	})
-	t.Run("statement error", func(t *testing.T) {
-		storage := newHoldoutStorageWithMock(t, controller)
-		storage.qe.(*mock.MockQueryExecer).EXPECT().ExecContext(
-			gomock.Any(), updateScheduledStartMissedSQL, gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(),
-		).Return(nil, errors.New("db"))
-		assert.EqualError(t, storage.MarkScheduledStartMissed(context.Background(), "env", "hg", 900), "db")
-	})
 }
 
 func TestListScheduledTransitionFailures(t *testing.T) {

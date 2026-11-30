@@ -1,4 +1,4 @@
-INSERT INTO holdout_group_scheduled_transition_failure AS stored (
+INSERT INTO holdout_group_scheduled_transition_failure (
     holdout_group_id,
     environment_id,
     transition,
@@ -9,21 +9,13 @@ INSERT INTO holdout_group_scheduled_transition_failure AS stored (
     failure_count,
     start_missed
 ) VALUES (
-    $1, $2, $3, $4, $5, $6, $7, 1, FALSE
+    $1, $2, $3, $4, $5, $6, $7, $8, $9
 )
 ON CONFLICT (holdout_group_id, environment_id) DO UPDATE SET
-    failure_count = CASE
-        WHEN stored.transition = EXCLUDED.transition AND stored.scheduled_at = EXCLUDED.scheduled_at
-            THEN stored.failure_count + 1
-        ELSE 1
-    END,
-    first_failed_at = CASE
-        WHEN stored.transition = EXCLUDED.transition AND stored.scheduled_at = EXCLUDED.scheduled_at
-            THEN stored.first_failed_at
-        ELSE EXCLUDED.first_failed_at
-    END,
     transition = EXCLUDED.transition,
     reason = EXCLUDED.reason,
     scheduled_at = EXCLUDED.scheduled_at,
+    first_failed_at = EXCLUDED.first_failed_at,
     last_failed_at = EXCLUDED.last_failed_at,
-    start_missed = FALSE
+    failure_count = EXCLUDED.failure_count,
+    start_missed = EXCLUDED.start_missed

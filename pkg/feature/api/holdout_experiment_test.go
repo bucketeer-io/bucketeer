@@ -820,6 +820,8 @@ func TestStartHoldoutGroupSnapshotsSegmentUsers(t *testing.T) {
 			if mode == featureproto.StartHoldoutGroupRequest_SCHEDULED {
 				group.StartAt = now - 10
 			}
+			// The group as stored: the transition changes the one it read.
+			waiting := group.Clone()
 			expectTx(service)
 			storage.EXPECT().LockEnvironment(gomock.Any(), "ns0").Return(nil)
 			storage.EXPECT().GetHoldoutGroupForUpdate(gomock.Any(), "hg", "ns0").Return(group, nil)
@@ -830,7 +832,12 @@ func TestStartHoldoutGroupSnapshotsSegmentUsers(t *testing.T) {
 			storage.EXPECT().CountSegmentUsers(gomock.Any(), "seg", "ns0", int64(holdoutdomain.MaxSegmentUsers+1)).
 				Return(int64(holdoutdomain.MaxSegmentUsers+1), nil)
 			if mode == featureproto.StartHoldoutGroupRequest_SCHEDULED {
-				storage.EXPECT().RecordScheduledTransitionFailure(gomock.Any(), gomock.Any()).Return(nil)
+				// The failure of a scheduled start is stored in a
+				// transaction of its own.
+				expectTx(service)
+				storage.EXPECT().GetHoldoutGroupForUpdate(gomock.Any(), "hg", "ns0").Return(waiting, nil)
+				storage.EXPECT().ListScheduledTransitionFailures(gomock.Any(), "ns0", []string{"hg"}).Return(nil, nil)
+				storage.EXPECT().UpsertScheduledTransitionFailure(gomock.Any(), gomock.Any()).Return(nil)
 			}
 			// No snapshot, no experiment write, no UpdateHoldoutGroup and no published event are expected.
 			_, err := service.StartHoldoutGroup(

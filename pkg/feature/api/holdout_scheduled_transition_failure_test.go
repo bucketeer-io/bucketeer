@@ -106,19 +106,71 @@ func (h *scheduledFailureTest) expectRead(
 	h.storage.EXPECT().ListActiveGroups(inHoldoutTx(), "ns0").Return(active, nil)
 }
 
-// expectRecord expects the one write of the failure. It must be outside the
-// transaction, which is rolled back, and on a context that is still alive
-// and has a deadline of its own.
-func (h *scheduledFailureTest) expectRecord(t *testing.T, writeErr error) {
+// holdoutRecordTxKey marks the context of the transaction that writes a
+// failure, which is not the transaction of the transition.
+type holdoutRecordTxKey struct{}
+
+func inHoldoutRecordTx() gomock.Matcher {
+	return gomock.Cond(func(ctx context.Context) bool {
+		marked, _ := ctx.Value(holdoutRecordTxKey{}).(bool)
+		return marked
+	})
+}
+
+// expectRecordTx expects the transaction that writes the failure. It must
+// not be the transaction of the transition, which is rolled back, and its
+// context must be alive and have a deadline of its own. It is expected
+// after expectFailedTx: the mock takes the transactions in that order. When
+// txErr is not nil the transaction fails with it before its callback runs.
+func (h *scheduledFailureTest) expectRecordTx(t *testing.T, txErr error) {
 	t.Helper()
-	h.storage.EXPECT().RecordScheduledTransitionFailure(gomock.Any(), gomock.Any()).DoAndReturn(
-		func(ctx context.Context, failure *holdoutdomain.ScheduledTransitionFailure) error {
-			marked, _ := ctx.Value(holdoutTxKey{}).(bool)
-			assert.False(t, marked, "the failure is written outside the transaction")
-			assert.NoError(t, ctx.Err(), "the context of the write is alive")
-			deadline, ok := ctx.Deadline()
-			assert.True(t, ok, "the write has a deadline")
-			assert.LessOrEqual(t, time.Until(deadline), scheduledTransitionFailureWriteTimeout)
+	h.service.dbClient.(*databasemock.MockClient).EXPECT().RunInTransactionV2(
+		gomock.Any(), gomock.Any(),
+	).DoAndReturn(func(ctx context.Context, fn func(context.Context) error) error {
+		marked, _ := ctx.Value(holdoutTxKey{}).(bool)
+		assert.False(t, marked, "the failure is written outside the transaction of the transition")
+		assert.NoError(t, ctx.Err(), "the context of the write is alive")
+		deadline, ok := ctx.Deadline()
+		assert.True(t, ok, "the write has a deadline")
+		assert.LessOrEqual(t, time.Until(deadline), scheduledTransitionFailureWriteTimeout)
+		if txErr != nil {
+			return txErr
+		}
+		return fn(context.WithValue(ctx, holdoutRecordTxKey{}, true))
+	})
+}
+
+// expectRecordReads expects what the transaction that writes the failure
+// reads: the group as it is now, with the lock on its row, and the failure
+// stored for it.
+func (h *scheduledFailureTest) expectRecordReads(
+	current *holdoutdomain.HoldoutGroup,
+	stored *holdoutdomain.ScheduledTransitionFailure,
+) {
+	h.storage.EXPECT().GetHoldoutGroupForUpdate(inHoldoutRecordTx(), "hg", "ns0").Return(current, nil)
+	var failures []*holdoutdomain.ScheduledTransitionFailure
+	if stored != nil {
+		failures = append(failures, stored)
+	}
+	h.storage.EXPECT().ListScheduledTransitionFailures(inHoldoutRecordTx(), "ns0", []string{"hg"}).
+		Return(failures, nil)
+}
+
+// expectRecord expects the failure to be written: the transaction, its
+// reads, and the one statement that stores the failure, which is kept in
+// h.recorded. current is the group as it is when the failure is written and
+// stored is the failure stored for it before.
+func (h *scheduledFailureTest) expectRecord(
+	t *testing.T,
+	current *holdoutdomain.HoldoutGroup,
+	stored *holdoutdomain.ScheduledTransitionFailure,
+	writeErr error,
+) {
+	t.Helper()
+	h.expectRecordTx(t, nil)
+	h.expectRecordReads(current, stored)
+	h.storage.EXPECT().UpsertScheduledTransitionFailure(inHoldoutRecordTx(), gomock.Any()).DoAndReturn(
+		func(_ context.Context, failure *holdoutdomain.ScheduledTransitionFailure) error {
 			h.recorded = failure
 			return writeErr
 		},
@@ -325,7 +377,7 @@ func TestScheduledTransitionFailureIsRecorded(t *testing.T) {
 			scheduledAt: func(group *holdoutdomain.HoldoutGroup) int64 { return group.StopAt },
 		},
 		{
-			desc: "stop of a waiting group whose window was missed: marking its start failure fails",
+			desc: "stop of a waiting group whose window was missed: the mark of the missed start fails",
 			group: func() *holdoutdomain.HoldoutGroup {
 				group := waitingHoldout(now)
 				group.StartAt = now - 500
@@ -334,7 +386,9 @@ func TestScheduledTransitionFailureIsRecorded(t *testing.T) {
 			},
 			setup: func(h *scheduledFailureTest, group *holdoutdomain.HoldoutGroup) {
 				h.expectRead(group, nil)
-				h.storage.EXPECT().MarkScheduledStartMissed(inHoldoutTx(), "ns0", "hg", group.StartAt).
+				h.storage.EXPECT().ListScheduledTransitionFailures(inHoldoutTx(), "ns0", []string{"hg"}).
+					Return(nil, nil)
+				h.storage.EXPECT().UpsertScheduledTransitionFailure(inHoldoutTx(), gomock.Any()).
 					Return(errors.New("db"))
 			},
 			run:         scheduledStop,
@@ -349,25 +403,26 @@ func TestScheduledTransitionFailureIsRecorded(t *testing.T) {
 			t.Parallel()
 			h := newScheduledFailureTest(t)
 			group := p.group()
-			stored := group.Clone()
+			// The transition changes the group it read before it fails.
+			before := group.Clone()
 			h.expectFailedTx(nil)
 			p.setup(h, group)
-			h.expectRecord(t, nil)
+			h.expectRecord(t, before.Clone(), nil, nil)
 
-			before := time.Now().Unix()
+			started := time.Now().Unix()
 			err := p.run(createContextWithTokenRoleUnassigned(), h.service)
-			after := time.Now().Unix()
+			ended := time.Now().Unix()
 
 			assert.Equal(t, p.code, status.Code(err))
 			require.NotNil(t, h.recorded)
-			assert.GreaterOrEqual(t, h.recorded.LastFailedAt, before)
-			assert.LessOrEqual(t, h.recorded.LastFailedAt, after)
+			assert.GreaterOrEqual(t, h.recorded.LastFailedAt, started)
+			assert.LessOrEqual(t, h.recorded.LastFailedAt, ended)
 			assert.Equal(t, &holdoutdomain.ScheduledTransitionFailure{
 				HoldoutGroupID: "hg",
 				EnvironmentID:  "ns0",
 				Transition:     p.transition,
 				Reason:         p.reason,
-				ScheduledAt:    p.scheduledAt(stored),
+				ScheduledAt:    p.scheduledAt(before),
 				FirstFailedAt:  h.recorded.LastFailedAt,
 				LastFailedAt:   h.recorded.LastFailedAt,
 				Count:          1,
@@ -399,7 +454,7 @@ func TestScheduledTransitionFailureIsRecordedAfterTheRequestEnded(t *testing.T) 
 				return 0, errors.New("invalid connection")
 			},
 		)
-		h.expectRecord(t, nil)
+		h.expectRecord(t, group.Clone(), nil, nil)
 
 		err := scheduledStart(ctx, h.service)
 
@@ -417,13 +472,7 @@ func TestScheduledTransitionFailureIsRecordedAfterTheRequestEnded(t *testing.T) 
 		cancel()
 		group := dueSegmentHoldout(now, []string{})
 		h.expectFailedTx(context.Canceled)
-		h.storage.EXPECT().GetHoldoutGroup(gomock.Any(), "hg", "ns0").DoAndReturn(
-			func(ctx context.Context, _, _ string) (*holdoutdomain.HoldoutGroup, error) {
-				assert.NoError(t, ctx.Err(), "the context of the read is alive")
-				return group, nil
-			},
-		)
-		h.expectRecord(t, nil)
+		h.expectRecord(t, group, nil, nil)
 
 		err := scheduledStart(ctx, h.service)
 
@@ -439,15 +488,16 @@ func TestScheduledTransitionFailureIsRecordedAfterTheRequestEnded(t *testing.T) 
 		h := newScheduledFailureTest(t)
 		ctx, cancel := context.WithCancel(createContextWithTokenRoleUnassigned())
 		defer cancel()
+		group := dueSegmentHoldout(now, []string{})
 		h.expectFailedTx(nil)
-		h.expectRead(dueSegmentHoldout(now, []string{}), nil)
+		h.expectRead(group, nil)
 		h.service.segmentStorage.(*featurestoragemock.MockSegmentStorage).EXPECT().GetSegmentForUpdate(
 			inHoldoutTx(), "seg", "ns0",
 		).DoAndReturn(func(context.Context, string, string) (*featuredomain.Segment, []string, error) {
 			cancel()
 			return &featuredomain.Segment{Segment: &featureproto.Segment{Id: "seg", Deleted: true}}, nil, nil
 		})
-		h.expectRecord(t, nil)
+		h.expectRecord(t, group.Clone(), nil, nil)
 
 		err := scheduledStart(ctx, h.service)
 
@@ -457,8 +507,9 @@ func TestScheduledTransitionFailureIsRecordedAfterTheRequestEnded(t *testing.T) 
 	})
 }
 
-// The transaction can fail before it has read the group. The group is then
-// read on its own to learn whether the transition was due.
+// The transaction can fail before it has read the group. Whether the
+// transition was due is then told from the group the write of the failure
+// reads.
 func TestScheduledTransitionFailureWhenTheTransactionDidNotReadTheGroup(t *testing.T) {
 	t.Parallel()
 	now := time.Now().Unix()
@@ -468,8 +519,7 @@ func TestScheduledTransitionFailureWhenTheTransactionDidNotReadTheGroup(t *testi
 		h := newScheduledFailureTest(t)
 		group := dueSegmentHoldout(now, []string{})
 		h.expectFailedTx(errors.New("client: begin tx: too many connections"))
-		h.storage.EXPECT().GetHoldoutGroup(gomock.Any(), "hg", "ns0").Return(group, nil)
-		h.expectRecord(t, nil)
+		h.expectRecord(t, group, nil, nil)
 
 		err := scheduledStart(createContextWithTokenRoleUnassigned(), h.service)
 
@@ -485,8 +535,11 @@ func TestScheduledTransitionFailureWhenTheTransactionDidNotReadTheGroup(t *testi
 		h := newScheduledFailureTest(t)
 		h.expectFailedTx(nil)
 		h.storage.EXPECT().LockEnvironment(inHoldoutTx(), "ns0").Return(errors.New("db"))
-		h.storage.EXPECT().GetHoldoutGroup(gomock.Any(), "hg", "ns0").Return(waitingHoldout(now), nil)
-		// start_at has not passed: nothing is recorded.
+		h.expectRecordTx(t, nil)
+		h.storage.EXPECT().GetHoldoutGroupForUpdate(inHoldoutRecordTx(), "hg", "ns0").
+			Return(waitingHoldout(now), nil)
+		// start_at has not passed: nothing is read further and nothing is
+		// stored.
 
 		err := scheduledStart(createContextWithTokenRoleUnassigned(), h.service)
 
@@ -500,7 +553,9 @@ func TestScheduledTransitionFailureWhenTheTransactionDidNotReadTheGroup(t *testi
 		h.storage.EXPECT().LockEnvironment(inHoldoutTx(), "ns0").Return(nil)
 		h.storage.EXPECT().GetHoldoutGroupForUpdate(inHoldoutTx(), "hg", "ns0").
 			Return(nil, v2hs.ErrHoldoutGroupNotFound)
-		h.storage.EXPECT().GetHoldoutGroup(gomock.Any(), "hg", "ns0").Return(nil, v2hs.ErrHoldoutGroupNotFound)
+		h.expectRecordTx(t, nil)
+		h.storage.EXPECT().GetHoldoutGroupForUpdate(inHoldoutRecordTx(), "hg", "ns0").
+			Return(nil, v2hs.ErrHoldoutGroupNotFound)
 
 		err := scheduledStart(createContextWithTokenRoleUnassigned(), h.service)
 
@@ -511,7 +566,9 @@ func TestScheduledTransitionFailureWhenTheTransactionDidNotReadTheGroup(t *testi
 		t.Parallel()
 		h := newScheduledFailureTest(t)
 		h.expectFailedTx(errors.New("client: begin tx: too many connections"))
-		h.storage.EXPECT().GetHoldoutGroup(gomock.Any(), "hg", "ns0").Return(nil, errors.New("db"))
+		h.expectRecordTx(t, nil)
+		h.storage.EXPECT().GetHoldoutGroupForUpdate(inHoldoutRecordTx(), "hg", "ns0").
+			Return(nil, errors.New("db"))
 
 		err := scheduledStart(createContextWithTokenRoleUnassigned(), h.service)
 
@@ -524,26 +581,229 @@ func TestScheduledTransitionFailureWhenTheTransactionDidNotReadTheGroup(t *testi
 func TestScheduledTransitionFailureWriteErrorKeepsTheErrorOfTheTransition(t *testing.T) {
 	t.Parallel()
 	now := time.Now().Unix()
-	h := newScheduledFailureTest(t)
-	h.expectFailedTx(nil)
-	h.expectRead(dueSegmentHoldout(now, []string{}), nil)
-	h.expectSegment(&featureproto.Segment{Id: "seg", Deleted: true}, nil)
-	h.expectRecord(t, errors.New("db"))
+	// The details of a status are not in a fixed order, so the messages are
+	// compared.
+	segmentNotFound := status.Convert(holdoutStatus(holdoutdomain.ErrSegmentNotFound)).Message()
 
-	err := scheduledStart(createContextWithTokenRoleUnassigned(), h.service)
+	patterns := []struct {
+		desc  string
+		setup func(t *testing.T, h *scheduledFailureTest, group *holdoutdomain.HoldoutGroup)
+	}{
+		{
+			desc: "the statement fails",
+			setup: func(t *testing.T, h *scheduledFailureTest, group *holdoutdomain.HoldoutGroup) {
+				h.expectRecord(t, group, nil, errors.New("db"))
+			},
+		},
+		{
+			desc: "the transaction cannot begin",
+			setup: func(t *testing.T, h *scheduledFailureTest, _ *holdoutdomain.HoldoutGroup) {
+				h.expectRecordTx(t, errors.New("client: begin tx: too many connections"))
+			},
+		},
+		{
+			desc: "the lock on the row of the group is not granted",
+			setup: func(t *testing.T, h *scheduledFailureTest, _ *holdoutdomain.HoldoutGroup) {
+				h.expectRecordTx(t, nil)
+				h.storage.EXPECT().GetHoldoutGroupForUpdate(inHoldoutRecordTx(), "hg", "ns0").
+					Return(nil, context.DeadlineExceeded)
+			},
+		},
+		{
+			desc: "the failure stored cannot be read",
+			setup: func(t *testing.T, h *scheduledFailureTest, group *holdoutdomain.HoldoutGroup) {
+				h.expectRecordTx(t, nil)
+				h.storage.EXPECT().GetHoldoutGroupForUpdate(inHoldoutRecordTx(), "hg", "ns0").Return(group, nil)
+				h.storage.EXPECT().ListScheduledTransitionFailures(inHoldoutRecordTx(), "ns0", []string{"hg"}).
+					Return(nil, errors.New("db"))
+			},
+		},
+	}
+	for _, p := range patterns {
+		t.Run(p.desc, func(t *testing.T) {
+			t.Parallel()
+			h := newScheduledFailureTest(t)
+			group := dueSegmentHoldout(now, []string{})
+			h.expectFailedTx(nil)
+			h.expectRead(group, nil)
+			h.expectSegment(&featureproto.Segment{Id: "seg", Deleted: true}, nil)
+			p.setup(t, h, group.Clone())
 
-	assert.Equal(t, codes.NotFound, status.Code(err))
-	// The details of a status are not in a fixed order, so the messages
-	// are compared.
-	assert.Equal(
-		t,
-		status.Convert(holdoutStatus(holdoutdomain.ErrSegmentNotFound)).Message(),
-		status.Convert(err).Message(),
-	)
+			err := scheduledStart(createContextWithTokenRoleUnassigned(), h.service)
+
+			assert.Equal(t, codes.NotFound, status.Code(err))
+			assert.Equal(t, segmentNotFound, status.Convert(err).Message())
+		})
+	}
 }
 
-// Only a transition of the schedule leaves a failure. The holdout storage has
-// no expectation for RecordScheduledTransitionFailure in these cases.
+// The failure is written after the transaction of the transition was rolled
+// back, and the group can change in between. What is stored is decided from
+// the group and the failure stored as they are when the failure is written.
+func TestScheduledTransitionFailureIsRecordedForTheGroupAsItIsNow(t *testing.T) {
+	t.Parallel()
+	now := time.Now().Unix()
+	// failStart runs a scheduled start that fails because the segment is
+	// deleted. current and stored are what the write of the failure reads.
+	failStart := func(
+		t *testing.T,
+		current func(attempted *holdoutdomain.HoldoutGroup) *holdoutdomain.HoldoutGroup,
+		stored func(attempted *holdoutdomain.HoldoutGroup) *holdoutdomain.ScheduledTransitionFailure,
+		stores bool,
+	) (*scheduledFailureTest, *holdoutdomain.HoldoutGroup) {
+		t.Helper()
+		h := newScheduledFailureTest(t)
+		group := dueSegmentHoldout(now, []string{})
+		attempted := group.Clone()
+		h.expectFailedTx(nil)
+		h.expectRead(group, nil)
+		h.expectSegment(&featureproto.Segment{Id: "seg", Deleted: true}, nil)
+		var storedFailure *holdoutdomain.ScheduledTransitionFailure
+		if stored != nil {
+			storedFailure = stored(attempted)
+		}
+		if stores {
+			h.expectRecord(t, current(attempted), storedFailure, nil)
+		} else {
+			// No statement that stores a failure is expected.
+			h.expectRecordTx(t, nil)
+			h.expectRecordReads(current(attempted), storedFailure)
+		}
+		err := scheduledStart(createContextWithTokenRoleUnassigned(), h.service)
+		assert.Equal(t, codes.NotFound, status.Code(err))
+		return h, attempted
+	}
+	stoppedWithoutStarting := func(attempted *holdoutdomain.HoldoutGroup) *holdoutdomain.HoldoutGroup {
+		current := attempted.Clone()
+		current.Status = featureproto.HoldoutGroup_STOPPED
+		current.StoppedAt = now
+		current.UpdatedAt = now
+		return current
+	}
+
+	t.Run("a repeat is counted on top of the failure stored", func(t *testing.T) {
+		t.Parallel()
+		h, attempted := failStart(
+			t,
+			func(attempted *holdoutdomain.HoldoutGroup) *holdoutdomain.HoldoutGroup { return attempted.Clone() },
+			func(attempted *holdoutdomain.HoldoutGroup) *holdoutdomain.ScheduledTransitionFailure {
+				return storedStartFailure("hg", attempted.StartAt, now)
+			},
+			true,
+		)
+		require.NotNil(t, h.recorded)
+		assert.Equal(t, &holdoutdomain.ScheduledTransitionFailure{
+			HoldoutGroupID: "hg",
+			EnvironmentID:  "ns0",
+			Transition:     failureStart,
+			Reason:         failureSegmentNotFound,
+			ScheduledAt:    attempted.StartAt,
+			FirstFailedAt:  now - 400,
+			LastFailedAt:   h.recorded.LastFailedAt,
+			Count:          7,
+		}, h.recorded)
+		assert.GreaterOrEqual(t, h.recorded.LastFailedAt, now)
+	})
+
+	t.Run("the group was stopped without starting in between: the failure stays marked", func(t *testing.T) {
+		t.Parallel()
+		h, attempted := failStart(
+			t,
+			stoppedWithoutStarting,
+			func(attempted *holdoutdomain.HoldoutGroup) *holdoutdomain.ScheduledTransitionFailure {
+				stored := storedStartFailure("hg", attempted.StartAt, now)
+				stored.StartMissed = true
+				return stored
+			},
+			true,
+		)
+		require.NotNil(t, h.recorded)
+		assert.True(t, h.recorded.StartMissed)
+		assert.Equal(t, int32(7), h.recorded.Count)
+		assert.Equal(t, failureSegmentNotFound, h.recorded.Reason)
+		assert.True(t, h.recorded.AppliesTo(stoppedWithoutStarting(attempted).HoldoutGroup))
+	})
+
+	t.Run("the group was stopped without starting in between and had no failure stored", func(t *testing.T) {
+		t.Parallel()
+		h, attempted := failStart(
+			t,
+			stoppedWithoutStarting,
+			func(attempted *holdoutdomain.HoldoutGroup) *holdoutdomain.ScheduledTransitionFailure {
+				return holdoutdomain.MarkScheduledStartMissed(nil, stoppedWithoutStarting(attempted).HoldoutGroup)
+			},
+			true,
+		)
+		require.NotNil(t, h.recorded)
+		assert.Equal(t, &holdoutdomain.ScheduledTransitionFailure{
+			HoldoutGroupID: "hg",
+			EnvironmentID:  "ns0",
+			Transition:     failureStart,
+			Reason:         failureSegmentNotFound,
+			ScheduledAt:    attempted.StartAt,
+			FirstFailedAt:  h.recorded.LastFailedAt,
+			LastFailedAt:   h.recorded.LastFailedAt,
+			Count:          1,
+			StartMissed:    true,
+		}, h.recorded)
+		assert.True(t, h.recorded.AppliesTo(stoppedWithoutStarting(attempted).HoldoutGroup))
+	})
+
+	t.Run("the group was started in between: nothing is stored", func(t *testing.T) {
+		t.Parallel()
+		failStart(
+			t,
+			func(attempted *holdoutdomain.HoldoutGroup) *holdoutdomain.HoldoutGroup {
+				current := attempted.Clone()
+				current.Status = featureproto.HoldoutGroup_RUNNING
+				return current
+			},
+			func(attempted *holdoutdomain.HoldoutGroup) *holdoutdomain.ScheduledTransitionFailure {
+				return storedStartFailure("hg", attempted.StartAt, now)
+			},
+			false,
+		)
+	})
+
+	t.Run("start_at was edited in between: nothing is stored", func(t *testing.T) {
+		t.Parallel()
+		failStart(
+			t,
+			func(attempted *holdoutdomain.HoldoutGroup) *holdoutdomain.HoldoutGroup {
+				current := attempted.Clone()
+				current.StartAt = now + 3_600
+				return current
+			},
+			nil,
+			false,
+		)
+	})
+
+	t.Run("a later failure of the stop is stored: it stays", func(t *testing.T) {
+		t.Parallel()
+		failStart(
+			t,
+			func(attempted *holdoutdomain.HoldoutGroup) *holdoutdomain.HoldoutGroup { return attempted.Clone() },
+			func(attempted *holdoutdomain.HoldoutGroup) *holdoutdomain.ScheduledTransitionFailure {
+				return &holdoutdomain.ScheduledTransitionFailure{
+					HoldoutGroupID: "hg",
+					EnvironmentID:  "ns0",
+					Transition:     failureStop,
+					Reason:         failureInternal,
+					ScheduledAt:    attempted.StopAt,
+					FirstFailedAt:  now + 600,
+					LastFailedAt:   now + 600,
+					Count:          1,
+				}
+			},
+			false,
+		)
+	})
+}
+
+// Only a transition of the schedule leaves a failure. In these cases no
+// second transaction is expected, and the holdout storage has no expectation
+// for UpsertScheduledTransitionFailure.
 func TestScheduledTransitionFailureIsNotRecorded(t *testing.T) {
 	t.Parallel()
 	now := time.Now().Unix()
@@ -674,78 +934,147 @@ func TestScheduledTransitionFailureOfAGroupWithoutGoalsAddsNothing(t *testing.T)
 	t.Parallel()
 	now := time.Now().Unix()
 	h := newScheduledFailureTest(t)
-	for run := 0; run < 3; run++ {
+	var stored *holdoutdomain.ScheduledTransitionFailure
+	for run := int32(1); run <= 3; run++ {
+		group := dueSegmentHoldout(now, []string{})
 		h.expectFailedTx(nil)
-		h.expectRead(dueSegmentHoldout(now, []string{}), nil)
+		h.expectRead(group, nil)
 		h.expectSegment(nil, v2fs.ErrSegmentNotFound)
-		h.expectRecord(t, nil)
+		h.expectRecord(t, group.Clone(), stored, nil)
 
 		err := scheduledStart(createContextWithTokenRoleUnassigned(), h.service)
 
 		assert.Equal(t, codes.NotFound, status.Code(err))
 		require.NotNil(t, h.recorded)
 		assert.Equal(t, failureSegmentNotFound, h.recorded.Reason)
-		h.recorded = nil
+		assert.Equal(t, run, h.recorded.Count)
+		stored, h.recorded = h.recorded, nil
 	}
 }
 
 // The scheduled stop of a group that never started keeps the failure of its
-// start: the stop marks it in its own transaction, and the group it returns
-// carries it.
+// start: the stop marks it in its own transaction, before it writes the
+// group, and the group it returns carries it.
 func TestScheduledStopOfAGroupThatNeverStartedKeepsItsStartFailure(t *testing.T) {
 	t.Parallel()
 	now := time.Now().Unix()
-	controller := gomock.NewController(t)
-	service, storage := newHoldoutService(t, controller)
-	group := waitingHoldout(now)
-	group.StartAt = now - 500
-	group.StopAt = now - 60
-	startAt := group.StartAt
 
-	service.dbClient.(*databasemock.MockClient).EXPECT().RunInTransactionV2(
-		gomock.Any(), gomock.Any(),
-	).DoAndReturn(func(ctx context.Context, fn func(context.Context) error) error {
-		return fn(context.WithValue(ctx, holdoutTxKey{}, true))
+	// stopMissed runs the scheduled stop of a WAITING group whose window
+	// has passed. stored is the failure stored for the group before, and
+	// the failure the stop stores is returned with the response.
+	stopMissed := func(
+		t *testing.T,
+		stored func(startAt int64) *holdoutdomain.ScheduledTransitionFailure,
+	) (*holdoutdomain.ScheduledTransitionFailure, *featureproto.StopHoldoutGroupResponse, int64) {
+		t.Helper()
+		controller := gomock.NewController(t)
+		service, storage := newHoldoutService(t, controller)
+		group := waitingHoldout(now)
+		group.StartAt = now - 500
+		group.StopAt = now - 60
+		startAt := group.StartAt
+		var before []*holdoutdomain.ScheduledTransitionFailure
+		if failure := stored(startAt); failure != nil {
+			before = append(before, failure)
+		}
+
+		service.dbClient.(*databasemock.MockClient).EXPECT().RunInTransactionV2(
+			gomock.Any(), gomock.Any(),
+		).DoAndReturn(func(ctx context.Context, fn func(context.Context) error) error {
+			return fn(context.WithValue(ctx, holdoutTxKey{}, true))
+		})
+		expectHoldoutEvents(t, service, controller, 1, eventproto.Event_HOLDOUT_GROUP_STOPPED)
+		storage.EXPECT().LockEnvironment(inHoldoutTx(), "ns0").Return(nil)
+		storage.EXPECT().GetHoldoutGroupForUpdate(inHoldoutTx(), "hg", "ns0").Return(group, nil)
+		storage.EXPECT().ListActiveGroups(inHoldoutTx(), "ns0").Return(nil, nil)
+		storage.EXPECT().ListScheduledTransitionFailures(inHoldoutTx(), "ns0", []string{"hg"}).Return(before, nil)
+		var marked *holdoutdomain.ScheduledTransitionFailure
+		mark := storage.EXPECT().UpsertScheduledTransitionFailure(inHoldoutTx(), gomock.Any()).DoAndReturn(
+			func(_ context.Context, failure *holdoutdomain.ScheduledTransitionFailure) error {
+				marked = failure
+				return nil
+			},
+		)
+		storage.EXPECT().UpdateHoldoutGroup(inHoldoutTx(), gomock.Any()).Return(nil).After(mark)
+		storage.EXPECT().ListCurrentFeatures(gomock.Any(), "ns0", []string{"hg"}).Return(nil, nil)
+		// The response is built from what is stored after the transaction.
+		storage.EXPECT().ListScheduledTransitionFailures(gomock.Not(inHoldoutTx()), "ns0", []string{"hg"}).DoAndReturn(
+			func(context.Context, string, []string) ([]*holdoutdomain.ScheduledTransitionFailure, error) {
+				return []*holdoutdomain.ScheduledTransitionFailure{marked}, nil
+			},
+		)
+
+		resp, err := service.StopHoldoutGroup(
+			createContextWithTokenRoleUnassigned(),
+			&featureproto.StopHoldoutGroupRequest{
+				Id: "hg", EnvironmentId: "ns0", Mode: featureproto.StopHoldoutGroupRequest_SCHEDULED,
+			},
+		)
+		require.NoError(t, err)
+		require.Equal(t, featureproto.HoldoutGroup_STOPPED, resp.HoldoutGroup.Status)
+		return marked, resp, startAt
+	}
+
+	t.Run("the failure of the start is marked and returned on the stopped group", func(t *testing.T) {
+		t.Parallel()
+		marked, resp, startAt := stopMissed(t, func(startAt int64) *holdoutdomain.ScheduledTransitionFailure {
+			stored := storedStartFailure("hg", startAt, now)
+			stored.Reason = failureSegmentNotFound
+			return stored
+		})
+		expected := storedStartFailure("hg", startAt, now)
+		expected.Reason = failureSegmentNotFound
+		expected.StartMissed = true
+		assert.Equal(t, expected, marked)
+		assert.True(t, proto.Equal(&featureproto.HoldoutGroupScheduledTransitionFailure{
+			Transition:    failureStart,
+			Reason:        failureSegmentNotFound,
+			FirstFailedAt: now - 400,
+			LastFailedAt:  now - 100,
+			Count:         6,
+		}, resp.HoldoutGroup.LastScheduledTransitionFailure), "got %v", resp.HoldoutGroup.LastScheduledTransitionFailure)
 	})
-	expectHoldoutEvents(t, service, controller, 1, eventproto.Event_HOLDOUT_GROUP_STOPPED)
-	storage.EXPECT().LockEnvironment(inHoldoutTx(), "ns0").Return(nil)
-	storage.EXPECT().GetHoldoutGroupForUpdate(inHoldoutTx(), "hg", "ns0").Return(group, nil)
-	storage.EXPECT().ListActiveGroups(inHoldoutTx(), "ns0").Return(nil, nil)
-	marked := storage.EXPECT().MarkScheduledStartMissed(inHoldoutTx(), "ns0", "hg", startAt).Return(nil)
-	storage.EXPECT().UpdateHoldoutGroup(inHoldoutTx(), gomock.Any()).Return(nil).After(marked)
-	storage.EXPECT().ListCurrentFeatures(gomock.Any(), "ns0", []string{"hg"}).Return(nil, nil)
-	storage.EXPECT().ListScheduledTransitionFailures(gomock.Any(), "ns0", []string{"hg"}).Return(
-		[]*holdoutdomain.ScheduledTransitionFailure{{
+
+	t.Run("without a failure of the start the mark alone is stored and nothing is returned", func(t *testing.T) {
+		t.Parallel()
+		marked, resp, startAt := stopMissed(t, func(int64) *holdoutdomain.ScheduledTransitionFailure {
+			return nil
+		})
+		assert.Equal(t, &holdoutdomain.ScheduledTransitionFailure{
 			HoldoutGroupID: "hg",
 			EnvironmentID:  "ns0",
 			Transition:     failureStart,
-			Reason:         failureSegmentNotFound,
 			ScheduledAt:    startAt,
-			FirstFailedAt:  now - 400,
-			LastFailedAt:   now - 100,
-			Count:          6,
 			StartMissed:    true,
-		}}, nil,
-	)
-
-	resp, err := service.StopHoldoutGroup(createContextWithTokenRoleUnassigned(), &featureproto.StopHoldoutGroupRequest{
-		Id: "hg", EnvironmentId: "ns0", Mode: featureproto.StopHoldoutGroupRequest_SCHEDULED,
+		}, marked)
+		assert.Nil(t, resp.HoldoutGroup.LastScheduledTransitionFailure)
 	})
 
-	require.NoError(t, err)
-	assert.Equal(t, featureproto.HoldoutGroup_STOPPED, resp.HoldoutGroup.Status)
-	assert.True(t, proto.Equal(&featureproto.HoldoutGroupScheduledTransitionFailure{
-		Transition:    failureStart,
-		Reason:        failureSegmentNotFound,
-		FirstFailedAt: now - 400,
-		LastFailedAt:  now - 100,
-		Count:         6,
-	}, resp.HoldoutGroup.LastScheduledTransitionFailure), "got %v", resp.HoldoutGroup.LastScheduledTransitionFailure)
+	t.Run("a failure of the stop gives way to the mark and nothing is returned", func(t *testing.T) {
+		t.Parallel()
+		marked, resp, startAt := stopMissed(t, func(int64) *holdoutdomain.ScheduledTransitionFailure {
+			return &holdoutdomain.ScheduledTransitionFailure{
+				HoldoutGroupID: "hg",
+				EnvironmentID:  "ns0",
+				Transition:     failureStop,
+				ScheduledAt:    now - 60,
+				FirstFailedAt:  now - 50,
+				LastFailedAt:   now - 50,
+				Count:          1,
+			}
+		})
+		assert.Equal(t, failureStart, marked.Transition)
+		assert.Equal(t, startAt, marked.ScheduledAt)
+		assert.Equal(t, int32(0), marked.Count)
+		assert.True(t, marked.StartMissed)
+		assert.Nil(t, resp.HoldoutGroup.LastScheduledTransitionFailure)
+	})
 }
 
 // Only the stop of a group that never started marks a start failure. The
 // holdout storage of expectTransition has no expectation for
-// MarkScheduledStartMissed.
+// UpsertScheduledTransitionFailure, and none for a read of the stored
+// failure inside the transaction.
 func TestOtherTransitionsDoNotMarkAStartFailure(t *testing.T) {
 	t.Parallel()
 	now := time.Now().Unix()

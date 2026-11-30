@@ -247,10 +247,17 @@ func TestScheduledTransitionFailureAppliesTo(t *testing.T) {
 	stopped := featureproto.HoldoutGroup_STOPPED
 	forceStopped := featureproto.HoldoutGroup_FORCE_STOPPED
 
-	start := &ScheduledTransitionFailure{Transition: ScheduledStart, ScheduledAt: 900}
-	missedStart := &ScheduledTransitionFailure{Transition: ScheduledStart, ScheduledAt: 900, StartMissed: true}
-	startAnalysis := &ScheduledTransitionFailure{Transition: ScheduledStartAnalysis, ScheduledAt: 950}
-	stop := &ScheduledTransitionFailure{Transition: ScheduledStop, ScheduledAt: 2_000}
+	start := &ScheduledTransitionFailure{Transition: ScheduledStart, ScheduledAt: 900, Count: 1}
+	missedStart := &ScheduledTransitionFailure{
+		Transition: ScheduledStart, ScheduledAt: 900, Count: 1, StartMissed: true,
+	}
+	// What the stop of a group that never started stores when no failure of
+	// the start is stored: the mark without a failure.
+	missedStartWithoutFailure := &ScheduledTransitionFailure{
+		Transition: ScheduledStart, ScheduledAt: 900, StartMissed: true,
+	}
+	startAnalysis := &ScheduledTransitionFailure{Transition: ScheduledStartAnalysis, ScheduledAt: 950, Count: 1}
+	stop := &ScheduledTransitionFailure{Transition: ScheduledStop, ScheduledAt: 2_000, Count: 1}
 
 	patterns := []struct {
 		desc     string
@@ -367,6 +374,16 @@ func TestScheduledTransitionFailureAppliesTo(t *testing.T) {
 			group:   scheduledGroup(forceStopped, 900, 0, 2_000),
 		},
 		{
+			desc:    "the mark without a failure is not a failure of the stopped group",
+			failure: missedStartWithoutFailure,
+			group:   scheduledGroup(stopped, 900, 0, 2_000),
+		},
+		{
+			desc:    "the mark without a failure is not a failure of a waiting group",
+			failure: missedStartWithoutFailure,
+			group:   scheduledGroup(waiting, 900, 0, 2_000),
+		},
+		{
 			desc:    "a row without a transition applies to nothing",
 			failure: &ScheduledTransitionFailure{},
 			group:   &featureproto.HoldoutGroup{},
@@ -386,6 +403,294 @@ func TestScheduledTransitionFailureAppliesTo(t *testing.T) {
 			assert.Equal(t, p.expected, p.failure.AppliesTo(p.group))
 		})
 	}
+}
+
+func TestRecordScheduledTransitionFailure(t *testing.T) {
+	t.Parallel()
+	waiting := featureproto.HoldoutGroup_WAITING
+	running := featureproto.HoldoutGroup_RUNNING
+	analysis := featureproto.HoldoutGroup_ANALYSIS
+	stopped := featureproto.HoldoutGroup_STOPPED
+	forceStopped := featureproto.HoldoutGroup_FORCE_STOPPED
+
+	failure := func(
+		transition ScheduledTransition,
+		reason ScheduledTransitionFailureReason,
+		scheduledAt, firstFailedAt, lastFailedAt int64,
+		count int32,
+	) *ScheduledTransitionFailure {
+		return &ScheduledTransitionFailure{
+			HoldoutGroupID: "hg",
+			EnvironmentID:  "env",
+			Transition:     transition,
+			Reason:         reason,
+			ScheduledAt:    scheduledAt,
+			FirstFailedAt:  firstFailedAt,
+			LastFailedAt:   lastFailedAt,
+			Count:          count,
+		}
+	}
+	// attempt is a failed attempt made at the time at.
+	attempt := func(
+		transition ScheduledTransition,
+		reason ScheduledTransitionFailureReason,
+		scheduledAt, at int64,
+	) *ScheduledTransitionFailure {
+		return failure(transition, reason, scheduledAt, at, at, 1)
+	}
+	missed := func(f *ScheduledTransitionFailure) *ScheduledTransitionFailure {
+		f.StartMissed = true
+		return f
+	}
+	// The group has start_at 900, start_analysis_at 950 and stop_at 2000.
+	group := func(status featureproto.HoldoutGroup_Status) *featureproto.HoldoutGroup {
+		return scheduledGroup(status, 900, 950, 2_000)
+	}
+
+	patterns := []struct {
+		desc    string
+		stored  *ScheduledTransitionFailure
+		attempt *ScheduledTransitionFailure
+		group   *featureproto.HoldoutGroup
+		// expected is nil when nothing is to be stored.
+		expected *ScheduledTransitionFailure
+	}{
+		{
+			desc:     "the first failure of a group",
+			attempt:  attempt(ScheduledStart, failureReasonSegmentNotFound, 900, 1_000),
+			group:    group(waiting),
+			expected: failure(ScheduledStart, failureReasonSegmentNotFound, 900, 1_000, 1_000, 1),
+		},
+		{
+			desc:     "a repeat is counted and keeps the time of the first failure",
+			stored:   failure(ScheduledStart, failureReasonSegmentNotFound, 900, 1_000, 1_060, 2),
+			attempt:  attempt(ScheduledStart, failureReasonSegmentNotFound, 900, 1_120),
+			group:    group(waiting),
+			expected: failure(ScheduledStart, failureReasonSegmentNotFound, 900, 1_000, 1_120, 3),
+		},
+		{
+			desc:     "a repeat for another reason is counted too, and the reason is the last one",
+			stored:   failure(ScheduledStart, failureReasonSegmentNotFound, 900, 1_000, 1_060, 2),
+			attempt:  attempt(ScheduledStart, failureReasonInternal, 900, 1_120),
+			group:    group(waiting),
+			expected: failure(ScheduledStart, failureReasonInternal, 900, 1_000, 1_120, 3),
+		},
+		{
+			desc:     "a repeat in the second of the failure stored takes its reason",
+			stored:   failure(ScheduledStart, failureReasonSegmentNotFound, 900, 1_000, 1_060, 2),
+			attempt:  attempt(ScheduledStart, failureReasonInternal, 900, 1_060),
+			group:    group(waiting),
+			expected: failure(ScheduledStart, failureReasonInternal, 900, 1_000, 1_060, 3),
+		},
+		{
+			desc:     "a repeat recorded after a later one is counted and leaves the last reason and time",
+			stored:   failure(ScheduledStart, failureReasonInternal, 900, 1_060, 1_120, 2),
+			attempt:  attempt(ScheduledStart, failureReasonSegmentNotFound, 900, 1_000),
+			group:    group(waiting),
+			expected: failure(ScheduledStart, failureReasonInternal, 900, 1_000, 1_120, 3),
+		},
+		{
+			desc:     "the start after start_at was edited starts again",
+			stored:   failure(ScheduledStart, failureReasonSegmentNotFound, 800, 850, 880, 4),
+			attempt:  attempt(ScheduledStart, failureReasonInternal, 900, 1_000),
+			group:    group(waiting),
+			expected: failure(ScheduledStart, failureReasonInternal, 900, 1_000, 1_000, 1),
+		},
+		{
+			desc:     "another transition takes the place of the failure stored",
+			stored:   failure(ScheduledStart, failureReasonSegmentNotFound, 900, 1_000, 1_060, 2),
+			attempt:  attempt(ScheduledStop, failureReasonInternal, 2_000, 2_010),
+			group:    group(waiting),
+			expected: failure(ScheduledStop, failureReasonInternal, 2_000, 2_010, 2_010, 1),
+		},
+		{
+			desc:     "an analysis failure of a running group",
+			stored:   failure(ScheduledStart, failureReasonSegmentNotFound, 900, 910, 920, 2),
+			attempt:  attempt(ScheduledStartAnalysis, failureReasonInternal, 950, 960),
+			group:    group(running),
+			expected: failure(ScheduledStartAnalysis, failureReasonInternal, 950, 960, 960, 1),
+		},
+		{
+			desc:     "a failure stored that no longer describes the group gives way, whatever its time",
+			stored:   failure(ScheduledStart, failureReasonSegmentNotFound, 900, 910, 970, 2),
+			attempt:  attempt(ScheduledStartAnalysis, failureReasonInternal, 950, 960),
+			group:    group(running),
+			expected: failure(ScheduledStartAnalysis, failureReasonInternal, 950, 960, 960, 1),
+		},
+		{
+			desc:     "a stop failure of a group in analysis",
+			attempt:  attempt(ScheduledStop, failureReasonInternal, 2_000, 2_010),
+			group:    group(analysis),
+			expected: failure(ScheduledStop, failureReasonInternal, 2_000, 2_010, 2_010, 1),
+		},
+		{
+			desc:    "a start recorded after a later stop failure does not take its place",
+			stored:  failure(ScheduledStop, failureReasonInternal, 2_000, 2_010, 2_010, 1),
+			attempt: attempt(ScheduledStart, failureReasonSegmentNotFound, 900, 1_990),
+			group:   group(waiting),
+		},
+		{
+			desc:     "a stop in the second of the start failure stored takes its place",
+			stored:   failure(ScheduledStart, failureReasonSegmentNotFound, 900, 1_000, 2_000, 9),
+			attempt:  attempt(ScheduledStop, failureReasonInternal, 2_000, 2_000),
+			group:    group(waiting),
+			expected: failure(ScheduledStop, failureReasonInternal, 2_000, 2_000, 2_000, 1),
+		},
+		{
+			desc:    "a start recorded after the group started is not stored",
+			stored:  failure(ScheduledStart, failureReasonSegmentNotFound, 900, 1_000, 1_060, 2),
+			attempt: attempt(ScheduledStart, failureReasonInternal, 900, 1_120),
+			group:   group(running),
+		},
+		{
+			desc:    "a start recorded after start_at was edited is not stored",
+			attempt: attempt(ScheduledStart, failureReasonInternal, 900, 1_000),
+			group:   scheduledGroup(waiting, 5_000, 0, 9_000),
+		},
+		{
+			desc:    "an analysis recorded after start_analysis_at was cleared is not stored",
+			attempt: attempt(ScheduledStartAnalysis, failureReasonInternal, 950, 960),
+			group:   scheduledGroup(running, 900, 0, 2_000),
+		},
+		{
+			desc:    "an analysis recorded after the group entered analysis is not stored",
+			attempt: attempt(ScheduledStartAnalysis, failureReasonInternal, 950, 960),
+			group:   group(analysis),
+		},
+		{
+			desc:    "a stop recorded after the group stopped is not stored",
+			stored:  failure(ScheduledStop, failureReasonInternal, 2_000, 2_010, 2_010, 1),
+			attempt: attempt(ScheduledStop, failureReasonInternal, 2_000, 2_070),
+			group:   group(stopped),
+		},
+		{
+			desc:    "a stop recorded after the group was stopped by hand is not stored",
+			attempt: attempt(ScheduledStop, failureReasonInternal, 2_000, 2_070),
+			group:   group(forceStopped),
+		},
+		{
+			desc:    "a stop recorded after stop_at was edited is not stored",
+			attempt: attempt(ScheduledStop, failureReasonInternal, 2_000, 2_070),
+			group:   scheduledGroup(running, 900, 0, 9_000),
+		},
+		{
+			desc:     "a start recorded after the group was stopped without starting is counted and stays marked",
+			stored:   missed(failure(ScheduledStart, failureReasonSegmentNotFound, 900, 1_000, 1_060, 2)),
+			attempt:  attempt(ScheduledStart, failureReasonInternal, 900, 1_990),
+			group:    group(stopped),
+			expected: missed(failure(ScheduledStart, failureReasonInternal, 900, 1_000, 1_990, 3)),
+		},
+		{
+			desc:     "the first start failure of a group, recorded after it was stopped without starting",
+			stored:   missed(failure(ScheduledStart, failureReasonInternal, 900, 0, 0, 0)),
+			attempt:  attempt(ScheduledStart, failureReasonSegmentNotFound, 900, 1_990),
+			group:    group(stopped),
+			expected: missed(failure(ScheduledStart, failureReasonSegmentNotFound, 900, 1_990, 1_990, 1)),
+		},
+		{
+			desc:    "a start recorded after the group ran and stopped is not stored",
+			stored:  failure(ScheduledStart, failureReasonSegmentNotFound, 900, 1_000, 1_060, 2),
+			attempt: attempt(ScheduledStart, failureReasonInternal, 900, 1_120),
+			group:   group(stopped),
+		},
+		{
+			desc:    "a start of a stopped group without anything stored is not stored",
+			attempt: attempt(ScheduledStart, failureReasonInternal, 900, 1_120),
+			group:   group(stopped),
+		},
+		{
+			desc:    "a stop recorded after the group was stopped without starting leaves the start failure",
+			stored:  missed(failure(ScheduledStart, failureReasonSegmentNotFound, 900, 1_000, 1_060, 2)),
+			attempt: attempt(ScheduledStop, failureReasonInternal, 2_000, 2_010),
+			group:   group(stopped),
+		},
+		{
+			desc:    "a deleted group",
+			attempt: attempt(ScheduledStart, failureReasonInternal, 900, 1_000),
+			group: func() *featureproto.HoldoutGroup {
+				g := group(waiting)
+				g.Deleted = true
+				return g
+			}(),
+		},
+		{
+			desc:  "no attempt",
+			group: group(waiting),
+		},
+		{
+			desc:    "no group",
+			attempt: attempt(ScheduledStart, failureReasonInternal, 900, 1_000),
+		},
+	}
+	for _, p := range patterns {
+		t.Run(p.desc, func(t *testing.T) {
+			t.Parallel()
+			var storedBefore ScheduledTransitionFailure
+			if p.stored != nil {
+				storedBefore = *p.stored
+			}
+			actual, ok := RecordScheduledTransitionFailure(p.stored, p.attempt, p.group)
+			assert.Equal(t, p.expected != nil, ok)
+			assert.Equal(t, p.expected, actual)
+			if p.stored != nil {
+				assert.Equal(t, storedBefore, *p.stored, "the failure passed in is not changed")
+			}
+		})
+	}
+}
+
+func TestMarkScheduledStartMissed(t *testing.T) {
+	t.Parallel()
+	group := scheduledGroup(featureproto.HoldoutGroup_STOPPED, 900, 0, 2_000)
+	mark := &ScheduledTransitionFailure{
+		HoldoutGroupID: "hg",
+		EnvironmentID:  "env",
+		Transition:     ScheduledStart,
+		ScheduledAt:    900,
+		StartMissed:    true,
+	}
+
+	t.Run("the failure of the start is kept and marked", func(t *testing.T) {
+		t.Parallel()
+		stored := &ScheduledTransitionFailure{
+			HoldoutGroupID: "hg",
+			EnvironmentID:  "env",
+			Transition:     ScheduledStart,
+			Reason:         failureReasonSegmentNotFound,
+			ScheduledAt:    900,
+			FirstFailedAt:  1_000,
+			LastFailedAt:   1_600,
+			Count:          11,
+		}
+		expected := *stored
+		expected.StartMissed = true
+		actual := MarkScheduledStartMissed(stored, group)
+		assert.Equal(t, &expected, actual)
+		assert.False(t, stored.StartMissed, "the failure passed in is not changed")
+		assert.True(t, actual.AppliesTo(group))
+	})
+	t.Run("nothing stored: the mark alone", func(t *testing.T) {
+		t.Parallel()
+		actual := MarkScheduledStartMissed(nil, group)
+		assert.Equal(t, mark, actual)
+		assert.False(t, actual.AppliesTo(group))
+	})
+	t.Run("a start failure of an earlier start_at gives way to the mark", func(t *testing.T) {
+		t.Parallel()
+		stored := &ScheduledTransitionFailure{
+			HoldoutGroupID: "hg", EnvironmentID: "env", Transition: ScheduledStart,
+			ScheduledAt: 800, FirstFailedAt: 810, LastFailedAt: 820, Count: 2,
+		}
+		assert.Equal(t, mark, MarkScheduledStartMissed(stored, group))
+	})
+	t.Run("a failure of the stop gives way to the mark", func(t *testing.T) {
+		t.Parallel()
+		stored := &ScheduledTransitionFailure{
+			HoldoutGroupID: "hg", EnvironmentID: "env", Transition: ScheduledStop,
+			ScheduledAt: 2_000, FirstFailedAt: 2_010, LastFailedAt: 2_070, Count: 2,
+		}
+		assert.Equal(t, mark, MarkScheduledStartMissed(stored, group))
+	})
 }
 
 func TestScheduledTransitionFailureProto(t *testing.T) {

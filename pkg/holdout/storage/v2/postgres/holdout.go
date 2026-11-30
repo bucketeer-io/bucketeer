@@ -63,8 +63,6 @@ var (
 	selectMeasuredGroupsSQL string
 	//go:embed sql/holdout/upsert_scheduled_transition_failure.sql
 	upsertScheduledTransitionFailureSQL string
-	//go:embed sql/holdout/update_scheduled_start_missed.sql
-	updateScheduledStartMissedSQL string
 )
 
 type holdoutStorage struct {
@@ -483,7 +481,7 @@ func (s *holdoutStorage) selectMeasuredGroups(
 	return groups, nil
 }
 
-func (s *holdoutStorage) RecordScheduledTransitionFailure(
+func (s *holdoutStorage) UpsertScheduledTransitionFailure(
 	ctx context.Context,
 	failure *domain.ScheduledTransitionFailure,
 ) error {
@@ -497,22 +495,8 @@ func (s *holdoutStorage) RecordScheduledTransitionFailure(
 		failure.ScheduledAt,
 		failure.FirstFailedAt,
 		failure.LastFailedAt,
-	)
-	return err
-}
-
-func (s *holdoutStorage) MarkScheduledStartMissed(
-	ctx context.Context,
-	environmentID, groupID string,
-	startAt int64,
-) error {
-	_, err := s.qe.ExecContext(
-		ctx,
-		updateScheduledStartMissedSQL,
-		groupID,
-		environmentID,
-		int32(proto.HoldoutGroupScheduledTransitionFailure_START),
-		startAt,
+		failure.Count,
+		failure.StartMissed,
 	)
 	return err
 }

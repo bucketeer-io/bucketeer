@@ -111,9 +111,12 @@ func TestScheduledTransitionFailure(t *testing.T) {
 	t.Run("a group stopped without starting keeps the failure of its start", func(t *testing.T) {
 		segment := createSegment(t, client)
 		now := time.Now().Unix()
+		// The window stays open until the failure of the start is on the
+		// group: with a window shorter than the interval of the cron, the
+		// job could stop the group without having tried to start it.
 		spec := groupSpec{
 			assignment: featureproto.HoldoutGroup_SEGMENT, segmentID: segment.Id,
-			startAt: now + 10, stopAt: now + 40,
+			startAt: now + 10, stopAt: now + 3600,
 		}
 		group := createHoldoutGroup(t, client, spec.request(t))
 		deleteSegment(t, client, segment.Id)
@@ -122,7 +125,16 @@ func TestScheduledTransitionFailure(t *testing.T) {
 		failing := waitForScheduledTransitionFailure(t, client, group.Id, 1)
 		require.Equal(t, featureproto.HoldoutGroup_WAITING, failing.Status)
 
-		waitUntilUnix(t, spec.stopAt)
+		// Only now the window is closed. A new stop_at leaves the failure of
+		// the start: start_at is what that failure was scheduled for.
+		stopAt := time.Now().Unix() + 5
+		closing := updateHoldoutGroup(t, client, &featureproto.UpdateHoldoutGroupRequest{
+			Id: group.Id, StopAt: wrapperspb.Int64(stopAt),
+		})
+		require.Equal(t, featureproto.HoldoutGroup_WAITING, closing.Status)
+		require.NotNil(t, closing.LastScheduledTransitionFailure, "an edit of stop_at leaves the failure of the start")
+
+		waitUntilUnix(t, stopAt)
 		triggerStatusUpdater(t)
 		var stopped *featureproto.HoldoutGroup
 		require.Eventually(t, func() bool {

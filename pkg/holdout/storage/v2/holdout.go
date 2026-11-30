@@ -107,18 +107,15 @@ type HoldoutStorage interface {
 	// The order is start_at, then id; target rows are in added_at, then id
 	// order.
 	ListMeasuredGroups(ctx context.Context, environmentID string, endedSince int64) ([]*domain.HoldoutGroup, error)
-	// RecordScheduledTransitionFailure stores the failure as the last failed
-	// scheduled transition of its group, in place of the one stored before.
-	// When the stored one is of the same transition at the same ScheduledAt,
-	// its count grows by one and its FirstFailedAt stays; otherwise the count
-	// and FirstFailedAt start again from the failure. It writes
+	// UpsertScheduledTransitionFailure stores the failure as the one stored
+	// failure of its group, in place of the one stored before. It writes
 	// holdout_group_scheduled_transition_failure only: the row of the group,
-	// its updated_at included, is not touched.
-	RecordScheduledTransitionFailure(ctx context.Context, failure *domain.ScheduledTransitionFailure) error
-	// MarkScheduledStartMissed sets StartMissed on the stored START failure
-	// of the group that was scheduled for startAt. It does nothing when the
-	// group has no such failure.
-	MarkScheduledStartMissed(ctx context.Context, environmentID, groupID string, startAt int64) error
+	// its updated_at included, is not touched. What to store is decided by
+	// domain.RecordScheduledTransitionFailure and
+	// domain.MarkScheduledStartMissed from the failure stored before, so the
+	// caller reads that one and writes this one while it holds the lock on
+	// the row of the group.
+	UpsertScheduledTransitionFailure(ctx context.Context, failure *domain.ScheduledTransitionFailure) error
 	// ListScheduledTransitionFailures returns the stored failures of the
 	// groups. A stored failure can be out of date: the reader keeps the ones
 	// ScheduledTransitionFailure.AppliesTo accepts.

@@ -661,11 +661,16 @@ func (s *FeatureService) transitionHoldout(
 		if err := s.syncHoldoutExperiments(txCtx, group, previous.Status, now); err != nil {
 			return err
 		}
-		// The group stops without having started. The failure of its start,
-		// if it has one, stays readable on the stopped group.
+		// The group stops without having started. The failure of its start
+		// stays readable on the stopped group, also when it is recorded
+		// after this transaction.
 		if holdoutdomain.MissesScheduledStart(previous.HoldoutGroup, group.HoldoutGroup) {
-			if err := s.holdoutStorage.MarkScheduledStartMissed(
-				txCtx, environmentID, group.Id, group.StartAt,
+			stored, err := s.storedScheduledTransitionFailure(txCtx, environmentID, group.Id)
+			if err != nil {
+				return err
+			}
+			if err := s.holdoutStorage.UpsertScheduledTransitionFailure(
+				txCtx, holdoutdomain.MarkScheduledStartMissed(stored, group.HoldoutGroup),
 			); err != nil {
 				return err
 			}
@@ -707,16 +712,22 @@ const scheduledTransitionFailureWriteTimeout = 5 * time.Second
 
 // recordScheduledTransitionFailure stores cause, the error of a scheduled
 // transition, as the last scheduled-transition failure of the group. The
-// transaction of the transition is rolled back by now, so this is a write of
-// its own. It writes a table of its own and publishes no event: the row of
-// the group, its updated_at and every cache built from it stay as they were,
-// so a group that fails on every run of the job changes nothing an SDK
-// fetches.
+// transaction of the transition is rolled back by now, so this is a
+// transaction of its own. It writes a table of its own and publishes no
+// event: the row of the group, its updated_at and every cache built from it
+// stay as they were, so a group that fails on every run of the job changes
+// nothing an SDK fetches.
 //
-// group is the group as the transaction read it, or nil when the transaction
-// ended before that; it is then read here. Nothing is stored when the
-// transition was not due for the group: the request asked for a transition
-// its schedule does not ask for.
+// attempted is the group as the transaction of the transition read it, or
+// nil when that transaction ended before it read the group. Nothing is
+// stored when the transition was not due for the group: the request asked
+// for a transition its schedule does not ask for.
+//
+// The transaction locks the row of the group, as every write of the group
+// does, and reads the group and the failure stored for it again. Another
+// transition or an edit of the group can commit between the rollback and
+// this write; domain.RecordScheduledTransitionFailure decides from what is
+// there now.
 //
 // A failed write is logged and nothing else: the caller returns the error of
 // the transition either way. The job runs the transition again on its next
@@ -725,7 +736,7 @@ func (s *FeatureService) recordScheduledTransitionFailure(
 	ctx context.Context,
 	id, environmentID string,
 	transition holdoutdomain.ScheduledTransition,
-	group *holdoutdomain.HoldoutGroup,
+	attempted *holdoutdomain.HoldoutGroup,
 	now int64,
 	cause error,
 ) {
@@ -734,25 +745,58 @@ func (s *FeatureService) recordScheduledTransitionFailure(
 	if reason == featureproto.HoldoutGroupScheduledTransitionFailure_INTERNAL && ctx.Err() != nil {
 		reason = featureproto.HoldoutGroupScheduledTransitionFailure_TIMED_OUT
 	}
-	writeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), scheduledTransitionFailureWriteTimeout)
-	defer cancel()
-	if group == nil {
-		var err error
-		group, err = s.holdoutStorage.GetHoldoutGroup(writeCtx, id, environmentID)
-		if err != nil {
-			if !errors.Is(err, v2hs.ErrHoldoutGroupNotFound) {
-				s.logScheduledTransitionFailureNotRecorded(ctx, id, environmentID, transition, reason, err)
-			}
+	if attempted != nil {
+		if _, due := holdoutdomain.NewScheduledTransitionFailure(
+			attempted.HoldoutGroup, transition, reason, now,
+		); !due {
 			return
 		}
 	}
-	failure, due := holdoutdomain.NewScheduledTransitionFailure(group.HoldoutGroup, transition, reason, now)
-	if !due {
-		return
-	}
-	if err := s.holdoutStorage.RecordScheduledTransitionFailure(writeCtx, failure); err != nil {
+	writeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), scheduledTransitionFailureWriteTimeout)
+	defer cancel()
+	err := s.dbClient.RunInTransactionV2(writeCtx, func(txCtx context.Context) error {
+		current, err := s.holdoutStorage.GetHoldoutGroupForUpdate(txCtx, id, environmentID)
+		if err != nil {
+			if errors.Is(err, v2hs.ErrHoldoutGroupNotFound) {
+				return nil
+			}
+			return err
+		}
+		group := attempted
+		if group == nil {
+			group = current
+		}
+		attempt, due := holdoutdomain.NewScheduledTransitionFailure(group.HoldoutGroup, transition, reason, now)
+		if !due {
+			return nil
+		}
+		stored, err := s.storedScheduledTransitionFailure(txCtx, environmentID, id)
+		if err != nil {
+			return err
+		}
+		failure, ok := holdoutdomain.RecordScheduledTransitionFailure(stored, attempt, current.HoldoutGroup)
+		if !ok {
+			return nil
+		}
+		return s.holdoutStorage.UpsertScheduledTransitionFailure(txCtx, failure)
+	})
+	if err != nil {
 		s.logScheduledTransitionFailureNotRecorded(ctx, id, environmentID, transition, reason, err)
 	}
+}
+
+// storedScheduledTransitionFailure returns the failure stored for the group,
+// or nil. It is the stored row, whether or not it still applies to the
+// group.
+func (s *FeatureService) storedScheduledTransitionFailure(
+	ctx context.Context,
+	environmentID, id string,
+) (*holdoutdomain.ScheduledTransitionFailure, error) {
+	failures, err := s.holdoutStorage.ListScheduledTransitionFailures(ctx, environmentID, []string{id})
+	if err != nil || len(failures) == 0 {
+		return nil, err
+	}
+	return failures[0], nil
 }
 
 func (s *FeatureService) logScheduledTransitionFailureNotRecorded(
