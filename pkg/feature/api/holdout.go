@@ -687,7 +687,10 @@ func (s *FeatureService) transitionHoldout(
 	})
 	if err != nil {
 		if scheduled != holdoutdomain.NoScheduledTransition {
-			s.recordScheduledTransitionFailure(ctx, id, environmentID, scheduled, read, now, err)
+			// The transition can have waited for a lock or copied a
+			// segment since now: the failure carries the time it failed.
+			failedAt := time.Now().Unix()
+			s.recordScheduledTransitionFailure(ctx, id, environmentID, scheduled, read, now, failedAt, err)
 		}
 		return nil, s.holdoutError(ctx, "Failed to update holdout group status", environmentID, err)
 	}
@@ -719,9 +722,11 @@ const scheduledTransitionFailureWriteTimeout = 5 * time.Second
 // nothing an SDK fetches.
 //
 // attempted is the group as the transaction of the transition read it, or
-// nil when that transaction ended before it read the group. Nothing is
-// stored when the transition was not due for the group: the request asked
-// for a transition its schedule does not ask for.
+// nil when that transaction ended before it read the group. attemptedAt is
+// the time the transition was attempted with and failedAt the time it
+// failed. Nothing is stored when the transition was not due for the group at
+// attemptedAt: the request asked for a transition its schedule does not ask
+// for.
 //
 // The transaction locks the row of the group, as every write of the group
 // does, and reads the group and the failure stored for it again. Another
@@ -737,7 +742,7 @@ func (s *FeatureService) recordScheduledTransitionFailure(
 	id, environmentID string,
 	transition holdoutdomain.ScheduledTransition,
 	attempted *holdoutdomain.HoldoutGroup,
-	now int64,
+	attemptedAt, failedAt int64,
 	cause error,
 ) {
 	reason := holdoutdomain.ReasonOfScheduledTransitionFailure(cause)
@@ -747,7 +752,7 @@ func (s *FeatureService) recordScheduledTransitionFailure(
 	}
 	if attempted != nil {
 		if _, due := holdoutdomain.NewScheduledTransitionFailure(
-			attempted.HoldoutGroup, transition, reason, now,
+			attempted.HoldoutGroup, transition, reason, attemptedAt, failedAt,
 		); !due {
 			return
 		}
@@ -766,7 +771,9 @@ func (s *FeatureService) recordScheduledTransitionFailure(
 		if group == nil {
 			group = current
 		}
-		attempt, due := holdoutdomain.NewScheduledTransitionFailure(group.HoldoutGroup, transition, reason, now)
+		attempt, due := holdoutdomain.NewScheduledTransitionFailure(
+			group.HoldoutGroup, transition, reason, attemptedAt, failedAt,
+		)
 		if !due {
 			return nil
 		}

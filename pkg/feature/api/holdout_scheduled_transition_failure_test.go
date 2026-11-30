@@ -507,6 +507,37 @@ func TestScheduledTransitionFailureIsRecordedAfterTheRequestEnded(t *testing.T) 
 	})
 }
 
+// The failure carries the time the transition failed, not the time its
+// request began: a transition can wait for a lock or copy a segment before
+// it fails.
+func TestScheduledTransitionFailureCarriesTheTimeItFailed(t *testing.T) {
+	t.Parallel()
+	now := time.Now().Unix()
+	h := newScheduledFailureTest(t)
+	group := dueSegmentHoldout(now, []string{})
+	h.expectFailedTx(nil)
+	h.expectRead(group, nil)
+	var failedNotBefore int64
+	h.service.segmentStorage.(*featurestoragemock.MockSegmentStorage).EXPECT().GetSegmentForUpdate(
+		inHoldoutTx(), "seg", "ns0",
+	).DoAndReturn(func(context.Context, string, string) (*featuredomain.Segment, []string, error) {
+		// The request has taken its time by now, and the transition fails
+		// in a later second.
+		failedNotBefore = time.Now().Unix() + 1
+		time.Sleep(time.Until(time.Unix(failedNotBefore, 0)))
+		return &featuredomain.Segment{Segment: &featureproto.Segment{Id: "seg", Deleted: true}}, nil, nil
+	})
+	h.expectRecord(t, group.Clone(), nil, nil)
+
+	err := scheduledStart(createContextWithTokenRoleUnassigned(), h.service)
+
+	assert.Equal(t, codes.NotFound, status.Code(err))
+	require.NotNil(t, h.recorded)
+	assert.GreaterOrEqual(t, h.recorded.FirstFailedAt, failedNotBefore)
+	assert.Equal(t, h.recorded.FirstFailedAt, h.recorded.LastFailedAt)
+	assert.Equal(t, group.StartAt, h.recorded.ScheduledAt)
+}
+
 // The transaction can fail before it has read the group. Whether the
 // transition was due is then told from the group the write of the failure
 // reads.

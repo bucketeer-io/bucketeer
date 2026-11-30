@@ -169,7 +169,12 @@ func TestNewScheduledTransitionFailure(t *testing.T) {
 	for _, p := range patterns {
 		t.Run(p.desc, func(t *testing.T) {
 			t.Parallel()
-			failure, ok := NewScheduledTransitionFailure(p.group, p.transition, failureReasonSegmentNotFound, now)
+			// The attempt fails after stop_at of every group of the
+			// table: what is due is told from the time of the attempt.
+			failedAt := now + 5_000
+			failure, ok := NewScheduledTransitionFailure(
+				p.group, p.transition, failureReasonSegmentNotFound, now, failedAt,
+			)
 			require.Equal(t, p.due, ok)
 			if !p.due {
 				assert.Nil(t, failure)
@@ -181,8 +186,8 @@ func TestNewScheduledTransitionFailure(t *testing.T) {
 				Transition:     p.transition,
 				Reason:         failureReasonSegmentNotFound,
 				ScheduledAt:    p.scheduledAt,
-				FirstFailedAt:  now,
-				LastFailedAt:   now,
+				FirstFailedAt:  failedAt,
+				LastFailedAt:   failedAt,
 				Count:          1,
 			}, failure)
 		})
@@ -222,7 +227,7 @@ func TestNewScheduledTransitionFailureFollowsTheScheduledMethods(t *testing.T) {
 						group := scheduledGroup(status, startAt, startAnalysisAt, stopAt)
 						desc := fmt.Sprintf("%s %s start=%d analysis=%d stop=%d",
 							transition, status, startAt, startAnalysisAt, stopAt)
-						_, due := NewScheduledTransitionFailure(group, transition, failureReasonInternal, now)
+						_, due := NewScheduledTransitionFailure(group, transition, failureReasonInternal, now, now)
 						err := run(&HoldoutGroup{HoldoutGroup: scheduledGroup(status, startAt, startAnalysisAt, stopAt)})
 						rejectedAsNotDue := false
 						for _, target := range notDue {

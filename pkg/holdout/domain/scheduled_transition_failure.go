@@ -62,17 +62,20 @@ type ScheduledTransitionFailure struct {
 	StartMissed bool
 }
 
-// NewScheduledTransitionFailure describes a failed attempt, at now, of a
-// scheduled transition of the group. ok is false when the transition was not
-// due for the group at now: the request asked for a transition the schedule
-// does not ask for, so its error is not a failure of the schedule.
+// NewScheduledTransitionFailure describes a failed attempt of a scheduled
+// transition of the group. attemptedAt is the time the transition was
+// attempted with, which is the time of its request; failedAt is when the
+// attempt failed, which is later when the transition waited for a lock or
+// copied a segment. ok is false when the transition was not due for the
+// group at attemptedAt: the request asked for a transition the schedule does
+// not ask for, so its error is not a failure of the schedule.
 func NewScheduledTransitionFailure(
 	group *featureproto.HoldoutGroup,
 	transition ScheduledTransition,
 	reason ScheduledTransitionFailureReason,
-	now int64,
+	attemptedAt, failedAt int64,
 ) (failure *ScheduledTransitionFailure, ok bool) {
-	scheduledAt, due := scheduledTransitionDue(group, transition, now)
+	scheduledAt, due := scheduledTransitionDue(group, transition, attemptedAt)
 	if !due {
 		return nil, false
 	}
@@ -82,8 +85,8 @@ func NewScheduledTransitionFailure(
 		Transition:     transition,
 		Reason:         reason,
 		ScheduledAt:    scheduledAt,
-		FirstFailedAt:  now,
-		LastFailedAt:   now,
+		FirstFailedAt:  failedAt,
+		LastFailedAt:   failedAt,
 		Count:          1,
 	}, true
 }

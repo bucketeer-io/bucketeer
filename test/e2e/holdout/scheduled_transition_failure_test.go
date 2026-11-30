@@ -147,7 +147,7 @@ func TestScheduledTransitionFailure(t *testing.T) {
 		assert.Equal(t, featureproto.HoldoutGroupScheduledTransitionFailure_SEGMENT_NOT_FOUND, failure.Reason)
 		assert.GreaterOrEqual(t, failure.Count, failing.LastScheduledTransitionFailure.Count)
 		assert.Equal(t, failing.LastScheduledTransitionFailure.FirstFailedAt, failure.FirstFailedAt)
-		assert.LessOrEqual(t, failure.LastFailedAt, stopped.StoppedAt)
+		assert.GreaterOrEqual(t, failure.LastFailedAt, failing.LastScheduledTransitionFailure.LastFailedAt)
 
 		archived := archiveHoldoutGroup(t, client, group.Id)
 		require.NotNil(t, archived.LastScheduledTransitionFailure, "archiving the group leaves the failure")
