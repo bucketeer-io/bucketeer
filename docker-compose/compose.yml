@@ -247,7 +247,7 @@ services:
       - ../tools/dev/cert/tls.crt:/usr/local/certs/service/tls.crt:ro
       - ../tools/dev/cert/tls.key:/usr/local/certs/service/tls.key:ro
       - ../tools/dev/cert/postgres-tls.crt:/usr/local/certs/postgres/tls.crt:ro
-      - ../tools/dev/cert/service-token:/usr/local/service-token/token:ro
+      - ../tools/dev/cert/service-token-web:/usr/local/service-token/token:ro
       - ../tools/dev/cert/oauth-public.pem:/usr/local/oauth-key/public.pem:ro
       - ../tools/dev/cert/oauth-private.pem:/usr/local/oauth-key/private.pem:ro
       - ../tools/dev/cert/encryption-key:/usr/local/encryption-key/key:ro
@@ -340,7 +340,7 @@ services:
       - ../tools/dev/cert/tls.crt:/usr/local/certs/service/tls.crt:ro
       - ../tools/dev/cert/tls.key:/usr/local/certs/service/tls.key:ro
       - ../tools/dev/cert/postgres-tls.crt:/usr/local/certs/postgres/tls.crt:ro
-      - ../tools/dev/cert/service-token:/usr/local/service-token/token:ro
+      - ../tools/dev/cert/service-token-api:/usr/local/service-token/token:ro
     networks:
       - bucketeer
     restart: unless-stopped
@@ -425,7 +425,7 @@ services:
       - ../tools/dev/cert/tls.crt:/usr/local/certs/service/tls.crt:ro
       - ../tools/dev/cert/tls.key:/usr/local/certs/service/tls.key:ro
       - ../tools/dev/cert/postgres-tls.crt:/usr/local/certs/postgres/tls.crt:ro
-      - ../tools/dev/cert/service-token:/usr/local/service-token/token:ro
+      - ../tools/dev/cert/service-token-batch:/usr/local/service-token/token:ro
       - ../tools/dev/cert/oauth-public.pem:/usr/local/oauth-key/public.pem:ro
     networks:
       - bucketeer
@@ -508,7 +508,7 @@ services:
       - ../tools/dev/cert/tls.crt:/usr/local/certs/service/tls.crt:ro
       - ../tools/dev/cert/tls.key:/usr/local/certs/service/tls.key:ro
       - ../tools/dev/cert/postgres-tls.crt:/usr/local/certs/postgres/tls.crt:ro
-      - ../tools/dev/cert/service-token:/usr/local/service-token/token:ro
+      - ../tools/dev/cert/service-token-subscriber:/usr/local/service-token/token:ro
       - ../tools/dev/cert/oauth-public.pem:/usr/local/oauth-key/public.pem:ro
       - ../tools/dev/cert/encryption-key:/usr/local/encryption-key/key:ro
       - ./config/subscriber-config:/usr/local/conf:ro
@@ -541,7 +541,7 @@ services:
         condition: service_started
     volumes:
       - ../tools/dev/cert/tls.crt:/usr/local/certs/service/tls.crt:ro
-      - ../tools/dev/cert/service-token:/usr/local/service-token/token:ro
+      - ../tools/dev/cert/service-token-batch:/usr/local/service-token/token:ro
       - ./config/batch-jobs/crontab:/tmp/bucketeer-batch:ro
       - ./config/batch-jobs/run-batch-job.sh:/tmp/run-batch-job.sh:ro
     environment:

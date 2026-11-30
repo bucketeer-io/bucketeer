@@ -387,11 +387,12 @@ endef
 generate-service-token:
 	@$(call go_run,./hack/generate-service-token generate \
 		--issuer=$(ISSUER) --audience=bucketeer --email=$(EMAIL) --role=OWNER \
+		$(if $(SERVICE),--service=$(SERVICE)) \
 		--key=$(OAUTH_KEY_PATH) --output=$(SERVICE_TOKEN_PATH) \
 		--no-profile --no-gcp-trace-enabled)
 
 # ensure-oauth-key / ensure-service-token generate the local development OAuth key
-# pair and service token in $(DEV_OAUTH_CERT_DIR) if they are missing. These files
+# pair and service tokens in $(DEV_OAUTH_CERT_DIR) if they are missing. These files
 # are gitignored (the private key can mint system-admin tokens) and are created on
 # demand by docker-compose-setup and deploy-bucketeer, so local development works
 # without committing secrets to the repository.
@@ -403,11 +404,15 @@ ensure-oauth-key:
 		openssl genrsa -out $(DEV_OAUTH_CERT_DIR)/oauth-private.pem 4096 && \
 		openssl rsa -in $(DEV_OAUTH_CERT_DIR)/oauth-private.pem -pubout -out $(DEV_OAUTH_CERT_DIR)/oauth-public.pem && \
 		chmod 600 $(DEV_OAUTH_CERT_DIR)/oauth-private.pem && \
-		rm -f $(DEV_OAUTH_CERT_DIR)/service-token || \
+		rm -f $(DEV_OAUTH_CERT_DIR)/service-token $(DEV_OAUTH_CERT_DIR)/service-token-* || \
 		{ echo "Failed to generate OAuth key pair" >&2; rm -f $(DEV_OAUTH_CERT_DIR)/oauth-private.pem $(DEV_OAUTH_CERT_DIR)/oauth-public.pem; exit 1; }; \
 	else \
 		echo "Development OAuth key pair already exists"; \
 	fi
+
+# Each service gets its own token (service-token-<name>); service-token, in the
+# legacy form, is for the operator tools such as create-api-key.
+SERVICE_TOKEN_SERVICES := web api batch subscriber
 
 .PHONY: ensure-service-token
 ensure-service-token: ensure-oauth-key
@@ -421,6 +426,19 @@ ensure-service-token: ensure-oauth-key
 	else \
 		echo "Development service token already exists"; \
 	fi
+	@for service in $(SERVICE_TOKEN_SERVICES); do \
+		if [ ! -f $(DEV_OAUTH_CERT_DIR)/service-token-$$service ]; then \
+			echo "Generating development service token for $$service in $(DEV_OAUTH_CERT_DIR)..."; \
+			make generate-service-token \
+				ISSUER=https://localhost \
+				EMAIL=localenv@bucketeer.io \
+				SERVICE=$$service \
+				OAUTH_KEY_PATH=$(DEV_OAUTH_CERT_DIR)/oauth-private.pem \
+				SERVICE_TOKEN_PATH=$(DEV_OAUTH_CERT_DIR)/service-token-$$service || exit 1; \
+		else \
+			echo "Development service token for $$service already exists"; \
+		fi; \
+	done
 
 # ensure-encryption-key generates the local development key used to encrypt
 # stored secrets (FCM service accounts and Slack webhook URLs) when
