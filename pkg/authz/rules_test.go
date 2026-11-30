@@ -29,7 +29,7 @@ import (
 	"google.golang.org/protobuf/reflect/protoreflect"
 	"google.golang.org/protobuf/reflect/protoregistry"
 
-	_ "github.com/bucketeer-io/bucketeer/v2/proto/account"
+	accountproto "github.com/bucketeer-io/bucketeer/v2/proto/account"
 	_ "github.com/bucketeer-io/bucketeer/v2/proto/aichat"
 	_ "github.com/bucketeer-io/bucketeer/v2/proto/auditlog"
 	_ "github.com/bucketeer-io/bucketeer/v2/proto/auth"
@@ -269,10 +269,74 @@ func TestEnforcedWebRules(t *testing.T) {
 			ctx: userCtx("member@example.com"), req: &teamproto.ListTeamsRequest{},
 			expectedCode: codes.InvalidArgument,
 		},
+		{
+			desc: "account: no token", method: "/bucketeer.account.AccountService/GetAPIKey",
+			ctx: context.Background(), req: &accountproto.GetAPIKeyRequest{EnvironmentId: "env-1"},
+			expectedCode: codes.Unauthenticated,
+		},
+		{
+			desc: "account: a viewer reads an API key", method: "/bucketeer.account.AccountService/GetAPIKey",
+			ctx: userCtx("viewer@example.com"), req: &accountproto.GetAPIKeyRequest{EnvironmentId: "env-1"},
+		},
+		{
+			desc: "account: a caller with an unassigned role reads an API key", method: "/bucketeer.account.AccountService/GetAPIKey",
+			ctx: userCtx("unassigned@example.com"), req: &accountproto.GetAPIKeyRequest{EnvironmentId: "env-1"},
+			expectedCode: codes.PermissionDenied,
+		},
+		{
+			desc: "account: a viewer calls CreateSearchFilter", method: "/bucketeer.account.AccountService/CreateSearchFilter",
+			ctx: userCtx("viewer@example.com"), req: &accountproto.CreateSearchFilterRequest{EnvironmentId: "env-1"},
+		},
+		{
+			desc: "account: a caller with an unassigned role calls CreateSearchFilter", method: "/bucketeer.account.AccountService/CreateSearchFilter",
+			ctx: userCtx("unassigned@example.com"), req: &accountproto.CreateSearchFilterRequest{EnvironmentId: "env-1"},
+			expectedCode: codes.PermissionDenied,
+		},
+		{
+			desc: "account: a viewer calls UpdateSearchFilter", method: "/bucketeer.account.AccountService/UpdateSearchFilter",
+			ctx: userCtx("viewer@example.com"), req: &accountproto.UpdateSearchFilterRequest{EnvironmentId: "env-1"},
+		},
+		{
+			desc: "account: a caller with an unassigned role calls UpdateSearchFilter", method: "/bucketeer.account.AccountService/UpdateSearchFilter",
+			ctx: userCtx("unassigned@example.com"), req: &accountproto.UpdateSearchFilterRequest{EnvironmentId: "env-1"},
+			expectedCode: codes.PermissionDenied,
+		},
+		{
+			desc: "account: a viewer calls DeleteSearchFilter", method: "/bucketeer.account.AccountService/DeleteSearchFilter",
+			ctx: userCtx("viewer@example.com"), req: &accountproto.DeleteSearchFilterRequest{EnvironmentId: "env-1"},
+		},
+		{
+			desc: "account: a caller with an unassigned role calls DeleteSearchFilter", method: "/bucketeer.account.AccountService/DeleteSearchFilter",
+			ctx: userCtx("unassigned@example.com"), req: &accountproto.DeleteSearchFilterRequest{EnvironmentId: "env-1"},
+			expectedCode: codes.PermissionDenied,
+		},
+		{
+			desc: "account: a caller without an account in the organization lists the API keys", method: "/bucketeer.account.AccountService/ListAPIKeys",
+			ctx: userCtx("nobody@example.com"), req: &accountproto.ListAPIKeysRequest{OrganizationId: "org-1"},
+			expectedCode: codes.Unauthenticated,
+		},
+		{
+			desc: "account: a member lists the API keys", method: "/bucketeer.account.AccountService/ListAPIKeys",
+			ctx: userCtx("member@example.com"), req: &accountproto.ListAPIKeysRequest{OrganizationId: "org-1"},
+		},
+		{
+			desc: "account: an admin lists the API keys", method: "/bucketeer.account.AccountService/ListAPIKeys",
+			ctx: userCtx("admin@example.com"), req: &accountproto.ListAPIKeysRequest{OrganizationId: "org-1"},
+		},
 	}
 	for _, p := range patterns {
 		t.Run(p.desc, func(t *testing.T) {
-			accounts := &fakeAccounts{accounts: testAccounts(), systemAdmins: map[string]bool{"root@example.com": true}}
+			accountsByEmail := testAccounts()
+			accountsByEmail["unassigned@example.com"] = &accountproto.AccountV2{
+				Email:            "unassigned@example.com",
+				Name:             "Unassigned",
+				OrganizationId:   "org-1",
+				OrganizationRole: accountproto.AccountV2_Role_Organization_MEMBER,
+				EnvironmentRoles: []*accountproto.AccountV2_EnvironmentRole{
+					envRole("env-1", accountproto.AccountV2_Role_Environment_UNASSIGNED),
+				},
+			}
+			accounts := &fakeAccounts{accounts: accountsByEmail, systemAdmins: map[string]bool{"root@example.com": true}}
 			authorizer := New(WebRules, accounts, WithLookups(fakeLookups{"proj-1": "org-1"}))
 			interceptor := NewInterceptor(authorizer, EnforcedWebServices, zap.NewNop())
 			handled := false

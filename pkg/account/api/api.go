@@ -19,23 +19,17 @@ import (
 
 	"go.uber.org/zap"
 	"google.golang.org/grpc"
-	"google.golang.org/grpc/codes"
-	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/types/known/wrapperspb"
 
 	v2 "github.com/bucketeer-io/bucketeer/v2/pkg/account/storage/v2"
-	"github.com/bucketeer-io/bucketeer/v2/pkg/api/api"
 	auditlogstorage "github.com/bucketeer-io/bucketeer/v2/pkg/auditlog/storage/v2"
 	environmentclient "github.com/bucketeer-io/bucketeer/v2/pkg/environment/client"
-	"github.com/bucketeer-io/bucketeer/v2/pkg/log"
 	"github.com/bucketeer-io/bucketeer/v2/pkg/pubsub/publisher"
-	"github.com/bucketeer-io/bucketeer/v2/pkg/role"
 	"github.com/bucketeer-io/bucketeer/v2/pkg/storage/v2/database"
 	tagstorage "github.com/bucketeer-io/bucketeer/v2/pkg/tag/storage"
 	teamstorage "github.com/bucketeer-io/bucketeer/v2/pkg/team/storage"
 	proto "github.com/bucketeer-io/bucketeer/v2/proto/account"
 	environmentproto "github.com/bucketeer-io/bucketeer/v2/proto/environment"
-	eventproto "github.com/bucketeer-io/bucketeer/v2/proto/event/domain"
 )
 
 const (
@@ -189,130 +183,4 @@ func (s *AccountService) getOrganization(
 		return nil, err
 	}
 	return resp.Organization, nil
-}
-
-func (s *AccountService) checkSystemAdminRole(
-	ctx context.Context,
-) (*eventproto.Editor, error) {
-	editor, err := role.CheckSystemAdminRole(ctx)
-	if err != nil {
-		switch status.Code(err) {
-		case codes.Unauthenticated:
-			s.logger.Error(
-				"Unauthenticated",
-				log.FieldsFromIncomingContext(ctx).AddFields(zap.Error(err))...,
-			)
-			return nil, statusUnauthenticated.Err()
-		case codes.PermissionDenied:
-			s.logger.Error(
-				"Permission denied",
-				log.FieldsFromIncomingContext(ctx).AddFields(zap.Error(err))...,
-			)
-			return nil, statusPermissionDenied.Err()
-		default:
-			s.logger.Error(
-				"Failed to check role",
-				log.FieldsFromIncomingContext(ctx).AddFields(zap.Error(err))...,
-			)
-			return nil, api.NewGRPCStatus(err).Err()
-		}
-	}
-	return editor, nil
-}
-
-func (s *AccountService) checkEnvironmentRole(
-	ctx context.Context,
-	requiredRole proto.AccountV2_Role_Environment,
-	environmentId string,
-) (*eventproto.Editor, error) {
-	editor, err := role.CheckEnvironmentRole(
-		ctx,
-		requiredRole,
-		environmentId,
-		func(email string) (*proto.AccountV2, error) {
-			account, err := s.getAccountV2ByEnvironmentID(ctx, email, environmentId)
-			if err != nil {
-				return nil, err
-			}
-			return account.AccountV2, nil
-		},
-	)
-	if err != nil {
-		switch status.Code(err) {
-		case codes.Unauthenticated:
-			s.logger.Error(
-				"Unauthenticated",
-				log.FieldsFromIncomingContext(ctx).AddFields(
-					zap.Error(err),
-					zap.String("environmentId", environmentId),
-				)...,
-			)
-			return nil, statusUnauthenticated.Err()
-		case codes.PermissionDenied:
-			s.logger.Error(
-				"Permission denied",
-				log.FieldsFromIncomingContext(ctx).AddFields(
-					zap.Error(err),
-					zap.String("environmentId", environmentId),
-				)...,
-			)
-			return nil, statusPermissionDenied.Err()
-		default:
-			s.logger.Error(
-				"Failed to check role",
-				log.FieldsFromIncomingContext(ctx).AddFields(
-					zap.Error(err),
-					zap.String("environmentId", environmentId),
-				)...,
-			)
-			return nil, api.NewGRPCStatus(err).Err()
-		}
-	}
-	return editor, nil
-}
-
-func (s *AccountService) checkOrganizationRole(
-	ctx context.Context,
-	requiredRole proto.AccountV2_Role_Organization,
-	organizationID string,
-) (*eventproto.Editor, error) {
-	return role.CheckOrganizationRoleWithLog(
-		ctx,
-		requiredRole,
-		organizationID,
-		func(email string) (*proto.GetAccountV2Response, error) {
-			account, err := s.getAccountV2(ctx, email, organizationID)
-			if err != nil {
-				return nil, err
-			}
-			return &proto.GetAccountV2Response{Account: account.AccountV2}, nil
-		},
-		s.logger,
-		statusUnauthenticated.Err(),
-		statusPermissionDenied.Err(),
-		func(err error) error { return api.NewGRPCStatus(err).Err() },
-	)
-}
-
-func (s *AccountService) checkOrganizationRoleByEnvironmentID(
-	ctx context.Context,
-	requiredRole proto.AccountV2_Role_Organization,
-	environmentID string,
-) (*eventproto.Editor, error) {
-	return role.CheckOrganizationRoleByEnvironmentIDWithLog(
-		ctx,
-		requiredRole,
-		environmentID,
-		func(email string) (*proto.GetAccountV2Response, error) {
-			account, err := s.getAccountV2ByEnvironmentID(ctx, email, environmentID)
-			if err != nil {
-				return nil, err
-			}
-			return &proto.GetAccountV2Response{Account: account.AccountV2}, nil
-		},
-		s.logger,
-		statusUnauthenticated.Err(),
-		statusPermissionDenied.Err(),
-		func(err error) error { return api.NewGRPCStatus(err).Err() },
-	)
 }

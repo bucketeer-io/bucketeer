@@ -24,6 +24,7 @@ import (
 	"github.com/bucketeer-io/bucketeer/v2/pkg/account/domain"
 	v2as "github.com/bucketeer-io/bucketeer/v2/pkg/account/storage/v2"
 	"github.com/bucketeer-io/bucketeer/v2/pkg/api/api"
+	"github.com/bucketeer-io/bucketeer/v2/pkg/authz"
 
 	"github.com/bucketeer-io/bucketeer/v2/pkg/log"
 	accountproto "github.com/bucketeer-io/bucketeer/v2/proto/account"
@@ -34,12 +35,7 @@ func (s *AccountService) CreateSearchFilter(
 	ctx context.Context,
 	req *accountproto.CreateSearchFilterRequest,
 ) (*accountproto.CreateSearchFilterResponse, error) {
-	editor, err := s.checkEnvironmentRole(
-		ctx, accountproto.AccountV2_Role_Environment_VIEWER,
-		req.EnvironmentId)
-	if err != nil {
-		return nil, err
-	}
+	editor := authz.EditorFrom(ctx)
 
 	if err := validateCreateSearchFilterRequest(req); err != nil {
 		s.logger.Error(
@@ -85,12 +81,7 @@ func (s *AccountService) UpdateSearchFilter(
 	ctx context.Context,
 	req *accountproto.UpdateSearchFilterRequest,
 ) (*accountproto.UpdateSearchFilterResponse, error) {
-	editor, err := s.checkEnvironmentRole(
-		ctx, accountproto.AccountV2_Role_Environment_VIEWER,
-		req.EnvironmentId)
-	if err != nil {
-		return nil, err
-	}
+	editor := authz.EditorFrom(ctx)
 	commands := s.getUpdateSearchFilterCommands(req)
 
 	if err := validateUpdateSearchFilterRequest(req, commands); err != nil {
@@ -149,12 +140,7 @@ func (s *AccountService) DeleteSearchFilter(
 	ctx context.Context,
 	req *accountproto.DeleteSearchFilterRequest,
 ) (*accountproto.DeleteSearchFilterResponse, error) {
-	editor, err := s.checkEnvironmentRole(
-		ctx, accountproto.AccountV2_Role_Environment_VIEWER,
-		req.EnvironmentId)
-	if err != nil {
-		return nil, err
-	}
+	editor := authz.EditorFrom(ctx)
 
 	if err := validateDeleteSearchFilterRequest(req); err != nil {
 		s.logger.Error(

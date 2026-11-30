@@ -43,7 +43,7 @@ func TestUpdateAccountV2OmitsAvatarFromSnapshots(t *testing.T) {
 	mockController := gomock.NewController(t)
 	avatar := bytes.Repeat([]byte{0xff, 0xd8, 0x01, 0x02}, 64*1024)
 
-	ctx := setToken(context.Background(), false)
+	ctx := createContextWithDefaultEditor(t, false)
 	s := createAccountService(t, mockController, nil)
 	s.accountStorage.(*accstoragemock.MockAccountStorage).EXPECT().GetAccountV2(
 		gomock.Any(), gomock.Any(), gomock.Any(),
@@ -58,7 +58,7 @@ func TestUpdateAccountV2OmitsAvatarFromSnapshots(t *testing.T) {
 			AvatarImage:      avatar,
 			AvatarFileType:   "image/jpeg",
 		}}, nil
-	}).Times(3)
+	}).Times(2)
 	s.dbClient.(*dbmock.MockClient).EXPECT().RunInTransactionV2(
 		gomock.Any(), gomock.Any(),
 	).DoAndReturn(func(ctx context.Context, fn func(context.Context) error) error {
