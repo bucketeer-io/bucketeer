@@ -21,7 +21,6 @@ import (
 	"google.golang.org/grpc/metadata"
 
 	"github.com/bucketeer-io/bucketeer/v2/pkg/log"
-	accountproto "github.com/bucketeer-io/bucketeer/v2/proto/account"
 	"github.com/bucketeer-io/bucketeer/v2/proto/autoops"
 	gwproto "github.com/bucketeer-io/bucketeer/v2/proto/gateway"
 )
@@ -30,10 +29,7 @@ func (s *grpcGatewayService) CreateProgressiveRollout(
 	ctx context.Context,
 	req *gwproto.CreateProgressiveRolloutRequest,
 ) (*gwproto.CreateProgressiveRolloutResponse, error) {
-	envAPIKey, err := s.checkRequest(ctx, []accountproto.APIKey_Role{
-		accountproto.APIKey_PUBLIC_API_WRITE,
-		accountproto.APIKey_PUBLIC_API_ADMIN,
-	})
+	envAPIKey, err := s.checkRequest(ctx, "CreateProgressiveRollout")
 	if err != nil {
 		s.logger.Error("Failed to check CreateProgressiveRollout request",
 			log.FieldsFromIncomingContext(ctx).AddFields(
@@ -85,11 +81,7 @@ func (s *grpcGatewayService) GetProgressiveRollout(
 	ctx context.Context,
 	req *gwproto.GetProgressiveRolloutRequest,
 ) (*gwproto.GetProgressiveRolloutResponse, error) {
-	envAPIKey, err := s.checkRequest(ctx, []accountproto.APIKey_Role{
-		accountproto.APIKey_PUBLIC_API_READ_ONLY,
-		accountproto.APIKey_PUBLIC_API_WRITE,
-		accountproto.APIKey_PUBLIC_API_ADMIN,
-	})
+	envAPIKey, err := s.checkRequest(ctx, "GetProgressiveRollout")
 	if err != nil {
 		s.logger.Error("Failed to check GetProgressiveRollout request",
 			log.FieldsFromIncomingContext(ctx).AddFields(
@@ -137,10 +129,7 @@ func (s *grpcGatewayService) StopProgressiveRollout(
 	ctx context.Context,
 	req *gwproto.StopProgressiveRolloutRequest,
 ) (*gwproto.StopProgressiveRolloutResponse, error) {
-	envAPIKey, err := s.checkRequest(ctx, []accountproto.APIKey_Role{
-		accountproto.APIKey_PUBLIC_API_WRITE,
-		accountproto.APIKey_PUBLIC_API_ADMIN,
-	})
+	envAPIKey, err := s.checkRequest(ctx, "StopProgressiveRollout")
 	if err != nil {
 		s.logger.Error("Failed to check StopProgressiveRollout request",
 			log.FieldsFromIncomingContext(ctx).AddFields(
@@ -181,10 +170,7 @@ func (s *grpcGatewayService) DeleteProgressiveRollout(
 	ctx context.Context,
 	req *gwproto.DeleteProgressiveRolloutRequest,
 ) (*gwproto.DeleteProgressiveRolloutResponse, error) {
-	envAPIKey, err := s.checkRequest(ctx, []accountproto.APIKey_Role{
-		accountproto.APIKey_PUBLIC_API_WRITE,
-		accountproto.APIKey_PUBLIC_API_ADMIN,
-	})
+	envAPIKey, err := s.checkRequest(ctx, "DeleteProgressiveRollout")
 	if err != nil {
 		s.logger.Error("Failed to check DeleteProgressiveRollout request",
 			log.FieldsFromIncomingContext(ctx).AddFields(
@@ -224,11 +210,7 @@ func (s *grpcGatewayService) ListProgressiveRollouts(
 	ctx context.Context,
 	req *gwproto.ListProgressiveRolloutsRequest,
 ) (*gwproto.ListProgressiveRolloutsResponse, error) {
-	envAPIKey, err := s.checkRequest(ctx, []accountproto.APIKey_Role{
-		accountproto.APIKey_PUBLIC_API_READ_ONLY,
-		accountproto.APIKey_PUBLIC_API_WRITE,
-		accountproto.APIKey_PUBLIC_API_ADMIN,
-	})
+	envAPIKey, err := s.checkRequest(ctx, "ListProgressiveRollouts")
 	if err != nil {
 		s.logger.Error("Failed to check ListProgressiveRollouts request",
 			log.FieldsFromIncomingContext(ctx).AddFields(
@@ -278,10 +260,7 @@ func (s *grpcGatewayService) ExecuteProgressiveRollout(
 	ctx context.Context,
 	req *gwproto.ExecuteProgressiveRolloutRequest,
 ) (*gwproto.ExecuteProgressiveRolloutResponse, error) {
-	envAPIKey, err := s.checkRequest(ctx, []accountproto.APIKey_Role{
-		accountproto.APIKey_PUBLIC_API_WRITE,
-		accountproto.APIKey_PUBLIC_API_ADMIN,
-	})
+	envAPIKey, err := s.checkRequest(ctx, "ExecuteProgressiveRollout")
 	if err != nil {
 		s.logger.Error("Failed to check ExecuteProgressiveRollout request",
 			log.FieldsFromIncomingContext(ctx).AddFields(

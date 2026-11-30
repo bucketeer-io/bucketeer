@@ -21,7 +21,6 @@ import (
 	"google.golang.org/grpc/metadata"
 
 	"github.com/bucketeer-io/bucketeer/v2/pkg/log"
-	accountproto "github.com/bucketeer-io/bucketeer/v2/proto/account"
 	experimentproto "github.com/bucketeer-io/bucketeer/v2/proto/experiment"
 	gwproto "github.com/bucketeer-io/bucketeer/v2/proto/gateway"
 )
@@ -30,11 +29,7 @@ func (s *grpcGatewayService) GetExperiment(
 	ctx context.Context,
 	req *gwproto.GetExperimentRequest,
 ) (*gwproto.GetExperimentResponse, error) {
-	envAPIKey, err := s.checkRequest(ctx, []accountproto.APIKey_Role{
-		accountproto.APIKey_PUBLIC_API_READ_ONLY,
-		accountproto.APIKey_PUBLIC_API_WRITE,
-		accountproto.APIKey_PUBLIC_API_ADMIN,
-	})
+	envAPIKey, err := s.checkRequest(ctx, "GetExperiment")
 	if err != nil {
 		s.logger.Error("Failed to check GetExperiment request",
 			log.FieldsFromIncomingContext(ctx).AddFields(
@@ -81,11 +76,7 @@ func (s *grpcGatewayService) ListExperiments(
 	ctx context.Context,
 	req *gwproto.ListExperimentsRequest,
 ) (*gwproto.ListExperimentsResponse, error) {
-	envAPIKey, err := s.checkRequest(ctx, []accountproto.APIKey_Role{
-		accountproto.APIKey_PUBLIC_API_READ_ONLY,
-		accountproto.APIKey_PUBLIC_API_WRITE,
-		accountproto.APIKey_PUBLIC_API_ADMIN,
-	})
+	envAPIKey, err := s.checkRequest(ctx, "ListExperiments")
 	if err != nil {
 		s.logger.Error("Failed to check ListExperiments request",
 			log.FieldsFromIncomingContext(ctx).AddFields(
@@ -142,10 +133,7 @@ func (s *grpcGatewayService) CreateExperiment(
 	ctx context.Context,
 	req *gwproto.CreateExperimentRequest,
 ) (*gwproto.CreateExperimentResponse, error) {
-	envAPIKey, err := s.checkRequest(ctx, []accountproto.APIKey_Role{
-		accountproto.APIKey_PUBLIC_API_WRITE,
-		accountproto.APIKey_PUBLIC_API_ADMIN,
-	})
+	envAPIKey, err := s.checkRequest(ctx, "CreateExperiment")
 	if err != nil {
 		s.logger.Error("Failed to check CreateExperiment request",
 			log.FieldsFromIncomingContext(ctx).AddFields(
@@ -194,10 +182,7 @@ func (s *grpcGatewayService) UpdateExperiment(
 	ctx context.Context,
 	req *gwproto.UpdateExperimentRequest,
 ) (*gwproto.UpdateExperimentResponse, error) {
-	envAPIKey, err := s.checkRequest(ctx, []accountproto.APIKey_Role{
-		accountproto.APIKey_PUBLIC_API_WRITE,
-		accountproto.APIKey_PUBLIC_API_ADMIN,
-	})
+	envAPIKey, err := s.checkRequest(ctx, "UpdateExperiment")
 	if err != nil {
 		s.logger.Error("Failed to check UpdateExperiment request",
 			log.FieldsFromIncomingContext(ctx).AddFields(

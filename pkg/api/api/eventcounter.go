@@ -20,7 +20,6 @@ import (
 	"go.uber.org/zap"
 
 	"github.com/bucketeer-io/bucketeer/v2/pkg/log"
-	accountproto "github.com/bucketeer-io/bucketeer/v2/proto/account"
 	"github.com/bucketeer-io/bucketeer/v2/proto/eventcounter"
 	gwproto "github.com/bucketeer-io/bucketeer/v2/proto/gateway"
 )
@@ -29,11 +28,7 @@ func (s *grpcGatewayService) GetExperimentEvaluationCount(
 	ctx context.Context,
 	req *gwproto.GetExperimentEvaluationCountRequest,
 ) (*gwproto.GetExperimentEvaluationCountResponse, error) {
-	envAPIKey, err := s.checkRequest(ctx, []accountproto.APIKey_Role{
-		accountproto.APIKey_PUBLIC_API_READ_ONLY,
-		accountproto.APIKey_PUBLIC_API_WRITE,
-		accountproto.APIKey_PUBLIC_API_ADMIN,
-	})
+	envAPIKey, err := s.checkRequest(ctx, "GetExperimentEvaluationCount")
 	if err != nil {
 		s.logger.Error("Failed to check GetExperimentEvaluationCount request",
 			log.FieldsFromIncomingContext(ctx).AddFields(
@@ -87,11 +82,7 @@ func (s *grpcGatewayService) GetEvaluationTimeseriesCount(
 	ctx context.Context,
 	req *gwproto.GetEvaluationTimeseriesCountRequest,
 ) (*gwproto.GetEvaluationTimeseriesCountResponse, error) {
-	envAPIKey, err := s.checkRequest(ctx, []accountproto.APIKey_Role{
-		accountproto.APIKey_PUBLIC_API_READ_ONLY,
-		accountproto.APIKey_PUBLIC_API_WRITE,
-		accountproto.APIKey_PUBLIC_API_ADMIN,
-	})
+	envAPIKey, err := s.checkRequest(ctx, "GetEvaluationTimeseriesCount")
 	if err != nil {
 		s.logger.Error("Failed to check GetEvaluationTimeseriesCount request",
 			log.FieldsFromIncomingContext(ctx).AddFields(
@@ -139,11 +130,7 @@ func (s *grpcGatewayService) GetExperimentResult(
 	ctx context.Context,
 	req *gwproto.GetExperimentResultRequest,
 ) (*gwproto.GetExperimentResultResponse, error) {
-	envAPIKey, err := s.checkRequest(ctx, []accountproto.APIKey_Role{
-		accountproto.APIKey_PUBLIC_API_READ_ONLY,
-		accountproto.APIKey_PUBLIC_API_WRITE,
-		accountproto.APIKey_PUBLIC_API_ADMIN,
-	})
+	envAPIKey, err := s.checkRequest(ctx, "GetExperimentResult")
 	if err != nil {
 		s.logger.Error("Failed to check GetExperimentResult request",
 			log.FieldsFromIncomingContext(ctx).AddFields(
@@ -189,11 +176,7 @@ func (s *grpcGatewayService) ListExperimentResults(
 	ctx context.Context,
 	req *gwproto.ListExperimentResultsRequest,
 ) (*gwproto.ListExperimentResultsResponse, error) {
-	envAPIKey, err := s.checkRequest(ctx, []accountproto.APIKey_Role{
-		accountproto.APIKey_PUBLIC_API_READ_ONLY,
-		accountproto.APIKey_PUBLIC_API_WRITE,
-		accountproto.APIKey_PUBLIC_API_ADMIN,
-	})
+	envAPIKey, err := s.checkRequest(ctx, "ListExperimentResults")
 	if err != nil {
 		s.logger.Error("Failed to check ListExperimentResults request",
 			log.FieldsFromIncomingContext(ctx).AddFields(
@@ -238,11 +221,7 @@ func (s *grpcGatewayService) GetExperimentGoalCount(
 	ctx context.Context,
 	req *gwproto.GetExperimentGoalCountRequest,
 ) (*gwproto.GetExperimentGoalCountResponse, error) {
-	envAPIKey, err := s.checkRequest(ctx, []accountproto.APIKey_Role{
-		accountproto.APIKey_PUBLIC_API_READ_ONLY,
-		accountproto.APIKey_PUBLIC_API_WRITE,
-		accountproto.APIKey_PUBLIC_API_ADMIN,
-	})
+	envAPIKey, err := s.checkRequest(ctx, "GetExperimentGoalCount")
 	if err != nil {
 		s.logger.Error("Failed to check GetExperimentGoalCount request",
 			log.FieldsFromIncomingContext(ctx).AddFields(
@@ -302,11 +281,7 @@ func (s *grpcGatewayService) GetOpsEvaluationUserCount(
 	ctx context.Context,
 	req *gwproto.GetOpsEvaluationUserCountRequest,
 ) (*gwproto.GetOpsEvaluationUserCountResponse, error) {
-	envAPIKey, err := s.checkRequest(ctx, []accountproto.APIKey_Role{
-		accountproto.APIKey_PUBLIC_API_READ_ONLY,
-		accountproto.APIKey_PUBLIC_API_WRITE,
-		accountproto.APIKey_PUBLIC_API_ADMIN,
-	})
+	envAPIKey, err := s.checkRequest(ctx, "GetOpsEvaluationUserCount")
 	if err != nil {
 		s.logger.Error("Failed to check GetOpsEvaluationUserCount request",
 			log.FieldsFromIncomingContext(ctx).AddFields(
@@ -360,11 +335,7 @@ func (s *grpcGatewayService) GetOpsGoalUserCount(
 	ctx context.Context,
 	req *gwproto.GetOpsGoalUserCountRequest,
 ) (*gwproto.GetOpsGoalUserCountResponse, error) {
-	envAPIKey, err := s.checkRequest(ctx, []accountproto.APIKey_Role{
-		accountproto.APIKey_PUBLIC_API_READ_ONLY,
-		accountproto.APIKey_PUBLIC_API_WRITE,
-		accountproto.APIKey_PUBLIC_API_ADMIN,
-	})
+	envAPIKey, err := s.checkRequest(ctx, "GetOpsGoalUserCount")
 	if err != nil {
 		s.logger.Error("Failed to check GetOpsGoalUserCount request",
 			log.FieldsFromIncomingContext(ctx).AddFields(
