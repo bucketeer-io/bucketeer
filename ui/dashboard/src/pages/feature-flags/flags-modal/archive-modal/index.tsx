@@ -1,7 +1,7 @@
 import { FormProvider, useForm } from 'react-hook-form';
 import { yupResolver } from '@hookform/resolvers/yup';
 import { getCurrentEnvironment, hasEditable, useAuth } from 'auth';
-import { useHoldoutIndicatorGroups } from 'hooks/use-holdout-indicator-groups';
+import { useHoldoutConfirmationGroups } from 'hooks/use-holdout-indicator-groups';
 import { useTranslation } from 'i18n';
 import * as yup from 'yup';
 import { Feature } from '@types';
@@ -53,23 +53,19 @@ const ArchiveModal = ({
   const editable = hasEditable(consoleAccount!);
 
   // The API rejects archiving a flag that is a current target of a waiting
-  // or serving holdout group. The groups are read again whenever the dialog
-  // opens, and the archive is not offered until they are.
-  const isCheckingHoldout = isArchiving && !!feature;
-  const {
-    groups: holdoutGroups,
-    isLoading: isLoadingHoldout,
-    isRefreshing: isRefreshingHoldout
-  } = useHoldoutIndicatorGroups('ACTIVE', {
-    enabled: isCheckingHoldout,
-    refetchOnOpen: true
-  });
-  const holdoutTarget = isCheckingHoldout
+  // or serving holdout group. The dialog reads the groups when it opens and
+  // does not offer the archive until that read has ended. A read that fails
+  // leaves it without groups: the archive is offered and the API decides.
+  const hasHoldoutCheck = isArchiving && !!feature;
+  const { groups: holdoutGroups, isChecking: isCheckingHoldout } =
+    useHoldoutConfirmationGroups({ enabled: hasHoldoutCheck });
+  const holdoutTarget = hasHoldoutCheck
     ? findHoldoutFlagTarget(holdoutGroups, feature?.id)
     : undefined;
+  const isWaitingForHoldout = hasHoldoutCheck && isCheckingHoldout;
   const isBlockedByHoldout = isFlagArchiveBlockedByHoldout(
     holdoutTarget,
-    isCheckingHoldout && (isLoadingHoldout || isRefreshingHoldout)
+    isWaitingForHoldout
   );
 
   const formSchema = yup.object().shape({
@@ -139,7 +135,7 @@ const ArchiveModal = ({
       <ButtonBar
         secondaryButton={
           <Button
-            loading={isSubmitting || isLoading}
+            loading={isSubmitting || isLoading || isWaitingForHoldout}
             disabled={
               !isValid ||
               !editable ||

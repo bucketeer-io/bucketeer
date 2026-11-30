@@ -130,6 +130,25 @@ export const HoldoutFlagDisableWarning = ({
   );
 };
 
+// What the confirmation of turning a flag off says when it could not read
+// the groups: it does not know whether a group holds users out of the flag.
+export const HoldoutFlagDisableUnknown = ({
+  className
+}: {
+  className?: string;
+}) => {
+  const { t } = useTranslation(['holdout']);
+  return (
+    <HoldoutNotice
+      type="warning"
+      className={className}
+      title={t('indicators.flag.disable-unknown-title')}
+    >
+      {t('indicators.flag.disable-unknown')}
+    </HoldoutNotice>
+  );
+};
+
 // Why the archive action of a flag is disabled: the flag is a current target
 // of a waiting or serving holdout group.
 export const HoldoutFlagArchiveNotice = ({

@@ -23,12 +23,23 @@ export interface HoldoutGroupsFetcherParams {
   searchKeyword?: string;
 }
 
+export interface HoldoutGroupsFetcherOptions {
+  // Milliseconds after which the request fails. Omitted means no limit.
+  timeout?: number;
+}
+
 export const holdoutGroupsFetcher = async (
-  params?: HoldoutGroupsFetcherParams
+  params?: HoldoutGroupsFetcherParams,
+  options?: HoldoutGroupsFetcherOptions
 ): Promise<HoldoutGroupCollection> => {
   const requestParams = stringifyParams(pickBy(params, v => isNotEmpty(v)));
+  const url = `/v1/holdout_groups?${requestParams}`;
 
-  return axiosClient
-    .get<HoldoutGroupCollection>(`/v1/holdout_groups?${requestParams}`)
-    .then(response => response.data);
+  return (
+    options?.timeout
+      ? axiosClient.get<HoldoutGroupCollection>(url, {
+          timeout: options.timeout
+        })
+      : axiosClient.get<HoldoutGroupCollection>(url)
+  ).then(response => response.data);
 };

@@ -242,6 +242,9 @@ const SegmentRules = ({ disabled }: { disabled?: boolean }) => {
 
   return (
     <div
+      // Inert keeps the keyboard out as well as the pointer, so the rules of
+      // a segment that cannot be changed cannot be edited either way.
+      inert={disabled}
       className={cn('flex flex-col w-full gap-y-4', {
         'pointer-events-none opacity-50': disabled
       })}

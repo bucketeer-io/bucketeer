@@ -87,18 +87,40 @@ export const isVariationDeleteBlockedByHoldout = (
   variationId: string
 ): boolean => !!target && target.holdoutVariationId === variationId;
 
+// SERVING and WAITING as for the group. UNKNOWN: the groups could not be
+// read, so the confirmation cannot say whether a group holds users out.
+export type HoldoutFlagDisableWarningKind = HoldoutGroupPhase | 'UNKNOWN';
+
 // What the confirmation of a flag change says about the held-out users, or
 // undefined when the change does not turn the flag off or the flag is not a
 // target. SERVING: they keep receiving the holdout variation. WAITING: they
 // receive it from the start of the group, with the flag still off.
 export const getHoldoutFlagDisableWarning = ({
   isDisabling,
-  target
+  target,
+  hasReadFailed = false
 }: {
   isDisabling: boolean;
   target: HoldoutFlagTarget | undefined;
-}): HoldoutGroupPhase | undefined =>
-  isDisabling && target ? target.phase : undefined;
+  hasReadFailed?: boolean;
+}): HoldoutFlagDisableWarningKind | undefined => {
+  if (!isDisabling) return undefined;
+  if (hasReadFailed) return 'UNKNOWN';
+  return target?.phase;
+};
+
+// Whether the confirmation of a flag change is held back: one that turns
+// the flag off is not submitted before it has read the groups, so that it
+// is never confirmed without the warning. The API accepts the change either
+// way, so a read that has ended, with or without the groups, holds nothing
+// back.
+export const isFlagDisableConfirmationWaiting = ({
+  isDisabling,
+  isChecking
+}: {
+  isDisabling: boolean;
+  isChecking: boolean;
+}): boolean => isDisabling && isChecking;
 
 // The API compares segment IDs without regard to case when it decides whether
 // a segment is locked.
@@ -182,11 +204,14 @@ export const findExperimentHoldoutTarget = (
     Number(experiment.stopAt) || Infinity,
     Number(experiment.stoppedAt) || Infinity
   );
-  if (heldOutFrom(target) >= experimentEnd) return undefined;
-  if (Number(target.group.stopAt) <= Number(experiment.startAt)) {
-    return undefined;
-  }
-  return target;
+  // The time both have in common. It is empty for an experiment that was
+  // stopped before it started, which counted no users at all.
+  const from = Math.max(heldOutFrom(target), Number(experiment.startAt) || 0);
+  const until = Math.min(
+    experimentEnd,
+    Number(target.group.stopAt) || Infinity
+  );
+  return from < until ? target : undefined;
 };
 
 // The group a HOLDOUT evaluation reason names, when it is among the groups.

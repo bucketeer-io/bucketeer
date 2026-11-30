@@ -190,6 +190,8 @@
       "disable-waiting": "This flag is a target of the holdout group <group/>, which starts at {{startAt}}. From then on the users the group holds out receive the variation \"{{variation}}\", also while the flag is off. To change that, an organization admin has to remove the flag from the group.",
       "disable-owner": "The group was created and last changed by {{createdBy}}.",
       "disable-owners": "The group was created by {{createdBy}} and last changed by {{updatedBy}}.",
+      "disable-unknown-title": "The holdout groups could not be read",
+      "disable-unknown": "It is not known whether a holdout group holds users out of this flag. If one does, those users keep receiving its holdout variation while the flag is off, and changing that takes an organization admin.",
       "archive-blocked-title": "This flag cannot be archived",
       "archive-blocked": "It is a target of the holdout group <group/>. An organization admin has to remove it from the group first.",
       "holdout-variation": "Holdout variation",

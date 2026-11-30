@@ -38,15 +38,53 @@ export const getHoldoutIndicatorGroupsQueryOptions = ({
   enabled: HOLDOUT_GROUPS_ENABLED && !!environmentId && enabled
 });
 
-export const useQueryHoldoutIndicatorGroups = ({
-  refetchOnMount,
-  ...options
-}: Options & {
-  // 'always' asks again whenever the page or the dialog opens, however
-  // recent the cached groups are.
-  refetchOnMount?: 'always';
-}) =>
-  useQuery({
-    ...getHoldoutIndicatorGroupsQueryOptions(options),
-    ...(refetchOnMount ? { refetchOnMount } : {})
-  });
+export const useQueryHoldoutIndicatorGroups = (options: Options) =>
+  useQuery(getHoldoutIndicatorGroupsQueryOptions(options));
+
+// The groups a page acts on. A read that failed leaves the groups of the
+// read before it in the cache, and they may no longer hold. The page then
+// gets none: it shows nothing and rules nothing out, and the API decides.
+export const getReadHoldoutGroups = ({
+  data,
+  isError
+}: {
+  data: HoldoutGroup[] | undefined;
+  isError: boolean;
+}): HoldoutGroup[] | undefined => (isError ? undefined : data);
+
+// How long a confirmation waits for a request of the groups.
+export const HOLDOUT_CONFIRMATION_READ_TIMEOUT_MS = 5000;
+
+// The query of a confirmation that has to know the waiting and the serving
+// groups as they are when it opens. It shares nothing with the query of the
+// pages, and every opening reads once. It does not retry and gives up after
+// the timeout, so a confirmation waits a few seconds at most.
+export const getHoldoutConfirmationGroupsQueryOptions = ({
+  environmentId,
+  enabled = true
+}: Omit<Options, 'scope'>) => ({
+  queryKey: [
+    HOLDOUT_GROUPS_QUERY_KEY,
+    'indicators',
+    'CONFIRMATION',
+    environmentId
+  ],
+  queryFn: (): Promise<HoldoutGroup[]> =>
+    allHoldoutGroupsFetcher(
+      {
+        environmentId: environmentId!,
+        statuses: [...HOLDOUT_GROUP_ACTIVE_STATUSES]
+      },
+      { timeout: HOLDOUT_CONFIRMATION_READ_TIMEOUT_MS }
+    ),
+  enabled: HOLDOUT_GROUPS_ENABLED && !!environmentId && enabled,
+  staleTime: 0,
+  gcTime: 0,
+  retry: false,
+  refetchOnWindowFocus: false,
+  refetchOnReconnect: false
+});
+
+export const useQueryHoldoutConfirmationGroups = (
+  options: Omit<Options, 'scope'>
+) => useQuery(getHoldoutConfirmationGroupsQueryOptions(options));

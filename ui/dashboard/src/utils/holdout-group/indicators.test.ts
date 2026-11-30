@@ -16,6 +16,7 @@ import {
   getHoldoutGroupPhase,
   HOLDOUT_GROUP_ACTIVE_STATUSES,
   isFlagArchiveBlockedByHoldout,
+  isFlagDisableConfirmationWaiting,
   isGoalInUseOnlyByHoldout,
   isHoldoutGroupActive,
   isVariationDeleteBlockedByHoldout
@@ -296,6 +297,47 @@ describe('the warning when a flag is turned off', () => {
       ).toBeUndefined();
     }
   });
+
+  it('says that the groups could not be read when they could not', () => {
+    expect(
+      getHoldoutFlagDisableWarning({
+        isDisabling: true,
+        target: undefined,
+        hasReadFailed: true
+      })
+    ).toBe('UNKNOWN');
+    // A change that does not turn the flag off has nothing to say.
+    expect(
+      getHoldoutFlagDisableWarning({
+        isDisabling: false,
+        target: undefined,
+        hasReadFailed: true
+      })
+    ).toBeUndefined();
+  });
+
+  it('holds the confirmation back until the groups are read', () => {
+    expect(
+      isFlagDisableConfirmationWaiting({ isDisabling: true, isChecking: true })
+    ).toBe(true);
+    // A read that has ended, with the groups or without, holds nothing back:
+    // the API accepts the change either way.
+    expect(
+      isFlagDisableConfirmationWaiting({
+        isDisabling: true,
+        isChecking: false
+      })
+    ).toBe(false);
+  });
+
+  it('does not hold back a change that does not turn the flag off', () => {
+    expect(
+      isFlagDisableConfirmationWaiting({
+        isDisabling: false,
+        isChecking: true
+      })
+    ).toBe(false);
+  });
 });
 
 describe('the lock of a segment', () => {
@@ -567,6 +609,31 @@ describe('the holdout of an experiment', () => {
           stoppedAt: String(START - DAY)
         }),
         groups({ status: 'WAITING' })
+      )
+    ).toBeUndefined();
+  });
+
+  it('is none for an experiment that was stopped before it started', () => {
+    // Stopped while it was waiting: it ran at no time, although the group
+    // holds users out before and after both of its times.
+    expect(
+      findExperimentHoldoutTarget(
+        experiment({
+          startAt: String(START + 10 * DAY),
+          stopAt: String(START + 20 * DAY),
+          stoppedAt: String(START + 5 * DAY)
+        }),
+        groups()
+      )
+    ).toBeUndefined();
+    // Stopped at the very time it was to start.
+    expect(
+      findExperimentHoldoutTarget(
+        experiment({
+          startAt: String(START + 10 * DAY),
+          stoppedAt: String(START + 10 * DAY)
+        }),
+        groups()
       )
     ).toBeUndefined();
   });
