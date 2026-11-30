@@ -73,6 +73,27 @@ const (
 	codeFailedToListMeasuredHoldoutGroups  = "FailedToListMeasuredHoldoutGroups"
 	codeFailedToDeduplicateHoldoutExposure = "FailedToDeduplicateHoldoutExposure"
 	codeExperimentsOlderThanHoldoutGroup   = "ExperimentsOlderThanHoldoutGroup"
+	// Codes of the goal event DWH persisters for holdout groups.
+	//
+	// GoalEventHeldOut: the goal event has no evaluation for the experiment
+	// of a flag because a holdout group held the user out of the flag. The
+	// event is not retried for that experiment.
+	codeGoalEventHeldOut = "GoalEventHeldOut"
+	// HoldoutGoalLinked: a goal_event row is written for a holdout group.
+	codeHoldoutGoalLinked = "HoldoutGoalLinked"
+	// GoalEventNotMeasuredByHoldout: the user of the goal event is in
+	// neither variation of the internal experiments of a holdout group. The
+	// event is not retried for the group.
+	codeGoalEventNotMeasuredByHoldout = "GoalEventNotMeasuredByHoldout"
+	// HoldoutExposureNotFound: the user of the goal event has no row yet
+	// under the ID of a holdout group. The event is retried for the group.
+	codeHoldoutExposureNotFound = "HoldoutExposureNotFound"
+	// RetryMessageStillPending: the retry processor wrote the rows of a goal
+	// event and stored the event again for the links that have no evaluation
+	// yet.
+	codeRetryMessageStillPending       = "RetryMessageStillPending"
+	codeFailedToGetServingHoldoutGroup = "FailedToGetServingHoldoutGroup"
+	codeFailedToGetHoldoutMembership   = "FailedToGetHoldoutMembership"
 )
 
 var (

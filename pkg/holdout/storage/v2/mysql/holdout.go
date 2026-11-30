@@ -57,6 +57,8 @@ var (
 	selectLiveFeatureTargetsSQL string
 	//go:embed sql/holdout/insert_holdout_group_segment_users.sql
 	insertHoldoutGroupSegmentUsersSQL string
+	//go:embed sql/holdout/select_holdout_group_segment_user.sql
+	selectHoldoutGroupSegmentUserSQL string
 	//go:embed sql/holdout/count_segment_users.sql
 	countSegmentUsersSQL string
 	//go:embed sql/holdout/select_measured_groups.sql
@@ -355,6 +357,27 @@ func (s *holdoutStorage) CreateSegmentUserSnapshot(
 		return 0, err
 	}
 	return result.RowsAffected()
+}
+
+func (s *holdoutStorage) IsInSegmentUserSnapshot(
+	ctx context.Context,
+	groupID, environmentID, userID string,
+) (bool, error) {
+	var found int
+	err := s.qe.QueryRowContext(
+		ctx,
+		selectHoldoutGroupSegmentUserSQL,
+		groupID,
+		environmentID,
+		userID,
+	).Scan(&found)
+	if err != nil {
+		if errors.Is(err, mysqlstorage.ErrNoRows) {
+			return false, nil
+		}
+		return false, err
+	}
+	return true, nil
 }
 
 func (s *holdoutStorage) CountSegmentUsers(
