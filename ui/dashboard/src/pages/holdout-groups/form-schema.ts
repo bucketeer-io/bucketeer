@@ -13,6 +13,15 @@ import { HoldoutGroupEditableFields } from 'utils/holdout-group';
 // EXTERNAL: the group has no goals and is analyzed outside Bucketeer.
 export type HoldoutGroupMeasurement = 'BUCKETEER' | 'EXTERNAL';
 
+// The measurements the create form offers. With a single entry the form shows
+// no choice and every group is created with that measurement. 'EXTERNAL' is
+// left out, so the console creates no group without goals; listing it shows
+// the choice between the two.
+export const HOLDOUT_GROUP_CREATE_MEASUREMENTS: HoldoutGroupMeasurement[] = [
+  'BUCKETEER'
+  // 'EXTERNAL'
+];
+
 export interface HoldoutGroupFormValues {
   name: string;
   description: string;

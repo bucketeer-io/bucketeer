@@ -2,7 +2,11 @@ import { FormSchemaProps } from 'hooks/use-form-schema';
 import { describe, expect, it } from 'vitest';
 import { HoldoutGroup, HoldoutGroupStatus } from '@types';
 import { getHoldoutGroupEditableFields } from 'utils/holdout-group';
-import { holdoutGroupFormSchema, HoldoutGroupFormValues } from './form-schema';
+import {
+  HOLDOUT_GROUP_CREATE_MEASUREMENTS,
+  holdoutGroupFormSchema,
+  HoldoutGroupFormValues
+} from './form-schema';
 import {
   getHoldoutGroupCreateDefaultValues,
   rebaseHoldoutGroupFormValues,
@@ -91,6 +95,18 @@ describe('getHoldoutGroupCreateDefaultValues', () => {
       measurement: 'BUCKETEER',
       goalIds: []
     });
+  });
+
+  it('starts on a measurement the form offers', () => {
+    // A form that offers one measurement shows no choice, so the one it
+    // starts on is the one every group is created with.
+    expect(HOLDOUT_GROUP_CREATE_MEASUREMENTS).toContain(
+      getHoldoutGroupCreateDefaultValues().measurement
+    );
+  });
+
+  it('offers no group without goals', () => {
+    expect(HOLDOUT_GROUP_CREATE_MEASUREMENTS).toEqual(['BUCKETEER']);
   });
 
   it('lasts 3 calendar months', () => {

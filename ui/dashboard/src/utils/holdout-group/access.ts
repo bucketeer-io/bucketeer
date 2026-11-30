@@ -135,6 +135,35 @@ export const getHoldoutGroupEditableFields = (
   }
 };
 
+// What the status of the group means for adding target flags later.
+// SCHEDULED: flags can be added until the scheduled analysis period starts.
+// ON_ANALYSIS: the group runs with no analysis period scheduled, and flags
+// can be added until one is started.
+// FROZEN: the group is in its analysis period, and no flag can be added.
+export type HoldoutGroupTargetFlagFreeze =
+  'SCHEDULED' | 'ON_ANALYSIS' | 'FROZEN';
+
+// Undefined when no analysis period lies ahead of the group or the group
+// takes no target flags any more: a waiting group without a scheduled
+// analysis period, and a stopped, archived or deleted group.
+export const getHoldoutGroupTargetFlagFreeze = (
+  group: GroupState & Pick<HoldoutGroup, 'startAnalysisAt'>
+): HoldoutGroupTargetFlagFreeze | undefined => {
+  if (group.deleted || group.archived) return undefined;
+  const isScheduled =
+    !!group.startAnalysisAt && group.startAnalysisAt !== NO_TIMESTAMP;
+  switch (group.status) {
+    case 'ANALYSIS':
+      return 'FROZEN';
+    case 'RUNNING':
+      return isScheduled ? 'SCHEDULED' : 'ON_ANALYSIS';
+    case 'WAITING':
+      return isScheduled ? 'SCHEDULED' : undefined;
+    default:
+      return undefined;
+  }
+};
+
 // Whether an update may switch the analysis period of the group on or off.
 // A scheduled analysis period that the status does not let an update remove
 // cannot be switched off. A group without one can have it switched on, and

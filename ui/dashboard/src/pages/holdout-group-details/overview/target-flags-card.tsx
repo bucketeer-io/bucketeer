@@ -16,6 +16,7 @@ import { useTranslation } from 'i18n';
 import { Feature, HoldoutGroup, HoldoutGroupFeature } from '@types';
 import {
   getHoldoutGroupActionAvailability,
+  getHoldoutGroupTargetFlagFreeze,
   isHoldoutGroupServing,
   isHoldoutGroupStopped,
   sortHoldoutGroupFeatures
@@ -101,6 +102,7 @@ const TargetFlagsCard = ({
   });
 
   const isServing = isHoldoutGroupServing(holdoutGroup);
+  const freeze = getHoldoutGroupTargetFlagFreeze(holdoutGroup);
   const isMeasured = !!holdoutGroup.goalIds?.length;
   const removingName = removing
     ? flags[removing.featureId]?.name || removing.featureId
@@ -120,7 +122,19 @@ const TargetFlagsCard = ({
           {t('flags.add')}
         </ActionButton>
       </div>
-      {holdoutGroup.status === 'ANALYSIS' && !holdoutGroup.archived && (
+      {freeze === 'SCHEDULED' && (
+        <p className="typo-para-small text-gray-600">
+          {t('flags.freeze-scheduled', {
+            time: formatHoldoutGroupDateTime(holdoutGroup.startAnalysisAt)
+          })}
+        </p>
+      )}
+      {freeze === 'ON_ANALYSIS' && (
+        <p className="typo-para-small text-gray-600">
+          {t('flags.freeze-on-analysis')}
+        </p>
+      )}
+      {freeze === 'FROZEN' && (
         <p className="typo-para-small text-gray-600">{t('flags.frozen')}</p>
       )}
       {(isHoldoutGroupStopped(holdoutGroup) || holdoutGroup.archived) && (

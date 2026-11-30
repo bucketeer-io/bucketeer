@@ -86,7 +86,7 @@
     "stop-after-start": "The stop must be after the start.",
     "stop-in-future": "The stop must be in the future.",
     "analysis-between": "The analysis period must start after the start and before the stop.",
-    "goals-required": "Select at least one goal, or choose to analyze externally."
+    "goals-required": "Select at least one goal."
   },
   "tabs": {
     "overview": "Overview"
@@ -145,6 +145,8 @@
   "flags": {
     "title": "Target flags ({{count}})",
     "empty": "The group has no target flags. Users are held out only on the flags that are added here.",
+    "freeze-scheduled": "Target flags can be added until the analysis period starts, which is scheduled for {{time}}. From then until the group stops, no target flag can be added. A flag can still be removed.",
+    "freeze-on-analysis": "Target flags can be added until an analysis period is started. From then until the group stops, no target flag can be added. A flag can still be removed.",
     "frozen": "No target flag can be added during the analysis period. A flag can still be removed.",
     "stopped": "The target flags the group had when it stopped.",
     "holdout-variation": "Holdout variation",

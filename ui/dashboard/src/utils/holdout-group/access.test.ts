@@ -3,6 +3,7 @@ import { HoldoutGroupStatus } from '@types';
 import {
   canToggleHoldoutGroupAnalysisPeriod,
   getHoldoutGroupActionAvailability,
+  getHoldoutGroupTargetFlagFreeze,
   getHoldoutGroupEditableFields,
   HoldoutGroupAction,
   isHoldoutGroupActionAllowedByStatus
@@ -251,6 +252,70 @@ describe('switching the analysis period of a holdout group on and off', () => {
           startAnalysisAt
         })
       ).toBe(false);
+    }
+  });
+});
+
+describe('what lies ahead for adding target flags to a holdout group', () => {
+  const SCHEDULED = '1805000000';
+  const NOT_SCHEDULED = '0';
+  const freezeOf = (
+    status: HoldoutGroupStatus,
+    startAnalysisAt: string,
+    overrides: { archived?: boolean; deleted?: boolean } = {}
+  ) =>
+    getHoldoutGroupTargetFlagFreeze({
+      ...group(status),
+      ...overrides,
+      startAnalysisAt
+    });
+
+  it('ends at the scheduled analysis period of a waiting or running group', () => {
+    expect(freezeOf('WAITING', SCHEDULED)).toBe('SCHEDULED');
+    expect(freezeOf('RUNNING', SCHEDULED)).toBe('SCHEDULED');
+  });
+
+  it('ends when an analysis period is started for a running group without a scheduled one', () => {
+    expect(freezeOf('RUNNING', NOT_SCHEDULED)).toBe('ON_ANALYSIS');
+    expect(freezeOf('RUNNING', '')).toBe('ON_ANALYSIS');
+  });
+
+  it('says nothing for a waiting group without a scheduled analysis period', () => {
+    expect(freezeOf('WAITING', NOT_SCHEDULED)).toBeUndefined();
+  });
+
+  it('has ended in the analysis period, however it was started', () => {
+    expect(freezeOf('ANALYSIS', SCHEDULED)).toBe('FROZEN');
+    expect(freezeOf('ANALYSIS', NOT_SCHEDULED)).toBe('FROZEN');
+  });
+
+  it('says nothing once the group is stopped, archived or deleted', () => {
+    for (const startAnalysisAt of [SCHEDULED, NOT_SCHEDULED]) {
+      expect(freezeOf('STOPPED', startAnalysisAt)).toBeUndefined();
+      expect(freezeOf('FORCE_STOPPED', startAnalysisAt)).toBeUndefined();
+      for (const status of STATUSES) {
+        expect(
+          freezeOf(status, startAnalysisAt, { archived: true })
+        ).toBeUndefined();
+        expect(
+          freezeOf(status, startAnalysisAt, { deleted: true })
+        ).toBeUndefined();
+      }
+    }
+  });
+
+  it('is told exactly while a flag can still be added, and in the analysis period', () => {
+    // Before the analysis period the notice goes with the add action; the
+    // one of the analysis period says why the action is gone.
+    for (const status of STATUSES) {
+      const freeze = freezeOf(status, SCHEDULED);
+      const canAdd = isHoldoutGroupActionAllowedByStatus(
+        'ADD_FEATURES',
+        group(status)
+      );
+      if (freeze === 'SCHEDULED') expect(canAdd).toBe(true);
+      if (freeze === 'FROZEN') expect(canAdd).toBe(false);
+      if (canAdd) expect(freeze).toBe('SCHEDULED');
     }
   });
 });

@@ -11,11 +11,14 @@ import { HoldoutGroupFormValues } from '../form-schema';
 
 const GoalsField = ({
   lockedGoalIds = [],
-  disabled
+  disabled,
+  required
 }: {
   // The goals that cannot be removed.
   lockedGoalIds?: string[];
   disabled?: boolean;
+  // Whether the form needs at least one goal.
+  required?: boolean;
 }) => {
   const { t } = useTranslation(['holdout']);
   const { consoleAccount } = useAuth();
@@ -50,7 +53,7 @@ const GoalsField = ({
       name="goalIds"
       render={({ field }) => (
         <Form.Item>
-          <Form.Label>{t('form.goals')}</Form.Label>
+          <Form.Label required={required}>{t('form.goals')}</Form.Label>
           <Form.Control>
             <DropdownMenuWithSearch
               isMultiselect

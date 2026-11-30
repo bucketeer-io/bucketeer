@@ -21,6 +21,7 @@ import SlideModal from 'components/modal/slide';
 import { RadioGroup, RadioGroupItem } from 'components/radio';
 import TextArea from 'components/textarea';
 import {
+  HOLDOUT_GROUP_CREATE_MEASUREMENTS,
   holdoutGroupFormSchema,
   HoldoutGroupFormValues,
   HoldoutGroupMeasurement
@@ -48,8 +49,6 @@ const GROUP_STEP_FIELDS: (keyof HoldoutGroupFormValues)[] = [
   'hasAnalysisPeriod',
   'startAnalysisAt'
 ];
-
-const MEASUREMENTS: HoldoutGroupMeasurement[] = ['BUCKETEER', 'EXTERNAL'];
 
 const createSchema = (props: FormSchemaProps) => holdoutGroupFormSchema(props);
 
@@ -91,6 +90,13 @@ const HoldoutGroupCreateModal = ({
 
   const measurement = watch('measurement');
   const comparison = getHoldoutGroupComparison(watch('assignmentType'));
+  const bucketeerDescription =
+    comparison === 'MATCHED_RANGE'
+      ? 'measurement.bucketeer-desc'
+      : 'measurement.bucketeer-desc-segment';
+  // With a single measurement there is nothing to choose: the step shows what
+  // that measurement compares and its goals.
+  const hasMeasurementChoice = HOLDOUT_GROUP_CREATE_MEASUREMENTS.length > 1;
 
   const onNext = useCallback(async () => {
     if (await trigger(GROUP_STEP_FIELDS)) setStep('MEASUREMENT');
@@ -217,64 +223,73 @@ const HoldoutGroupCreateModal = ({
               <p className="text-gray-800 typo-head-bold-small">
                 {t('form.measurement')}
               </p>
-              <p className="typo-para-small text-gray-600 mt-1">
-                {t('form.measurement-desc')}
-              </p>
-              <Form.Field
-                control={control}
-                name="measurement"
-                render={({ field }) => (
-                  <Form.Item>
-                    <Form.Control>
-                      <RadioGroup
-                        value={field.value}
-                        onValueChange={value => {
-                          setValue(
-                            'measurement',
-                            value as HoldoutGroupMeasurement,
-                            { shouldDirty: true }
-                          );
-                          clearErrors('goalIds');
-                        }}
-                        className="flex flex-col gap-y-3"
-                      >
-                        {MEASUREMENTS.map(item => (
-                          <div key={item} className="flex items-start gap-x-2">
-                            <RadioGroupItem
-                              value={item}
-                              id={`holdout-measurement-${item}`}
-                              className="mt-0.5"
-                            />
-                            <label
-                              htmlFor={`holdout-measurement-${item}`}
-                              className="flex flex-col gap-y-1 cursor-pointer"
+              {hasMeasurementChoice ? (
+                <p className="typo-para-small text-gray-600 mt-1">
+                  {t('form.measurement-desc')}
+                </p>
+              ) : (
+                <p className="typo-para-small text-gray-600 mt-1 mb-3">
+                  {t(bucketeerDescription)}
+                </p>
+              )}
+              {hasMeasurementChoice && (
+                <Form.Field
+                  control={control}
+                  name="measurement"
+                  render={({ field }) => (
+                    <Form.Item>
+                      <Form.Control>
+                        <RadioGroup
+                          value={field.value}
+                          onValueChange={value => {
+                            setValue(
+                              'measurement',
+                              value as HoldoutGroupMeasurement,
+                              { shouldDirty: true }
+                            );
+                            clearErrors('goalIds');
+                          }}
+                          className="flex flex-col gap-y-3"
+                        >
+                          {HOLDOUT_GROUP_CREATE_MEASUREMENTS.map(item => (
+                            <div
+                              key={item}
+                              className="flex items-start gap-x-2"
                             >
-                              <span className="typo-para-medium text-gray-700">
-                                {t(
-                                  item === 'BUCKETEER'
-                                    ? 'measurement.bucketeer'
-                                    : 'measurement.external'
-                                )}
-                              </span>
-                              <span className="typo-para-small text-gray-600">
-                                {t(
-                                  item === 'EXTERNAL'
-                                    ? 'measurement.external-desc'
-                                    : comparison === 'MATCHED_RANGE'
-                                      ? 'measurement.bucketeer-desc'
-                                      : 'measurement.bucketeer-desc-segment'
-                                )}
-                              </span>
-                            </label>
-                          </div>
-                        ))}
-                      </RadioGroup>
-                    </Form.Control>
-                  </Form.Item>
-                )}
-              />
+                              <RadioGroupItem
+                                value={item}
+                                id={`holdout-measurement-${item}`}
+                                className="mt-0.5"
+                              />
+                              <label
+                                htmlFor={`holdout-measurement-${item}`}
+                                className="flex flex-col gap-y-1 cursor-pointer"
+                              >
+                                <span className="typo-para-medium text-gray-700">
+                                  {t(
+                                    item === 'BUCKETEER'
+                                      ? 'measurement.bucketeer'
+                                      : 'measurement.external'
+                                  )}
+                                </span>
+                                <span className="typo-para-small text-gray-600">
+                                  {t(
+                                    item === 'EXTERNAL'
+                                      ? 'measurement.external-desc'
+                                      : bucketeerDescription
+                                  )}
+                                </span>
+                              </label>
+                            </div>
+                          ))}
+                        </RadioGroup>
+                      </Form.Control>
+                    </Form.Item>
+                  )}
+                />
+              )}
               {measurement === 'BUCKETEER' ? (
-                <GoalsField />
+                <GoalsField required />
               ) : (
                 <InfoMessage
                   isToggleable={false}
