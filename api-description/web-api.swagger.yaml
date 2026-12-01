@@ -10642,6 +10642,13 @@ definitions:
       lastSeen:
         type: string
         format: int64
+      organizationPermissions:
+        type: array
+        items:
+          type: string
+        description: |-
+          The permissions the account holds in the organization, as
+          "<resource>:<verb>".
   accountConsoleAccountEnvironmentRole:
     type: object
     properties:
@@ -10651,6 +10658,13 @@ definitions:
         $ref: '#/definitions/environmentProject'
       role:
         $ref: '#/definitions/RoleEnvironment'
+      permissions:
+        type: array
+        items:
+          type: string
+        description: |-
+          The permissions the account holds in the environment, as
+          "<resource>:<verb>".
   accountCreateAPIKeyRequest:
     type: object
     properties:
