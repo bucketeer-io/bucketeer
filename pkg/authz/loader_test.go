@@ -22,6 +22,7 @@ import (
 	"go.uber.org/mock/gomock"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/types/known/wrapperspb"
 
 	accountclientmock "github.com/bucketeer-io/bucketeer/v2/pkg/account/client/mock"
 	environmentclientmock "github.com/bucketeer-io/bucketeer/v2/pkg/environment/client/mock"
@@ -219,6 +220,48 @@ func TestLookups(t *testing.T) {
 			client := environmentclientmock.NewMockClient(gomock.NewController(t))
 			p.setup(client)
 			actual, err := NewLookups(client).OrganizationOfProject(context.Background(), "proj-1")
+			assert.Equal(t, p.expectedErr, err)
+			assert.Equal(t, p.expected, actual)
+		})
+	}
+}
+
+func TestCountActiveOwners(t *testing.T) {
+	t.Parallel()
+	request := &accountproto.ListAccountsV2Request{
+		OrganizationId:   "org-1",
+		OrganizationRole: wrapperspb.Int32(int32(accountproto.AccountV2_Role_Organization_OWNER)),
+		Disabled:         wrapperspb.Bool(false),
+		PageSize:         1,
+	}
+	unavailable := status.Error(codes.Unavailable, "down")
+	patterns := []struct {
+		desc        string
+		setup       func(*accountclientmock.MockClient)
+		expected    int
+		expectedErr error
+	}{
+		{
+			desc: "counts the enabled owners",
+			setup: func(c *accountclientmock.MockClient) {
+				c.EXPECT().ListAccountsV2(gomock.Any(), request).
+					Return(&accountproto.ListAccountsV2Response{TotalCount: 2}, nil)
+			},
+			expected: 2,
+		},
+		{
+			desc: "error",
+			setup: func(c *accountclientmock.MockClient) {
+				c.EXPECT().ListAccountsV2(gomock.Any(), request).Return(nil, unavailable)
+			},
+			expectedErr: unavailable,
+		},
+	}
+	for _, p := range patterns {
+		t.Run(p.desc, func(t *testing.T) {
+			client := accountclientmock.NewMockClient(gomock.NewController(t))
+			p.setup(client)
+			actual, err := NewAccountLoader(client).CountActiveOwners(context.Background(), "org-1")
 			assert.Equal(t, p.expectedErr, err)
 			assert.Equal(t, p.expected, actual)
 		})

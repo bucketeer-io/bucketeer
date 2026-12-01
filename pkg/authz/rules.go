@@ -65,10 +65,11 @@ var WebRules = merge(
 		"GetMyOrganizationsByEmail": SystemAdminOnly(),
 		"CreateAccountV2":           Need(AccountManage, InOrg("organization_id")),
 		"EnableAccountV2":           Need(AccountManage, InOrg("organization_id")),
-		"DisableAccountV2":          Need(AccountManage, InOrg("organization_id")),
-		// A member may update its own account; the owner protection stays in the handler.
-		"UpdateAccountV2":             Need(AccountManage, InOrg("organization_id")).Or(Self("email")),
-		"DeleteAccountV2":             Need(AccountManage, InOrg("organization_id")),
+		"DisableAccountV2":          Need(AccountManage, InOrg("organization_id")).Guard(NotLastOwner("email")),
+		// A member may update its own account.
+		"UpdateAccountV2": Need(AccountManage, InOrg("organization_id")).Or(Self("email")).
+			Guard(NotLastOwner("email")),
+		"DeleteAccountV2":             Need(AccountManage, InOrg("organization_id")).Guard(NotLastOwner("email")),
 		"GetAccountV2":                Need(AccountRead, InOrg("organization_id")),
 		"GetAccountV2ByEnvironmentID": Need(AccountRead, InOrgOfEnv("environment_id")),
 		"ListAccountsV2":              Need(AccountRead, InOrg("organization_id")),

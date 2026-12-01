@@ -273,9 +273,7 @@ func (s *AccountService) UpdateAccountV2(
 		disabled = nil
 	} else {
 		// Admins may only manage accounts up to their own organization role, both
-		// the account's current role and the role being assigned. Disabling the
-		// organization owner's account or changing its organization role is
-		// rejected regardless of the caller.
+		// the account's current role and the role being assigned.
 		if err := s.checkOrganizationRoleWithinEditorAuthority(
 			ctx,
 			editor,
@@ -293,13 +291,6 @@ func (s *AccountService) UpdateAccountV2(
 				req.Email,
 				req.OrganizationRole.Role,
 			); err != nil {
-				return nil, err
-			}
-		}
-		disabling := req.Disabled != nil && req.Disabled.Value
-		changingRole := req.OrganizationRole != nil && req.OrganizationRole.Role != existing.OrganizationRole
-		if disabling || changingRole {
-			if err := s.checkNotOrganizationOwner(ctx, req.OrganizationId, existing); err != nil {
 				return nil, err
 			}
 		}
@@ -457,9 +448,6 @@ func (s *AccountService) DisableAccountV2(
 		req.Email,
 		target.OrganizationRole,
 	); err != nil {
-		return nil, err
-	}
-	if err := s.checkNotOrganizationOwner(ctx, req.OrganizationId, target); err != nil {
 		return nil, err
 	}
 	accountV2Pb, err := s.updateAccountV2NoCommandMysql(
@@ -654,9 +642,6 @@ func (s *AccountService) DeleteAccountV2(
 		req.Email,
 		target.OrganizationRole,
 	); err != nil {
-		return nil, err
-	}
-	if err := s.checkNotOrganizationOwner(ctx, req.OrganizationId, target); err != nil {
 		return nil, err
 	}
 	var deleteAccountV2Event *eventproto.Event
@@ -1076,61 +1061,6 @@ func (s *AccountService) checkOrganizationRoleWithinEditorAuthority(
 			zap.String("email", email),
 			zap.String("role", role.String()),
 			zap.String("editorRole", editor.OrganizationRole.String()),
-		)...,
-	)
-	return statusPermissionDenied.Err()
-}
-
-// checkNotOrganizationOwner rejects disabling, deleting or changing the
-// organization role of the account referenced by the organization's owner email.
-// Ownership has to be transferred through the organization update first so the
-// organization always keeps an active owner with the OWNER role.
-// The owner email is stored as it was typed when ownership was set, and account
-// lookups follow the database's matching rules (e.g. case-insensitive collation),
-// so instead of comparing raw strings the owner email is resolved to its account
-// and the stored emails of the two accounts are compared.
-func (s *AccountService) checkNotOrganizationOwner(
-	ctx context.Context,
-	organizationID string,
-	target *domain.AccountV2,
-) error {
-	organization, err := s.getOrganization(ctx, organizationID)
-	if err != nil {
-		s.logger.Error(
-			"Failed to get organization",
-			log.FieldsFromIncomingContext(ctx).AddFields(
-				zap.Error(err),
-				zap.String("organizationID", organizationID),
-				zap.String("email", target.Email),
-			)...,
-		)
-		return api.NewGRPCStatus(err).Err()
-	}
-	owner, err := s.accountStorage.GetAccountV2(ctx, organization.OwnerEmail, organizationID)
-	if err != nil {
-		if errors.Is(err, v2as.ErrAccountNotFound) {
-			// The owner email does not reference an account in this organization,
-			// so there is no owner account to protect.
-			return nil
-		}
-		s.logger.Error(
-			"Failed to get organization owner account",
-			log.FieldsFromIncomingContext(ctx).AddFields(
-				zap.Error(err),
-				zap.String("organizationID", organizationID),
-				zap.String("email", target.Email),
-			)...,
-		)
-		return api.NewGRPCStatus(err).Err()
-	}
-	if owner.Email != target.Email {
-		return nil
-	}
-	s.logger.Warn(
-		"Rejected disabling, deleting or changing the role of the organization owner account",
-		log.FieldsFromIncomingContext(ctx).AddFields(
-			zap.String("organizationID", organizationID),
-			zap.String("email", target.Email),
 		)...,
 	)
 	return statusPermissionDenied.Err()

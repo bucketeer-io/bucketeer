@@ -46,9 +46,8 @@ const (
 	hierarchyNewMemberEmail = "new-member@example.com"
 )
 
-// hierarchyAccounts returns the organization's accounts keyed by email. The
-// organization's owner email points at hierarchyOwnerEmail; hierarchyCoOwnerEmail
-// holds the OWNER role without being the organization owner.
+// hierarchyAccounts returns the organization's accounts keyed by email: two
+// owners, an admin and a member.
 func hierarchyAccounts() map[string]*domain.AccountV2 {
 	newAccount := func(email string, role accountproto.AccountV2_Role_Organization) *domain.AccountV2 {
 		return &domain.AccountV2{AccountV2: &accountproto.AccountV2{
@@ -71,15 +70,11 @@ func hierarchyAccounts() map[string]*domain.AccountV2 {
 	}
 }
 
-// setupHierarchyLookups serves account lookups from hierarchyAccounts and the
-// organization lookup with the given owner email (hierarchyOwnerEmail when
-// empty). Account lookups match the email the way the database collation does,
-// ignoring case and trailing spaces, and return the account with its stored
-// email.
-func setupHierarchyLookups(service *AccountService, ownerEmail string, opts ...func(map[string]*domain.AccountV2)) {
-	if ownerEmail == "" {
-		ownerEmail = hierarchyOwnerEmail
-	}
+// setupHierarchyLookups serves account lookups from hierarchyAccounts,
+// changed by opts. Account lookups match the email
+// the way the database collation does, ignoring case and trailing spaces,
+// and return the account with its stored email.
+func setupHierarchyLookups(service *AccountService, opts ...func(map[string]*domain.AccountV2)) {
 	accounts := hierarchyAccounts()
 	for _, opt := range opts {
 		opt(accounts)
@@ -101,14 +96,6 @@ func setupHierarchyLookups(service *AccountService, ownerEmail string, opts ...f
 		}).
 		Return(&environmentproto.ListEnvironmentsV2Response{
 			Environments: []*environmentproto.EnvironmentV2{{Id: "env0", OrganizationId: hierarchyOrgID}},
-		}, nil).AnyTimes()
-	service.environmentClient.(*ecmock.MockClient).EXPECT().
-		GetOrganization(gomock.Any(), gomock.Any()).
-		Return(&environmentproto.GetOrganizationResponse{
-			Organization: &environmentproto.Organization{
-				Id:         hierarchyOrgID,
-				OwnerEmail: ownerEmail,
-			},
 		}, nil).AnyTimes()
 }
 
@@ -205,7 +192,7 @@ func TestCreateAccountV2OrganizationRoleHierarchy(t *testing.T) {
 			ctx := metadata.NewIncomingContext(createContextWithEditor(t, editor), metadata.MD{})
 
 			service := createAccountService(t, mockController, nil)
-			setupHierarchyLookups(service, "")
+			setupHierarchyLookups(service)
 
 			var created *domain.AccountV2
 			if tc.wantErr == nil {
@@ -258,18 +245,13 @@ func TestUpdateAccountV2OrganizationRoleHierarchy(t *testing.T) {
 		name          string
 		editorEmail   string
 		isSystemAdmin bool
-		// ownerEmail is the owner email stored on the organization; defaults to
-		// hierarchyOwnerEmail.
-		ownerEmail string
-		// ownerRole overrides the organization owner account's stored role.
-		ownerRole    accountproto.AccountV2_Role_Organization
-		req          *accountproto.UpdateAccountV2Request
-		wantErr      error
-		wantRole     accountproto.AccountV2_Role_Organization
-		wantDisabled bool
+		req           *accountproto.UpdateAccountV2Request
+		wantErr       error
+		wantRole      accountproto.AccountV2_Role_Organization
+		wantDisabled  bool
 	}{
 		{
-			name:        "owner cannot change their own organization role",
+			name:        "an owner can change their own organization role",
 			editorEmail: hierarchyOwnerEmail,
 			req: &accountproto.UpdateAccountV2Request{
 				OrganizationId: hierarchyOrgID,
@@ -278,10 +260,10 @@ func TestUpdateAccountV2OrganizationRoleHierarchy(t *testing.T) {
 					Role: accountproto.AccountV2_Role_Organization_ADMIN,
 				},
 			},
-			wantErr: statusPermissionDenied.Err(),
+			wantRole: accountproto.AccountV2_Role_Organization_ADMIN,
 		},
 		{
-			name:        "owner cannot change the organization owner's role",
+			name:        "an owner can demote another owner",
 			editorEmail: hierarchyCoOwnerEmail,
 			req: &accountproto.UpdateAccountV2Request{
 				OrganizationId: hierarchyOrgID,
@@ -290,10 +272,10 @@ func TestUpdateAccountV2OrganizationRoleHierarchy(t *testing.T) {
 					Role: accountproto.AccountV2_Role_Organization_MEMBER,
 				},
 			},
-			wantErr: statusPermissionDenied.Err(),
+			wantRole: accountproto.AccountV2_Role_Organization_MEMBER,
 		},
 		{
-			name:          "system admin who is an organization admin cannot change the organization owner's role",
+			name:          "a system admin who is an organization admin can demote an owner",
 			editorEmail:   hierarchyAdminEmail,
 			isSystemAdmin: true,
 			req: &accountproto.UpdateAccountV2Request{
@@ -303,33 +285,7 @@ func TestUpdateAccountV2OrganizationRoleHierarchy(t *testing.T) {
 					Role: accountproto.AccountV2_Role_Organization_ADMIN,
 				},
 			},
-			wantErr: statusPermissionDenied.Err(),
-		},
-		{
-			name:        "admin cannot demote the organization owner whose account holds a lower role",
-			editorEmail: hierarchyAdminEmail,
-			ownerRole:   accountproto.AccountV2_Role_Organization_ADMIN,
-			req: &accountproto.UpdateAccountV2Request{
-				OrganizationId: hierarchyOrgID,
-				Email:          hierarchyOwnerEmail,
-				OrganizationRole: &accountproto.UpdateAccountV2Request_OrganizationRoleValue{
-					Role: accountproto.AccountV2_Role_Organization_MEMBER,
-				},
-			},
-			wantErr: statusPermissionDenied.Err(),
-		},
-		{
-			name:        "owner can update the organization owner's profile with the role unchanged",
-			editorEmail: hierarchyOwnerEmail,
-			req: &accountproto.UpdateAccountV2Request{
-				OrganizationId: hierarchyOrgID,
-				Email:          hierarchyOwnerEmail,
-				FirstName:      wrapperspb.String("Updated"),
-				OrganizationRole: &accountproto.UpdateAccountV2Request_OrganizationRoleValue{
-					Role: accountproto.AccountV2_Role_Organization_OWNER,
-				},
-			},
-			wantRole: accountproto.AccountV2_Role_Organization_OWNER,
+			wantRole: accountproto.AccountV2_Role_Organization_ADMIN,
 		},
 		{
 			name:        "admin cannot update an owner",
@@ -362,48 +318,6 @@ func TestUpdateAccountV2OrganizationRoleHierarchy(t *testing.T) {
 				OrganizationRole: &accountproto.UpdateAccountV2Request_OrganizationRoleValue{
 					Role: accountproto.AccountV2_Role_Organization_OWNER,
 				},
-			},
-			wantErr: statusPermissionDenied.Err(),
-		},
-		{
-			name:        "owner cannot disable the organization owner",
-			editorEmail: hierarchyCoOwnerEmail,
-			req: &accountproto.UpdateAccountV2Request{
-				OrganizationId: hierarchyOrgID,
-				Email:          hierarchyOwnerEmail,
-				Disabled:       wrapperspb.Bool(true),
-			},
-			wantErr: statusPermissionDenied.Err(),
-		},
-		{
-			name:          "system admin cannot disable the organization owner",
-			editorEmail:   hierarchyAdminEmail,
-			isSystemAdmin: true,
-			req: &accountproto.UpdateAccountV2Request{
-				OrganizationId: hierarchyOrgID,
-				Email:          hierarchyOwnerEmail,
-				Disabled:       wrapperspb.Bool(true),
-			},
-			wantErr: statusPermissionDenied.Err(),
-		},
-		{
-			name:        "owner cannot disable the organization owner using a differently cased email",
-			editorEmail: hierarchyCoOwnerEmail,
-			req: &accountproto.UpdateAccountV2Request{
-				OrganizationId: hierarchyOrgID,
-				Email:          strings.ToUpper(hierarchyOwnerEmail),
-				Disabled:       wrapperspb.Bool(true),
-			},
-			wantErr: statusPermissionDenied.Err(),
-		},
-		{
-			name:        "owner cannot disable the organization owner when the owner email was stored with a trailing space",
-			editorEmail: hierarchyCoOwnerEmail,
-			ownerEmail:  hierarchyOwnerEmail + " ",
-			req: &accountproto.UpdateAccountV2Request{
-				OrganizationId: hierarchyOrgID,
-				Email:          hierarchyOwnerEmail,
-				Disabled:       wrapperspb.Bool(true),
 			},
 			wantErr: statusPermissionDenied.Err(),
 		},
@@ -443,7 +357,7 @@ func TestUpdateAccountV2OrganizationRoleHierarchy(t *testing.T) {
 			wantRole: accountproto.AccountV2_Role_Organization_OWNER,
 		},
 		{
-			name:        "owner can disable another owner who is not the organization owner",
+			name:        "an owner can disable another owner",
 			editorEmail: hierarchyOwnerEmail,
 			req: &accountproto.UpdateAccountV2Request{
 				OrganizationId: hierarchyOrgID,
@@ -477,19 +391,15 @@ func TestUpdateAccountV2OrganizationRoleHierarchy(t *testing.T) {
 			ctx = metadata.NewIncomingContext(ctx, metadata.MD{})
 
 			service := createAccountService(t, mockController, nil)
-			setupHierarchyLookups(service, tc.ownerEmail, func(accounts map[string]*domain.AccountV2) {
-				if tc.ownerRole != accountproto.AccountV2_Role_Organization_UNASSIGNED {
-					accounts[hierarchyOwnerEmail].OrganizationRole = tc.ownerRole
-				}
-			})
+			setupHierarchyLookups(service)
+			service.dbClient.(*dbmock.MockClient).EXPECT().
+				RunInTransactionV2(gomock.Any(), gomock.Any()).
+				DoAndReturn(func(ctx context.Context, fn func(context.Context) error) error {
+					return fn(ctx)
+				}).AnyTimes()
 
 			var persisted *domain.AccountV2
 			if tc.wantErr == nil {
-				service.dbClient.(*dbmock.MockClient).EXPECT().
-					RunInTransactionV2(gomock.Any(), gomock.Any()).
-					DoAndReturn(func(ctx context.Context, fn func(context.Context) error) error {
-						return fn(ctx)
-					})
 				service.accountStorage.(*accstoragemock.MockAccountStorage).EXPECT().
 					UpdateAccountV2(gomock.Any(), gomock.Any()).
 					DoAndReturn(func(_ context.Context, a *domain.AccountV2) error {
@@ -526,48 +436,13 @@ func TestDisableAccountV2OrganizationRoleHierarchy(t *testing.T) {
 		name          string
 		editorEmail   string
 		isSystemAdmin bool
-		// ownerEmail is the owner email stored on the organization; defaults to
-		// hierarchyOwnerEmail.
-		ownerEmail  string
-		targetEmail string
-		wantErr     error
+		targetEmail   string
+		wantErr       error
 	}{
-		{
-			name:        "admin cannot disable the organization owner",
-			editorEmail: hierarchyAdminEmail,
-			targetEmail: hierarchyOwnerEmail,
-			wantErr:     statusPermissionDenied.Err(),
-		},
 		{
 			name:        "admin cannot disable an owner",
 			editorEmail: hierarchyAdminEmail,
 			targetEmail: hierarchyCoOwnerEmail,
-			wantErr:     statusPermissionDenied.Err(),
-		},
-		{
-			name:        "owner cannot disable the organization owner",
-			editorEmail: hierarchyCoOwnerEmail,
-			targetEmail: hierarchyOwnerEmail,
-			wantErr:     statusPermissionDenied.Err(),
-		},
-		{
-			name:          "system admin cannot disable the organization owner",
-			editorEmail:   hierarchyAdminEmail,
-			isSystemAdmin: true,
-			targetEmail:   hierarchyOwnerEmail,
-			wantErr:       statusPermissionDenied.Err(),
-		},
-		{
-			name:        "owner cannot disable the organization owner using a differently cased email",
-			editorEmail: hierarchyCoOwnerEmail,
-			targetEmail: strings.ToUpper(hierarchyOwnerEmail),
-			wantErr:     statusPermissionDenied.Err(),
-		},
-		{
-			name:        "owner cannot disable the organization owner when the owner email was stored with a trailing space",
-			editorEmail: hierarchyCoOwnerEmail,
-			ownerEmail:  hierarchyOwnerEmail + " ",
-			targetEmail: hierarchyOwnerEmail,
 			wantErr:     statusPermissionDenied.Err(),
 		},
 		{
@@ -581,7 +456,7 @@ func TestDisableAccountV2OrganizationRoleHierarchy(t *testing.T) {
 			targetEmail: strings.ToUpper(hierarchyMemberEmail),
 		},
 		{
-			name:        "owner can disable another owner who is not the organization owner",
+			name:        "an owner can disable another owner",
 			editorEmail: hierarchyOwnerEmail,
 			targetEmail: hierarchyCoOwnerEmail,
 		},
@@ -604,15 +479,15 @@ func TestDisableAccountV2OrganizationRoleHierarchy(t *testing.T) {
 			ctx = metadata.NewIncomingContext(ctx, metadata.MD{})
 
 			service := createAccountService(t, mockController, nil)
-			setupHierarchyLookups(service, tc.ownerEmail)
+			setupHierarchyLookups(service)
+			service.dbClient.(*dbmock.MockClient).EXPECT().
+				RunInTransactionV2(gomock.Any(), gomock.Any()).
+				DoAndReturn(func(ctx context.Context, fn func(context.Context) error) error {
+					return fn(ctx)
+				}).AnyTimes()
 
 			var persisted *domain.AccountV2
 			if tc.wantErr == nil {
-				service.dbClient.(*dbmock.MockClient).EXPECT().
-					RunInTransactionV2(gomock.Any(), gomock.Any()).
-					DoAndReturn(func(ctx context.Context, fn func(context.Context) error) error {
-						return fn(ctx)
-					})
 				service.accountStorage.(*accstoragemock.MockAccountStorage).EXPECT().
 					UpdateAccountV2(gomock.Any(), gomock.Any()).
 					DoAndReturn(func(_ context.Context, a *domain.AccountV2) error {
@@ -651,48 +526,13 @@ func TestDeleteAccountV2OrganizationRoleHierarchy(t *testing.T) {
 		name          string
 		editorEmail   string
 		isSystemAdmin bool
-		// ownerEmail is the owner email stored on the organization; defaults to
-		// hierarchyOwnerEmail.
-		ownerEmail  string
-		targetEmail string
-		wantErr     error
+		targetEmail   string
+		wantErr       error
 	}{
-		{
-			name:        "admin cannot delete the organization owner",
-			editorEmail: hierarchyAdminEmail,
-			targetEmail: hierarchyOwnerEmail,
-			wantErr:     statusPermissionDenied.Err(),
-		},
 		{
 			name:        "admin cannot delete an owner",
 			editorEmail: hierarchyAdminEmail,
 			targetEmail: hierarchyCoOwnerEmail,
-			wantErr:     statusPermissionDenied.Err(),
-		},
-		{
-			name:        "owner cannot delete the organization owner",
-			editorEmail: hierarchyCoOwnerEmail,
-			targetEmail: hierarchyOwnerEmail,
-			wantErr:     statusPermissionDenied.Err(),
-		},
-		{
-			name:          "system admin cannot delete the organization owner",
-			editorEmail:   hierarchyAdminEmail,
-			isSystemAdmin: true,
-			targetEmail:   hierarchyOwnerEmail,
-			wantErr:       statusPermissionDenied.Err(),
-		},
-		{
-			name:        "owner cannot delete the organization owner using a differently cased email",
-			editorEmail: hierarchyCoOwnerEmail,
-			targetEmail: strings.ToUpper(hierarchyOwnerEmail),
-			wantErr:     statusPermissionDenied.Err(),
-		},
-		{
-			name:        "owner cannot delete the organization owner when the owner email was stored with a trailing space",
-			editorEmail: hierarchyCoOwnerEmail,
-			ownerEmail:  hierarchyOwnerEmail + " ",
-			targetEmail: hierarchyOwnerEmail,
 			wantErr:     statusPermissionDenied.Err(),
 		},
 		{
@@ -711,7 +551,7 @@ func TestDeleteAccountV2OrganizationRoleHierarchy(t *testing.T) {
 			targetEmail: hierarchyAdminEmail,
 		},
 		{
-			name:        "owner can delete another owner who is not the organization owner",
+			name:        "an owner can delete another owner",
 			editorEmail: hierarchyOwnerEmail,
 			targetEmail: hierarchyCoOwnerEmail,
 		},
@@ -734,15 +574,15 @@ func TestDeleteAccountV2OrganizationRoleHierarchy(t *testing.T) {
 			ctx = metadata.NewIncomingContext(ctx, metadata.MD{})
 
 			service := createAccountService(t, mockController, nil)
-			setupHierarchyLookups(service, tc.ownerEmail)
+			setupHierarchyLookups(service)
+			service.dbClient.(*dbmock.MockClient).EXPECT().
+				RunInTransactionV2(gomock.Any(), gomock.Any()).
+				DoAndReturn(func(ctx context.Context, fn func(context.Context) error) error {
+					return fn(ctx)
+				}).AnyTimes()
 
 			var deleted *domain.AccountV2
 			if tc.wantErr == nil {
-				service.dbClient.(*dbmock.MockClient).EXPECT().
-					RunInTransactionV2(gomock.Any(), gomock.Any()).
-					DoAndReturn(func(ctx context.Context, fn func(context.Context) error) error {
-						return fn(ctx)
-					})
 				service.publisher.(*publishermock.MockPublisher).EXPECT().
 					Publish(gomock.Any(), gomock.Any()).Return(nil)
 				service.accountStorage.(*accstoragemock.MockAccountStorage).EXPECT().
