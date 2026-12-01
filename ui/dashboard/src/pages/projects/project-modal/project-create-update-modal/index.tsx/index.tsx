@@ -3,7 +3,7 @@ import { FormProvider, SubmitHandler, useForm } from 'react-hook-form';
 import { projectCreator, ProjectResponse, projectUpdater } from '@api/project';
 import { yupResolver } from '@hookform/resolvers/yup';
 import { useQueryProjectDetails } from '@queries/project-details';
-import { getAccountAccess, getCurrentEnvironment, useAuth } from 'auth';
+import { can, getCurrentEnvironment, useAuth } from 'auth';
 import { PAGE_PATH_PROJECTS } from 'constants/routing';
 import { useToast } from 'hooks';
 import useActionWithURL from 'hooks/use-action-with-url';
@@ -57,15 +57,10 @@ const ProjectCreateUpdateModal = ({
   const { t } = useTranslation(['common', 'form', 'message']);
   const { notify, errorNotify } = useToast();
   const { consoleAccount } = useAuth();
-  const { envEditable, isOrganizationAdmin } = getAccountAccess(
-    consoleAccount!
-  );
+  const canManage = can(consoleAccount!, 'project:manage');
   const currentEnvironment = getCurrentEnvironment(consoleAccount!);
 
-  const disabled = useMemo(
-    () => !envEditable || !isOrganizationAdmin,
-    [envEditable, isOrganizationAdmin]
-  );
+  const disabled = !canManage;
 
   const { isEdit, params } = useActionWithURL({
     closeModalPath: `/${currentEnvironment.urlCode}${PAGE_PATH_PROJECTS}`
@@ -257,7 +252,7 @@ const ProjectCreateUpdateModal = ({
                   }
                   secondaryButton={
                     <DisabledButtonTooltip
-                      type={!envEditable ? 'editor' : 'admin'}
+                      type="admin"
                       hidden={!disabled}
                       trigger={
                         <Button

@@ -3,7 +3,8 @@ import emptyStateCode from 'assets/empty-state/code.svg';
 import emptyStateError from 'assets/empty-state/error.svg';
 import emptyStateNoData from 'assets/empty-state/no-data.svg';
 import emptyStateNoSearch from 'assets/empty-state/no-search.svg';
-import { hasEditable, useAuth } from 'auth';
+import { can, requiredAccess, useAuth } from 'auth';
+import { Permission } from '@types';
 import { createContext } from 'utils/create-context';
 import { cn } from 'utils/style';
 import Button, { type ButtonProps } from 'components/button';
@@ -21,7 +22,7 @@ export interface EmptyStateActionButtonProps extends Omit<
   'size' | 'type'
 > {
   type?: 'retry' | 'new';
-  isNeedAdminAccess?: boolean;
+  permission?: Permission;
 }
 
 type EmptyStateContextValue = Omit<EmptyStateProps, 'children'>;
@@ -87,33 +88,24 @@ const EmptyStateActions = ({ children }: PropsWithChildren) => {
 
 const EmptyStateActionButton = ({
   type = 'retry',
-  isNeedAdminAccess = false,
+  permission,
   ...props
 }: EmptyStateActionButtonProps) => {
   const { size } = useEmptyState();
   const { consoleAccount } = useAuth();
-  const editable = hasEditable(consoleAccount!);
-  const isOrganizationAdmin =
-    consoleAccount?.organizationRole === 'Organization_ADMIN' ||
-    consoleAccount?.organizationRole === 'Organization_OWNER';
+  const allowed = !permission || can(consoleAccount!, permission);
   const isRetry = type === 'retry';
 
   return (
     <DisabledButtonTooltip
       align="center"
-      type={isNeedAdminAccess && !isOrganizationAdmin ? 'admin' : 'editor'}
-      hidden={
-        (editable && (isNeedAdminAccess ? isOrganizationAdmin : true)) ||
-        isRetry
-      }
+      type={permission ? requiredAccess(permission) : 'editor'}
+      hidden={allowed || isRetry}
       trigger={
         <Button
           variant="primary"
           size={size === 'lg' ? 'md' : 'sm'}
-          disabled={
-            (!editable || (isNeedAdminAccess ? !isOrganizationAdmin : false)) &&
-            !isRetry
-          }
+          disabled={!allowed && !isRetry}
           {...props}
         />
       }

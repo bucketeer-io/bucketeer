@@ -1,6 +1,7 @@
 import { useCallback, useMemo } from 'react';
-import { getEditorEnvironments, useAuth } from 'auth';
+import { getEnvironments, useAuth } from 'auth';
 import { useTranslation } from 'i18n';
+import { Permission } from '@types';
 import { onFormatEnvironments } from 'utils/function';
 import DropdownMenuWithSearch, {
   DropdownMenuWithSearchProps
@@ -10,6 +11,9 @@ interface Props extends Omit<DropdownMenuWithSearchProps, 'options'> {
   value: string | string[];
   selectedValues?: string[];
   currentEnvironmentId?: string;
+  // The environments listed are those with permission, or every one the
+  // account has a role in when it is omitted.
+  permission?: Permission;
 }
 
 const EnvironmentEditorList = ({
@@ -19,14 +23,16 @@ const EnvironmentEditorList = ({
   maxOptions = 10,
   selectedValues,
   currentEnvironmentId,
+  permission,
   ...props
 }: Props) => {
   const { t } = useTranslation(['form', 'common']);
   const { consoleAccount } = useAuth();
-  const { editorEnvironments, projects } = getEditorEnvironments(
-    consoleAccount!
+  const { environments, projects } = getEnvironments(
+    consoleAccount!,
+    permission
   );
-  const { formattedEnvironments } = onFormatEnvironments(editorEnvironments);
+  const { formattedEnvironments } = onFormatEnvironments(environments);
 
   const environmentOptions = useMemo(() => {
     const options = formattedEnvironments

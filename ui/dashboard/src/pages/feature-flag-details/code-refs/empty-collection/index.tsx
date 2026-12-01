@@ -46,7 +46,7 @@ const EmptyCollection = ({
       {!isEmpty && onAdd && (
         <EmptyState.Actions>
           <EmptyState.ActionButton
-            isNeedAdminAccess
+            permission="api_key:manage"
             type={'new'}
             variant="primary"
             onClick={onAdd}

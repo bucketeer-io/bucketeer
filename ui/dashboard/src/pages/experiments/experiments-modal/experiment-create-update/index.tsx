@@ -14,7 +14,7 @@ import { yupResolver } from '@hookform/resolvers/yup';
 import { useQueryExperimentDetails } from '@queries/experiment-details';
 import { useQueryFeature } from '@queries/feature-details';
 import { useQueryGoals } from '@queries/goals';
-import { getCurrentEnvironment, hasEditable, useAuth } from 'auth';
+import { can, getCurrentEnvironment, useAuth } from 'auth';
 import { PAGE_PATH_EXPERIMENTS } from 'constants/routing';
 import { useToast, useToggleOpen } from 'hooks';
 import useActionWithURL from 'hooks/use-action-with-url';
@@ -85,7 +85,7 @@ const ExperimentCreateUpdateModal = ({
   const formSchema = useFormSchema(createExperimentFormSchema);
   const { consoleAccount } = useAuth();
   const currentEnvironment = getCurrentEnvironment(consoleAccount!);
-  const editable = hasEditable(consoleAccount!);
+  const editable = can(consoleAccount!, 'experiment:write');
 
   const [
     isOpenCreateGoalModal,

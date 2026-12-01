@@ -3,7 +3,7 @@ import { Trans } from 'react-i18next';
 import { notificationDelete, notificationUpdater } from '@api/notification';
 import { useQueryNotification } from '@queries/notification-details';
 import { useMutation } from '@tanstack/react-query';
-import { getCurrentEnvironment, hasEditable, useAuth } from 'auth';
+import { can, getCurrentEnvironment, useAuth } from 'auth';
 import { PAGE_PATH_NOTIFICATIONS } from 'constants/routing';
 import { useToast } from 'hooks';
 import useActionWithURL from 'hooks/use-action-with-url';
@@ -21,7 +21,7 @@ const PageLoader = () => {
   const { notify, errorNotify } = useToast();
   const { consoleAccount } = useAuth();
   const currentEnvironment = getCurrentEnvironment(consoleAccount!);
-  const editable = hasEditable(consoleAccount!);
+  const editable = can(consoleAccount!, 'subscription:write');
 
   const commonPath = useMemo(
     () => `/${currentEnvironment.urlCode}${PAGE_PATH_NOTIFICATIONS}`,

@@ -2,7 +2,7 @@ import { useCallback } from 'react';
 import { IconEditOutlined } from 'react-icons-material-design';
 import type { ColumnDef } from '@tanstack/react-table';
 import primaryAvatar from 'assets/avatars/primary.svg';
-import { useAuth, useAuthAccess } from 'auth';
+import { can, useAuth } from 'auth';
 import { useTranslation } from 'i18n';
 import compact from 'lodash/compact';
 import { Account, Team } from '@types';
@@ -32,7 +32,7 @@ export const useColumns = ({
   const { t } = useTranslation(['common', 'table']);
   const formatDateTime = useFormatDateTime();
   const { consoleAccount } = useAuth();
-  const { envEditable, isOrganizationAdmin } = useAuthAccess();
+  const canManage = can(consoleAccount!, 'account:manage');
   const isAccountOwnerRole =
     consoleAccount?.organizationRole === 'Organization_OWNER';
   const isSystemAdmin = consoleAccount?.isSystemAdmin;
@@ -56,11 +56,11 @@ export const useColumns = ({
       const canEditMember =
         isSystemAdmin ||
         (isUserOwner && isAccountOwnerRole) ||
-        (!isUserOwner && isOrganizationAdmin);
+        (!isUserOwner && canManage);
 
       return canEditMember ? 'EDIT' : 'DETAILS';
     },
-    [isAccountOwnerRole, isOrganizationAdmin, isSystemAdmin]
+    [isAccountOwnerRole, canManage, isSystemAdmin]
   );
 
   return compact([
@@ -191,15 +191,13 @@ export const useColumns = ({
 
         return (
           <DisabledButtonTooltip
-            type={!isOrganizationAdmin ? 'admin' : 'editor'}
-            hidden={envEditable && isOrganizationAdmin}
+            type="admin"
+            hidden={canManage}
             trigger={
               <div className="w-fit">
                 <Switch
                   checked={isPendingInvite ? false : !account.disabled}
-                  disabled={
-                    isPendingInvite || !envEditable || !isOrganizationAdmin
-                  }
+                  disabled={isPendingInvite || !canManage}
                   onCheckedChange={value =>
                     onActions(account, value ? 'ENABLE' : 'DISABLE')
                   }
@@ -225,7 +223,7 @@ export const useColumns = ({
 
         return (
           <DisabledPopoverTooltip
-            isNeedAdminAccess
+            permission="account:manage"
             options={compact([
               Number(account.lastSeen) > 0 &&
                 hasEnableEdit && {

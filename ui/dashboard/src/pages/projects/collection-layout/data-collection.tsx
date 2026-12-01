@@ -198,7 +198,7 @@ export const useColumns = ({
 
         return (
           <DisabledPopoverTooltip
-            isNeedAdminAccess
+            permission="project:manage"
             options={[
               {
                 label: `${t('table:popover.edit-project')}`,

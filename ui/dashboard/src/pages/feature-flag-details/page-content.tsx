@@ -1,5 +1,5 @@
 import { Navigate, Route, Routes, useParams } from 'react-router';
-import { getCurrentEnvironment, hasEditable, useAuth } from 'auth';
+import { can, getCurrentEnvironment, useAuth } from 'auth';
 import {
   PAGE_PATH_FEATURES,
   PAGE_PATH_FEATURE_TARGETING,
@@ -38,7 +38,7 @@ const PageContent = ({
 
   const { consoleAccount } = useAuth();
   const currentEnvironment = getCurrentEnvironment(consoleAccount!);
-  const editable = hasEditable(consoleAccount!);
+  const editable = can(consoleAccount!, 'feature:write');
 
   const url = `/${currentEnvironment.urlCode}${PAGE_PATH_FEATURES}/${flagId}`;
 

@@ -1,7 +1,7 @@
 import { useCallback } from 'react';
 import { IconEditOutlined } from 'react-icons-material-design';
 import type { ColumnDef } from '@tanstack/react-table';
-import { useAuthAccess } from 'auth';
+import { can, useAuth } from 'auth';
 import { useTranslation } from 'i18n';
 import compact from 'lodash/compact';
 import { APIKey, APIKeyRole } from '@types';
@@ -23,7 +23,8 @@ export const useColumns = ({
   const { t } = useTranslation(['common', 'table']);
   const formatDateTime = useFormatDateTime();
 
-  const { envEditable, isOrganizationAdmin } = useAuthAccess();
+  const { consoleAccount } = useAuth();
+  const canManage = can(consoleAccount!, 'api_key:manage');
 
   const getAPIKeyRole = useCallback((role: APIKeyRole) => {
     let roleKey = '';
@@ -196,12 +197,12 @@ export const useColumns = ({
         return (
           <DisabledButtonTooltip
             align="center"
-            type={!isOrganizationAdmin ? 'admin' : 'editor'}
-            hidden={envEditable && isOrganizationAdmin}
+            type="admin"
+            hidden={canManage}
             trigger={
               <div className="w-fit">
                 <Switch
-                  disabled={!envEditable || !isOrganizationAdmin}
+                  disabled={!canManage}
                   checked={!apiKey.disabled}
                   onCheckedChange={value =>
                     onActions(apiKey, value ? 'ENABLE' : 'DISABLE')
@@ -227,7 +228,7 @@ export const useColumns = ({
 
         return (
           <DisabledPopoverTooltip
-            isNeedAdminAccess
+            permission="api_key:manage"
             options={compact([
               {
                 label: `${t('table:popover.edit-api-key')}`,

@@ -1,6 +1,6 @@
 import { useCallback, useEffect } from 'react';
 import { IconAddOutlined } from 'react-icons-material-design';
-import { getAccountAccess, getCurrentEnvironment, useAuth } from 'auth';
+import { can, getCurrentEnvironment, useAuth } from 'auth';
 import { DOCUMENTATION_LINKS } from 'constants/documentation-links';
 import { usePartialState, useToggleOpen } from 'hooks';
 import { useTranslation } from 'i18n';
@@ -28,9 +28,7 @@ const PageContent = ({
   const { t } = useTranslation(['common', 'form']);
   const { consoleAccount } = useAuth();
   const currentEnvironment = getCurrentEnvironment(consoleAccount!);
-  const { envEditable, isOrganizationAdmin } = getAccountAccess(
-    consoleAccount!
-  );
+  const canManage = can(consoleAccount!, 'project:manage');
 
   const { searchOptions, onChangSearchParams } = useSearchParams();
   const searchFilters: Partial<ProjectFilters> = searchOptions;
@@ -81,13 +79,13 @@ const PageContent = ({
         name="projects-list-search"
         action={
           <DisabledButtonTooltip
-            hidden={envEditable && isOrganizationAdmin}
-            type={!isOrganizationAdmin ? 'admin' : 'editor'}
+            hidden={canManage}
+            type="admin"
             trigger={
               <Button
                 className="flex-1 lg:flex-none"
                 onClick={onAdd}
-                disabled={!envEditable || !isOrganizationAdmin}
+                disabled={!canManage}
               >
                 <Icon icon={IconAddOutlined} size="sm" />
                 {t(`new-project`)}

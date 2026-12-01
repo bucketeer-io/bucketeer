@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo } from 'react';
 import { IconAddOutlined } from 'react-icons-material-design';
-import { useAuthAccess } from 'auth';
+import { can, useAuth } from 'auth';
 import { DOCUMENTATION_LINKS } from 'constants/documentation-links';
 import { usePartialState, useToggleOpen } from 'hooks';
 import { useTranslation } from 'i18n';
@@ -26,7 +26,8 @@ const PageContent = ({
   onHandleActions: (item: Account, type: MemberActionsType) => void;
 }) => {
   const { t } = useTranslation(['common', 'form']);
-  const { envEditable, isOrganizationAdmin } = useAuthAccess();
+  const { consoleAccount } = useAuth();
+  const canManage = can(consoleAccount!, 'account:manage');
   const { searchOptions, onChangSearchParams } = useSearchParams();
   const searchFilters: Partial<MembersFilters> = searchOptions;
 
@@ -62,9 +63,9 @@ const PageContent = ({
   );
 
   const onAddMember = useCallback(() => {
-    if (!envEditable || !isOrganizationAdmin) return undefined;
+    if (!canManage) return undefined;
     return onAdd;
-  }, [isOrganizationAdmin, envEditable]);
+  }, [canManage]);
 
   const onClearFilters = useCallback(() => {
     onChangeFilters({
@@ -92,13 +93,13 @@ const PageContent = ({
         onOpenFilter={onOpenFilterModal}
         action={
           <DisabledButtonTooltip
-            type={!isOrganizationAdmin ? 'admin' : 'editor'}
-            hidden={envEditable && isOrganizationAdmin}
+            type="admin"
+            hidden={canManage}
             trigger={
               <Button
                 className="flex-1 lg:flex-none"
                 onClick={onAdd}
-                disabled={!envEditable || !isOrganizationAdmin}
+                disabled={!canManage}
               >
                 <Icon icon={IconAddOutlined} size="sm" />
                 {t(`invite-member`)}

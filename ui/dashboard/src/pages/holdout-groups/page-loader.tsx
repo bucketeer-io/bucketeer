@@ -1,6 +1,6 @@
 import { useCallback, useMemo } from 'react';
 import { Navigate, useLocation, useNavigate } from 'react-router';
-import { getCurrentEnvironment, useAuth, useAuthAccess } from 'auth';
+import { can, getCurrentEnvironment, useAuth } from 'auth';
 import useActionWithURL from 'hooks/use-action-with-url';
 import { HoldoutGroup } from '@types';
 import HoldoutGroupCreateModal from './create-modal';
@@ -11,9 +11,9 @@ const PageLoader = () => {
   const navigate = useNavigate();
   const { consoleAccount } = useAuth();
   const currentEnvironment = getCurrentEnvironment(consoleAccount!);
-  // Every write of a holdout group needs the organization admin role. The
-  // environment role is not part of that check.
-  const { isOrganizationAdmin } = useAuthAccess();
+  // Every write of a holdout group needs holdout_group:manage, which only
+  // the organization admin roles grant.
+  const isOrganizationAdmin = can(consoleAccount!, 'holdout_group:manage');
   const { search } = useLocation();
 
   const paths = useMemo(

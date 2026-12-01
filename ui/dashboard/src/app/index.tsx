@@ -18,7 +18,7 @@ import {
   AuthProvider,
   useAuth,
   getCurrentEnvironment,
-  hasEditable,
+  can,
   AuthDemoCallbackPage
 } from 'auth';
 import { AI_CHAT_ENABLED } from 'configs';
@@ -199,7 +199,9 @@ export const EnvironmentRoot = memo(
     const { envUrlCode, ...params } = useParams();
     const { searchOptions } = useSearchParams();
 
-    const editable = hasEditable(account);
+    // The create pages under an environment need its editor role, which
+    // feature:write stands for.
+    const editable = can(account, 'feature:write');
     const currentEnv = getCurrentEnvironment(account);
 
     const handleCheckEnvCodeOnInit = useCallback(() => {

@@ -23,6 +23,7 @@ const TriggerPopover = ({
 
   return (
     <DisabledPopoverTooltip
+      permission="feature:write"
       options={compact([
         {
           label: `${t('trigger.edit-desc')}`,

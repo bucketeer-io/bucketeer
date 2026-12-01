@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo } from 'react';
 import { IconAddOutlined } from 'react-icons-material-design';
-import { useAuthAccess } from 'auth';
+import { can, useAuth } from 'auth';
 import { DOCUMENTATION_LINKS } from 'constants/documentation-links';
 import { WALKTHROUGH_TARGETS } from 'constants/walkthrough';
 import { usePartialState, useToggleOpen } from 'hooks';
@@ -28,7 +28,8 @@ const PageContent = ({
   onHandleActions: (item: APIKey, type: APIKeyActionsType) => void;
 }) => {
   const { t } = useTranslation(['common', 'form']);
-  const { envEditable, isOrganizationAdmin } = useAuthAccess();
+  const { consoleAccount } = useAuth();
+  const canManage = can(consoleAccount!, 'api_key:manage');
   const { searchOptions, onChangSearchParams } = useSearchParams();
   const searchFilters: Partial<APIKeysFilters> = searchOptions;
 
@@ -88,13 +89,13 @@ const PageContent = ({
         onOpenFilter={onOpenFilterModal}
         action={
           <DisabledButtonTooltip
-            type={!isOrganizationAdmin ? 'admin' : 'editor'}
-            hidden={envEditable && isOrganizationAdmin}
+            type="admin"
+            hidden={canManage}
             trigger={
               <Button
                 className="flex-1 lg:flex-none"
                 onClick={onAdd}
-                disabled={!envEditable || !isOrganizationAdmin}
+                disabled={!canManage}
                 data-tour={WALKTHROUGH_TARGETS.CREATE_APIKEY_BUTTON}
               >
                 <Icon icon={IconAddOutlined} size="sm" />

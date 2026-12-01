@@ -1,10 +1,9 @@
-import { useMemo } from 'react';
 import { FormProvider, SubmitHandler, useForm } from 'react-hook-form';
 import { IconLaunchOutlined } from 'react-icons-material-design';
 import { Link } from 'react-router';
 import { organizationUpdater } from '@api/organization';
 import { yupResolver } from '@hookform/resolvers/yup';
-import { getCurrentEnvironment, useAuth, useAuthAccess } from 'auth';
+import { can, getCurrentEnvironment, useAuth } from 'auth';
 import { DOCUMENTATION_LINKS } from 'constants/documentation-links';
 import { useToast } from 'hooks';
 import { useAccountsLoader } from 'hooks/use-accounts-loading-more';
@@ -41,7 +40,7 @@ const PageContent = ({ organization }: { organization: Organization }) => {
   const { notify, errorNotify } = useToast();
   const { consoleAccount } = useAuth();
   const currentEnvironment = getCurrentEnvironment(consoleAccount!);
-  const { envEditable, isOrganizationAdmin } = useAuthAccess();
+  const canManage = can(consoleAccount!, 'organization:manage');
 
   const { t } = useTranslation(['common', 'form', 'message']);
   const {
@@ -55,10 +54,7 @@ const PageContent = ({ organization }: { organization: Organization }) => {
   } = useAccountsLoader({
     organizationId: currentEnvironment.organizationId
   });
-  const disabled = useMemo(
-    () => !envEditable || !isOrganizationAdmin,
-    [envEditable, isOrganizationAdmin]
-  );
+  const disabled = !canManage;
 
   const form = useForm({
     resolver: yupResolver(useFormSchema(formSchema)),
@@ -190,7 +186,7 @@ const PageContent = ({ organization }: { organization: Organization }) => {
             />
             <DisabledButtonTooltip
               align="start"
-              type={!isOrganizationAdmin ? 'admin' : 'editor'}
+              type="admin"
               hidden={!disabled}
               trigger={
                 <Button

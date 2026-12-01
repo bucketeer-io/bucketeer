@@ -11,7 +11,7 @@ import {
 } from '@api/account/account-creator';
 import { yupResolver } from '@hookform/resolvers/yup';
 import { useQueryTeams } from '@queries/teams';
-import { getCurrentEnvironment, getEditorEnvironments, useAuth } from 'auth';
+import { getCurrentEnvironment, getEnvironments, useAuth } from 'auth';
 import { useToast } from 'hooks';
 import useFormSchema, { FormSchemaProps } from 'hooks/use-form-schema';
 import useOptions from 'hooks/use-options';
@@ -107,7 +107,7 @@ const AddMemberModal = ({ isOpen, onClose }: AddMemberModalProps) => {
   const { notify, errorNotify } = useToast();
   const { organizationRoles } = useOptions();
   const currentEnvironment = getCurrentEnvironment(consoleAccount!);
-  const { editorEnvironments } = getEditorEnvironments(consoleAccount!);
+  const { environments } = getEnvironments(consoleAccount!);
   const [teamOptions, setTeamOptions] = useState<DropdownOption[]>([]);
 
   const { data: teamCollection, isLoading: isLoadingTeams } = useQueryTeams({
@@ -148,7 +148,7 @@ const AddMemberModal = ({ isOpen, onClose }: AddMemberModalProps) => {
     'label'
   );
 
-  const { formattedEnvironments } = onFormatEnvironments(editorEnvironments);
+  const { formattedEnvironments } = onFormatEnvironments(environments);
 
   const checkSubmitBtnDisabled = useCallback(() => {
     if (isValid && isAdminRole) return false;

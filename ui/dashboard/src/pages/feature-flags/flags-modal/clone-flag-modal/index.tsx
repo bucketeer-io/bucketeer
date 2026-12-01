@@ -4,12 +4,7 @@ import { useNavigate } from 'react-router';
 import { featureBulkClone } from '@api/features';
 import { yupResolver } from '@hookform/resolvers/yup';
 import { useQueryFeature } from '@queries/feature-details';
-import {
-  getCurrentEnvironment,
-  getEditorEnvironments,
-  hasEditable,
-  useAuth
-} from 'auth';
+import { can, getCurrentEnvironment, getEnvironments, useAuth } from 'auth';
 import {
   PAGE_PATH_FEATURE_TARGETING,
   PAGE_PATH_FEATURES
@@ -57,17 +52,18 @@ const formSchema = ({ requiredMessage }: FormSchemaProps) =>
 
 const CloneFlagModal = ({ flagId, isOpen, onClose }: CloneFlagModalProps) => {
   const { consoleAccount } = useAuth();
-  const { editorEnvironments, projects } = getEditorEnvironments(
-    consoleAccount!
+  const { environments, projects } = getEnvironments(
+    consoleAccount!,
+    'feature:write'
   );
   const { emptyEnvironmentId, formattedEnvironments } =
-    onFormatEnvironments(editorEnvironments);
+    onFormatEnvironments(environments);
   const navigate = useNavigate();
   const { t } = useTranslation(['common', 'form', 'message']);
   const { notify, errorNotify } = useToast();
 
   const currentEnvironment = getCurrentEnvironment(consoleAccount!);
-  const editable = hasEditable(consoleAccount!);
+  const editable = can(consoleAccount!, 'feature:write');
 
   const {
     data: featureCollection,
@@ -267,6 +263,7 @@ const CloneFlagModal = ({ flagId, isOpen, onClose }: CloneFlagModalProps) => {
                     </Form.Label>
                     <Form.Control>
                       <EnvironmentEditorList
+                        permission="feature:write"
                         value={field.value}
                         disabled={!editable}
                         currentEnvironmentId={
