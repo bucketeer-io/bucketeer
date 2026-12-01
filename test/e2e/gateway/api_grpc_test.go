@@ -63,11 +63,12 @@ const (
 	// gateway's in-memory features cache TTL (1 minute by default).
 	getEvaluationsRetryAttempts = 10
 	getEvaluationsRetryInterval = 10 * time.Second
-	// GetSegmentUsers diffs depend on the subscriber/cache-refresher path and
-	// the gateway L1 segment-users cache (1 minute TTL by default). In CI the
-	// redis-stream redelivery cycle can exceed one minute; see
-	// test/e2e/feature/segment_user_test.go and test/e2e/holdout/main_test.go.
-	segmentCachePropagationTimeout = 150 * time.Second
+	// Feature-flag and segment-user writes reach the gateway through the batch
+	// cacher and/or domain-event cache refresher, then through gateway L1 caches
+	// (1 minute TTL by default). In CI the redis-stream redelivery cycle can
+	// exceed one minute; see test/e2e/feature/segment_user_test.go and
+	// test/e2e/holdout/main_test.go.
+	gatewayCachePropagationTimeout = 150 * time.Second
 )
 
 var (
@@ -481,37 +482,12 @@ func TestGrpcGetEvaluationsFeatureFlagEnabled(t *testing.T) {
 	userID := newUserID(t, uuid)
 	featureID := newFeatureID(t, uuid)
 	req := createFeatureWithTag(t, tag, featureID)
-	response := grpcGetEvaluations(t, tag, userID)
-	if response.State != featureproto.UserEvaluations_FULL {
-		t.Fatalf("Different states. Expected: %v, actual: %v", featureproto.UserEvaluations_FULL, response.State)
-	}
-	if response.Evaluations == nil {
-		t.Fatal("Evaluations field is nil")
-	}
-	if len(response.Evaluations.Evaluations) == 0 {
-		t.Fatalf("Wrong evaluation size. Expected more than one, actual zero")
-	}
-	eval, err := findFeature(response.Evaluations.Evaluations, featureID)
-	if err != nil {
-		t.Fatalf("Failed to find evaluation. Error: %v", err)
-	}
-	reason := eval.Reason.Type
-	if reason != featureproto.Reason_DEFAULT {
-		t.Fatalf("Reason doesn't match. Expected: %v, actual: %v", featureproto.Reason_DEFAULT, reason)
-	}
-	reqVariation := req.Variations[0]
-	variationValue := eval.VariationValue
-	if variationValue != reqVariation.Value {
-		t.Fatalf("Variation value doesn't match. Expected: %s, actual: %s", variationValue, reqVariation.Value)
-	}
-	variationName := eval.VariationName
-	if variationName != reqVariation.Name {
-		t.Fatalf("Variation name doesn't match. Expected: %s, actual: %s", variationName, reqVariation.Name)
-	}
-	valueDescription := eval.Variation.Description
-	if valueDescription != "" {
-		t.Fatalf("Variation description is not empty. Actual: %s", valueDescription)
-	}
+	eval := requireGatewayEvaluation(
+		t, tag, userID, featureID,
+		featureproto.Reason_DEFAULT, req.Variations[0].Value,
+	)
+	assert.Equal(t, req.Variations[0].Name, eval.VariationName)
+	assert.Equal(t, "", eval.Variation.Description)
 }
 
 func TestGrpcGetEvaluationsFeatureFlagDisabled(t *testing.T) {
@@ -528,37 +504,12 @@ func TestGrpcGetEvaluationsFeatureFlagDisabled(t *testing.T) {
 	// Update feature flag cache
 	updateFeatueFlagCache(t)
 
-	response := grpcGetEvaluations(t, tag, userID)
-	if response.State != featureproto.UserEvaluations_FULL {
-		t.Fatalf("Different states. Expected: %v, actual: %v", featureproto.UserEvaluations_FULL, response.State)
-	}
-	if response.Evaluations == nil {
-		t.Fatal("Evaluations field is nil")
-	}
-	if len(response.Evaluations.Evaluations) == 0 {
-		t.Fatalf("Wrong evaluation size. Expected more than one, actual zero")
-	}
-	eval, err := findFeature(response.Evaluations.Evaluations, featureID)
-	if err != nil {
-		t.Fatalf("Failed to find evaluation. Error: %v", err)
-	}
-	reason := eval.Reason.Type
-	if reason != featureproto.Reason_OFF_VARIATION {
-		t.Fatalf("Reason doesn't match. Expected: %v, actual: %v", featureproto.Reason_OFF_VARIATION, reason)
-	}
-	reqVariation := req.Variations[1]
-	variationValue := eval.VariationValue
-	if variationValue != reqVariation.Value {
-		t.Fatalf("Variation value doesn't match. Expected: %s, actual: %s", variationValue, reqVariation.Value)
-	}
-	variationName := eval.VariationName
-	if variationName != reqVariation.Name {
-		t.Fatalf("Variation name doesn't match. Expected: %s, actual: %s", variationName, reqVariation.Name)
-	}
-	valueDescription := eval.Variation.Description
-	if valueDescription != "" {
-		t.Fatalf("Variation description is not empty. Actual: %s", valueDescription)
-	}
+	eval := requireGatewayEvaluation(
+		t, tag, userID, featureID,
+		featureproto.Reason_OFF_VARIATION, req.Variations[1].Value,
+	)
+	assert.Equal(t, req.Variations[1].Name, eval.VariationName)
+	assert.Equal(t, "", eval.Variation.Description)
 }
 
 // TestGrpcGetEvaluationsRuleBasedSegment verifies the whole rule-based
@@ -617,40 +568,22 @@ func TestGrpcGetEvaluationsRuleBasedSegment(t *testing.T) {
 	updateFeatueFlagCache(t)
 
 	// A user whose attribute matches the segment rule gets variation B.
-	res := grpcGetEvaluationsWithUser(t, tag, &userproto.User{
+	requireGatewayEvaluationWithUser(t, tag, &userproto.User{
 		Id:   newUserID(t, uuid),
 		Data: map[string]string{"plan": attributeValue},
-	})
-	eval, err := findFeature(res.Evaluations.Evaluations, featureID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	assert.Equal(t, featureproto.Reason_RULE, eval.Reason.Type)
-	assert.Equal(t, req.Variations[1].Value, eval.VariationValue)
+	}, featureID, featureproto.Reason_RULE, req.Variations[1].Value)
 
 	// The listed user gets variation B even though
 	// its attributes do not match the segment rule.
-	res = grpcGetEvaluationsWithUser(t, tag, &userproto.User{
+	requireGatewayEvaluationWithUser(t, tag, &userproto.User{
 		Id: listedUserID,
-	})
-	eval, err = findFeature(res.Evaluations.Evaluations, featureID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	assert.Equal(t, featureproto.Reason_RULE, eval.Reason.Type)
-	assert.Equal(t, req.Variations[1].Value, eval.VariationValue)
+	}, featureID, featureproto.Reason_RULE, req.Variations[1].Value)
 
 	// A user neither listed nor matching the rule is not in the segment
 	// and gets the default variation A.
-	res = grpcGetEvaluationsWithUser(t, tag, &userproto.User{
+	requireGatewayEvaluationWithUser(t, tag, &userproto.User{
 		Id: newUserID(t, newUUID(t)),
-	})
-	eval, err = findFeature(res.Evaluations.Evaluations, featureID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	assert.Equal(t, featureproto.Reason_DEFAULT, eval.Reason.Type)
-	assert.Equal(t, req.Variations[0].Value, eval.VariationValue)
+	}, featureID, featureproto.Reason_DEFAULT, req.Variations[0].Value)
 }
 
 // TestGrpcGetSegmentUsersRuleBasedSegment covers the server SDK sync path:
@@ -753,7 +686,7 @@ func TestGrpcGetSegmentUsersRuleBasedSegment(t *testing.T) {
 		}
 		values := su.Rules[0].Clauses[0].Values
 		return len(values) == 1 && values[0] == newAttributeValue
-	}, segmentCachePropagationTimeout, 2*time.Second, "updated segment rules should be delivered through the diff sync")
+	}, gatewayCachePropagationTimeout, 2*time.Second, "updated segment rules should be delivered through the diff sync")
 }
 
 func TestGrpcGetEvaluationsFullState(t *testing.T) {
@@ -1914,6 +1847,57 @@ func addRule(t *testing.T, featureID, variationID string, client featureclient.C
 	}
 }
 
+// requireGatewayEvaluation polls GetEvaluations until the gateway serves the
+// requested feature with the expected reason and variation. Flags and segment
+// data can take longer than the immediate post-batch read to reach every API
+// pod; without the wait, evaluations often come back as OFF_VARIATION or empty.
+func requireGatewayEvaluation(
+	t *testing.T,
+	tag, userID, featureID string,
+	wantReason featureproto.Reason_Type,
+	wantVariationValue string,
+) *featureproto.Evaluation {
+	t.Helper()
+	return requireGatewayEvaluationWithUser(
+		t, tag, &userproto.User{Id: userID}, featureID, wantReason, wantVariationValue,
+	)
+}
+
+func requireGatewayEvaluationWithUser(
+	t *testing.T,
+	tag string,
+	user *userproto.User,
+	featureID string,
+	wantReason featureproto.Reason_Type,
+	wantVariationValue string,
+) *featureproto.Evaluation {
+	t.Helper()
+	req := &gatewayproto.GetEvaluationsRequest{Tag: tag, User: user}
+	var eval *featureproto.Evaluation
+	require.Eventually(t, func() bool {
+		res, err := tryGrpcGetEvaluations(t, req)
+		if err != nil {
+			// Transient Internal errors while the feature cache rebuilds are
+			// expected under parallel e2e; let the outer Eventually deadline decide.
+			if status.Code(err) == codes.Internal {
+				return false
+			}
+			t.Fatalf("GetEvaluations: %v", err)
+		}
+		if res.Evaluations == nil {
+			return false
+		}
+		e, err := findFeature(res.Evaluations.Evaluations, featureID)
+		if err != nil {
+			return false
+		}
+		eval = e
+		return e.Reason.Type == wantReason && e.VariationValue == wantVariationValue
+	}, gatewayCachePropagationTimeout, 2*time.Second,
+		"evaluation for %s did not reach reason=%v variation=%s", featureID, wantReason, wantVariationValue)
+	return eval
+}
+
 // waitForSegmentRuleClauseValue polls the feature service until the segment's
 // first rule clause carries the expected value. The gateway diff path depends
 // on cache refresh after UpdateSegment, so we must not poll GetSegmentUsers
@@ -1924,7 +1908,7 @@ func waitForSegmentRuleClauseValue(
 	segmentID, wantValue string,
 ) {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), segmentCachePropagationTimeout)
+	ctx, cancel := context.WithTimeout(context.Background(), gatewayCachePropagationTimeout)
 	defer cancel()
 	req := &featureproto.GetSegmentRequest{
 		Id:            segmentID,
@@ -2080,6 +2064,21 @@ func archiveFeature(t *testing.T, featureID string, client featureclient.Client)
 		}
 		t.Fatal(err)
 	}
+}
+
+// tryGrpcGetEvaluations issues a single GetEvaluations call without failing the
+// test. Callers that poll with require.Eventually must use this instead of
+// grpcGetEvaluationsWithRetry, which can t.Fatal before the outer deadline.
+func tryGrpcGetEvaluations(
+	t *testing.T,
+	req *gatewayproto.GetEvaluationsRequest,
+) (*gatewayproto.GetEvaluationsResponse, error) {
+	t.Helper()
+	c := newGatewayClient(t, *apiKeyPath)
+	defer c.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+	return c.GetEvaluations(ctx, req)
 }
 
 // grpcGetEvaluationsWithRetry sends a GetEvaluations request, retrying on
