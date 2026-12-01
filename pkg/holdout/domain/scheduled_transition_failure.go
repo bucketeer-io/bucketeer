@@ -127,7 +127,7 @@ func (f *ScheduledTransitionFailure) AppliesTo(group *featureproto.HoldoutGroup)
 	if f == nil || group == nil || f.Count == 0 {
 		return false
 	}
-	return f.pendingFor(group) || f.missedStartOf(group)
+	return f.pendingFor(group) || f.MissedStartOf(group)
 }
 
 // pendingFor reports whether the group is still in a status the transition
@@ -146,10 +146,13 @@ func (f *ScheduledTransitionFailure) pendingFor(group *featureproto.HoldoutGroup
 	return false
 }
 
-// missedStartOf reports whether f is about the start of the group and the
-// group was stopped without that start ever succeeding.
-func (f *ScheduledTransitionFailure) missedStartOf(group *featureproto.HoldoutGroup) bool {
-	return f.Transition == ScheduledStart &&
+// MissedStartOf reports whether f is about the start of the group and the
+// group was stopped without that start ever succeeding. f is the row stored
+// for the group, or nil. Every stop of a WAITING group stores such a row,
+// whether a start had failed or not, so the answer does not depend on Count.
+func (f *ScheduledTransitionFailure) MissedStartOf(group *featureproto.HoldoutGroup) bool {
+	return f != nil &&
+		f.Transition == ScheduledStart &&
 		f.StartMissed &&
 		group.GetStatus() == featureproto.HoldoutGroup_STOPPED &&
 		group.GetStartAt() == f.ScheduledAt
@@ -184,7 +187,7 @@ func RecordScheduledTransitionFailure(
 	repeats := stored != nil &&
 		stored.Transition == attempt.Transition &&
 		stored.ScheduledAt == attempt.ScheduledAt
-	describesGroup := attempt.pendingFor(group) || (repeats && stored.missedStartOf(group))
+	describesGroup := attempt.pendingFor(group) || (repeats && stored.MissedStartOf(group))
 	if !describesGroup {
 		return nil, false
 	}
