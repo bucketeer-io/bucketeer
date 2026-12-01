@@ -19390,6 +19390,14 @@
               {
                 "name": "HOLDOUT_GROUP_DELETED",
                 "integer": 2108
+              },
+              {
+                "name": "HOLDOUT_GROUP_COVERAGE_ENTRY_DISMISSED",
+                "integer": 2109
+              },
+              {
+                "name": "HOLDOUT_GROUP_COVERAGE_ENTRY_RESTORED",
+                "integer": 2110
               }
             ],
             "reserved_ids": [
@@ -23616,6 +23624,41 @@
               {
                 "id": 1,
                 "name": "id",
+                "type": "string"
+              }
+            ]
+          },
+          {
+            "name": "HoldoutGroupCoverageEntryDismissedEvent",
+            "fields": [
+              {
+                "id": 1,
+                "name": "id",
+                "type": "string"
+              },
+              {
+                "id": 2,
+                "name": "feature_id",
+                "type": "string"
+              },
+              {
+                "id": 3,
+                "name": "note",
+                "type": "string"
+              }
+            ]
+          },
+          {
+            "name": "HoldoutGroupCoverageEntryRestoredEvent",
+            "fields": [
+              {
+                "id": 1,
+                "name": "id",
+                "type": "string"
+              },
+              {
+                "id": 2,
+                "name": "feature_id",
                 "type": "string"
               }
             ]
@@ -30049,6 +30092,58 @@
             ]
           },
           {
+            "name": "HoldoutGroupScheduledTransitionFailure.Transition",
+            "enum_fields": [
+              {
+                "name": "TRANSITION_UNSPECIFIED"
+              },
+              {
+                "name": "START",
+                "integer": 1
+              },
+              {
+                "name": "START_ANALYSIS",
+                "integer": 2
+              },
+              {
+                "name": "STOP",
+                "integer": 3
+              }
+            ]
+          },
+          {
+            "name": "HoldoutGroupScheduledTransitionFailure.FailureReason",
+            "enum_fields": [
+              {
+                "name": "INTERNAL"
+              },
+              {
+                "name": "SEGMENT_NOT_FOUND",
+                "integer": 1
+              },
+              {
+                "name": "SEGMENT_UPLOADING",
+                "integer": 2
+              },
+              {
+                "name": "SEGMENT_TOO_LARGE",
+                "integer": 3
+              },
+              {
+                "name": "SERVING_GROUP_EXISTS",
+                "integer": 4
+              },
+              {
+                "name": "PERIOD_OVERLAP",
+                "integer": 5
+              },
+              {
+                "name": "TIMED_OUT",
+                "integer": 6
+              }
+            ]
+          },
+          {
             "name": "ListHoldoutGroupsRequest.OrderBy",
             "enum_fields": [
               {
@@ -30251,6 +30346,41 @@
                 "name": "features",
                 "type": "HoldoutGroupFeature",
                 "is_repeated": true
+              },
+              {
+                "id": 26,
+                "name": "last_scheduled_transition_failure",
+                "type": "HoldoutGroupScheduledTransitionFailure"
+              }
+            ]
+          },
+          {
+            "name": "HoldoutGroupScheduledTransitionFailure",
+            "fields": [
+              {
+                "id": 1,
+                "name": "transition",
+                "type": "Transition"
+              },
+              {
+                "id": 2,
+                "name": "reason",
+                "type": "FailureReason"
+              },
+              {
+                "id": 3,
+                "name": "first_failed_at",
+                "type": "int64"
+              },
+              {
+                "id": 4,
+                "name": "last_failed_at",
+                "type": "int64"
+              },
+              {
+                "id": 5,
+                "name": "count",
+                "type": "int32"
               }
             ]
           },
@@ -30899,6 +31029,264 @@
                 "type": "HoldoutGroup"
               }
             ]
+          },
+          {
+            "name": "HoldoutGroupCoverageEntry",
+            "fields": [
+              {
+                "id": 1,
+                "name": "feature_id",
+                "type": "string"
+              },
+              {
+                "id": 2,
+                "name": "feature_name",
+                "type": "string"
+              },
+              {
+                "id": 3,
+                "name": "feature_created_at",
+                "type": "int64"
+              },
+              {
+                "id": 4,
+                "name": "feature_enabled",
+                "type": "bool"
+              },
+              {
+                "id": 5,
+                "name": "feature_maintainer",
+                "type": "string"
+              },
+              {
+                "id": 6,
+                "name": "removed_at",
+                "type": "int64"
+              },
+              {
+                "id": 7,
+                "name": "other_holdout_group_id",
+                "type": "string"
+              },
+              {
+                "id": 8,
+                "name": "other_holdout_group_name",
+                "type": "string"
+              },
+              {
+                "id": 9,
+                "name": "dismissal",
+                "type": "HoldoutGroupCoverageDismissal"
+              }
+            ]
+          },
+          {
+            "name": "HoldoutGroupCoverageDismissal",
+            "fields": [
+              {
+                "id": 1,
+                "name": "holdout_group_id",
+                "type": "string"
+              },
+              {
+                "id": 2,
+                "name": "feature_id",
+                "type": "string"
+              },
+              {
+                "id": 3,
+                "name": "environment_id",
+                "type": "string"
+              },
+              {
+                "id": 4,
+                "name": "note",
+                "type": "string"
+              },
+              {
+                "id": 5,
+                "name": "dismissed_by",
+                "type": "string"
+              },
+              {
+                "id": 6,
+                "name": "dismissed_at",
+                "type": "int64"
+              }
+            ]
+          },
+          {
+            "name": "GetHoldoutGroupCoverageReportRequest",
+            "fields": [
+              {
+                "id": 1,
+                "name": "id",
+                "type": "string",
+                "options": [
+                  {
+                    "name": "(google.api.field_behavior)",
+                    "value": "REQUIRED"
+                  }
+                ]
+              },
+              {
+                "id": 2,
+                "name": "environment_id",
+                "type": "string",
+                "options": [
+                  {
+                    "name": "(google.api.field_behavior)",
+                    "value": "REQUIRED"
+                  }
+                ]
+              },
+              {
+                "id": 3,
+                "name": "page_size",
+                "type": "int64"
+              },
+              {
+                "id": 4,
+                "name": "cursor",
+                "type": "string"
+              },
+              {
+                "id": 5,
+                "name": "dismissed",
+                "type": "google.protobuf.BoolValue"
+              }
+            ]
+          },
+          {
+            "name": "GetHoldoutGroupCoverageReportResponse",
+            "fields": [
+              {
+                "id": 1,
+                "name": "period_start_at",
+                "type": "int64"
+              },
+              {
+                "id": 2,
+                "name": "period_end_at",
+                "type": "int64"
+              },
+              {
+                "id": 3,
+                "name": "entries",
+                "type": "HoldoutGroupCoverageEntry",
+                "is_repeated": true
+              },
+              {
+                "id": 4,
+                "name": "cursor",
+                "type": "string"
+              },
+              {
+                "id": 5,
+                "name": "total_count",
+                "type": "int64"
+              }
+            ]
+          },
+          {
+            "name": "DismissHoldoutGroupCoverageEntryRequest",
+            "fields": [
+              {
+                "id": 1,
+                "name": "id",
+                "type": "string",
+                "options": [
+                  {
+                    "name": "(google.api.field_behavior)",
+                    "value": "REQUIRED"
+                  }
+                ]
+              },
+              {
+                "id": 2,
+                "name": "environment_id",
+                "type": "string",
+                "options": [
+                  {
+                    "name": "(google.api.field_behavior)",
+                    "value": "REQUIRED"
+                  }
+                ]
+              },
+              {
+                "id": 3,
+                "name": "feature_id",
+                "type": "string",
+                "options": [
+                  {
+                    "name": "(google.api.field_behavior)",
+                    "value": "REQUIRED"
+                  }
+                ]
+              },
+              {
+                "id": 4,
+                "name": "note",
+                "type": "string",
+                "options": [
+                  {
+                    "name": "(google.api.field_behavior)",
+                    "value": "REQUIRED"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "name": "DismissHoldoutGroupCoverageEntryResponse",
+            "fields": [
+              {
+                "id": 1,
+                "name": "dismissal",
+                "type": "HoldoutGroupCoverageDismissal"
+              }
+            ]
+          },
+          {
+            "name": "RestoreHoldoutGroupCoverageEntryRequest",
+            "fields": [
+              {
+                "id": 1,
+                "name": "id",
+                "type": "string",
+                "options": [
+                  {
+                    "name": "(google.api.field_behavior)",
+                    "value": "REQUIRED"
+                  }
+                ]
+              },
+              {
+                "id": 2,
+                "name": "environment_id",
+                "type": "string",
+                "options": [
+                  {
+                    "name": "(google.api.field_behavior)",
+                    "value": "REQUIRED"
+                  }
+                ]
+              },
+              {
+                "id": 3,
+                "name": "feature_id",
+                "type": "string",
+                "options": [
+                  {
+                    "name": "(google.api.field_behavior)",
+                    "value": "REQUIRED"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "name": "RestoreHoldoutGroupCoverageEntryResponse"
           }
         ],
         "imports": [
@@ -38648,6 +39036,125 @@
                       {
                         "name": "operation_id",
                         "value": "web.v1.holdout_group.remove_features"
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "name": "GetHoldoutGroupCoverageReport",
+                "in_type": "GetHoldoutGroupCoverageReportRequest",
+                "out_type": "GetHoldoutGroupCoverageReportResponse",
+                "options": [
+                  {
+                    "name": "(google.api.http)",
+                    "aggregated": [
+                      {
+                        "name": "get",
+                        "value": "/v1/holdout_group/coverage_report"
+                      }
+                    ]
+                  },
+                  {
+                    "name": "(grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation)",
+                    "aggregated": [
+                      {
+                        "name": "summary",
+                        "value": "Get Holdout Group Coverage Report"
+                      },
+                      {
+                        "name": "description",
+                        "value": "List the flags created during the period of a holdout group that are not targets of the group. Requires Environment Viewer."
+                      },
+                      {
+                        "name": "tags",
+                        "value": "Holdout Group"
+                      },
+                      {
+                        "name": "operation_id",
+                        "value": "web.v1.holdout_group.coverage_report.get"
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "name": "DismissHoldoutGroupCoverageEntry",
+                "in_type": "DismissHoldoutGroupCoverageEntryRequest",
+                "out_type": "DismissHoldoutGroupCoverageEntryResponse",
+                "options": [
+                  {
+                    "name": "(google.api.http)",
+                    "aggregated": [
+                      {
+                        "name": "post",
+                        "value": "/v1/holdout_group/coverage_report/dismiss"
+                      },
+                      {
+                        "name": "body",
+                        "value": "*"
+                      }
+                    ]
+                  },
+                  {
+                    "name": "(grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation)",
+                    "aggregated": [
+                      {
+                        "name": "summary",
+                        "value": "Dismiss Holdout Group Coverage Entry"
+                      },
+                      {
+                        "name": "description",
+                        "value": "Dismiss an entry of the coverage report of a holdout group with a note. Requires Organization Admin."
+                      },
+                      {
+                        "name": "tags",
+                        "value": "Holdout Group"
+                      },
+                      {
+                        "name": "operation_id",
+                        "value": "web.v1.holdout_group.coverage_report.dismiss"
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "name": "RestoreHoldoutGroupCoverageEntry",
+                "in_type": "RestoreHoldoutGroupCoverageEntryRequest",
+                "out_type": "RestoreHoldoutGroupCoverageEntryResponse",
+                "options": [
+                  {
+                    "name": "(google.api.http)",
+                    "aggregated": [
+                      {
+                        "name": "post",
+                        "value": "/v1/holdout_group/coverage_report/restore"
+                      },
+                      {
+                        "name": "body",
+                        "value": "*"
+                      }
+                    ]
+                  },
+                  {
+                    "name": "(grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation)",
+                    "aggregated": [
+                      {
+                        "name": "summary",
+                        "value": "Restore Holdout Group Coverage Entry"
+                      },
+                      {
+                        "name": "description",
+                        "value": "Undo the dismissal of an entry of the coverage report of a holdout group. Requires Organization Admin."
+                      },
+                      {
+                        "name": "tags",
+                        "value": "Holdout Group"
+                      },
+                      {
+                        "name": "operation_id",
+                        "value": "web.v1.holdout_group.coverage_report.restore"
                       }
                     ]
                   }
