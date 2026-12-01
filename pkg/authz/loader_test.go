@@ -16,6 +16,7 @@ package authz
 
 import (
 	"context"
+	"strconv"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -221,6 +222,74 @@ func TestLookups(t *testing.T) {
 			actual, err := NewLookups(client).OrganizationOfProject(context.Background(), "proj-1")
 			assert.Equal(t, p.expectedErr, err)
 			assert.Equal(t, p.expected, actual)
+		})
+	}
+}
+
+func TestEnvironmentsOfOrganization(t *testing.T) {
+	t.Parallel()
+	unavailable := status.Error(codes.Unavailable, "environment service down")
+	page := func(from, to int, cursor string) *environmentproto.ListEnvironmentsV2Response {
+		resp := &environmentproto.ListEnvironmentsV2Response{Cursor: cursor}
+		for i := from; i < to; i++ {
+			resp.Environments = append(resp.Environments, &environmentproto.EnvironmentV2{
+				Id: "env-" + strconv.Itoa(i), Archived: i%2 == 0,
+			})
+		}
+		return resp
+	}
+	request := func(cursor string) *environmentproto.ListEnvironmentsV2Request {
+		return &environmentproto.ListEnvironmentsV2Request{
+			PageSize: environmentPageSize, Cursor: cursor, OrganizationId: "org-1",
+		}
+	}
+	patterns := []struct {
+		desc        string
+		setup       func(*environmentclientmock.MockClient)
+		expected    int
+		expectedErr error
+	}{
+		{
+			desc: "one page, archived included",
+			setup: func(c *environmentclientmock.MockClient) {
+				c.EXPECT().ListEnvironmentsV2(gomock.Any(), request("")).Return(page(0, 3, "3"), nil)
+			},
+			expected: 3,
+		},
+		{
+			desc: "no environments",
+			setup: func(c *environmentclientmock.MockClient) {
+				c.EXPECT().ListEnvironmentsV2(gomock.Any(), request("")).Return(page(0, 0, ""), nil)
+			},
+		},
+		{
+			desc: "two pages",
+			setup: func(c *environmentclientmock.MockClient) {
+				c.EXPECT().ListEnvironmentsV2(gomock.Any(), request("")).
+					Return(page(0, environmentPageSize, "500"), nil)
+				c.EXPECT().ListEnvironmentsV2(gomock.Any(), request("500")).
+					Return(page(environmentPageSize, environmentPageSize+1, "501"), nil)
+			},
+			expected: environmentPageSize + 1,
+		},
+		{
+			desc: "environment service fails",
+			setup: func(c *environmentclientmock.MockClient) {
+				c.EXPECT().ListEnvironmentsV2(gomock.Any(), gomock.Any()).Return(nil, unavailable)
+			},
+			expectedErr: unavailable,
+		},
+	}
+	for _, p := range patterns {
+		t.Run(p.desc, func(t *testing.T) {
+			client := environmentclientmock.NewMockClient(gomock.NewController(t))
+			p.setup(client)
+			actual, err := NewLookups(client).EnvironmentsOfOrganization(context.Background(), "org-1")
+			assert.Equal(t, p.expectedErr, err)
+			assert.Len(t, actual, p.expected)
+			for i, id := range actual {
+				assert.Equal(t, "env-"+strconv.Itoa(i), id)
+			}
 		})
 	}
 }

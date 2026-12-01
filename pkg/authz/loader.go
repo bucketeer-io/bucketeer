@@ -102,3 +102,27 @@ func (l *lookups) OrganizationOfProject(ctx context.Context, projectID string) (
 	}
 	return resp.GetProject().GetOrganizationId(), nil
 }
+
+const environmentPageSize = 500
+
+func (l *lookups) EnvironmentsOfOrganization(ctx context.Context, organizationID string) ([]string, error) {
+	var ids []string
+	cursor := ""
+	for {
+		resp, err := l.client.ListEnvironmentsV2(ctx, &environmentproto.ListEnvironmentsV2Request{
+			PageSize:       environmentPageSize,
+			Cursor:         cursor,
+			OrganizationId: organizationID,
+		})
+		if err != nil {
+			return nil, err
+		}
+		for _, environment := range resp.Environments {
+			ids = append(ids, environment.Id)
+		}
+		if len(resp.Environments) < environmentPageSize {
+			return ids, nil
+		}
+		cursor = resp.Cursor
+	}
+}
