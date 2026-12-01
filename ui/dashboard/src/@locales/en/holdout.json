@@ -362,6 +362,52 @@
     },
     "needs-admin": "Changing the group needs the organization admin role."
   },
+  "indicators": {
+    "badge": "Holdout",
+    "flag": {
+      "badge-serving": "This flag is subject to a holdout: <group/>",
+      "badge-waiting": "This flag will be subject to a holdout from {{startAt}}: <group/>",
+      "badge-serving-tooltip": "The users this holdout group holds out receive the variation \"{{variation}}\" of this flag whatever its targeting says, and also while the flag is off. The targeting applies to everyone else. Nothing about the holdout can be changed here: an organization admin changes it on the page of the group.",
+      "badge-waiting-tooltip": "From its start, the users this holdout group holds out receive the variation \"{{variation}}\" of this flag whatever its targeting says, and also while the flag is off. The targeting applies to everyone else. Nothing about the holdout can be changed here: an organization admin changes it on the page of the group.",
+      "disable-title": "Turning this flag off does not reach the users held out",
+      "disable-serving": "This flag is a target of the holdout group <group/>. The users the group holds out keep receiving the variation \"{{variation}}\" while the flag is off. To change that, an organization admin has to remove the flag from the group or stop the group.",
+      "disable-waiting": "This flag is a target of the holdout group <group/>, which starts at {{startAt}}. From then on the users the group holds out receive the variation \"{{variation}}\", also while the flag is off. To change that, an organization admin has to remove the flag from the group.",
+      "disable-owner": "The group was created and last changed by {{createdBy}}.",
+      "disable-owners": "The group was created by {{createdBy}} and last changed by {{updatedBy}}.",
+      "disable-unknown-title": "The holdout groups could not be read",
+      "disable-unknown": "It is not known whether a holdout group holds users out of this flag. If one does, those users keep receiving its holdout variation while the flag is off, and changing that takes an organization admin.",
+      "archive-blocked-title": "This flag cannot be archived",
+      "archive-blocked": "It is a target of the holdout group <group/>. An organization admin has to remove it from the group first.",
+      "holdout-variation": "Holdout variation",
+      "holdout-variation-tooltip": "The holdout group \"{{name}}\" serves this variation to the users it holds out.",
+      "variation-delete-blocked": "This variation cannot be deleted because the holdout group \"{{name}}\" serves it to the users it holds out. An organization admin has to remove the flag from the group first."
+    },
+    "segment": {
+      "locked-title": "This segment is locked by a holdout group",
+      "locked": "The holdout group <group/> is running or in its analysis period and holds out the users of this segment. Until the group stops, the segment cannot be changed or deleted, and no users can be uploaded to it.",
+      "locked-tooltip": "The holdout group \"{{name}}\" is running or in its analysis period and holds out the users of this segment. The segment cannot be changed or deleted until the group stops."
+    },
+    "experiment": {
+      "serving-title": "This experiment counts only the users outside the holdout",
+      "serving": "Its flag is a target of the holdout group <group/>. The users the group holds out are not counted in this experiment, and neither are their goal events, so the experiment has fewer users than it would have without the holdout.",
+      "waiting-title": "This experiment will count only the users outside the holdout",
+      "waiting": "Its flag is a target of the holdout group <group/>, which starts at {{startAt}}. From then on the users the group holds out are not counted in this experiment, and neither are their goal events.",
+      "serving-tooltip": "Counts only the users outside the holdout group \"{{name}}\".",
+      "waiting-tooltip": "From {{startAt}}, counts only the users outside the holdout group \"{{name}}\"."
+    },
+    "goal": {
+      "tag": "Holdout groups: {{count}}",
+      "connected": "Holdout Groups Connected",
+      "connected-desc": "This goal is measured by the following holdout groups:",
+      "in-use-desc": "A holdout group keeps the goals it measures in use from its start, also after it has stopped.",
+      "group": "Holdout group"
+    },
+    "debugger": {
+      "reason": "Holdout",
+      "reason-tooltip": "The user is held out by the holdout group \"{{name}}\", so the flag returned its holdout variation without applying its targeting.",
+      "reason-tooltip-unknown": "The user is held out by a holdout group, so the flag returned its holdout variation without applying its targeting."
+    }
+  },
   "errors": {
     "HoldoutNameRequired": "Enter a name.",
     "HoldoutNameTooLong": "The name is too long.",

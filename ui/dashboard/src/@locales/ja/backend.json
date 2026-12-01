@@ -186,6 +186,7 @@
         "VariationInUseByIndividualTargetingError": "このバリエーションは個別ターゲティングにユーザーが割り当てられているため削除できません。先に割り当てを解除してください。",
         "VariationInUseByPrerequisiteError": "このバリエーションはフラグ「{{featureName}}」の前提条件として使用されているため削除できません。先に該当フラグの前提条件を削除してください。",
         "VariationInUseByFeatureFlagRuleError": "このバリエーションはフラグ「{{featureName}}」のターゲティングルールで使用されているため削除できません。先に該当フラグのルールを削除してください。",
+        "VariationInUseByHoldoutError": "このバリエーションは、ホールドアウトグループ「{{holdoutGroupName}}」がホールドアウトするユーザーに返しているため削除できません。先にオーガニゼーションの管理者がフラグをグループから外す必要があります。",
         "StartAtIsAfterEndAt": "開始時間は終了時間以前を指定してください",
         "PeriodOutOfRange": "期間は過去30日以内を選択してください",
         "ProjectDisabled": "プロジェクトが無効化されています",

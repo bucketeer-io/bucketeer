@@ -160,6 +160,7 @@
         "VariationInUseByIndividualTargetingError": "This variation cannot be deleted because users are assigned to it in the individual targeting. Remove those users first.",
         "VariationInUseByPrerequisiteError": "This variation cannot be deleted because the flag \"{{featureName}}\" uses it as a prerequisite. Remove the prerequisite from that flag first.",
         "VariationInUseByFeatureFlagRuleError": "This variation cannot be deleted because the flag \"{{featureName}}\" uses it in a targeting rule. Remove the rule from that flag first.",
+        "VariationInUseByHoldoutError": "This variation cannot be deleted because the holdout group \"{{holdoutGroupName}}\" serves it to the users it holds out. An organization admin has to remove the flag from the group first.",
         "StartAtIsAfterEndAt": "Start at must be before end at",
         "PeriodOutOfRange": "The period must be within the last 30 days",
         "ProjectDisabled": "Project is disabled",

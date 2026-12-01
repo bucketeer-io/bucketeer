@@ -50,6 +50,8 @@ interface SortableRuleCardProps {
   situationOptions: SituationOption[];
   usedAttributeKeys: string[];
   sdkAttributeKeys: string[];
+  // True shows the rule without the means to move, remove or change it.
+  disabled: boolean;
   onChangeIndex: (type: 'increase' | 'decrease', index: number) => void;
   onRemove: (index: number) => void;
 }
@@ -61,6 +63,7 @@ const SortableRuleCard = ({
   situationOptions,
   usedAttributeKeys,
   sdkAttributeKeys,
+  disabled,
   onChangeIndex,
   onRemove
 }: SortableRuleCardProps) => {
@@ -71,7 +74,8 @@ const SortableRuleCard = ({
     transform,
     transition,
     isDragging
-  } = useSortable({ id: ruleKey });
+  } = useSortable({ id: ruleKey, disabled });
+  const isMovable = !disabled && rulesCount > 1;
 
   const style = {
     transform: CSS.Transform.toString(transform),
@@ -89,7 +93,7 @@ const SortableRuleCard = ({
       <Card>
         <div className="w-full h-8 flex items-center justify-between">
           <div className="flex items-center gap-x-2">
-            {rulesCount > 1 && (
+            {isMovable && (
               <div
                 className="flex-center cursor-grab active:cursor-grabbing text-gray-400 hover:text-gray-600 touch-none"
                 {...attributes}
@@ -106,7 +110,7 @@ const SortableRuleCard = ({
             </p>
           </div>
           <div className="flex items-center gap-x-2">
-            {rulesCount > 1 && (
+            {isMovable && (
               <div className="flex items-center gap-x-1">
                 {ruleIndex !== rulesCount - 1 && (
                   <div
@@ -134,16 +138,18 @@ const SortableRuleCard = ({
                 )}
               </div>
             )}
-            <div
-              className="flex-center cursor-pointer group"
-              onClick={() => onRemove(ruleIndex)}
-            >
-              <Icon
-                icon={IconClose}
-                size={'sm'}
-                className="flex-center text-gray-500 group-hover:text-gray-700"
-              />
-            </div>
+            {!disabled && (
+              <div
+                className="flex-center cursor-pointer group"
+                onClick={() => onRemove(ruleIndex)}
+              >
+                <Icon
+                  icon={IconClose}
+                  size={'sm'}
+                  className="flex-center text-gray-500 group-hover:text-gray-700"
+                />
+              </div>
+            )}
           </div>
         </div>
         <RuleClausesForm
@@ -152,13 +158,17 @@ const SortableRuleCard = ({
           situationOptions={situationOptions}
           usedAttributeKeys={usedAttributeKeys}
           sdkAttributeKeys={sdkAttributeKeys}
+          disabled={disabled}
         />
       </Card>
     </div>
   );
 };
 
-const SegmentRules = ({ disabled }: { disabled?: boolean }) => {
+// The rules of a segment. Disabled, they stay on the page to be read, by a
+// screen reader too, and every control that changes them is disabled or left
+// out.
+const SegmentRules = ({ disabled = false }: { disabled?: boolean }) => {
   const { t } = useTranslation(['form', 'common', 'table']);
   const { consoleAccount } = useAuth();
   const currentEnvironment = getCurrentEnvironment(consoleAccount!);
@@ -241,11 +251,7 @@ const SegmentRules = ({ disabled }: { disabled?: boolean }) => {
   );
 
   return (
-    <div
-      className={cn('flex flex-col w-full gap-y-4', {
-        'pointer-events-none opacity-50': disabled
-      })}
-    >
+    <div className="flex flex-col w-full gap-y-4">
       {fields.length > 0 && (
         <DndContext
           sensors={sensors}
@@ -272,6 +278,7 @@ const SegmentRules = ({ disabled }: { disabled?: boolean }) => {
                     situationOptions={segmentSituationOptions}
                     usedAttributeKeys={usedAttributeKeys}
                     sdkAttributeKeys={sdkAttributeKeys}
+                    disabled={disabled}
                     onChangeIndex={handleChangeIndex}
                     onRemove={remove}
                   />
@@ -284,6 +291,7 @@ const SegmentRules = ({ disabled }: { disabled?: boolean }) => {
       <Button
         type="button"
         variant={'text'}
+        disabled={disabled}
         className="w-fit gap-x-2 h-6 !p-0"
         onClick={() => append(createSegmentRule())}
       >
