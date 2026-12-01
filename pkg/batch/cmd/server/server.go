@@ -824,6 +824,11 @@ func (s *server) Run(ctx context.Context, metrics metrics.Metrics, logger *zap.L
 			nonPersistentRedisCaches,
 			jobs.WithLogger(logger),
 		),
+		holdoutjob.NewHoldoutSegmentSnapshotDeleter(
+			holdoutStorage,
+			jobs.WithTimeout(5*time.Minute),
+			jobs.WithLogger(logger),
+		),
 		logger,
 	)
 

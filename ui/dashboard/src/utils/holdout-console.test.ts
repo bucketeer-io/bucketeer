@@ -2,6 +2,7 @@ import { matchRoutes } from 'react-router';
 import { PAGE_PATH_ANY_NEW } from 'constants/routing';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
+  getHoldoutGroupDetailsPath,
   getHoldoutGroupNavigationPath,
   getHoldoutGroupRoutePaths
 } from './holdout-console';
@@ -56,6 +57,10 @@ describe('the holdout groups in the console', () => {
       expect(getHoldoutGroupRoutePaths()).toBeNull();
     });
 
+    it('has no URL for the page of a group', () => {
+      expect(getHoldoutGroupDetailsPath('production', 'group-1')).toBeNull();
+    });
+
     it('leads no URL to a page of the holdout groups', () => {
       for (const editable of [true, false]) {
         for (const url of HOLDOUT_URLS) {
@@ -83,6 +88,12 @@ describe('the holdout groups in the console', () => {
       expect(getHoldoutGroupNavigationPath('production')).toBe(
         '/production/holdouts'
       );
+    });
+
+    it('has a URL for the page of a group that leads to it', () => {
+      const path = getHoldoutGroupDetailsPath('production', 'group-1');
+      expect(path).toBe('/production/holdouts/group-1/overview');
+      expect(routeOf(path!.replace('/production', ''), false)).toBe('holdouts');
     });
 
     it('leads every URL of the holdout groups to their pages', () => {

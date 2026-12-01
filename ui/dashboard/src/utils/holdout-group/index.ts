@@ -3,6 +3,7 @@ export * from './coverage';
 export * from './errors';
 export * from './features';
 export * from './hash-ring';
+export * from './indicators';
 export * from './measurement';
 export * from './results';
 export * from './scheduled-transition-failure';

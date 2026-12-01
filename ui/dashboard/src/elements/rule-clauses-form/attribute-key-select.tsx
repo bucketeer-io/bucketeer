@@ -43,12 +43,14 @@ const AttributeKeySelect = ({
   createdOptions,
   sdkOptions,
   value,
+  disabled,
   onChange,
   onCreateOption
 }: {
   createdOptions: Option[];
   sdkOptions: Option[];
   value: Option;
+  disabled?: boolean;
   onChange: (v: string) => void;
   onCreateOption: (v: string) => void;
 }) => {
@@ -64,6 +66,7 @@ const AttributeKeySelect = ({
         }
       ]}
       classNamePrefix="react-select"
+      isDisabled={disabled}
       components={{
         MenuList: props => (
           <components.MenuList
