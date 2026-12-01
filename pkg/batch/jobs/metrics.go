@@ -54,6 +54,7 @@ const (
 	JobEvaluationDailyCountBackfiller = "evaluation_daily_count_backfiller"
 	JobHoldoutGroupStatusUpdater      = "holdout_group_status_updater"
 	JobHoldoutGroupCacher             = "holdout_group_cacher"
+	JobHoldoutSegmentSnapshotDeleter  = "holdout_segment_snapshot_deleter"
 
 	// Error types
 	ErrorTypeTimeout    = "Timeout"

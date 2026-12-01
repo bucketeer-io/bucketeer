@@ -21,6 +21,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/grpc/codes"
 	"google.golang.org/protobuf/types/known/wrapperspb"
 
 	featureclient "github.com/bucketeer-io/bucketeer/v2/pkg/feature/client"
@@ -124,6 +125,9 @@ func TestScheduledTransitionFailure(t *testing.T) {
 		waitUntilUnix(t, spec.startAt)
 		failing := waitForScheduledTransitionFailure(t, client, group.Id, 1)
 		require.Equal(t, featureproto.HoldoutGroup_WAITING, failing.Status)
+		// A flag created inside the window of the group, which is not one
+		// of its targets.
+		during := createEnabledFeature(t, client)
 
 		// Only now the window is closed. A new stop_at leaves the failure of
 		// the start: start_at is what that failure was scheduled for.
@@ -148,6 +152,16 @@ func TestScheduledTransitionFailure(t *testing.T) {
 		assert.GreaterOrEqual(t, failure.Count, failing.LastScheduledTransitionFailure.Count)
 		assert.Equal(t, failing.LastScheduledTransitionFailure.FirstFailedAt, failure.FirstFailedAt)
 		assert.GreaterOrEqual(t, failure.LastFailedAt, failing.LastScheduledTransitionFailure.LastFailedAt)
+
+		// The group held no user out, so its coverage report has an empty
+		// period and the flag created inside its window is not an entry.
+		entries, report := coverageReport(t, client, group.Id, nil)
+		assert.Empty(t, entries)
+		assert.Equal(t, stopped.StartAt, report.PeriodStartAt)
+		assert.Equal(t, report.PeriodStartAt, report.PeriodEndAt)
+		assert.Zero(t, report.TotalCount)
+		_, err := dismissCoverageEntry(t, client, group.Id, during.Id, "never started")
+		requireCode(t, err, codes.NotFound, "a group that never started has no entry to dismiss")
 
 		archived := archiveHoldoutGroup(t, client, group.Id)
 		require.NotNil(t, archived.LastScheduledTransitionFailure, "archiving the group leaves the failure")

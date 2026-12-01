@@ -411,6 +411,9 @@ batch-server:
       - name: holdout-group-cacher
         jobId: HoldoutGroupCacher
         schedule: "* * * * *"
+      - name: holdout-segment-snapshot-deleter
+        jobId: HoldoutSegmentSnapshotDeleter
+        schedule: "15 3 * * *"
       - name: auto-ops-rules-cacher
         jobId: AutoOpsRulesCacher
         schedule: "* * * * *"

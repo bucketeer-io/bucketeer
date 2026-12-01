@@ -10322,6 +10322,10 @@
               {
                 "name": "HoldoutGroupCacher",
                 "integer": 24
+              },
+              {
+                "name": "HoldoutSegmentSnapshotDeleter",
+                "integer": 25
               }
             ],
             "reserved_ids": [
