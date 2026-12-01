@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/encoding/protojson"
 
 	gwapi "github.com/bucketeer-io/bucketeer/v2/pkg/api/api"
@@ -29,6 +30,58 @@ import (
 	userproto "github.com/bucketeer-io/bucketeer/v2/proto/user"
 	"github.com/bucketeer-io/bucketeer/v2/test/e2e/util"
 )
+
+func requireRESTEvaluations(
+	t *testing.T,
+	tag, userID string,
+	ok func(*featureproto.UserEvaluations) bool,
+	msgAndArgs ...interface{},
+) *featureproto.UserEvaluations {
+	t.Helper()
+	var evals *featureproto.UserEvaluations
+	require.Eventually(t, func() bool {
+		response := util.GetEvaluations(t, tag, userID, *gatewayAddr, *apiKeyPath)
+		if response.Evaluations == nil {
+			return false
+		}
+		if !ok(response.Evaluations) {
+			return false
+		}
+		evals = response.Evaluations
+		return true
+	}, gatewayCachePropagationTimeout, 2*time.Second, msgAndArgs...)
+	return evals
+}
+
+type restEvaluationsSnapshot struct {
+	Evaluations       *featureproto.UserEvaluations
+	UserEvaluationsID string
+}
+
+func requireRESTEvaluationsRaw(
+	t *testing.T,
+	body map[string]interface{},
+	ok func(*featureproto.UserEvaluations) bool,
+	msgAndArgs ...interface{},
+) *restEvaluationsSnapshot {
+	t.Helper()
+	var snap *restEvaluationsSnapshot
+	require.Eventually(t, func() bool {
+		response := util.GetEvaluationsRaw(t, body, *gatewayAddr, *apiKeyPath)
+		if response.Evaluations == nil {
+			return false
+		}
+		if !ok(response.Evaluations) {
+			return false
+		}
+		snap = &restEvaluationsSnapshot{
+			Evaluations:       response.Evaluations,
+			UserEvaluationsID: response.UserEvaluationsID,
+		}
+		return true
+	}, gatewayCachePropagationTimeout, 2*time.Second, msgAndArgs...)
+	return snap
+}
 
 func TestGetEvaluationsFeatureFlagEnabled(t *testing.T) {
 	t.Parallel()
@@ -44,22 +97,18 @@ func TestGetEvaluationsFeatureFlagEnabled(t *testing.T) {
 	enableFeature(t, featureID, client)
 	// Update feature flag cache
 	updateFeatueFlagCache(t)
-	response := util.GetEvaluations(t, tag, userID, *gatewayAddr, *apiKeyPath)
-
-	if response.Evaluations == nil {
-		t.Fatal("Evaluations field is nil")
-	}
-	if len(response.Evaluations.Evaluations) == 0 {
-		t.Fatalf("Wrong evaluation size. Expected more than one, actual zero")
-	}
-	eval, err := findFeature(response.Evaluations.Evaluations, featureID)
+	evals := requireRESTEvaluations(t, tag, userID, func(e *featureproto.UserEvaluations) bool {
+		if len(e.Evaluations) == 0 {
+			return false
+		}
+		ev, err := findFeature(e.Evaluations, featureID)
+		return err == nil && ev.Reason.Type == featureproto.Reason_DEFAULT
+	}, "enabled feature %s should evaluate with DEFAULT", featureID)
+	eval, err := findFeature(evals.Evaluations, featureID)
 	if err != nil {
-		t.Fatalf("Failed to find evaluation. Error: %v", err)
+		t.Fatal(err)
 	}
-	reason := eval.Reason.Type
-	if reason != featureproto.Reason_DEFAULT {
-		t.Fatalf("Reason doesn't match. Expected: %v, actual: %v", featureproto.Reason_DEFAULT, reason)
-	}
+	assert.Equal(t, featureproto.Reason_DEFAULT, eval.Reason.Type)
 }
 
 func TestGetEvaluationsFeatureFlagDisabled(t *testing.T) {
@@ -75,22 +124,18 @@ func TestGetEvaluationsFeatureFlagDisabled(t *testing.T) {
 	addTag(t, tag, featureID, client)
 	// Update feature flag cache
 	updateFeatueFlagCache(t)
-	response := util.GetEvaluations(t, tag, userID, *gatewayAddr, *apiKeyPath)
-
-	if response.Evaluations == nil {
-		t.Fatal("Evaluations field is nil")
-	}
-	if len(response.Evaluations.Evaluations) == 0 {
-		t.Fatalf("Wrong evaluation size. Expected more than one, actual zero")
-	}
-	eval, err := findFeature(response.Evaluations.Evaluations, featureID)
+	evals := requireRESTEvaluations(t, tag, userID, func(e *featureproto.UserEvaluations) bool {
+		if len(e.Evaluations) == 0 {
+			return false
+		}
+		ev, err := findFeature(e.Evaluations, featureID)
+		return err == nil && ev.Reason.Type == featureproto.Reason_OFF_VARIATION
+	}, "disabled feature %s should evaluate with OFF_VARIATION", featureID)
+	eval, err := findFeature(evals.Evaluations, featureID)
 	if err != nil {
-		t.Fatalf("Failed to find evaluation. Error: %v", err)
+		t.Fatal(err)
 	}
-	reason := eval.Reason.Type
-	if reason != featureproto.Reason_OFF_VARIATION {
-		t.Fatalf("Reason doesn't match. Expected: %v, actual: %v", featureproto.Reason_OFF_VARIATION, reason)
-	}
+	assert.Equal(t, featureproto.Reason_OFF_VARIATION, eval.Reason.Type)
 }
 
 func TestGetEvaluationsFullState(t *testing.T) {
@@ -104,15 +149,10 @@ func TestGetEvaluationsFullState(t *testing.T) {
 	createFeatureWithTag(t, tag, featureID)
 	featureID2 := newFeatureID(t, newUUID(t))
 	createFeatureWithTag(t, tag, featureID2)
-	response := util.GetEvaluations(t, tag, userID, *gatewayAddr, *apiKeyPath)
-
-	if response.Evaluations == nil {
-		t.Fatal("Evaluations field is nil")
-	}
-	evaluationSize := len(response.Evaluations.Evaluations)
-	if evaluationSize < 2 {
-		t.Fatalf("Wrong evaluation size. Expected 2, actual: %d", evaluationSize)
-	}
+	evals := requireRESTEvaluations(t, tag, userID, func(e *featureproto.UserEvaluations) bool {
+		return e != nil && len(e.Evaluations) >= 2
+	}, "both tagged features should appear in REST GetEvaluations")
+	assert.GreaterOrEqual(t, len(evals.Evaluations), 2)
 }
 
 func TestGetEvaluation(t *testing.T) {

@@ -700,17 +700,16 @@ func TestGrpcGetEvaluationsFullState(t *testing.T) {
 	createFeatureWithTag(t, tag, featureID)
 	featureID2 := newFeatureID(t, newUUID(t))
 	createFeatureWithTag(t, tag, featureID2)
-	response := grpcGetEvaluations(t, tag, userID)
-	if response.State != featureproto.UserEvaluations_FULL {
-		t.Fatalf("Different states. Expected: %v, actual: %v", featureproto.UserEvaluations_FULL, response.State)
+	req := &gatewayproto.GetEvaluationsRequest{
+		Tag:  tag,
+		User: &userproto.User{Id: userID},
 	}
-	if response.Evaluations == nil {
-		t.Fatal("Evaluations field is nil")
-	}
-	evaluationSize := len(response.Evaluations.Evaluations)
-	if evaluationSize < 2 {
-		t.Fatalf("Wrong evaluation size. Expected more than two, actual: %d", evaluationSize)
-	}
+	response := requireGatewayEvaluationsResponse(t, req, func(res *gatewayproto.GetEvaluationsResponse) bool {
+		return res.State == featureproto.UserEvaluations_FULL &&
+			res.Evaluations != nil &&
+			len(res.Evaluations.Evaluations) >= 2
+	}, "tagged features should appear in full-state GetEvaluations")
+	assert.Equal(t, featureproto.UserEvaluations_FULL, response.State)
 }
 
 func TestGrpcGetEvaluationsByEvaluatedAt(t *testing.T) {
@@ -739,22 +738,19 @@ func TestGrpcGetEvaluationsByEvaluatedAt(t *testing.T) {
 	// This keeps the "older feature is filtered out" assertion meaningful
 	// even with the wider featureFlagDiffGracePeriod (10 min by default).
 	prevEvalAt := feature1UpdatedAt + evaluatedAtGracePeriodSeconds + 1
-	response := grpcGetEvaluationsByEvaluatedAt(t, tag, userID, "userEvaluationsID", prevEvalAt, false)
-	if response.Evaluations == nil {
-		t.Fatal("Evaluations field is nil")
-	}
-	if len(response.Evaluations.Evaluations) == 0 {
-		t.Fatalf("Wrong evaluation size. Expected more than one, actual zero")
-	}
-	if contains(response.Evaluations.Evaluations, featureID) {
-		t.Fatalf("Evaluation should not contain the evaluation of feature: %s", featureID)
-	}
-	if !contains(response.Evaluations.Evaluations, featureID2) {
-		t.Fatalf("Evaluation should contain the evaluation of feature: %s", featureID2)
-	}
-	if response.Evaluations.ForceUpdate {
-		t.Fatal("ForceUpdate should be false")
-	}
+	evalReq := evaluationsByEvaluatedAtRequest(tag, userID, "userEvaluationsID", prevEvalAt, false)
+	response := requireGatewayEvaluationsResponse(t, evalReq, func(res *gatewayproto.GetEvaluationsResponse) bool {
+		if res.Evaluations == nil || len(res.Evaluations.Evaluations) == 0 {
+			return false
+		}
+		if contains(res.Evaluations.Evaluations, featureID) {
+			return false
+		}
+		if !contains(res.Evaluations.Evaluations, featureID2) {
+			return false
+		}
+		return !res.Evaluations.ForceUpdate
+	}, "evaluated-at diff should include only feature %s", featureID2)
 	eval, err := findFeature(response.Evaluations.Evaluations, featureID2)
 	if err != nil {
 		t.Fatalf("Failed to find evaluation. Error: %v", err)
@@ -811,32 +807,23 @@ func TestGrpcGetEvaluationsByEvaluatedAtIncludingArchivedFeature(t *testing.T) {
 	// feature 2 (created >=3s later) is included by the diff filter
 	// even with the wider featureFlagDiffGracePeriod (10 min default).
 	prevEvalAt := feature1UpdatedAt + evaluatedAtGracePeriodSeconds + 1
-	response := grpcGetEvaluationsByEvaluatedAt(t, tag, userID, "userEvaluationsID", prevEvalAt, false)
-	if response.Evaluations == nil {
-		t.Fatal("Evaluations field is nil")
-	}
-	if len(response.Evaluations.ArchivedFeatureIds) == 0 {
-		t.Fatal("Evaluation is empty")
-	}
-	containsFeatureID := false
-	containsFeatureID2 := false
-	for _, archivedID := range response.Evaluations.ArchivedFeatureIds {
-		if archivedID == featureID {
-			containsFeatureID = true
+	evalReq := evaluationsByEvaluatedAtRequest(tag, userID, "userEvaluationsID", prevEvalAt, false)
+	response := requireGatewayEvaluationsResponse(t, evalReq, func(res *gatewayproto.GetEvaluationsResponse) bool {
+		if res.Evaluations == nil || len(res.Evaluations.ArchivedFeatureIds) == 0 {
+			return false
 		}
-		if archivedID == featureID2 {
-			containsFeatureID2 = true
+		hasOlder, hasNewer := false, false
+		for _, archivedID := range res.Evaluations.ArchivedFeatureIds {
+			if archivedID == featureID {
+				hasOlder = true
+			}
+			if archivedID == featureID2 {
+				hasNewer = true
+			}
 		}
-	}
-	if containsFeatureID {
-		t.Fatalf("ArchivedFeaturesIds should not contain %s", featureID)
-	}
-	if !containsFeatureID2 {
-		t.Fatalf("ArchivedFeaturesIds should contain %s", featureID2)
-	}
-	if response.Evaluations.ForceUpdate {
-		t.Fatal("ForceUpdate should be false")
-	}
+		return !hasOlder && hasNewer && !res.Evaluations.ForceUpdate
+	}, "evaluated-at diff archived list should include only %s", featureID2)
+	assert.NotEmpty(t, response.Evaluations.ArchivedFeatureIds)
 }
 
 func TestGrpcGetEvaluationsByUserAttributesUpdated(t *testing.T) {
@@ -861,25 +848,20 @@ func TestGrpcGetEvaluationsByUserAttributesUpdated(t *testing.T) {
 	featureID2 := newFeatureID(t, newUUID(t))
 	createFeatureWithRule(t, tag, featureID2)
 	prevEvalAt := feature1UpdatedAt + evaluatedAtGracePeriodSeconds + 1
-	response := grpcGetEvaluationsByEvaluatedAt(t, tag, userID, "userEvaluationsID", prevEvalAt, true)
-	if response.State != featureproto.UserEvaluations_FULL {
-		t.Fatalf("Different states. Expected: %v, actual: %v", featureproto.UserEvaluations_FULL, response.State)
-	}
-	if response.Evaluations == nil {
-		t.Fatal("Evaluations field is nil")
-	}
-	if len(response.Evaluations.Evaluations) == 0 {
-		t.Fatal("Evaluation is empty")
-	}
-	if contains(response.Evaluations.Evaluations, featureID) {
-		t.Fatalf("Evaluation should not contain the evaluation of feature that doesn't have rules: %s", featureID)
-	}
-	if !contains(response.Evaluations.Evaluations, featureID2) {
-		t.Fatalf("Evaluation should contain the evaluation of feature that has rules: %s", featureID2)
-	}
-	if response.Evaluations.ForceUpdate {
-		t.Fatal("ForceUpdate should be false")
-	}
+	evalReq := evaluationsByEvaluatedAtRequest(tag, userID, "userEvaluationsID", prevEvalAt, true)
+	requireGatewayEvaluationsResponse(t, evalReq, func(res *gatewayproto.GetEvaluationsResponse) bool {
+		if res.State != featureproto.UserEvaluations_FULL ||
+			res.Evaluations == nil || len(res.Evaluations.Evaluations) == 0 {
+			return false
+		}
+		if contains(res.Evaluations.Evaluations, featureID) {
+			return false
+		}
+		if !contains(res.Evaluations.Evaluations, featureID2) {
+			return false
+		}
+		return !res.Evaluations.ForceUpdate
+	}, "user-attributes-updated diff should include only rule-based feature %s", featureID2)
 }
 
 func TestGrpcGetEvaluationsWithPreviousEvaluation31daysAgo(t *testing.T) {
@@ -893,13 +875,11 @@ func TestGrpcGetEvaluationsWithPreviousEvaluation31daysAgo(t *testing.T) {
 	featureID := newFeatureID(t, uuid)
 	createFeatureWithTag(t, tag, featureID)
 	updateFeatueFlagCache(t)
-	response := grpcGetEvaluationsByEvaluatedAt(t, tag, userID, "userEvaluationsID", prevEvalAt, false)
-	if response.Evaluations == nil {
-		t.Fatal("Evaluations field is nil")
-	}
-	if !response.Evaluations.ForceUpdate {
-		t.Fatal("ForceUpdate should be true because the previous evaluation is performed 31days ago")
-	}
+	evalReq := evaluationsByEvaluatedAtRequest(tag, userID, "userEvaluationsID", prevEvalAt, false)
+	response := requireGatewayEvaluationsResponse(t, evalReq, func(res *gatewayproto.GetEvaluationsResponse) bool {
+		return res.Evaluations != nil && res.Evaluations.ForceUpdate
+	}, "stale evaluatedAt should force a full update")
+	assert.True(t, response.Evaluations.ForceUpdate)
 }
 
 func TestGrpcGetEvaluationsWithEvaluatedAtIsZero(t *testing.T) {
@@ -914,13 +894,11 @@ func TestGrpcGetEvaluationsWithEvaluatedAtIsZero(t *testing.T) {
 	featureID := newFeatureID(t, uuid)
 	createFeatureWithTag(t, tag, featureID)
 	updateFeatueFlagCache(t)
-	response := grpcGetEvaluationsByEvaluatedAt(t, tag, userID, userEvaluationsID, prevEvalAt, false)
-	if response.Evaluations == nil {
-		t.Fatal("Evaluations field is nil")
-	}
-	if !response.Evaluations.ForceUpdate {
-		t.Fatal("ForceUpdate should be true because the evaluatedAt is zero, which means that previous evaluation is performed more than 30 days ago.")
-	}
+	evalReq := evaluationsByEvaluatedAtRequest(tag, userID, userEvaluationsID, prevEvalAt, false)
+	response := requireGatewayEvaluationsResponse(t, evalReq, func(res *gatewayproto.GetEvaluationsResponse) bool {
+		return res.Evaluations != nil && res.Evaluations.ForceUpdate
+	}, "evaluatedAt zero should force a full update")
+	assert.True(t, response.Evaluations.ForceUpdate)
 }
 
 func TestGrpcGetEvaluationsWithEmptyUserEvaluationsID(t *testing.T) {
@@ -935,13 +913,11 @@ func TestGrpcGetEvaluationsWithEmptyUserEvaluationsID(t *testing.T) {
 	featureID := newFeatureID(t, uuid)
 	createFeatureWithTag(t, tag, featureID)
 	updateFeatueFlagCache(t)
-	response := grpcGetEvaluationsByEvaluatedAt(t, tag, userID, userEvaluationsID, prevEvalAt, false)
-	if response.Evaluations == nil {
-		t.Fatal("Evaluations field is nil")
-	}
-	if !response.Evaluations.ForceUpdate {
-		t.Fatal("ForceUpdate should be true because the UserEvaluationsID is empty")
-	}
+	evalReq := evaluationsByEvaluatedAtRequest(tag, userID, userEvaluationsID, prevEvalAt, false)
+	response := requireGatewayEvaluationsResponse(t, evalReq, func(res *gatewayproto.GetEvaluationsResponse) bool {
+		return res.Evaluations != nil && res.Evaluations.ForceUpdate
+	}, "empty user evaluations id should force a full update")
+	assert.True(t, response.Evaluations.ForceUpdate)
 }
 
 func TestGrpcGetEvaluationsWithoutTag(t *testing.T) {
@@ -959,22 +935,15 @@ func TestGrpcGetEvaluationsWithoutTag(t *testing.T) {
 	createFeatureWithTag(t, tag2, featureID2)
 
 	prevEvalAt := time.Now().Add(-5 * time.Minute).Unix()
-	response := grpcGetEvaluationsByEvaluatedAt(t, "", userID, "userEvaluationsID", prevEvalAt, false)
-	if response.Evaluations == nil {
-		t.Fatal("Evaluations field is nil")
-	}
-	if len(response.Evaluations.Evaluations) == 0 {
-		t.Fatalf("Wrong evaluation size. Expected more than one, actual zero")
-	}
-	if !contains(response.Evaluations.Evaluations, featureID) {
-		t.Fatalf("Evaluation should contain the evaluation of feature: %s", featureID)
-	}
-	if !contains(response.Evaluations.Evaluations, featureID2) {
-		t.Fatalf("Evaluation should contain the evaluation of feature: %s", featureID2)
-	}
-	if response.Evaluations.ForceUpdate {
-		t.Fatal("ForceUpdate should be false")
-	}
+	evalReq := evaluationsByEvaluatedAtRequest("", userID, "userEvaluationsID", prevEvalAt, false)
+	requireGatewayEvaluationsResponse(t, evalReq, func(res *gatewayproto.GetEvaluationsResponse) bool {
+		if res.Evaluations == nil || len(res.Evaluations.Evaluations) == 0 {
+			return false
+		}
+		return contains(res.Evaluations.Evaluations, featureID) &&
+			contains(res.Evaluations.Evaluations, featureID2) &&
+			!res.Evaluations.ForceUpdate
+	}, "untagged GetEvaluations should list features from every tag")
 }
 
 func TestGrpcGetEvaluation(t *testing.T) {
@@ -1847,6 +1816,51 @@ func addRule(t *testing.T, featureID, variationID string, client featureclient.C
 	}
 }
 
+func evaluationsByEvaluatedAtRequest(
+	tag, userID, userEvaluationsID string,
+	prevEvalAt int64,
+	userAttributesUpdated bool,
+) *gatewayproto.GetEvaluationsRequest {
+	return &gatewayproto.GetEvaluationsRequest{
+		UserEvaluationsId: userEvaluationsID,
+		User:              &userproto.User{Id: userID},
+		UserEvaluationCondition: &gatewayproto.GetEvaluationsRequest_UserEvaluationCondition{
+			EvaluatedAt:           prevEvalAt,
+			UserAttributesUpdated: userAttributesUpdated,
+		},
+		Tag: tag,
+	}
+}
+
+// requireGatewayEvaluationsResponse polls GetEvaluations until ok(res) is true.
+// Use this instead of a single grpcGetEvaluations* call after flag or segment
+// writes; require.Eventually must not call helpers that t.Fatal on transient
+// Internal errors from a rebuilding cache.
+func requireGatewayEvaluationsResponse(
+	t *testing.T,
+	req *gatewayproto.GetEvaluationsRequest,
+	ok func(*gatewayproto.GetEvaluationsResponse) bool,
+	msgAndArgs ...interface{},
+) *gatewayproto.GetEvaluationsResponse {
+	t.Helper()
+	var res *gatewayproto.GetEvaluationsResponse
+	require.Eventually(t, func() bool {
+		r, err := tryGrpcGetEvaluations(t, req)
+		if err != nil {
+			if status.Code(err) == codes.Internal {
+				return false
+			}
+			t.Fatalf("GetEvaluations: %v", err)
+		}
+		if !ok(r) {
+			return false
+		}
+		res = r
+		return true
+	}, gatewayCachePropagationTimeout, 2*time.Second, msgAndArgs...)
+	return res
+}
+
 // requireGatewayEvaluation polls GetEvaluations until the gateway serves the
 // requested feature with the expected reason and variation. Flags and segment
 // data can take longer than the immediate post-batch read to reach every API
@@ -1874,16 +1888,7 @@ func requireGatewayEvaluationWithUser(
 	t.Helper()
 	req := &gatewayproto.GetEvaluationsRequest{Tag: tag, User: user}
 	var eval *featureproto.Evaluation
-	require.Eventually(t, func() bool {
-		res, err := tryGrpcGetEvaluations(t, req)
-		if err != nil {
-			// Transient Internal errors while the feature cache rebuilds are
-			// expected under parallel e2e; let the outer Eventually deadline decide.
-			if status.Code(err) == codes.Internal {
-				return false
-			}
-			t.Fatalf("GetEvaluations: %v", err)
-		}
+	requireGatewayEvaluationsResponse(t, req, func(res *gatewayproto.GetEvaluationsResponse) bool {
 		if res.Evaluations == nil {
 			return false
 		}
@@ -1891,10 +1896,12 @@ func requireGatewayEvaluationWithUser(
 		if err != nil {
 			return false
 		}
+		if e.Reason.Type != wantReason || e.VariationValue != wantVariationValue {
+			return false
+		}
 		eval = e
-		return e.Reason.Type == wantReason && e.VariationValue == wantVariationValue
-	}, gatewayCachePropagationTimeout, 2*time.Second,
-		"evaluation for %s did not reach reason=%v variation=%s", featureID, wantReason, wantVariationValue)
+		return true
+	}, "evaluation for %s did not reach reason=%v variation=%s", featureID, wantReason, wantVariationValue)
 	return eval
 }
 
@@ -2199,16 +2206,9 @@ func grpcGetEvaluationsByEvaluatedAt(
 	userAttributesUpdated bool,
 ) *gatewayproto.GetEvaluationsResponse {
 	t.Helper()
-	req := &gatewayproto.GetEvaluationsRequest{
-		UserEvaluationsId: userEvaluationsID,
-		User:              &userproto.User{Id: userID},
-		UserEvaluationCondition: &gatewayproto.GetEvaluationsRequest_UserEvaluationCondition{
-			EvaluatedAt:           evaluatedAt,
-			UserAttributesUpdated: userAttributesUpdated,
-		},
-		Tag: tag,
-	}
-	return grpcGetEvaluationsWithRetry(t, req)
+	return grpcGetEvaluationsWithRetry(t, evaluationsByEvaluatedAtRequest(
+		tag, userID, userEvaluationsID, evaluatedAt, userAttributesUpdated,
+	))
 }
 
 func grpcGetEvaluation(t *testing.T, tag, featureID, userID string) *gatewayproto.GetEvaluationResponse {

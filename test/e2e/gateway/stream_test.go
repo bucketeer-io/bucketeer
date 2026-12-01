@@ -43,8 +43,9 @@ const (
 	sseEventError     = "error"
 	sseEventHeartbeat = "heartbeat"
 
-	// Set longer timeouts for put and patch to prevent flaky tests.
-	initialPutTimeout = 30 * time.Second
+	// Match gatewayCachePropagationTimeout: the initial PUT must wait for flags
+	// written by parallel tests to reach the gateway L1 cache.
+	initialPutTimeout = gatewayCachePropagationTimeout
 	patchTimeout      = 60 * time.Second
 	// The server heartbeat interval defaults to 25s (charts/api/values.yaml).
 	heartbeatTimeout = 40 * time.Second
@@ -75,7 +76,10 @@ func TestStreamInitialPut(t *testing.T) {
 	userID := newUserID(t, uuid)
 	// Connect and receive PUT
 	stream := connectStream(t, newStreamBody(tag, userID))
-	put := stream.waitForEvent(t, sseEventPut, initialPutTimeout, nil)
+	put := stream.waitForEvent(t, sseEventPut, initialPutTimeout, func(evt *gatewayproto.StreamEvaluationsEvent) bool {
+		_, err := findFeature(evt.Evaluations.Evaluations, featureID)
+		return err == nil
+	})
 	if put.UserEvaluationsId == "" {
 		t.Fatal("UserEvaluationsId is empty")
 	}
