@@ -91,6 +91,7 @@
   },
   "tabs": {
     "overview": "Overview",
+    "results": "Results",
     "coverage-report": "Coverage report"
   },
   "actions": {
@@ -182,6 +183,79 @@
     "remove-serving": "Held-out users get the normal evaluation of this flag from their next evaluation.",
     "remove-measured": "This changes what is measured: from now on the held-out users also get this flag, so the rest of the period no longer shows the effect of holding it out. The time of the removal is recorded.",
     "remove-not-measured": "If you analyze the group externally, take the time of the removal into account: from now on the held-out users also get this flag."
+  },
+  "results": {
+    "period": {
+      "whole": "Whole period",
+      "whole-desc": "The result over the whole time the group holds users out.",
+      "analysis": "Analysis period",
+      "analysis-desc": "The result over the analysis period, in which no target flag is added."
+    },
+    "variation": {
+      "in-holdout": "Held out",
+      "matched-range": "Comparison range",
+      "all-other-users": "All other users"
+    },
+    "observational": {
+      "badge": "Observational",
+      "title": "These results are observational",
+      "desc": "The users of the segment were not chosen at random. A difference between them and the other users shows how the two sets of users differ as well as the effect of your features, so it cannot be read like the result of an experiment."
+    },
+    "not-measured": {
+      "title": "This group is analyzed externally",
+      "desc": "The group has no goals, so Bucketeer stores nothing for the measurement and has no result to show.",
+      "how": "The SDK returns the reason HOLDOUT for a held-out user on a target flag. Record that reason in your own analytics and compare those users with the rest.",
+      "sdk": "The server SDKs and the JavaScript SDK return this reason. The Android and iOS SDKs, and the Flutter SDK that is built on them, hold the user out but return another reason, so their held-out users cannot be found this way.",
+      "add-goals": "Goals can still be added to this group. Bucketeer then measures it from that moment."
+    },
+    "not-started": {
+      "title": "No result yet",
+      "desc": "The measurement starts when the group starts."
+    },
+    "no-experiment": {
+      "title": "This group has no result",
+      "serving": "The group has goals, but its measurement has not been set up. It is set up the next time the group is edited, and measures from that moment.",
+      "stopped": "The group has goals, but it was not measured while it held users out."
+    },
+    "missing": {
+      "whole-period": "The measurement of this group began during its analysis period, so it has no result for the whole period.",
+      "analysis-period-serving": "The analysis period has no result of its own yet. It gets one the next time the group is edited, measured from that moment.",
+      "analysis-period-stopped": "The analysis period of this group was not measured on its own."
+    },
+    "reading": {
+      "title": "How to read these results",
+      "comparison-hash": "Held-out users are compared with the users of the comparison range, which has the same size. Only users who evaluated a target flag are counted, each of them once.",
+      "comparison-segment": "The users of the segment are compared with all other users who evaluated a target flag. Each user is counted once.",
+      "baseline": "The held-out users are the baseline. A variation that beats the baseline means that the users who got your features did better than the users who did not.",
+      "sdk": "A user counts as held out when the SDK reports the reason HOLDOUT in its evaluation events. The server SDKs and the JavaScript SDK do. The Android and iOS SDKs, and the Flutter SDK that is built on them, hold the user out but report another reason. Where they evaluate a target flag, their held-out users are missing from the held-out users of the result, and the result is not valid.",
+      "sdk-hash": "For this group it shows as a traffic allocation mismatch on the result.",
+      "sdk-segment": "For this group nothing on the result shows it: those users are counted among the other users."
+    },
+    "window": {
+      "covers": "Covers",
+      "range": "{{from}} – {{to}}",
+      "range-open": "{{from}} – {{to}} (scheduled stop)",
+      "late-whole": "This result begins later than the group, which started at {{periodStart}}. It holds nothing from before.",
+      "late-analysis": "This result begins later than the analysis period, which started at {{periodStart}}. It holds nothing from before.",
+      "users": "Users counted",
+      "calculated-at": "Last calculated"
+    },
+    "no-data": {
+      "title": "No data yet",
+      "not-calculated": "The result has not been calculated yet. Bucketeer calculates it at regular intervals.",
+      "no-users": "No user who evaluated a target flag has been counted in this period yet.",
+      "no-target-flags": "The group has no target flags, so no user is counted.",
+      "add-target-flags": "Target flags can still be added on the Overview tab.",
+      "no-goal-events-title": "No goal events yet",
+      "no-goal-events": "Users are counted, but none of their goal events has been counted yet. The users of each variation are shown below."
+    },
+    "load-error": "The result could not be loaded.",
+    "flags": {
+      "title": "Target flags ({{count}})",
+      "desc": "A target flag counts toward the result from the time it was added. A flag added after the start of the group counts for less of the period.",
+      "empty": "The group has no target flags.",
+      "added-late": "Added after the start"
+    }
   },
   "coverage": {
     "title": "Flags created during the period that are not target flags",

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { getCurrentEnvironment, useAuth } from 'auth';
 import cloneDeep from 'lodash/cloneDeep';
 import { Experiment, ExperimentResult, Feature } from '@types';
+import { getInitialGoalResultState } from 'utils/experiment-result';
 import SrmBanner from 'pages/experiment-details/elements/srm-banner';
 import PageLayout from 'elements/page-layout';
 import GoalResultItem from './goal-results';
@@ -43,6 +44,7 @@ const Results = ({
   // as the first goalResult (it iterates experiment.goalIds in order).
   const primaryGoalId = experimentResult?.goalResults?.[0]?.goalId;
 
+  const { kind } = experiment;
   const [goalResultState, setGoalResultState] = useState<GoalResultState[]>([]);
   const [goalsNarrow, setGoalsNarrow] = useState<string[]>([]);
 
@@ -78,17 +80,12 @@ const Results = ({
 
   useEffect(() => {
     if (experimentResult?.goalResults?.length) {
-      const _goalResultState = experimentResult?.goalResults.map(
-        item =>
-          ({
-            tab: 'CONVERSION',
-            chartType: 'conversion-rate',
-            goalId: item.goalId
-          }) as GoalResultState
+      const _goalResultState = experimentResult?.goalResults.map(item =>
+        getInitialGoalResultState({ kind }, item)
       );
       setGoalResultState(_goalResultState);
     }
-  }, [experimentResult]);
+  }, [experimentResult, kind]);
 
   return isLoading ? (
     <PageLayout.LoadingState />
