@@ -1,0 +1,295 @@
+{
+  "title": "Holdout Groups",
+  "holdout-group": "Holdout group",
+  "subtitle": "Hold a share of users back from new features to measure their cumulative effect.",
+  "new-holdout-group": "New Holdout Group",
+  "read-only-notice": "You can view holdout groups. Creating and changing them needs the organization admin role.",
+  "status": {
+    "waiting": "Waiting",
+    "running": "Running",
+    "analysis": "Analysis",
+    "stopped": "Stopped",
+    "force-stopped": "Force stopped"
+  },
+  "empty": {
+    "title": "No holdout groups",
+    "desc": "Create a holdout group to keep a share of users on the behavior before your flag changes.",
+    "archived-title": "No archived holdout groups",
+    "archived-desc": "A holdout group that has stopped can be archived on its page.",
+    "no-match": "No holdout groups match your search or filter."
+  },
+  "table": {
+    "assignment": "Assignment",
+    "size": "Size",
+    "size-percentage": "{{percentage}}%",
+    "size-segment": "Segment: {{name}}",
+    "target-flags": "Target flags",
+    "period": "Period"
+  },
+  "assignment": {
+    "hash": "By percentage (hash)",
+    "hash-short": "Percentage (hash)",
+    "hash-desc": "A random share of all users, chosen by a hash of the user ID.",
+    "segment": "By user segment",
+    "segment-short": "User segment",
+    "segment-desc": "The users included in a user segment. For a known cohort that a random share cannot stand in for."
+  },
+  "form": {
+    "assignment": "Assignment",
+    "assignment-type": "Hold users out",
+    "assignment-fixed": "The assignment cannot be changed after the group is created.",
+    "percentage": "Percentage of users",
+    "percentage-hint": "More than 0 and at most {{max}}. A range of the same size next to the held-out users is used as the comparison group, so the two together cannot exceed 100%.",
+    "hash-ring-hint": "Bucketeer assigns the position of the group on the hash ring when the group is created. It cannot be chosen and never changes. You can see it on the page of the group.",
+    "segment": "User segment",
+    "select-segment": "Select a user segment",
+    "segment-option_one": "{{name}} ({{users}} user)",
+    "segment-option_other": "{{name}} ({{users}} users)",
+    "segment-warning-title": "What holding out a user segment costs",
+    "segment-warning-lock": "While the group is running or in its analysis period, the segment cannot be edited, uploaded to, or deleted.",
+    "segment-warning-observational": "The users are not chosen at random, so a difference between them and other users is an observation, not the effect of your features.",
+    "segment-warning-limit": "The segment can include at most {{max}} users. This is checked now and again when the group starts. Use a percentage for a larger population.",
+    "schedule": "Schedule",
+    "start-at": "Start",
+    "stop-at": "Stop",
+    "schedule-hint": "The group starts and stops at these times by itself. An organization admin can also start and stop it by hand.",
+    "analysis-period": "Schedule an analysis period",
+    "analysis-period-desc": "From this time until the stop, users stay held out and no target flag can be added.",
+    "start-analysis-at": "Analysis period start",
+    "measurement": "Measurement",
+    "measurement-desc": "Choose how the effect of holding users out is measured. This is optional: a group holds users out with or without it.",
+    "goals": "Goals",
+    "select-goals": "Select goals",
+    "no-goals": "This environment has no goals to select. Create one on the <goalsLink>Goals page</goalsLink> first.",
+    "goals-selected_one": "{{count}} goal selected",
+    "goals-selected_other": "{{count}} goals selected",
+    "remove-goal": "Remove goal"
+  },
+  "create": {
+    "step-group": "{{step}}. Group",
+    "step-measurement": "{{step}}. Measurement",
+    "back": "Back",
+    "next": "Next",
+    "submit": "Create holdout group"
+  },
+  "measurement": {
+    "bucketeer": "Measure in Bucketeer",
+    "bucketeer-desc": "Bucketeer compares the held-out users with a comparison group of the same size on the goals you select.",
+    "bucketeer-desc-segment": "Bucketeer compares the users of the segment with all other users who evaluate the target flags, on the goals you select. The users are not chosen at random, so the result is an observation.",
+    "external": "Analyze externally",
+    "external-desc": "The group has no goals. Bucketeer holds the users out and stores nothing for the measurement.",
+    "external-title": "How to analyze the group yourself",
+    "external-how": "The SDK returns the reason HOLDOUT for a held-out user on a target flag. Record that reason in your own analytics and compare those users with the rest. Goals can be added later, and Bucketeer measures from that moment."
+  },
+  "validation": {
+    "percentage-range": "Enter a percentage greater than 0 and at most {{max}}.",
+    "percentage-decimals": "Enter at most {{count}} decimal places.",
+    "stop-after-start": "The stop must be after the start.",
+    "stop-in-future": "The stop must be in the future.",
+    "analysis-between": "The analysis period must start after the start and before the stop.",
+    "goals-required": "Select at least one goal."
+  },
+  "tabs": {
+    "overview": "Overview",
+    "results": "Results"
+  },
+  "actions": {
+    "start": "Start",
+    "start-analysis": "Start analysis",
+    "stop": "Stop",
+    "edit": "Edit",
+    "archive": "Archive",
+    "delete": "Delete"
+  },
+  "confirm": {
+    "start": "Start <bold>{{name}}</bold> now? Held-out users get the holdout variation of every target flag from their next evaluation. A start scheduled for later is moved to now.",
+    "start-segment": "The users of the segment are fixed at this moment, and the segment cannot be changed until the group stops.",
+    "start-measured": "The measurement starts now.",
+    "start-analysis": "Start the analysis period of <bold>{{name}}</bold> now? Users stay held out. No target flag can be added until the group stops; a flag can still be removed.",
+    "start-analysis-measured": "From now on the results are also measured for the analysis period alone.",
+    "stop": "Stop <bold>{{name}}</bold> now? Held-out users get the normal evaluation of every target flag from their next evaluation. A stopped group cannot be started again.",
+    "stop-measured": "The measurement ends now, before the scheduled stop.",
+    "archive": "Archive <bold>{{name}}</bold>? It moves to the archived list and can no longer be changed.",
+    "delete": "Delete <bold>{{name}}</bold>? The group has not started, so no user was held out. This cannot be undone."
+  },
+  "done": {
+    "started": "The holdout group has been started.",
+    "analysis-started": "The analysis period has been started.",
+    "stopped": "The holdout group has been stopped.",
+    "archived": "The holdout group has been archived.",
+    "deleted": "The holdout group has been deleted.",
+    "flags-added_one": "{{count}} target flag has been added.",
+    "flags-added_other": "{{count}} target flags have been added.",
+    "flag-removed": "The target flag has been removed."
+  },
+  "edit": {
+    "title": "Edit Holdout Group",
+    "assignment-read-only": "The assignment cannot be changed. To hold out different users, create a new group. A group that has not started can be deleted first.",
+    "schedule-locked": "The schedule cannot be changed after the group has stopped.",
+    "start-locked": "The start cannot be changed after the group has started.",
+    "goals-replace": "Goals can be added and removed until the group starts.",
+    "goals-add-only": "Goals can be added while the group is running or in its analysis period. A goal that was added cannot be removed. If the group has no goals, the measurement starts when the first goal is added.",
+    "goals-locked": "The goals cannot be changed after the group has stopped."
+  },
+  "overview": {
+    "hash-ring-start": "Hash ring start",
+    "holdout-range": "Held-out range",
+    "comparison-range": "Comparison range",
+    "hash-ring-note": "The hash ring start was assigned when the group was created and cannot be changed. A user is held out when the hash of the user ID falls in the held-out range. Users in the comparison range are served normally and are only used for the measurement.",
+    "segment-users": "Users included in the segment",
+    "segment-note": "The users included in the segment are held out. The segment cannot be changed while the group is running or in its analysis period.",
+    "no-analysis-period": "Not scheduled",
+    "analysis-started-at": "Analysis period started",
+    "stopped-at": "Stopped",
+    "measured": "Bucketeer measures the group on these goals.",
+    "not-measured": "The group has no goals. It is analyzed externally, and Bucketeer stores nothing for the measurement."
+  },
+  "flags": {
+    "title": "Target flags ({{count}})",
+    "empty": "The group has no target flags. Users are held out only on the flags that are added here.",
+    "freeze-scheduled": "Target flags can be added until the analysis period starts, which is scheduled for {{time}}. From then until the group stops, no target flag can be added. A flag can still be removed.",
+    "freeze-on-analysis": "Target flags can be added until an analysis period is started. From then until the group stops, no target flag can be added. A flag can still be removed.",
+    "frozen": "No target flag can be added during the analysis period. A flag can still be removed.",
+    "stopped": "The target flags the group had when it stopped.",
+    "holdout-variation": "Holdout variation",
+    "added-at": "Added",
+    "add": "Add flags",
+    "remove": "Remove",
+    "add-title": "Add Target Flags",
+    "add-desc": "Held-out users get the holdout variation of each target flag, whatever the flag is set to serve.",
+    "add-running-title": "The group is running",
+    "add-running": "Held-out users get the holdout variation of these flags from their next evaluation.",
+    "add-running-measured": "Held-out users get the holdout variation of these flags from their next evaluation. A flag added now counts toward the measured effect only from now on.",
+    "flags": "Flags",
+    "select-flags": "Select flags",
+    "already-target": "{{name}} (already a target)",
+    "flags-selected_one": "{{count}} flag selected",
+    "flags-selected_other": "{{count}} flags selected",
+    "select-variation": "Select a variation",
+    "recommended-variation": "{{name}} (recommended)",
+    "recommended-hint": "The recommended variation is the off variation of the flag, or the variation its default strategy serves. It is the behavior before the change that the flag rolls out.",
+    "deselect-flag": "Do not add this flag",
+    "other-variation-warning": "These flags do not use the recommended variation. Held-out users may get a behavior that is not the one before the change:",
+    "other-variation-item": "{{flag}}: {{variation}}",
+    "other-variation-confirm": "I understand, and I want held-out users to get these variations.",
+    "remove-title": "Remove Target Flag",
+    "remove-desc": "Remove {{flag}} from {{group}}?",
+    "remove-waiting": "The group has not started, so no user is affected.",
+    "remove-serving": "Held-out users get the normal evaluation of this flag from their next evaluation.",
+    "remove-measured": "This changes what is measured: from now on the held-out users also get this flag, so the rest of the period no longer shows the effect of holding it out. The time of the removal is recorded.",
+    "remove-not-measured": "If you analyze the group externally, take the time of the removal into account: from now on the held-out users also get this flag."
+  },
+  "results": {
+    "period": {
+      "whole": "Whole period",
+      "whole-desc": "The result over the whole time the group holds users out.",
+      "analysis": "Analysis period",
+      "analysis-desc": "The result over the analysis period, in which no target flag is added."
+    },
+    "variation": {
+      "in-holdout": "Held out",
+      "matched-range": "Comparison range",
+      "all-other-users": "All other users"
+    },
+    "observational": {
+      "badge": "Observational",
+      "title": "These results are observational",
+      "desc": "The users of the segment were not chosen at random. A difference between them and the other users shows how the two sets of users differ as well as the effect of your features, so it cannot be read like the result of an experiment."
+    },
+    "not-measured": {
+      "title": "This group is analyzed externally",
+      "desc": "The group has no goals, so Bucketeer stores nothing for the measurement and has no result to show.",
+      "how": "The SDK returns the reason HOLDOUT for a held-out user on a target flag. Record that reason in your own analytics and compare those users with the rest.",
+      "sdk": "The server SDKs and the JavaScript SDK return this reason. The Android and iOS SDKs, and the Flutter SDK that is built on them, hold the user out but return another reason, so their held-out users cannot be found this way.",
+      "add-goals": "Goals can still be added to this group. Bucketeer then measures it from that moment."
+    },
+    "not-started": {
+      "title": "No result yet",
+      "desc": "The measurement starts when the group starts."
+    },
+    "no-experiment": {
+      "title": "This group has no result",
+      "serving": "The group has goals, but its measurement has not been set up. It is set up the next time the group is edited, and measures from that moment.",
+      "stopped": "The group has goals, but it was not measured while it held users out."
+    },
+    "missing": {
+      "whole-period": "The measurement of this group began during its analysis period, so it has no result for the whole period.",
+      "analysis-period-serving": "The analysis period has no result of its own yet. It gets one the next time the group is edited, measured from that moment.",
+      "analysis-period-stopped": "The analysis period of this group was not measured on its own."
+    },
+    "reading": {
+      "title": "How to read these results",
+      "comparison-hash": "Held-out users are compared with the users of the comparison range, which has the same size. Only users who evaluated a target flag are counted, each of them once.",
+      "comparison-segment": "The users of the segment are compared with all other users who evaluated a target flag. Each user is counted once.",
+      "baseline": "The held-out users are the baseline. A variation that beats the baseline means that the users who got your features did better than the users who did not.",
+      "sdk": "A user counts as held out when the SDK reports the reason HOLDOUT in its evaluation events. The server SDKs and the JavaScript SDK do. The Android and iOS SDKs, and the Flutter SDK that is built on them, hold the user out but report another reason. Where they evaluate a target flag, their held-out users are missing from the held-out users of the result, and the result is not valid.",
+      "sdk-hash": "For this group it shows as a traffic allocation mismatch on the result.",
+      "sdk-segment": "For this group nothing on the result shows it: those users are counted among the other users."
+    },
+    "window": {
+      "covers": "Covers",
+      "range": "{{from}} – {{to}}",
+      "range-open": "{{from}} – {{to}} (scheduled stop)",
+      "late-whole": "This result begins later than the group, which started at {{periodStart}}. It holds nothing from before.",
+      "late-analysis": "This result begins later than the analysis period, which started at {{periodStart}}. It holds nothing from before.",
+      "users": "Users counted",
+      "calculated-at": "Last calculated"
+    },
+    "no-data": {
+      "title": "No data yet",
+      "not-calculated": "The result has not been calculated yet. Bucketeer calculates it at regular intervals.",
+      "no-users": "No user who evaluated a target flag has been counted in this period yet.",
+      "no-target-flags": "The group has no target flags, so no user is counted.",
+      "add-target-flags": "Target flags can still be added on the Overview tab.",
+      "no-goal-events-title": "No goal events yet",
+      "no-goal-events": "Users are counted, but none of their goal events has been counted yet. The users of each variation are shown below."
+    },
+    "load-error": "The result could not be loaded.",
+    "flags": {
+      "title": "Target flags ({{count}})",
+      "desc": "A target flag counts toward the result from the time it was added. A flag added after the start of the group counts for less of the period.",
+      "empty": "The group has no target flags.",
+      "added-late": "Added after the start"
+    }
+  },
+  "errors": {
+    "HoldoutNameRequired": "Enter a name.",
+    "HoldoutNameTooLong": "The name is too long.",
+    "HoldoutPercentageOutOfRange": "The percentage must be greater than 0 and at most 50.",
+    "HoldoutSegmentRequired": "Select a user segment.",
+    "HoldoutPercentageNotAllowed": "A percentage can only be set for a group that holds users out by percentage.",
+    "HoldoutSegmentNotAllowed": "A user segment can only be set for a group that holds out a user segment.",
+    "HoldoutClientAssignmentRejected": "The position on the hash ring is assigned by Bucketeer and cannot be sent.",
+    "HoldoutAssignmentTypeInvalid": "Choose how users are held out.",
+    "HoldoutPeriodInvalid": "The stop must be after the start.",
+    "HoldoutStopAtBeforeNow": "The stop must be in the future. Move the stop to a later time.",
+    "HoldoutAnalysisPeriodInvalid": "The analysis period must start after the start and before the stop.",
+    "HoldoutInvalidStatus": "The status of the holdout group does not allow this. Reload the page to see its current status.",
+    "HoldoutBeforeStart": "The scheduled start has not passed yet.",
+    "HoldoutBeforeAnalysis": "The scheduled start of the analysis period has not passed yet.",
+    "HoldoutBeforeStop": "The scheduled stop has not passed yet.",
+    "HoldoutAfterStop": "The scheduled stop has already passed. Move the stop to a later time, or stop the group.",
+    "HoldoutAnalysisFrozen": "Target flags cannot be added during the analysis period.",
+    "HoldoutGoalsCannotBeRemoved": "Goals cannot be removed while the group is running or in its analysis period.",
+    "HoldoutStartAtImmutable": "The start cannot be changed after the group has started.",
+    "HoldoutNothingToUpdate": "There is nothing to save.",
+    "HoldoutFeatureRequired": "Select at least one flag.",
+    "HoldoutFeatureIDRequired": "A flag is missing its ID.",
+    "HoldoutVariationRequired": "Select a holdout variation for every flag.",
+    "HoldoutDuplicateFeature": "A flag is listed more than once.",
+    "HoldoutGoalIDRequired": "A goal is missing its ID.",
+    "HoldoutGoalNotFound": "A selected goal does not exist or is archived. Reload the page and select the goals again.",
+    "HoldoutIDRequired": "The ID of the holdout group is missing.",
+    "HoldoutEnvironmentIDRequired": "The environment is missing.",
+    "HoldoutPeriodOverlap": "The period overlaps the holdout group \"{{groupName}}\". The periods of the holdout groups of an environment cannot overlap: change the period, or stop or delete that group first.",
+    "HoldoutServingGroupExists": "The holdout group \"{{groupName}}\" is running or in its analysis period. Only one group can hold users out at a time: stop it before you start this one.",
+    "HoldoutFeatureInUse": "The flag {{featureId}} is a target of the holdout group \"{{groupName}}\". A flag can be a target of one group at a time: remove it from that group first.",
+    "HoldoutFeatureTargeted": "The flag {{featureId}} is a target of the holdout group \"{{groupName}}\". An organization admin has to remove it from the group first.",
+    "HoldoutSegmentTooLarge": "The segment includes more than {{limit}} users, the limit for a holdout group. Use a smaller segment, or hold users out by percentage.",
+    "HoldoutSegmentLocked": "The segment is used by the holdout group \"{{groupName}}\", which is running or in its analysis period. It cannot be changed or used by another group until that group stops.",
+    "HoldoutFeatureUnavailable": "The flag {{featureId}} is archived or deleted and cannot be a target.",
+    "HoldoutFeatureNotServable": "The flag {{featureId}} is disabled and has no off variation, so it cannot be a target.",
+    "HoldoutVariationNotOnFeature": "The selected variation does not exist on the flag {{featureId}}. Reload the page and select it again.",
+    "HoldoutFeatureAlreadyAdded": "The flag {{featureId}} is already a target of this holdout group."
+  }
+}
