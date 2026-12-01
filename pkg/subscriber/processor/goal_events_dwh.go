@@ -544,11 +544,13 @@ func (w *goalEvtWriter) linkGoalEventByExperiment(
 		)
 		if err != nil {
 			if !ecdwh.IsNoResultsFound(err) {
-				w.logger.Error("failed to get user evaluation",
-					zap.Error(err),
-					zap.String("environmentId", environmentID),
-					zap.Any("goalEvent", event),
-				)
+				if !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded) {
+					w.logger.Error("failed to get user evaluation",
+						zap.Error(err),
+						zap.String("environmentId", environmentID),
+						zap.Any("goalEvent", event),
+					)
+				}
 				subscriberHandledCounter.WithLabelValues(w.subscriberType, codeFailedToGetUserEvaluation).Inc()
 				return nil, err
 			}
@@ -562,7 +564,7 @@ func (w *goalEvtWriter) linkGoalEventByExperiment(
 				subscriberHandledCounter.WithLabelValues(w.subscriberType, codeGoalEventHeldOut).Inc()
 				continue
 			}
-			w.logger.Error("Evaluation not found",
+			w.logger.Debug("Evaluation not found",
 				zap.Error(err),
 				zap.String("environmentId", environmentID),
 				zap.String("featureId", link.featureID),
@@ -588,7 +590,7 @@ func (w *goalEvtWriter) linkGoalEventByExperiment(
 		// so it must be discarded instead of retried.
 		if event.Timestamp < eval.Timestamp {
 			subscriberHandledCounter.WithLabelValues(w.subscriberType, codeGoalEventIssuedBeforeEvaluation).Inc()
-			w.logger.Warn("Goal event is older than the user's latest evaluation, discarding it",
+			w.logger.Debug("Goal event is older than the user's latest evaluation, discarding it",
 				zap.String("environmentId", environmentID),
 				zap.Any("goalEvent", event),
 				zap.Any("evaluation", eval),
