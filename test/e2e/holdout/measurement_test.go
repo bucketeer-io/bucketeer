@@ -145,12 +145,12 @@ func TestMeasurementOfGroupWithGoals(t *testing.T) {
 	// of the comparison range. The rows of the experiment of the flag show
 	// that the events of the held-out users were processed with them.
 	registerUntil(t, "the evaluation rows", evaluations,
-		evaluationUsersAre(counterClient, experimentRows(internal), map[string]int64{
-			holdoutdomain.InHoldoutVariationID:    2,
-			holdoutdomain.NotInHoldoutVariationID: 2,
+		evaluationCountsAre(counterClient, experimentRows(internal), map[string]variationCount{
+			holdoutdomain.InHoldoutVariationID:    oneRowEach(2),
+			holdoutdomain.NotInHoldoutVariationID: oneRowEach(2),
 		}),
-		evaluationUsersAre(counterClient, experimentRows(flagExperiment), map[string]int64{
-			onVariation: 3,
+		evaluationCountsAre(counterClient, experimentRows(flagExperiment), map[string]variationCount{
+			onVariation: oneRowEach(3),
 		}),
 	)
 
@@ -163,17 +163,17 @@ func TestMeasurementOfGroupWithGoals(t *testing.T) {
 		newGoalEvent(t, goal, unmeasured[0], tag, goalAt),
 	}
 	registerUntil(t, "the goal rows", goals,
-		goalUsersAre(counterClient, experimentRows(internal), goal, map[string]int64{
-			holdoutdomain.InHoldoutVariationID:    1,
-			holdoutdomain.NotInHoldoutVariationID: 1,
+		goalCountsAre(counterClient, experimentRows(internal), goal, map[string]variationCount{
+			holdoutdomain.InHoldoutVariationID:    oneRowEach(1),
+			holdoutdomain.NotInHoldoutVariationID: oneRowEach(1),
 		}),
-		goalUsersAre(counterClient, experimentRows(flagExperiment), goal, map[string]int64{
-			onVariation: 2,
+		goalCountsAre(counterClient, experimentRows(flagExperiment), goal, map[string]variationCount{
+			onVariation: oneRowEach(2),
 		}),
 	)
-	waitForExperimentResult(t, counterClient, internal.Id, goal, map[string]resultUsers{
-		holdoutdomain.InHoldoutVariationID:    {evaluation: 2, goal: 1},
-		holdoutdomain.NotInHoldoutVariationID: {evaluation: 2, goal: 1},
+	waitForExperimentResult(t, counterClient, internal.Id, goal, map[string]resultCount{
+		holdoutdomain.InHoldoutVariationID:    {evaluation: oneRowEach(2), goal: oneRowEach(1)},
+		holdoutdomain.NotInHoldoutVariationID: {evaluation: oneRowEach(2), goal: oneRowEach(1)},
 	})
 
 	// The other two users reach the goal one second before the stop, and
@@ -184,6 +184,10 @@ func TestMeasurementOfGroupWithGoals(t *testing.T) {
 	internal = getExperiment(t, experimentClient, running.ExperimentId)
 	require.Equal(t, experimentproto.Experiment_STOPPED, internal.Status)
 	require.Equal(t, stopped.StoppedAt, internal.StopAt)
+	// The persisters read the experiments from Redis. The caches are
+	// written again before the events are sent, so the events are linked
+	// to the stopped experiment and not to what was cached while it ran.
+	refreshExperimentCaches(t)
 	lateGoalAt := stopped.StoppedAt - 1
 	require.GreaterOrEqual(t, lateGoalAt, evaluatedAt, "a goal event older than the evaluation of its user is dropped")
 	lateGoals := []*eventproto.Event{
@@ -191,23 +195,23 @@ func TestMeasurementOfGroupWithGoals(t *testing.T) {
 		newGoalEvent(t, goal, compared[1], tag, lateGoalAt),
 	}
 	registerUntil(t, "the goal rows of the events sent after the stop", lateGoals,
-		goalUsersAre(counterClient, experimentRows(internal), goal, map[string]int64{
-			holdoutdomain.InHoldoutVariationID:    2,
-			holdoutdomain.NotInHoldoutVariationID: 2,
+		goalCountsAre(counterClient, experimentRows(internal), goal, map[string]variationCount{
+			holdoutdomain.InHoldoutVariationID:    oneRowEach(2),
+			holdoutdomain.NotInHoldoutVariationID: oneRowEach(2),
 		}),
-		goalUsersAre(counterClient, experimentRows(flagExperiment), goal, map[string]int64{
-			onVariation: 3,
+		goalCountsAre(counterClient, experimentRows(flagExperiment), goal, map[string]variationCount{
+			onVariation: oneRowEach(3),
 		}),
 	)
 
 	// The experiment of the flag never counted a held-out user: neither the
 	// evaluation with the HOLDOUT reason nor the goal event.
-	evaluationUsers := requireEvaluationUsers(t, counterClient, experimentRows(flagExperiment))
-	assert.Zero(t, evaluationUsers[holdoutVariation], "evaluation users of the holdout variation")
-	assert.Equal(t, int64(3), evaluationUsers[onVariation])
-	goalUsers := requireGoalUsers(t, counterClient, experimentRows(flagExperiment), goal)
-	assert.Zero(t, goalUsers[holdoutVariation], "goal users of the holdout variation")
-	assert.Equal(t, int64(3), goalUsers[onVariation])
+	flagEvaluations := requireEvaluationCounts(t, counterClient, experimentRows(flagExperiment))
+	assert.Zero(t, flagEvaluations[holdoutVariation], "evaluation rows of the holdout variation")
+	assert.Equal(t, oneRowEach(3), flagEvaluations[onVariation])
+	flagGoals := requireGoalCounts(t, counterClient, experimentRows(flagExperiment), goal)
+	assert.Zero(t, flagGoals[holdoutVariation], "goal rows of the holdout variation")
+	assert.Equal(t, oneRowEach(3), flagGoals[onVariation])
 }
 
 // A group without goals is not measured: it has no internal experiment, and
@@ -253,8 +257,8 @@ func TestMeasurementOfGroupWithoutGoals(t *testing.T) {
 	evaluatedAt := max(time.Now().Unix(), flagExperiment.StartAt)
 	evaluations := newEvaluationEvents(t, served, flagExperiment, tag, evaluatedAt)
 	registerUntil(t, "the evaluation row of the experiment of the flag", evaluations,
-		evaluationUsersAre(counterClient, experimentRows(flagExperiment), map[string]int64{
-			onVariation: 1,
+		evaluationCountsAre(counterClient, experimentRows(flagExperiment), map[string]variationCount{
+			onVariation: oneRowEach(1),
 		}),
 	)
 
@@ -264,12 +268,12 @@ func TestMeasurementOfGroupWithoutGoals(t *testing.T) {
 	time.Sleep(holdoutQuietWindow)
 	assert.Empty(t, getHoldoutGroup(t, client, group.Id).ExperimentId)
 	assert.Empty(t, listInternalExperiments(t, experimentClient, group.Id))
-	derived := requireEvaluationUsers(t, counterClient, holdoutGroupRows(running))
+	derived := requireEvaluationCounts(t, counterClient, holdoutGroupRows(running))
 	assert.Zero(t, derived[holdoutdomain.InHoldoutVariationID], "rows derived for the held-out user")
 	assert.Zero(t, derived[holdoutdomain.NotInHoldoutVariationID], "rows derived for the user served normally")
-	evaluationUsers := requireEvaluationUsers(t, counterClient, experimentRows(flagExperiment))
-	assert.Zero(t, evaluationUsers[holdoutVariation], "evaluation users of the holdout variation")
-	assert.Equal(t, int64(1), evaluationUsers[onVariation])
+	flagEvaluations := requireEvaluationCounts(t, counterClient, experimentRows(flagExperiment))
+	assert.Zero(t, flagEvaluations[holdoutVariation], "evaluation rows of the holdout variation")
+	assert.Equal(t, oneRowEach(1), flagEvaluations[onVariation])
 }
 
 // ---- users ----
@@ -551,9 +555,23 @@ func newEventCounterClient(t *testing.T) ecclient.Client {
 	return c
 }
 
-// evaluationUsers returns the number of users with an evaluation row in the
-// scope, by variation.
-func evaluationUsers(client ecclient.Client, scope rowScope) (map[string]int64, error) {
+// variationCount is what is counted from the rows of one variation: the
+// users who have a row, and the rows. A row that is appended twice with the
+// same ID is one row.
+type variationCount struct {
+	users, events int64
+}
+
+// oneRowEach is the count of n users with one row each. A user of these
+// tests has one evaluation event and at most one goal event, so a second
+// row for a user shows in the events and not in the users.
+func oneRowEach(n int64) variationCount {
+	return variationCount{users: n, events: n}
+}
+
+// evaluationCounts returns the count of the evaluation rows in the scope,
+// by variation.
+func evaluationCounts(client ecclient.Client, scope rowScope) (map[string]variationCount, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 	resp, err := client.GetExperimentEvaluationCount(ctx, &ecproto.GetExperimentEvaluationCountRequest{
@@ -567,12 +585,12 @@ func evaluationUsers(client ecclient.Client, scope rowScope) (map[string]int64, 
 	if err != nil {
 		return nil, err
 	}
-	return userCounts(resp.VariationCounts), nil
+	return variationCounts(resp.VariationCounts), nil
 }
 
-// goalUsers returns the number of users with a row of the goal in the scope,
-// by variation.
-func goalUsers(client ecclient.Client, scope rowScope, goalID string) (map[string]int64, error) {
+// goalCounts returns the count of the rows of the goal in the scope, by
+// variation.
+func goalCounts(client ecclient.Client, scope rowScope, goalID string) (map[string]variationCount, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 	resp, err := client.GetExperimentGoalCount(ctx, &ecproto.GetExperimentGoalCountRequest{
@@ -587,68 +605,84 @@ func goalUsers(client ecclient.Client, scope rowScope, goalID string) (map[strin
 	if err != nil {
 		return nil, err
 	}
-	return userCounts(resp.VariationCounts), nil
+	return variationCounts(resp.VariationCounts), nil
 }
 
-// userCounts returns the user count of every variation that has users.
-func userCounts(counts []*ecproto.VariationCount) map[string]int64 {
-	users := make(map[string]int64, len(counts))
+// variationCounts returns the count of every variation that has rows.
+func variationCounts(counts []*ecproto.VariationCount) map[string]variationCount {
+	byVariation := make(map[string]variationCount, len(counts))
 	for _, c := range counts {
-		if c.UserCount != 0 {
-			users[c.VariationId] = c.UserCount
+		count := toVariationCount(c)
+		if count != (variationCount{}) {
+			byVariation[c.VariationId] = count
 		}
 	}
-	return users
+	return byVariation
 }
 
-// evaluationUsersAre checks that the variations of the scope that have
-// evaluation users are exactly the ones of want, with those user counts.
-func evaluationUsersAre(client ecclient.Client, scope rowScope, want map[string]int64) countCheck {
+func toVariationCount(c *ecproto.VariationCount) variationCount {
+	return variationCount{users: c.GetUserCount(), events: c.GetEventCount()}
+}
+
+// evaluationCountsAre checks that the variations of the scope that have
+// evaluation rows are exactly the ones of want, with those counts.
+func evaluationCountsAre(client ecclient.Client, scope rowScope, want map[string]variationCount) countCheck {
 	return func() (bool, string) {
-		got, err := evaluationUsers(client, scope)
+		got, err := evaluationCounts(client, scope)
 		if err != nil {
-			return false, fmt.Sprintf("evaluation users of %s: %v", scope, err)
+			return false, fmt.Sprintf("evaluation rows of %s: %v", scope, err)
 		}
 		return reflect.DeepEqual(want, got),
-			fmt.Sprintf("evaluation users of %s: got %v, want %v", scope, got, want)
+			fmt.Sprintf("evaluation rows of %s: got %+v, want %+v", scope, got, want)
 	}
 }
 
-// goalUsersAre is evaluationUsersAre for the users with a row of the goal.
-func goalUsersAre(client ecclient.Client, scope rowScope, goalID string, want map[string]int64) countCheck {
+// goalCountsAre is evaluationCountsAre for the rows of the goal.
+func goalCountsAre(
+	client ecclient.Client,
+	scope rowScope,
+	goalID string,
+	want map[string]variationCount,
+) countCheck {
 	return func() (bool, string) {
-		got, err := goalUsers(client, scope, goalID)
+		got, err := goalCounts(client, scope, goalID)
 		if err != nil {
-			return false, fmt.Sprintf("goal users of %s: %v", scope, err)
+			return false, fmt.Sprintf("goal rows of %s: %v", scope, err)
 		}
 		return reflect.DeepEqual(want, got),
-			fmt.Sprintf("goal users of %s: got %v, want %v", scope, got, want)
+			fmt.Sprintf("goal rows of %s: got %+v, want %+v", scope, got, want)
 	}
 }
 
-func requireEvaluationUsers(t *testing.T, client ecclient.Client, scope rowScope) map[string]int64 {
+func requireEvaluationCounts(t *testing.T, client ecclient.Client, scope rowScope) map[string]variationCount {
 	t.Helper()
-	users, err := evaluationUsers(client, scope)
-	require.NoError(t, err, "evaluation users of %s", scope)
-	return users
+	counts, err := evaluationCounts(client, scope)
+	require.NoError(t, err, "evaluation rows of %s", scope)
+	return counts
 }
 
-func requireGoalUsers(t *testing.T, client ecclient.Client, scope rowScope, goalID string) map[string]int64 {
+func requireGoalCounts(
+	t *testing.T,
+	client ecclient.Client,
+	scope rowScope,
+	goalID string,
+) map[string]variationCount {
 	t.Helper()
-	users, err := goalUsers(client, scope, goalID)
-	require.NoError(t, err, "goal users of %s", scope)
-	return users
+	counts, err := goalCounts(client, scope, goalID)
+	require.NoError(t, err, "goal rows of %s", scope)
+	return counts
 }
 
 // ---- calculated results ----
 
-// resultUsers are the users of one variation in a calculated result.
-type resultUsers struct {
-	evaluation, goal int64
+// resultCount is what a calculated result has for one variation: the count
+// of its evaluation rows and the count of its rows of the goal.
+type resultCount struct {
+	evaluation, goal variationCount
 }
 
 // waitForExperimentResult waits until the calculated result of the
-// experiment has, for the goal, exactly the users of want in every
+// experiment has, for the goal, exactly the counts of want in every
 // variation. It starts the ExperimentCalculator job before each read: the
 // job answers at once and calculates in the background, and refuses a start
 // while a calculation runs, which is as good as a start.
@@ -656,7 +690,7 @@ func waitForExperimentResult(
 	t *testing.T,
 	client ecclient.Client,
 	experimentID, goalID string,
-	want map[string]resultUsers,
+	want map[string]resultCount,
 ) {
 	t.Helper()
 	batchClient := newBatchClient(t)
@@ -664,7 +698,7 @@ func waitForExperimentResult(
 	for {
 		startExperimentCalculator(t, batchClient)
 		time.Sleep(experimentResultPollInterval)
-		got, err := experimentResultUsers(client, experimentID, goalID)
+		got, err := experimentResultCounts(client, experimentID, goalID)
 		if err == nil && reflect.DeepEqual(want, got) {
 			return
 		}
@@ -686,13 +720,13 @@ func startExperimentCalculator(t *testing.T, client btclient.Client) {
 	}
 }
 
-// experimentResultUsers reads the calculated result of the experiment and
-// returns the users of each variation for the goal. A result that is not
+// experimentResultCounts reads the calculated result of the experiment and
+// returns the counts of each variation for the goal. A result that is not
 // calculated yet is an error.
-func experimentResultUsers(
+func experimentResultCounts(
 	client ecclient.Client,
 	experimentID, goalID string,
-) (map[string]resultUsers, error) {
+) (map[string]resultCount, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 	resp, err := client.GetExperimentResult(ctx, &ecproto.GetExperimentResultRequest{
@@ -706,14 +740,14 @@ func experimentResultUsers(
 		if goalResult.GoalId != goalID {
 			continue
 		}
-		users := make(map[string]resultUsers, len(goalResult.VariationResults))
+		counts := make(map[string]resultCount, len(goalResult.VariationResults))
 		for _, v := range goalResult.VariationResults {
-			users[v.VariationId] = resultUsers{
-				evaluation: v.GetEvaluationCount().GetUserCount(),
-				goal:       v.GetExperimentCount().GetUserCount(),
+			counts[v.VariationId] = resultCount{
+				evaluation: toVariationCount(v.GetEvaluationCount()),
+				goal:       toVariationCount(v.GetExperimentCount()),
 			}
 		}
-		return users, nil
+		return counts, nil
 	}
 	return nil, fmt.Errorf("the result of experiment %s has no goal %s", experimentID, goalID)
 }
