@@ -86,14 +86,17 @@ const (
 	holdoutQuietWindow = 15 * time.Second
 )
 
-// A group with goals is measured: the evaluation events on its target flag
+// A group with goals is measured: the evaluation events on its target flags
 // give its internal experiment the held-out user and the user of the
 // comparison range, the goal events of those users are linked to it, and a
 // goal event that is sent after the stop for a time before it still is.
 //
-// The target flag has an experiment of its own, which is given the users who
+// One target flag has an experiment of its own, which is given the users who
 // were served normally and never the held-out users. It runs until the end
 // of the test, so the persisters stay subscribed after the group stopped.
+// The other target flag has no experiment: the evaluation events on it are
+// for the group alone, and the users who evaluate only that flag are
+// counted like the others.
 //
 // Waits: the flag on the gateway and the group serving
 // (cachePropagationTimeout each), three registerUntil (measurementTimeout
@@ -108,7 +111,8 @@ func TestMeasurementOfGroupWithGoals(t *testing.T) {
 	tag := newTag(t)
 	flag := createEnabledFeature(t, client, tag)
 	onVariation, holdoutVariation := variationID(flag, "A"), variationID(flag, "C")
-	refreshFeatureCache(t, tag, flag.Id)
+	plainFlag := createEnabledFeature(t, client, tag)
+	refreshFeatureCache(t, tag, flag.Id, plainFlag.Id)
 
 	// A fifth of the users is held out and another fifth is compared with
 	// them, which leaves users the group does not measure.
@@ -117,7 +121,7 @@ func TestMeasurementOfGroupWithGoals(t *testing.T) {
 	req := spec.request(t)
 	req.GoalIds = []string{goal}
 	group := createHoldoutGroup(t, client, req)
-	addHoldoutFeatures(t, client, group.Id, target(flag, "C"))
+	addHoldoutFeatures(t, client, group.Id, target(flag, "C"), target(plainFlag, "C"))
 	running := startHoldoutGroup(t, client, group.Id)
 	require.NotEmpty(t, running.ExperimentId)
 	internal := getExperiment(t, experimentClient, running.ExperimentId)
@@ -126,9 +130,15 @@ func TestMeasurementOfGroupWithGoals(t *testing.T) {
 	flagExperiment := startFlagExperiment(t, experimentClient, flag, goal)
 	refreshExperimentCaches(t)
 
-	// Every user evaluates the flag on the gateway, and the evaluation
-	// events are the ones an SDK sends for what the gateway answered.
-	heldOut, compared, unmeasured := pickRangeUsers(t, running, 2, 2, 1)
+	// The users evaluate the flags on the gateway, and the evaluation
+	// events are the ones an SDK sends for what the gateway answered. Two
+	// held-out users, two users of the comparison range and the user of
+	// neither range use the flag that has an experiment. One more held-out
+	// user and one more user of the comparison range use only the flag
+	// that has none.
+	heldOut, compared, unmeasured := pickRangeUsers(t, running, 3, 3, 1)
+	plainHeldOut, plainCompared := heldOut[2], compared[2]
+	heldOut, compared = heldOut[:2], compared[:2]
 	var served []servedEvaluation
 	for _, userID := range heldOut {
 		served = append(served, heldOutEvaluation(t, tag, flag.Id, userID, holdoutVariation, group.Id))
@@ -136,19 +146,26 @@ func TestMeasurementOfGroupWithGoals(t *testing.T) {
 	for _, userID := range append(append([]string{}, compared...), unmeasured...) {
 		served = append(served, normalEvaluation(t, tag, flag.Id, userID, onVariation))
 	}
+	requireServedVersion(t, flagExperiment, served)
+	served = append(served,
+		heldOutEvaluation(t, tag, plainFlag.Id, plainHeldOut, variationID(plainFlag, "C"), group.Id),
+		normalEvaluation(t, tag, plainFlag.Id, plainCompared, variationID(plainFlag, "A")),
+	)
 	evaluatedAt := max(time.Now().Unix(), flagExperiment.StartAt)
-	evaluations := newEvaluationEvents(t, served, flagExperiment, tag, evaluatedAt)
+	evaluations := newEvaluationEvents(t, served, tag, evaluatedAt)
 
 	// Each held-out user and each user of the comparison range has one row
-	// under the ID of the group. The user outside both ranges has none
-	// there, and is counted for the experiment of the flag like the users
-	// of the comparison range. The rows of the experiment of the flag show
-	// that the events of the held-out users were processed with them.
+	// under the ID of the group, whichever flag the user evaluated. The
+	// user outside both ranges has none there, and is counted for the
+	// experiment of the flag like the users of the comparison range. The
+	// rows of the experiment of the flag show that the events of the
+	// held-out users were processed with them.
+	measured := map[string]variationCount{
+		holdoutdomain.InHoldoutVariationID:    oneRowEach(3),
+		holdoutdomain.NotInHoldoutVariationID: oneRowEach(3),
+	}
 	registerUntil(t, "the evaluation rows", evaluations,
-		evaluationCountsAre(counterClient, experimentRows(internal), map[string]variationCount{
-			holdoutdomain.InHoldoutVariationID:    oneRowEach(2),
-			holdoutdomain.NotInHoldoutVariationID: oneRowEach(2),
-		}),
+		evaluationCountsAre(counterClient, experimentRows(internal), measured),
 		evaluationCountsAre(counterClient, experimentRows(flagExperiment), map[string]variationCount{
 			onVariation: oneRowEach(3),
 		}),
@@ -172,8 +189,8 @@ func TestMeasurementOfGroupWithGoals(t *testing.T) {
 		}),
 	)
 	waitForExperimentResult(t, counterClient, internal.Id, goal, map[string]resultCount{
-		holdoutdomain.InHoldoutVariationID:    {evaluation: oneRowEach(2), goal: oneRowEach(1)},
-		holdoutdomain.NotInHoldoutVariationID: {evaluation: oneRowEach(2), goal: oneRowEach(1)},
+		holdoutdomain.InHoldoutVariationID:    {evaluation: oneRowEach(3), goal: oneRowEach(1)},
+		holdoutdomain.NotInHoldoutVariationID: {evaluation: oneRowEach(3), goal: oneRowEach(1)},
 	})
 
 	// The other two users reach the goal one second before the stop, and
@@ -212,6 +229,8 @@ func TestMeasurementOfGroupWithGoals(t *testing.T) {
 	flagGoals := requireGoalCounts(t, counterClient, experimentRows(flagExperiment), goal)
 	assert.Zero(t, flagGoals[holdoutVariation], "goal rows of the holdout variation")
 	assert.Equal(t, oneRowEach(3), flagGoals[onVariation])
+	// The group still has one evaluation row for each user it measures.
+	assert.Equal(t, measured, requireEvaluationCounts(t, counterClient, experimentRows(internal)))
 }
 
 // A group without goals is not measured: it has no internal experiment, and
@@ -255,8 +274,9 @@ func TestMeasurementOfGroupWithoutGoals(t *testing.T) {
 		heldOutEvaluation(t, tag, flag.Id, heldOut[0], holdoutVariation, group.Id),
 		normalEvaluation(t, tag, flag.Id, compared[0], onVariation),
 	}
+	requireServedVersion(t, flagExperiment, served)
 	evaluatedAt := max(time.Now().Unix(), flagExperiment.StartAt)
-	evaluations := newEvaluationEvents(t, served, flagExperiment, tag, evaluatedAt)
+	evaluations := newEvaluationEvents(t, served, tag, evaluatedAt)
 	registerUntil(t, "the evaluation row of the experiment of the flag", evaluations,
 		evaluationCountsAre(counterClient, experimentRows(flagExperiment), map[string]variationCount{
 			onVariation: oneRowEach(1),
@@ -408,21 +428,29 @@ func normalEvaluation(t *testing.T, tag, featureID, userID, variationID string) 
 	return servedEvaluation{userID: userID, evaluation: findEvaluation(resp.Evaluations.Evaluations, featureID)}
 }
 
+// requireServedVersion checks that the evaluations are of the flag of the
+// experiment, in the flag version the experiment is for: an evaluation
+// event of another version is not counted for it.
+func requireServedVersion(t *testing.T, flagExperiment *experimentproto.Experiment, served []servedEvaluation) {
+	t.Helper()
+	for _, s := range served {
+		require.Equal(t, flagExperiment.FeatureId, s.evaluation.FeatureId, "flag served to %s", s.userID)
+		require.Equal(t, flagExperiment.FeatureVersion, s.evaluation.FeatureVersion, "flag version served to %s", s.userID)
+	}
+}
+
 // newEvaluationEvents returns the evaluation events an SDK sends for the
 // evaluations it got from the gateway: each repeats the flag version, the
-// variation and the reason of its evaluation. The flag version is the one
-// the experiment of the flag is for.
+// variation and the reason of its evaluation.
 func newEvaluationEvents(
 	t *testing.T,
 	served []servedEvaluation,
-	flagExperiment *experimentproto.Experiment,
 	tag string,
 	timestamp int64,
 ) []*eventproto.Event {
 	t.Helper()
 	events := make([]*eventproto.Event, 0, len(served))
 	for _, s := range served {
-		require.Equal(t, flagExperiment.FeatureVersion, s.evaluation.FeatureVersion, "flag version served to %s", s.userID)
 		event, err := anypb.New(&eventproto.EvaluationEvent{
 			Timestamp:      timestamp,
 			FeatureId:      s.evaluation.FeatureId,
