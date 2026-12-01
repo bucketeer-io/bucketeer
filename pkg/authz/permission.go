@@ -18,6 +18,8 @@
 package authz
 
 import (
+	"sort"
+
 	accountproto "github.com/bucketeer-io/bucketeer/v2/proto/account"
 )
 
@@ -272,4 +274,18 @@ func granted(account *accountproto.AccountV2, scope ScopeID, permission Permissi
 // without being a member: everything the lowest role of either scope grants.
 func readableBySystemAdmin(permission Permission) bool {
 	return Grants(EnvironmentViewer, permission) || Grants(OrganizationMember, permission)
+}
+
+// EffectivePermissions lists, sorted, the permissions account holds in
+// scope; a system admin also holds what readableBySystemAdmin grants, with
+// or without an account.
+func EffectivePermissions(account *accountproto.AccountV2, systemAdmin bool, scope ScopeID) []string {
+	var permissions []string
+	for permission := range scoped[scope.Kind] {
+		if (systemAdmin && readableBySystemAdmin(permission)) || (account != nil && granted(account, scope, permission)) {
+			permissions = append(permissions, string(permission))
+		}
+	}
+	sort.Strings(permissions)
+	return permissions
 }
