@@ -19,6 +19,7 @@ import (
 	"errors"
 	"io"
 	"testing"
+	"time"
 
 	"github.com/prometheus/client_golang/prometheus/testutil"
 	"github.com/stretchr/testify/assert"
@@ -358,6 +359,49 @@ func TestShadowSampleRate(t *testing.T) {
 			assert.Equal(t, p.expectedLogs, entries(logs))
 		})
 	}
+}
+
+// stalledAccounts never answers before the context ends.
+type stalledAccounts struct{}
+
+func (stalledAccounts) Account(ctx context.Context, _ string, _ ScopeID) (*accountproto.AccountV2, error) {
+	<-ctx.Done()
+	return nil, status.Error(codes.DeadlineExceeded, ctx.Err().Error())
+}
+
+func (stalledAccounts) SystemAdmin(ctx context.Context, _ string) (*accountproto.AccountV2, error) {
+	<-ctx.Done()
+	return nil, status.Error(codes.DeadlineExceeded, ctx.Err().Error())
+}
+
+func TestShadowCheckTimesOut(t *testing.T) {
+	t.Parallel()
+	core, logs := observer.New(zapcore.DebugLevel)
+	authorizer := New(testRules(guardFunc(func(context.Context, *Access) error { return nil })), stalledAccounts{})
+	interceptor := NewInterceptor(authorizer, nil, zap.New(core))
+	interceptor.shadowTimeout = 10 * time.Millisecond
+	counter := shadowDecisionsCounter.WithLabelValues(getFeature, outcomeFailed)
+	before := testutil.ToFloat64(counter)
+	req := &featureproto.GetFeatureRequest{EnvironmentId: "env-1"}
+	var handlerCtxErr error
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		handlerCtxErr = ctx.Err()
+		return "response", nil
+	}
+	ctx, cancel := context.WithTimeout(userCtx("viewer@example.com"), time.Minute)
+	defer cancel()
+
+	start := time.Now()
+	resp, err := interceptor.Unary()(ctx, req, &grpc.UnaryServerInfo{FullMethod: getFeature}, handler)
+
+	assert.NoError(t, err)
+	assert.Equal(t, "response", resp)
+	// The request's own context is untouched by the shadow deadline.
+	assert.NoError(t, handlerCtxErr)
+	assert.Less(t, time.Since(start), time.Second)
+	assert.Equal(t, before+1, testutil.ToFloat64(counter))
+	assert.Equal(t, []loggedEntry{{level: zapcore.ErrorLevel, message: "Rule failed"}}, entries(logs))
+	assert.Equal(t, errShadowTimeout.Error(), logs.All()[0].ContextMap()["error"])
 }
 
 // fakeStream hands the handler the given messages and then io.EOF.

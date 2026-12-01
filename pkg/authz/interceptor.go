@@ -21,6 +21,7 @@ import (
 	"math/rand"
 	"runtime/debug"
 	"strings"
+	"time"
 
 	"go.uber.org/zap"
 	"google.golang.org/grpc"
@@ -42,14 +43,22 @@ const (
 	Enforce
 )
 
+// defaultShadowTimeout bounds a shadow check, so that a slow account or
+// environment service delays the request by at most this much.
+const defaultShadowTimeout = time.Second
+
+// errShadowTimeout is the result of a shadow check that did not finish in time.
+var errShadowTimeout = status.Error(codes.DeadlineExceeded, "authz: shadow check timed out")
+
 // Interceptor authorizes every RPC of a server with Table 2: it enforces the
 // decision for the services listed in enforced and shadows the others.
 type Interceptor struct {
-	authorizer *Authorizer
-	enforced   map[string]bool
-	sampleRate float64
-	random     func() float64
-	logger     *zap.Logger
+	authorizer    *Authorizer
+	enforced      map[string]bool
+	sampleRate    float64
+	random        func() float64
+	shadowTimeout time.Duration
+	logger        *zap.Logger
 }
 
 type InterceptorOption func(*Interceptor)
@@ -73,11 +82,12 @@ func NewInterceptor(
 		set[service] = true
 	}
 	i := &Interceptor{
-		authorizer: authorizer,
-		enforced:   set,
-		sampleRate: 1,
-		random:     rand.Float64,
-		logger:     logger.Named("authz"),
+		authorizer:    authorizer,
+		enforced:      set,
+		sampleRate:    1,
+		random:        rand.Float64,
+		shadowTimeout: defaultShadowTimeout,
+		logger:        logger.Named("authz"),
 	}
 	for _, opt := range opts {
 		opt(i)
@@ -134,13 +144,14 @@ func (i *Interceptor) Unary() grpc.UnaryServerInterceptor {
 			return handler(ctx, req)
 		}
 		caller := CallerFromContext(ctx)
-		editor, authzErr := i.authorize(ctx, caller, info.FullMethod, req)
 		if mode == Enforce {
-			if authzErr != nil {
-				return nil, authzErr
+			editor, err := i.authorize(ctx, caller, info.FullMethod, req)
+			if err != nil {
+				return nil, err
 			}
 			return handler(WithEditor(ctx, editor), req)
 		}
+		authzErr := i.shadow(ctx, caller, info.FullMethod, req)
 		resp, err := handler(ctx, req)
 		i.recordDecision(ctx, caller, info.FullMethod, authzErr, err)
 		return resp, err
@@ -202,11 +213,12 @@ func (s *authorizedStream) RecvMsg(m interface{}) error {
 	s.checked = true
 	ctx := s.ServerStream.Context()
 	s.caller = CallerFromContext(ctx)
-	editor, err := s.interceptor.authorize(ctx, s.caller, s.method, m)
-	s.authzErr = err
 	if s.interceptor.mode(s.method) != Enforce {
+		s.authzErr = s.interceptor.shadow(ctx, s.caller, s.method, m)
 		return nil
 	}
+	editor, err := s.interceptor.authorize(ctx, s.caller, s.method, m)
+	s.authzErr = err
 	if err != nil {
 		s.denied = err
 		return err
@@ -241,6 +253,18 @@ func (i *Interceptor) authorize(
 		return nil, ErrInternal
 	}
 	return i.authorizer.Authorize(ctx, caller, method, msg)
+}
+
+// shadow runs the check with its own deadline, so that it cannot use up the
+// request's; a check that runs out of time is a failed check.
+func (i *Interceptor) shadow(ctx context.Context, caller Caller, method string, req interface{}) error {
+	ctx, cancel := context.WithTimeout(ctx, i.shadowTimeout)
+	defer cancel()
+	_, err := i.authorize(ctx, caller, method, req)
+	if err != nil && errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		return errShadowTimeout
+	}
+	return err
 }
 
 // decided says whether the authorizer reached a decision; a failure of the
