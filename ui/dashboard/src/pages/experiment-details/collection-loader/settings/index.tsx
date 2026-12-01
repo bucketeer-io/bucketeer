@@ -12,7 +12,7 @@ import { experimentUpdater, ExperimentUpdaterParams } from '@api/experiment';
 import { yupResolver } from '@hookform/resolvers/yup';
 import { useQueryGoals } from '@queries/goals';
 import { useMutation } from '@tanstack/react-query';
-import { getCurrentEnvironment, hasEditable, useAuth } from 'auth';
+import { can, getCurrentEnvironment, useAuth } from 'auth';
 import { EXPERIMENT_ITERATION_ENABLED } from 'configs';
 import {
   PAGE_PATH_FEATURE_TARGETING,
@@ -123,7 +123,7 @@ const PeriodField = ({
   isDisabled?: boolean;
 }) => {
   const { t } = useTranslation(['form']);
-  const editable = hasEditable(useAuth().consoleAccount!);
+  const editable = can(useAuth().consoleAccount!, 'experiment:write');
   const { trigger } = useFormContext<ExperimentSettingsForm>();
   return (
     <div className="flex items-center w-full gap-x-4">
@@ -175,7 +175,7 @@ const WaitingSettings = ({
   const { notify, errorNotify } = useToast();
   const { consoleAccount } = useAuth();
   const currentEnvironment = getCurrentEnvironment(consoleAccount!);
-  const editable = hasEditable(consoleAccount!);
+  const editable = can(consoleAccount!, 'experiment:write');
   const enrollment = experiment.enrollment;
   const isEditingRollout =
     editable && hasEnrollment(enrollment) && Boolean(feature);

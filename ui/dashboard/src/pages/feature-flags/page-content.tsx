@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { IconAddOutlined } from 'react-icons-material-design';
 import { useLocation } from 'react-router';
-import { hasEditable, useAuth } from 'auth';
+import { can, useAuth } from 'auth';
 import { DOCUMENTATION_LINKS } from 'constants/documentation-links';
 import { WALKTHROUGH_TARGETS } from 'constants/walkthrough';
 import { usePartialState, useToggleOpen } from 'hooks';
@@ -62,7 +62,7 @@ const PageContent = ({
   const location = useLocation();
   const { consoleAccount } = useAuth();
 
-  const editable = hasEditable(consoleAccount!);
+  const editable = can(consoleAccount!, 'feature:write');
 
   const { searchOptions, onChangSearchParams } = useSearchParams();
   const [summary, setSummary] = useState<FeatureCountByStatus>();

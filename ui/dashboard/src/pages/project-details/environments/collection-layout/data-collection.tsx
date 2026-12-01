@@ -97,7 +97,7 @@ export const useColumns = ({
         const isDisabled = currentEnvironment.id === environment.id;
         return (
           <DisabledPopoverTooltip
-            isNeedAdminAccess
+            permission="environment:manage"
             content={
               isDisabled ? t('table:disabled-archive-current-env') : undefined
             }

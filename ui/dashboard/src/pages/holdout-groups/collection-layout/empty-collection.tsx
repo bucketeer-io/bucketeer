@@ -26,7 +26,7 @@ export const EmptyCollection = ({
         <EmptyState.Actions>
           <EmptyState.ActionButton
             type="new"
-            isNeedAdminAccess
+            permission="holdout_group:manage"
             variant="primary"
             onClick={onAdd}
           >

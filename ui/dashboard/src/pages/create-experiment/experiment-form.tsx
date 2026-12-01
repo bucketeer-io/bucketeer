@@ -13,7 +13,7 @@ import { useQueryAutoOpsRules } from '@queries/auto-ops-rules';
 import { useQueryFeature } from '@queries/feature-details';
 import { useQueryGoals } from '@queries/goals';
 import { useQueryRollouts } from '@queries/rollouts';
-import { getCurrentEnvironment, hasEditable, useAuth } from 'auth';
+import { can, getCurrentEnvironment, useAuth } from 'auth';
 import {
   PAGE_PATH_EXPERIMENTS,
   PAGE_PATH_FEATURE_AUTOOPS,
@@ -130,7 +130,7 @@ const ExperimentForm = () => {
   const formSchema = useFormSchema(createExperimentPageSchema);
   const { consoleAccount } = useAuth();
   const currentEnvironment = getCurrentEnvironment(consoleAccount!);
-  const editable = hasEditable(consoleAccount!);
+  const editable = can(consoleAccount!, 'experiment:write');
 
   const [
     isOpenCreateGoalModal,

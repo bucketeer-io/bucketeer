@@ -15,7 +15,12 @@ export const EmptyCollection = ({ onAdd }: { onAdd: () => void }) => {
         </EmptyState.Description>
       </EmptyState.Body>
       <EmptyState.Actions>
-        <EmptyState.ActionButton type={'new'} variant="primary" onClick={onAdd}>
+        <EmptyState.ActionButton
+          permission="experiment:write"
+          type={'new'}
+          variant="primary"
+          onClick={onAdd}
+        >
           <IconAddOutlined />
           {t(`new-experiment`)}
         </EmptyState.ActionButton>

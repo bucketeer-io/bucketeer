@@ -4,7 +4,7 @@ import { Trans } from 'react-i18next';
 import { featureCreator } from '@api/features/feature-creator';
 import { yupResolver } from '@hookform/resolvers/yup';
 import { useQueryTags } from '@queries/tags';
-import { getCurrentEnvironment, hasEditable, useAuth } from 'auth';
+import { can, getCurrentEnvironment, useAuth } from 'auth';
 import { getDefaultYamlValue } from 'constants/feature-flag';
 import { useToast } from 'hooks';
 import useFormSchema from 'hooks/use-form-schema';
@@ -67,7 +67,7 @@ const CreateFlagForm = ({
 }) => {
   const { consoleAccount } = useAuth();
   const currentEnvironment = getCurrentEnvironment(consoleAccount!);
-  const editable = hasEditable(consoleAccount!);
+  const editable = can(consoleAccount!, 'feature:write');
   const formSchema = useFormSchema(createFlagFormSchema);
   const { flagTypeOptions } = useOptions();
   const refFormModel = useRef<HTMLDivElement>(null);

@@ -2,7 +2,7 @@ import { useCallback, useMemo } from 'react';
 import { FormProvider, SubmitHandler, useForm } from 'react-hook-form';
 import { apiKeyCreator, APIKeyResponse, apiKeyUpdater } from '@api/api-key';
 import { yupResolver } from '@hookform/resolvers/yup';
-import { useAuthAccess } from 'auth';
+import { can, useAuth } from 'auth';
 import { WALKTHROUGH_TARGETS } from 'constants/walkthrough';
 import { useToast } from 'hooks';
 import useFormSchema, { FormSchemaProps } from 'hooks/use-form-schema';
@@ -64,7 +64,8 @@ const APIKeyCreateUpdateModal = ({
   const { t } = useTranslation(['common', 'form', 'message']);
   const { notify } = useToast();
   const { apiKeyOptions } = useOptions();
-  const { envEditable, isOrganizationAdmin } = useAuthAccess();
+  const { consoleAccount } = useAuth();
+  const canManage = can(consoleAccount!, 'api_key:manage');
 
   const { emptyEnvironmentId } = onFormatEnvironments(environments);
 
@@ -73,10 +74,7 @@ const APIKeyCreateUpdateModal = ({
     [apiKey, isLoadingApiKey, apiKeyEnvironmentId]
   );
 
-  const disabled = useMemo(
-    () => !envEditable || !isOrganizationAdmin,
-    [envEditable, isOrganizationAdmin]
-  );
+  const disabled = !canManage;
 
   const form = useForm({
     resolver: yupResolver(useFormSchema(formSchema)),
@@ -278,8 +276,8 @@ const APIKeyCreateUpdateModal = ({
                   }
                   secondaryButton={
                     <DisabledButtonTooltip
-                      type={!isOrganizationAdmin ? 'admin' : 'editor'}
-                      hidden={envEditable && isOrganizationAdmin}
+                      type="admin"
+                      hidden={canManage}
                       trigger={
                         <Button
                           type="submit"
