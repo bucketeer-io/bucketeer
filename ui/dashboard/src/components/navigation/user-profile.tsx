@@ -92,16 +92,11 @@ const UserProfileModal = ({
     try {
       if (consoleAccount) {
         const { firstName, lastName } = values;
-        const environmentRoles = consoleAccount?.environmentRoles.map(item => ({
-          environmentId: item.environment.id,
-          role: item.role
-        }));
         const resp = await accountUpdater({
           organizationId: currentEnvironment.organizationId,
           email: consoleAccount.email,
           firstName: firstName,
           lastName: lastName,
-          environmentRoles,
           ...(selectedAvatar && isNotEmptyObject(selectedAvatar)
             ? {
                 avatar: selectedAvatar

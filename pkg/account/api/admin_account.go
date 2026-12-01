@@ -130,13 +130,12 @@ func (s *AccountService) GetMe(
 			}
 		}
 
-		// Resolve the system admin's role in the requested org. If they have an account
-		// there (i.e. they joined as a member), use their actual roles so the UI correctly
-		// enables or disables write actions. When they are not a member, return viewer-only
-		// access so the console shows read-only UI. Any other storage error is propagated
-		// so unexpected failures (e.g. DB errors) aren't silently masked as "not a member".
+		// A system admin sees every environment of the organization, with the
+		// roles of the account it has there, if any; the permissions say what
+		// those roles and the system admin status grant. Any other storage error
+		// is propagated so unexpected failures aren't masked as "not a member".
 		var orgRole accountproto.AccountV2_Role_Organization
-		var envRoles []*accountproto.ConsoleAccount_EnvironmentRole
+		var roles []*accountproto.AccountV2_EnvironmentRole
 		orgAccount, orgErr := s.accountStorage.GetAccountV2(ctx, t.Email, req.OrganizationId)
 		switch {
 		case orgErr == nil:
@@ -150,28 +149,16 @@ func (s *AccountService) GetMe(
 				return nil, statusUnauthenticated.Err()
 			}
 			orgRole = orgAccount.OrganizationRole
-			if orgAccount.OrganizationRole >= accountproto.AccountV2_Role_Organization_ADMIN {
-				envRoles = s.getAdminConsoleAccountEnvironmentRoles(environments, projects)
-			} else {
-				// System admin who joined as a non-admin member: show every environment in
-				// the org (system admins always have read access), but apply the explicit
-				// member role where one exists so write permissions are respected.
-				envRoles = s.getSystemAdminMemberEnvironmentRoles(
-					orgAccount.EnvironmentRoles, environments, projects,
-				)
-			}
+			roles = orgAccount.EnvironmentRoles
 		case errors.Is(orgErr, v2as.ErrAccountNotFound):
 			s.logger.Warn(
-				"System admin is not a member of the requested organization, falling back to read-only view",
+				"System admin is not a member of the requested organization",
 				log.FieldsFromIncomingContext(ctx).AddFields(
 					zap.String("email", t.Email),
 					zap.String("organizationId", req.OrganizationId),
 				)...,
 			)
 			orgRole = accountproto.AccountV2_Role_Organization_UNASSIGNED
-			envRoles = s.getAllEnvironmentRoles(
-				environments, projects, accountproto.AccountV2_Role_Environment_VIEWER,
-			)
 		default:
 			s.logger.Error(
 				"Failed to resolve system admin org membership",
@@ -184,6 +171,7 @@ func (s *AccountService) GetMe(
 			return nil, api.NewGRPCStatus(orgErr).Err()
 		}
 
+		envRoles := s.consoleEnvironmentRoles(roles, environments, projects, true)
 		var member *accountproto.AccountV2
 		if orgErr == nil {
 			member = orgAccount.AccountV2
@@ -210,13 +198,11 @@ func (s *AccountService) GetMe(
 	if err != nil {
 		return nil, err
 	}
-	var envRoles []*accountproto.ConsoleAccount_EnvironmentRole
-	if account.OrganizationRole >= accountproto.AccountV2_Role_Organization_ADMIN {
-		// If the user is an admin or owner, no need to filter environments.
-		envRoles = s.getAdminConsoleAccountEnvironmentRoles(environments, projects)
-	} else {
-		envRoles = s.getConsoleAccountEnvironmentRoles(account.EnvironmentRoles, environments, projects)
-	}
+	// An admin or owner sees every environment, a member only those it has a role in.
+	envRoles := s.consoleEnvironmentRoles(
+		account.EnvironmentRoles, environments, projects,
+		account.OrganizationRole >= accountproto.AccountV2_Role_Organization_ADMIN,
+	)
 
 	// Return the pre-update last seen so clients can detect the first login.
 	lastSeen := account.LastSeen
@@ -296,70 +282,15 @@ func (s *AccountService) getAccount(
 	return account.AccountV2, nil
 }
 
-func (s *AccountService) getAdminConsoleAccountEnvironmentRoles(
-	environments []*environmentproto.EnvironmentV2,
-	projects []*environmentproto.Project,
-) []*accountproto.ConsoleAccount_EnvironmentRole {
-	return s.getAllEnvironmentRoles(environments, projects, accountproto.AccountV2_Role_Environment_EDITOR)
-}
-
-func (s *AccountService) getAllEnvironmentRoles(
-	environments []*environmentproto.EnvironmentV2,
-	projects []*environmentproto.Project,
-	role accountproto.AccountV2_Role_Environment,
-) []*accountproto.ConsoleAccount_EnvironmentRole {
-	projectSet := s.makeProjectSet(projects)
-	environmentRoles := make([]*accountproto.ConsoleAccount_EnvironmentRole, 0, len(environments))
-	for _, e := range environments {
-		if e.Archived {
-			continue
-		}
-		p, ok := projectSet[e.ProjectId]
-		if !ok || p.Disabled {
-			continue
-		}
-		environmentRoles = append(environmentRoles, &accountproto.ConsoleAccount_EnvironmentRole{
-			Environment: e,
-			Project:     p,
-			Role:        role,
-		})
-	}
-	return environmentRoles
-}
-
-func (s *AccountService) getConsoleAccountEnvironmentRoles(
+// consoleEnvironmentRoles lists the environments the account sees, each with
+// the role stored for it, UNASSIGNED where there is none: every environment of
+// the organization when all is set, otherwise only those with a stored role.
+func (s *AccountService) consoleEnvironmentRoles(
 	roles []*accountproto.AccountV2_EnvironmentRole,
 	environments []*environmentproto.EnvironmentV2,
 	projects []*environmentproto.Project,
+	all bool,
 ) []*accountproto.ConsoleAccount_EnvironmentRole {
-	envSet := s.makeEnvironmentSet(environments)
-	projectSet := s.makeProjectSet(projects)
-	environmentRoles := make([]*accountproto.ConsoleAccount_EnvironmentRole, 0, len(roles))
-	for _, r := range roles {
-		env, ok := envSet[r.EnvironmentId]
-		if !ok || env.Archived {
-			continue
-		}
-		project, ok := projectSet[env.ProjectId]
-		if !ok || project.Disabled {
-			continue
-		}
-		environmentRoles = append(environmentRoles, &accountproto.ConsoleAccount_EnvironmentRole{
-			Environment: env,
-			Role:        r.Role,
-			Project:     project,
-		})
-	}
-	return environmentRoles
-}
-
-func (s *AccountService) getSystemAdminMemberEnvironmentRoles(
-	roles []*accountproto.AccountV2_EnvironmentRole,
-	environments []*environmentproto.EnvironmentV2,
-	projects []*environmentproto.Project,
-) []*accountproto.ConsoleAccount_EnvironmentRole {
-	// If the system-admin user belongs to multiple non-system organizations,
-	// we must use the configured environment roles instead of configuring it to `VIEWER`.
 	roleByEnv := make(map[string]accountproto.AccountV2_Role_Environment, len(roles))
 	for _, r := range roles {
 		roleByEnv[r.EnvironmentId] = r.Role
@@ -367,17 +298,16 @@ func (s *AccountService) getSystemAdminMemberEnvironmentRoles(
 	projectSet := s.makeProjectSet(projects)
 	environmentRoles := make([]*accountproto.ConsoleAccount_EnvironmentRole, 0, len(environments))
 	for _, e := range environments {
+		role, ok := roleByEnv[e.Id]
+		if !ok && !all {
+			continue
+		}
 		if e.Archived {
 			continue
 		}
 		p, ok := projectSet[e.ProjectId]
 		if !ok || p.Disabled {
 			continue
-		}
-		role, ok := roleByEnv[e.Id]
-		if !ok {
-			// Only set to `VIEWER` if the system-admin user doesn't belong to the target organization.
-			role = accountproto.AccountV2_Role_Environment_VIEWER
 		}
 		environmentRoles = append(environmentRoles, &accountproto.ConsoleAccount_EnvironmentRole{
 			Environment: e,

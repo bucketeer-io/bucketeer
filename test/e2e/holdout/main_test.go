@@ -338,6 +338,10 @@ func (s *environmentSetup) editEnvironmentRoles(
 	}
 	current := make([]*accountproto.AccountV2_EnvironmentRole, 0, len(me.Account.EnvironmentRoles))
 	for _, r := range me.Account.EnvironmentRoles {
+		// An owner is listed on every environment, with a role only where one is stored.
+		if r.Role == accountproto.AccountV2_Role_Environment_UNASSIGNED {
+			continue
+		}
 		current = append(current, &accountproto.AccountV2_EnvironmentRole{
 			EnvironmentId: r.Environment.Id,
 			Role:          r.Role,
