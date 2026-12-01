@@ -69,8 +69,8 @@ var WebRules = merge(
 		// A member may update its own account; the owner protection stays in the handler.
 		"UpdateAccountV2":             Need(AccountManage, InOrg("organization_id")).Or(Self("email")),
 		"DeleteAccountV2":             Need(AccountManage, InOrg("organization_id")),
-		"GetAccountV2":                Need(AccountRead, InOrg("organization_id")),
-		"GetAccountV2ByEnvironmentID": Need(AccountRead, InOrgOfEnv("environment_id")),
+		"GetAccountV2":                Need(AccountRead, InOrg("organization_id")).Guard(AccountVisible("email")),
+		"GetAccountV2ByEnvironmentID": Need(AccountRead, InOrgOfEnv("environment_id")).Guard(AccountVisible("email")),
 		"ListAccountsV2":              Need(AccountRead, InOrg("organization_id")),
 		"CreateAPIKey":                Need(APIKeyManage, InOrgOfEnv("environment_id")),
 		"UpdateAPIKey":                Need(APIKeyManage, InOrgOfEnv("environment_id")),
