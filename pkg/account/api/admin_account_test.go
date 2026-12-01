@@ -294,7 +294,6 @@ func TestGetMeMySQL(t *testing.T) {
 							Project: &environmentproto.Project{
 								Id: "pj0",
 							},
-							Role: accountproto.AccountV2_Role_Environment_EDITOR,
 						},
 					},
 					SearchFilters: []*accountproto.SearchFilter{
@@ -436,7 +435,6 @@ func TestGetMeMySQL(t *testing.T) {
 							Project: &environmentproto.Project{
 								Id: "pj0",
 							},
-							Role: accountproto.AccountV2_Role_Environment_EDITOR,
 						},
 						{
 							Environment: &environmentproto.EnvironmentV2{
@@ -447,7 +445,6 @@ func TestGetMeMySQL(t *testing.T) {
 							Project: &environmentproto.Project{
 								Id: "pj0",
 							},
-							Role: accountproto.AccountV2_Role_Environment_EDITOR,
 						},
 					},
 					SearchFilters: []*accountproto.SearchFilter{
@@ -561,7 +558,7 @@ func TestGetMeMySQL(t *testing.T) {
 					Name:          "System Admin",
 					IsSystemAdmin: true,
 					Organization:  &org,
-					// not a member: viewer-only access
+					// not a member: no roles, only the permissions of a system admin
 					OrganizationRole: accountproto.AccountV2_Role_Organization_UNASSIGNED,
 					EnvironmentRoles: []*accountproto.ConsoleAccount_EnvironmentRole{
 						{
@@ -573,7 +570,6 @@ func TestGetMeMySQL(t *testing.T) {
 							Project: &environmentproto.Project{
 								Id: "pj0",
 							},
-							Role: accountproto.AccountV2_Role_Environment_VIEWER,
 						},
 						{
 							Environment: &environmentproto.EnvironmentV2{
@@ -584,7 +580,6 @@ func TestGetMeMySQL(t *testing.T) {
 							Project: &environmentproto.Project{
 								Id: "pj0",
 							},
-							Role: accountproto.AccountV2_Role_Environment_VIEWER,
 						},
 					},
 					SearchFilters: []*accountproto.SearchFilter{
@@ -688,7 +683,7 @@ func TestGetMeMySQL(t *testing.T) {
 			// Regression: a system admin joined as a non-admin member with editor access
 			// on ns0 only must still see ns1 (as viewer), since system admins always have
 			// read access to every environment in the org.
-			desc: "success: system admin non-admin member sees all envs with member role applied",
+			desc: "success: system admin non-admin member sees all envs with the stored role where one exists",
 			ctx:  createContextWithDefaultToken(t, true),
 			setup: func(s *AccountService) {
 				envClient := s.environmentClient.(*ecmock.MockClient)
@@ -788,7 +783,6 @@ func TestGetMeMySQL(t *testing.T) {
 								Id: "ns1", Name: "ns1", ProjectId: "pj0",
 							},
 							Project: &environmentproto.Project{Id: "pj0"},
-							Role:    accountproto.AccountV2_Role_Environment_VIEWER,
 						},
 					},
 				},

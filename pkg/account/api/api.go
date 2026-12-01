@@ -101,16 +101,6 @@ func (s *AccountService) Register(server *grpc.Server) {
 	proto.RegisterAccountServiceServer(server, s)
 }
 
-func (s *AccountService) makeEnvironmentSet(
-	environments []*environmentproto.EnvironmentV2,
-) map[string]*environmentproto.EnvironmentV2 {
-	environmentSet := make(map[string]*environmentproto.EnvironmentV2)
-	for _, e := range environments {
-		environmentSet[e.Id] = e
-	}
-	return environmentSet
-}
-
 func (s *AccountService) makeProjectSet(projects []*environmentproto.Project) map[string]*environmentproto.Project {
 	projectSet := make(map[string]*environmentproto.Project)
 	for _, p := range projects {
