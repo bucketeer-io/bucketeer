@@ -125,8 +125,11 @@ env:
   apiEndpoint:
   # Show the "Get started" onboarding walkthrough entry in the dashboard navigation.
   walkthroughEnabled: true
+  # Show the holdout groups in the dashboard: their navigation entry and their pages.
+  holdoutGroupsEnabled: false
   accessTokenTTL: 10m
   refreshTokenTTL: 168h
+  maxSignInAge: 720h
 affinity: {}
 nodeSelector: {}
 priorityClassName: ""

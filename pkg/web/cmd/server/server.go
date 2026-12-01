@@ -243,6 +243,7 @@ type server struct {
 	codeReferenceService                    *string
 	accessTokenTTL                          *time.Duration
 	refreshTokenTTL                         *time.Duration
+	maxSignInAge                            *time.Duration
 	emailFilter                             *string
 	oauthConfigPath                         *string
 	oauthPublicKeyPath                      *string
@@ -570,6 +571,10 @@ func RegisterCommand(r cli.CommandRegistry, p cli.ParentCommand) cli.Command {
 			"refresh-token-ttl",
 			"TTL for refresh token.",
 		).Default("168h").Duration(),
+		maxSignInAge: cmd.Flag(
+			"max-sign-in-age",
+			"How long after signing in a session can still be refreshed.",
+		).Default("720h").Duration(),
 		emailFilter:     cmd.Flag("email-filter", "Regexp pattern for filtering email.").String(),
 		oauthConfigPath: cmd.Flag("oauth-config-path", "Path to oauth config.").Required().String(),
 		oauthPrivateKeyPath: cmd.Flag(
@@ -1163,6 +1168,7 @@ func (s *server) Run(ctx context.Context, metrics metrics.Metrics, logger *zap.L
 		flagTriggerStorage,
 		scheduledFlagChangeStorage,
 		holdoutStorage,
+		experimentStorage,
 		accountClient,
 		experimentClient,
 		autoOpsClient,
@@ -1664,6 +1670,7 @@ func (s *server) createAuthService(
 		authapi.WithLogger(logger),
 		authapi.WithAccessTokenTTL(*s.accessTokenTTL),
 		authapi.WithRefreshTokenTTL(*s.refreshTokenTTL),
+		authapi.WithMaxSignInAge(*s.maxSignInAge),
 		authapi.WithDemoSiteEnabled(*s.isDemoSiteEnabled),
 		// Sign-in attempts share a bucket per targeted account, so the limit
 		// is deliberately tight. Token exchanges and rejected token refreshes
@@ -1756,6 +1763,7 @@ func (s *server) createFeatureService(
 	flagTriggerStorage v2fs.FlagTriggerStorage,
 	scheduledFlagChangeStorage v2fs.ScheduledFlagChangeStorage,
 	holdoutStorage v2hs.HoldoutStorage,
+	experimentStorage v2exs.ExperimentStorage,
 	accountClient accountclient.Client,
 	experimentClient experimentclient.Client,
 	autoOpsClient autoopsclient.Client,
@@ -1775,6 +1783,7 @@ func (s *server) createFeatureService(
 		flagTriggerStorage,
 		scheduledFlagChangeStorage,
 		holdoutStorage,
+		experimentStorage,
 		accountClient,
 		experimentClient,
 		autoOpsClient,

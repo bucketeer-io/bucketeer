@@ -25,6 +25,7 @@ import { AI_CHAT_ENABLED } from 'configs';
 import { queryClient } from 'configs/query-client';
 import { ENVIRONMENT_WITH_EMPTY_ID } from 'constants/app';
 import {
+  PAGE_PATH_ANY_NEW,
   PAGE_PATH_APIKEYS,
   PAGE_PATH_AUDIT_LOGS,
   PAGE_PATH_AUTH_CALLBACK,
@@ -37,7 +38,6 @@ import {
   PAGE_PATH_GOALS,
   PAGE_PATH_INSIGHTS,
   PAGE_PATH_MEMBERS,
-  PAGE_PATH_NEW,
   PAGE_PATH_NOTIFICATIONS,
   PAGE_PATH_NOTIFICATION_FEED,
   PAGE_PATH_ORGANIZATIONS,
@@ -66,6 +66,7 @@ import { getTokenStorage } from 'storage/token';
 import { ConsoleAccount, EnvironmentRole } from '@types';
 import { isNotEmpty } from 'utils/data-type';
 import { checkEnvironmentEmptyId } from 'utils/function';
+import { getHoldoutGroupRoutePaths } from 'utils/holdout-console';
 import { stringifyParams, useSearchParams } from 'utils/search-params';
 import { cn } from 'utils/style';
 import AccessDeniedPage from 'pages/access-denied';
@@ -74,6 +75,7 @@ import AuditLogsPage from 'pages/audit-logs';
 import DebuggerPage from 'pages/debugger';
 import AccessDemoPage from 'pages/demo';
 import CreateDemoPage from 'pages/demo/demo-create';
+import HoldoutGroupsPage from 'pages/holdout-groups';
 import InsightsPage from 'pages/insights';
 import NotFoundPage from 'pages/not-found';
 import NotificationFeedPage from 'pages/notification-feed';
@@ -89,6 +91,7 @@ import Navigation from 'components/navigation';
 import Spinner from 'components/spinner';
 import {
   ExperimentsRoot,
+  HoldoutsRoot,
   OrganizationsRoot,
   ProjectsRoot,
   GoalsRoot,
@@ -271,9 +274,18 @@ export const EnvironmentRoot = memo(
       handleCheckEnvCodeOnInit();
     }, [account, envUrlCode]);
 
+    const holdoutPaths = getHoldoutGroupRoutePaths();
     const environmentRoutes: RouteObject[] = [
       ...(!editable
-        ? [{ path: `/:any${PAGE_PATH_NEW}`, element: <AccessDeniedPage /> }]
+        ? [
+            // Creating a holdout group depends on the organization role, not
+            // on the role in the environment, and its page checks that
+            // itself.
+            ...(holdoutPaths
+              ? [{ path: holdoutPaths.create, element: <HoldoutGroupsPage /> }]
+              : []),
+            { path: PAGE_PATH_ANY_NEW, element: <AccessDeniedPage /> }
+          ]
         : []),
       { path: `${PAGE_PATH_FEATURES}/*`, element: <FeatureFlagsRoot /> },
       { path: PAGE_PATH_SETTINGS, element: <SettingsPage /> },
@@ -295,6 +307,9 @@ export const EnvironmentRoot = memo(
         element: <UserSegmentsRoot />
       },
       { path: `${PAGE_PATH_EXPERIMENTS}/*`, element: <ExperimentsRoot /> },
+      ...(holdoutPaths
+        ? [{ path: holdoutPaths.all, element: <HoldoutsRoot /> }]
+        : []),
       { path: `${PAGE_PATH_AUDIT_LOGS}/*`, element: <AuditLogsPage /> },
       { path: `${PAGE_PATH_DEBUGGER}/*`, element: <DebuggerPage /> },
       { path: `${PAGE_PATH_INSIGHTS}/*`, element: <InsightsPage /> },

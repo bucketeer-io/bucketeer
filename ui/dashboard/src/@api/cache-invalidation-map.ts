@@ -110,6 +110,31 @@ export const URL_TO_KEYS: readonly CacheInvalidationRule[] = [
     ]
   },
 
+  // Holdout groups (create / update / delete / start / start analysis / stop /
+  // archive / add and remove target flags). A transition creates or closes
+  // the experiments that measure the group, a target flag is served by the
+  // group, and the segment of a serving group is locked, so those caches go
+  // stale with the group.
+  {
+    match:
+      /\/v1\/holdout_group(\/(start|start_analysis|stop|archive|features|remove_features))?(\?|$)/,
+    keys: [
+      'holdout-groups',
+      'holdout-group-details',
+      'experiments',
+      'experiment-details',
+      'experiment-result-details',
+      'goals',
+      'goal-details',
+      'features',
+      'feature-details',
+      'user-segments',
+      'segment-details',
+      'histories',
+      'audit-logs'
+    ]
+  },
+
   // User segments
   {
     match: /\/v1\/segment(\?|$)/,
