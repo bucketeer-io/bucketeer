@@ -21,7 +21,6 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/assert"
-	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/encoding/protojson"
 
 	gwapi "github.com/bucketeer-io/bucketeer/v2/pkg/api/api"
@@ -38,19 +37,20 @@ func requireRESTEvaluations(
 	msgAndArgs ...interface{},
 ) *featureproto.UserEvaluations {
 	t.Helper()
-	var evals *featureproto.UserEvaluations
-	require.Eventually(t, func() bool {
+	deadline := time.Now().Add(gatewayCachePropagationTimeout)
+	for {
+		if time.Now().After(deadline) {
+			if len(msgAndArgs) == 0 {
+				t.Fatal("timed out waiting for REST GetEvaluations")
+			}
+			t.Fatalf(msgAndArgs[0].(string), msgAndArgs[1:]...)
+		}
 		response := util.GetEvaluations(t, tag, userID, *gatewayAddr, *apiKeyPath)
-		if response.Evaluations == nil {
-			return false
+		if response.Evaluations != nil && ok(response.Evaluations) {
+			return response.Evaluations
 		}
-		if !ok(response.Evaluations) {
-			return false
-		}
-		evals = response.Evaluations
-		return true
-	}, gatewayCachePropagationTimeout, 2*time.Second, msgAndArgs...)
-	return evals
+		time.Sleep(2 * time.Second)
+	}
 }
 
 type restEvaluationsSnapshot struct {
@@ -65,22 +65,23 @@ func requireRESTEvaluationsRaw(
 	msgAndArgs ...interface{},
 ) *restEvaluationsSnapshot {
 	t.Helper()
-	var snap *restEvaluationsSnapshot
-	require.Eventually(t, func() bool {
+	deadline := time.Now().Add(gatewayCachePropagationTimeout)
+	for {
+		if time.Now().After(deadline) {
+			if len(msgAndArgs) == 0 {
+				t.Fatal("timed out waiting for REST GetEvaluations")
+			}
+			t.Fatalf(msgAndArgs[0].(string), msgAndArgs[1:]...)
+		}
 		response := util.GetEvaluationsRaw(t, body, *gatewayAddr, *apiKeyPath)
-		if response.Evaluations == nil {
-			return false
+		if response.Evaluations != nil && ok(response.Evaluations) {
+			return &restEvaluationsSnapshot{
+				Evaluations:       response.Evaluations,
+				UserEvaluationsID: response.UserEvaluationsID,
+			}
 		}
-		if !ok(response.Evaluations) {
-			return false
-		}
-		snap = &restEvaluationsSnapshot{
-			Evaluations:       response.Evaluations,
-			UserEvaluationsID: response.UserEvaluationsID,
-		}
-		return true
-	}, gatewayCachePropagationTimeout, 2*time.Second, msgAndArgs...)
-	return snap
+		time.Sleep(2 * time.Second)
+	}
 }
 
 func TestGetEvaluationsFeatureFlagEnabled(t *testing.T) {

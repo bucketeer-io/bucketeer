@@ -1832,10 +1832,46 @@ func evaluationsByEvaluatedAtRequest(
 	}
 }
 
+const gatewayEvaluationsPollInterval = 2 * time.Second
+
+// pollGatewayGetEvaluations polls in the test goroutine so RPC and client setup
+// never call t.Fatal from inside require.Eventually's callback.
+func pollGatewayGetEvaluations(
+	t *testing.T,
+	c gatewayclient.Client,
+	req *gatewayproto.GetEvaluationsRequest,
+	ok func(*gatewayproto.GetEvaluationsResponse) bool,
+	msgAndArgs ...interface{},
+) *gatewayproto.GetEvaluationsResponse {
+	t.Helper()
+	deadline := time.Now().Add(gatewayCachePropagationTimeout)
+	for {
+		if time.Now().After(deadline) {
+			if len(msgAndArgs) == 0 {
+				t.Fatal("timed out waiting for GetEvaluations")
+			}
+			t.Fatalf(msgAndArgs[0].(string), msgAndArgs[1:]...)
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), timeout)
+		r, err := c.GetEvaluations(ctx, req)
+		cancel()
+		if err != nil {
+			if status.Code(err) == codes.Internal {
+				time.Sleep(gatewayEvaluationsPollInterval)
+				continue
+			}
+			t.Fatalf("GetEvaluations: %v", err)
+		}
+		if ok(r) {
+			return r
+		}
+		time.Sleep(gatewayEvaluationsPollInterval)
+	}
+}
+
 // requireGatewayEvaluationsResponse polls GetEvaluations until ok(res) is true.
 // Use this instead of a single grpcGetEvaluations* call after flag or segment
-// writes; require.Eventually must not call helpers that t.Fatal on transient
-// Internal errors from a rebuilding cache.
+// writes.
 func requireGatewayEvaluationsResponse(
 	t *testing.T,
 	req *gatewayproto.GetEvaluationsRequest,
@@ -1843,22 +1879,9 @@ func requireGatewayEvaluationsResponse(
 	msgAndArgs ...interface{},
 ) *gatewayproto.GetEvaluationsResponse {
 	t.Helper()
-	var res *gatewayproto.GetEvaluationsResponse
-	require.Eventually(t, func() bool {
-		r, err := tryGrpcGetEvaluations(t, req)
-		if err != nil {
-			if status.Code(err) == codes.Internal {
-				return false
-			}
-			t.Fatalf("GetEvaluations: %v", err)
-		}
-		if !ok(r) {
-			return false
-		}
-		res = r
-		return true
-	}, gatewayCachePropagationTimeout, 2*time.Second, msgAndArgs...)
-	return res
+	c := newGatewayClient(t, *apiKeyPath)
+	defer c.Close()
+	return pollGatewayGetEvaluations(t, c, req, ok, msgAndArgs...)
 }
 
 // requireGatewayEvaluation polls GetEvaluations until the gateway serves the
@@ -2071,21 +2094,6 @@ func archiveFeature(t *testing.T, featureID string, client featureclient.Client)
 		}
 		t.Fatal(err)
 	}
-}
-
-// tryGrpcGetEvaluations issues a single GetEvaluations call without failing the
-// test. Callers that poll with require.Eventually must use this instead of
-// grpcGetEvaluationsWithRetry, which can t.Fatal before the outer deadline.
-func tryGrpcGetEvaluations(
-	t *testing.T,
-	req *gatewayproto.GetEvaluationsRequest,
-) (*gatewayproto.GetEvaluationsResponse, error) {
-	t.Helper()
-	c := newGatewayClient(t, *apiKeyPath)
-	defer c.Close()
-	ctx, cancel := context.WithTimeout(context.Background(), timeout)
-	defer cancel()
-	return c.GetEvaluations(ctx, req)
 }
 
 // grpcGetEvaluationsWithRetry sends a GetEvaluations request, retrying on
