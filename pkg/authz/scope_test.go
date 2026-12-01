@@ -32,20 +32,29 @@ import (
 
 var errProjectNotFound = status.Error(codes.NotFound, "project not found")
 
-// fakeLookups maps project IDs to organization IDs.
-type fakeLookups map[string]string
+// fakeLookups maps project IDs to organization IDs and organization IDs to
+// their environment IDs.
+type fakeLookups struct {
+	projects     map[string]string
+	environments map[string][]string
+	err          error
+}
 
 func (f fakeLookups) OrganizationOfProject(_ context.Context, projectID string) (string, error) {
-	org, ok := f[projectID]
+	org, ok := f.projects[projectID]
 	if !ok {
 		return "", errProjectNotFound
 	}
 	return org, nil
 }
 
+func (f fakeLookups) EnvironmentsOfOrganization(_ context.Context, organizationID string) ([]string, error) {
+	return f.environments[organizationID], f.err
+}
+
 func TestScopeResolve(t *testing.T) {
 	t.Parallel()
-	lookups := fakeLookups{"proj-1": "org-1"}
+	lookups := fakeLookups{projects: map[string]string{"proj-1": "org-1"}}
 	patterns := []struct {
 		desc        string
 		scope       Scope
