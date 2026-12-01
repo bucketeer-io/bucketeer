@@ -17,6 +17,7 @@ package gateway
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"testing"
@@ -51,7 +52,7 @@ func requireRESTEvaluations(
 		response, err := util.TryGetEvaluations(reqCtx, tag, userID, *gatewayAddr, *apiKeyPath)
 		cancel()
 		if err != nil {
-			if strings.Contains(err.Error(), "retryable") || reqCtx.Err() != nil {
+			if strings.Contains(err.Error(), "retryable") || errors.Is(err, context.DeadlineExceeded) {
 				time.Sleep(2 * time.Second)
 				continue
 			}
@@ -88,7 +89,7 @@ func requireRESTEvaluationsRaw(
 		response, err := util.TryGetEvaluationsRaw(reqCtx, body, *gatewayAddr, *apiKeyPath)
 		cancel()
 		if err != nil {
-			if strings.Contains(err.Error(), "retryable") || reqCtx.Err() != nil {
+			if strings.Contains(err.Error(), "retryable") || errors.Is(err, context.DeadlineExceeded) {
 				time.Sleep(2 * time.Second)
 				continue
 			}
