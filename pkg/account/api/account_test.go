@@ -607,10 +607,6 @@ func TestDisableAccountV2MySQL(t *testing.T) {
 		{
 			desc: "errInternal",
 			setup: func(s *AccountService) {
-				// Organization owner account lookup (declared first so it takes the owner email call)
-				s.accountStorage.(*accstoragemock.MockAccountStorage).EXPECT().GetAccountV2(
-					gomock.Any(), "owner@example.com", gomock.Any(),
-				).Return(nil, v2as.ErrAccountNotFound)
 				// Target account lookup
 				s.accountStorage.(*accstoragemock.MockAccountStorage).EXPECT().GetAccountV2(
 					gomock.Any(), gomock.Any(), gomock.Any(),
@@ -621,12 +617,6 @@ func TestDisableAccountV2MySQL(t *testing.T) {
 						LastName:         "User",
 						OrganizationRole: accountproto.AccountV2_Role_Organization_ADMIN,
 					},
-				}, nil)
-
-				s.environmentClient.(*ecmock.MockClient).EXPECT().GetOrganization(
-					gomock.Any(), gomock.Any(),
-				).Return(&environmentproto.GetOrganizationResponse{
-					Organization: &environmentproto.Organization{Id: "org0", OwnerEmail: "owner@example.com"},
 				}, nil)
 
 				s.dbClient.(*dbmock.MockClient).EXPECT().RunInTransactionV2(
@@ -642,10 +632,6 @@ func TestDisableAccountV2MySQL(t *testing.T) {
 		{
 			desc: "success",
 			setup: func(s *AccountService) {
-				// Organization owner account lookup (declared first so it takes the owner email call)
-				s.accountStorage.(*accstoragemock.MockAccountStorage).EXPECT().GetAccountV2(
-					gomock.Any(), "owner@example.com", gomock.Any(),
-				).Return(nil, v2as.ErrAccountNotFound)
 				// Target account lookup and the lookup inside the transaction
 				s.accountStorage.(*accstoragemock.MockAccountStorage).EXPECT().GetAccountV2(
 					gomock.Any(), gomock.Any(), gomock.Any(),
@@ -659,12 +645,6 @@ func TestDisableAccountV2MySQL(t *testing.T) {
 						OrganizationRole: accountproto.AccountV2_Role_Organization_ADMIN,
 					},
 				}, nil).Times(2)
-
-				s.environmentClient.(*ecmock.MockClient).EXPECT().GetOrganization(
-					gomock.Any(), gomock.Any(),
-				).Return(&environmentproto.GetOrganizationResponse{
-					Organization: &environmentproto.Organization{Id: "org0", OwnerEmail: "owner@example.com"},
-				}, nil)
 
 				s.accountStorage.(*accstoragemock.MockAccountStorage).EXPECT().UpdateAccountV2(
 					gomock.Any(), gomock.Any(),
@@ -711,13 +691,9 @@ var (
 )
 
 // deleteAccountV2Mocks registers the lookups DeleteAccountV2 performs before
-// and inside its transaction: the organization owner, the target and the
-// account read again inside the callback.
+// and inside its transaction: the target and the account read again inside
+// the callback.
 func deleteAccountV2Mocks(s *AccountService) {
-	// Organization owner account lookup (declared first so it takes the owner email call)
-	s.accountStorage.(*accstoragemock.MockAccountStorage).EXPECT().GetAccountV2(
-		gomock.Any(), "owner@example.com", gomock.Any(),
-	).Return(nil, v2as.ErrAccountNotFound)
 	// Target account lookup and the lookup inside the transaction
 	s.accountStorage.(*accstoragemock.MockAccountStorage).EXPECT().GetAccountV2(
 		gomock.Any(), gomock.Any(), gomock.Any(),
@@ -731,11 +707,6 @@ func deleteAccountV2Mocks(s *AccountService) {
 			OrganizationRole: accountproto.AccountV2_Role_Organization_ADMIN,
 		},
 	}, nil).Times(2)
-	s.environmentClient.(*ecmock.MockClient).EXPECT().GetOrganization(
-		gomock.Any(), gomock.Any(),
-	).Return(&environmentproto.GetOrganizationResponse{
-		Organization: &environmentproto.Organization{Id: "org0", OwnerEmail: "owner@example.com"},
-	}, nil)
 }
 
 func TestDeleteAccountV2MySQL(t *testing.T) {
@@ -798,10 +769,6 @@ func TestDeleteAccountV2MySQL(t *testing.T) {
 		{
 			desc: "errInternal",
 			setup: func(s *AccountService) {
-				// Organization owner account lookup (declared first so it takes the owner email call)
-				s.accountStorage.(*accstoragemock.MockAccountStorage).EXPECT().GetAccountV2(
-					gomock.Any(), "owner@example.com", gomock.Any(),
-				).Return(nil, v2as.ErrAccountNotFound)
 				// Target account lookup
 				s.accountStorage.(*accstoragemock.MockAccountStorage).EXPECT().GetAccountV2(
 					gomock.Any(), gomock.Any(), gomock.Any(),
@@ -812,12 +779,6 @@ func TestDeleteAccountV2MySQL(t *testing.T) {
 						LastName:         "User",
 						OrganizationRole: accountproto.AccountV2_Role_Organization_ADMIN,
 					},
-				}, nil)
-
-				s.environmentClient.(*ecmock.MockClient).EXPECT().GetOrganization(
-					gomock.Any(), gomock.Any(),
-				).Return(&environmentproto.GetOrganizationResponse{
-					Organization: &environmentproto.Organization{Id: "org0", OwnerEmail: "owner@example.com"},
 				}, nil)
 
 				s.dbClient.(*dbmock.MockClient).EXPECT().RunInTransactionV2(

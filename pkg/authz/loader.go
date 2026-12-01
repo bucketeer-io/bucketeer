@@ -19,6 +19,7 @@ import (
 
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/types/known/wrapperspb"
 
 	accountproto "github.com/bucketeer-io/bucketeer/v2/proto/account"
 	environmentproto "github.com/bucketeer-io/bucketeer/v2/proto/environment"
@@ -101,4 +102,19 @@ func (l *lookups) OrganizationOfProject(ctx context.Context, projectID string) (
 		return "", err
 	}
 	return resp.GetProject().GetOrganizationId(), nil
+}
+
+// CountActiveOwners counts the enabled OWNER accounts of the organization
+// through the account list, without loading them.
+func (l *accountServiceLoader) CountActiveOwners(ctx context.Context, organizationID string) (int, error) {
+	resp, err := l.client.ListAccountsV2(ctx, &accountproto.ListAccountsV2Request{
+		OrganizationId:   organizationID,
+		OrganizationRole: wrapperspb.Int32(int32(accountproto.AccountV2_Role_Organization_OWNER)),
+		Disabled:         wrapperspb.Bool(false),
+		PageSize:         1,
+	})
+	if err != nil {
+		return 0, err
+	}
+	return int(resp.TotalCount), nil
 }

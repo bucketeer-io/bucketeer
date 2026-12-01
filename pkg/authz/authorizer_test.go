@@ -87,6 +87,7 @@ type fakeAccounts struct {
 	accounts     map[string]*accountproto.AccountV2
 	systemAdmins map[string]bool
 	err          error
+	countErr     error
 	calls        int
 }
 
@@ -120,6 +121,24 @@ func (f *fakeAccounts) SystemAdmin(_ context.Context, email string) (*accountpro
 		OrganizationId:   "org-admin",
 		OrganizationRole: accountproto.AccountV2_Role_Organization_OWNER,
 	}, nil
+}
+
+func (f *fakeAccounts) CountActiveOwners(_ context.Context, organizationID string) (int, error) {
+	f.calls++
+	if f.err != nil {
+		return 0, f.err
+	}
+	if f.countErr != nil {
+		return 0, f.countErr
+	}
+	owners := 0
+	for _, account := range f.accounts {
+		if account.OrganizationId == organizationID && !account.Disabled &&
+			account.OrganizationRole == accountproto.AccountV2_Role_Organization_OWNER {
+			owners++
+		}
+	}
+	return owners, nil
 }
 
 func envRole(env string, role accountproto.AccountV2_Role_Environment) *accountproto.AccountV2_EnvironmentRole {
@@ -665,6 +684,10 @@ func (s scopedAccounts) Account(_ context.Context, _ string, scope ScopeID) (*ac
 
 func (scopedAccounts) SystemAdmin(context.Context, string) (*accountproto.AccountV2, error) {
 	return nil, status.Error(codes.NotFound, "account not found")
+}
+
+func (scopedAccounts) CountActiveOwners(context.Context, string) (int, error) {
+	return 0, nil
 }
 
 func TestAuthorizeEditorOfTheTargetScope(t *testing.T) {
