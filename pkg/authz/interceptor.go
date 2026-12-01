@@ -21,6 +21,7 @@ import (
 	"math/rand"
 	"runtime/debug"
 	"strings"
+	"sync"
 	"time"
 
 	"go.uber.org/zap"
@@ -43,8 +44,8 @@ const (
 	Enforce
 )
 
-// defaultShadowTimeout bounds a shadow check, so that a slow account or
-// environment service delays the request by at most this much.
+// defaultShadowTimeout bounds a shadow check, so that a stalled account or
+// environment service does not keep it running for good.
 const defaultShadowTimeout = time.Second
 
 // errShadowTimeout is the result of a shadow check that did not finish in time.
@@ -59,6 +60,8 @@ type Interceptor struct {
 	random        func() float64
 	shadowTimeout time.Duration
 	logger        *zap.Logger
+	// pending counts the shadow checks still running, for tests to wait for.
+	pending sync.WaitGroup
 }
 
 type InterceptorOption func(*Interceptor)
@@ -151,9 +154,9 @@ func (i *Interceptor) Unary() grpc.UnaryServerInterceptor {
 			}
 			return handler(WithEditor(ctx, editor), req)
 		}
-		authzErr := i.shadow(ctx, caller, info.FullMethod, req)
+		record := i.shadow(ctx, caller, info.FullMethod, req)
 		resp, err := handler(ctx, req)
-		i.recordDecision(ctx, caller, info.FullMethod, authzErr, err)
+		record(err)
 		return resp, err
 	}
 }
@@ -178,8 +181,8 @@ func (i *Interceptor) Stream() grpc.StreamServerInterceptor {
 		if stream.denied != nil {
 			return stream.denied
 		}
-		if mode == Shadow && stream.checked {
-			i.recordDecision(ss.Context(), stream.caller, info.FullMethod, stream.authzErr, err)
+		if stream.record != nil {
+			stream.record(err)
 		}
 		return err
 	}
@@ -192,8 +195,9 @@ type authorizedStream struct {
 	ctx         context.Context
 	caller      Caller
 	checked     bool
-	authzErr    error
-	denied      error
+	// record reports the handler's result to the shadow check, once made.
+	record func(handlerErr error)
+	denied error
 }
 
 func (s *authorizedStream) Context() context.Context {
@@ -214,11 +218,10 @@ func (s *authorizedStream) RecvMsg(m interface{}) error {
 	ctx := s.ServerStream.Context()
 	s.caller = CallerFromContext(ctx)
 	if s.interceptor.mode(s.method) != Enforce {
-		s.authzErr = s.interceptor.shadow(ctx, s.caller, s.method, m)
+		s.record = s.interceptor.shadow(ctx, s.caller, s.method, m)
 		return nil
 	}
 	editor, err := s.interceptor.authorize(ctx, s.caller, s.method, m)
-	s.authzErr = err
 	if err != nil {
 		s.denied = err
 		return err
@@ -255,9 +258,36 @@ func (i *Interceptor) authorize(
 	return i.authorizer.Authorize(ctx, caller, method, msg)
 }
 
-// shadow runs the check with its own deadline, so that it cannot use up the
-// request's; a check that runs out of time is a failed check.
-func (i *Interceptor) shadow(ctx context.Context, caller Caller, method string, req interface{}) error {
+// shadow checks the request beside the handler, off the response path, with
+// its own deadline in place of the request's: a slow account or environment
+// service neither delays the handler nor uses up its time. The returned
+// function takes the handler's result, and the decision is recorded once
+// both are in. The result of a request whose client left is not recorded:
+// its errors say the client left, not what the rule decided.
+func (i *Interceptor) shadow(ctx context.Context, caller Caller, method string, req interface{}) func(error) {
+	// The handler may change the request while the check reads it.
+	if msg, ok := req.(proto.Message); ok {
+		req = proto.Clone(msg)
+	}
+	handled := make(chan error, 1)
+	i.pending.Go(func() {
+		authzErr := i.check(context.WithoutCancel(ctx), caller, method, req)
+		if handlerErr, ok := <-handled; ok {
+			i.recordDecision(caller, method, authzErr, handlerErr)
+		}
+	})
+	return func(handlerErr error) {
+		if ctx.Err() != nil {
+			close(handled)
+			return
+		}
+		handled <- handlerErr
+	}
+}
+
+// check runs the authorizer under the shadow timeout; a check that runs out
+// of time is a failed check.
+func (i *Interceptor) check(ctx context.Context, caller Caller, method string, req interface{}) error {
 	ctx, cancel := context.WithTimeout(ctx, i.shadowTimeout)
 	defer cancel()
 	_, err := i.authorize(ctx, caller, method, req)
@@ -279,12 +309,7 @@ func decided(err error) bool {
 
 // recordDecision counts a shadow decision by its outcome and logs one that
 // disagrees with the handler's success, Unauthenticated or PermissionDenied.
-// A request whose context has ended is skipped: its errors say the client
-// left, not what the rule decided.
-func (i *Interceptor) recordDecision(ctx context.Context, caller Caller, method string, authzErr, handlerErr error) {
-	if ctx.Err() != nil {
-		return
-	}
+func (i *Interceptor) recordDecision(caller Caller, method string, authzErr, handlerErr error) {
 	outcome := func(o string) { shadowDecisionsCounter.WithLabelValues(method, o).Inc() }
 	fields := []zap.Field{
 		zap.String("method", method),
