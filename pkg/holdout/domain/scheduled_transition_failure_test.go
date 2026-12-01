@@ -720,6 +720,93 @@ func TestScheduledTransitionFailureProto(t *testing.T) {
 	}, failure.Proto())
 }
 
+func TestMissedStartOf(t *testing.T) {
+	t.Parallel()
+	const startAt = int64(1_000)
+	stopped := &featureproto.HoldoutGroup{
+		Id:      "hg",
+		Status:  featureproto.HoldoutGroup_STOPPED,
+		StartAt: startAt,
+		StopAt:  2_000,
+	}
+	withStatus := func(status featureproto.HoldoutGroup_Status) *featureproto.HoldoutGroup {
+		return &featureproto.HoldoutGroup{Id: "hg", Status: status, StartAt: startAt, StopAt: 2_000}
+	}
+	patterns := []struct {
+		desc     string
+		stored   *ScheduledTransitionFailure
+		group    *featureproto.HoldoutGroup
+		expected bool
+	}{
+		{
+			desc:     "the row of a stop without a failed start",
+			stored:   MarkScheduledStartMissed(nil, stopped),
+			group:    stopped,
+			expected: true,
+		},
+		{
+			desc: "the failure of the start, kept by the stop",
+			stored: MarkScheduledStartMissed(&ScheduledTransitionFailure{
+				HoldoutGroupID: "hg",
+				Transition:     ScheduledStart,
+				ScheduledAt:    startAt,
+				FirstFailedAt:  1_100,
+				LastFailedAt:   1_900,
+				Count:          4,
+			}, stopped),
+			group:    stopped,
+			expected: true,
+		},
+		{
+			desc:   "no row is stored for a group that started",
+			stored: nil,
+			group:  stopped,
+		},
+		{
+			desc: "a failed start that the stop did not mark",
+			stored: &ScheduledTransitionFailure{
+				HoldoutGroupID: "hg", Transition: ScheduledStart, ScheduledAt: startAt, Count: 1,
+			},
+			group: stopped,
+		},
+		{
+			desc: "the failure of a stop",
+			stored: &ScheduledTransitionFailure{
+				HoldoutGroupID: "hg", Transition: ScheduledStop, ScheduledAt: 2_000, Count: 1, StartMissed: true,
+			},
+			group: stopped,
+		},
+		{
+			desc: "a row about another start_at",
+			stored: &ScheduledTransitionFailure{
+				HoldoutGroupID: "hg", Transition: ScheduledStart, ScheduledAt: startAt - 1, StartMissed: true,
+			},
+			group: stopped,
+		},
+		{
+			desc:   "a group that was stopped by hand",
+			stored: MarkScheduledStartMissed(nil, stopped),
+			group:  withStatus(featureproto.HoldoutGroup_FORCE_STOPPED),
+		},
+		{
+			desc:   "a group that is still waiting",
+			stored: MarkScheduledStartMissed(nil, stopped),
+			group:  withStatus(featureproto.HoldoutGroup_WAITING),
+		},
+		{
+			desc:   "no group",
+			stored: MarkScheduledStartMissed(nil, stopped),
+			group:  nil,
+		},
+	}
+	for _, p := range patterns {
+		t.Run(p.desc, func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, p.expected, p.stored.MissedStartOf(p.group))
+		})
+	}
+}
+
 func TestMissesScheduledStart(t *testing.T) {
 	t.Parallel()
 	group := func(status featureproto.HoldoutGroup_Status) *featureproto.HoldoutGroup {

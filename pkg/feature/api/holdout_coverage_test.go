@@ -16,6 +16,7 @@ package api
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -87,6 +88,46 @@ func (c *coverageTest) expectEvent(t *testing.T, eventType eventproto.Event_Type
 			return nil
 		},
 	)
+}
+
+// expectStoredFailure expects the stored scheduled-transition failure of the
+// group to be read once, and returns stored for it, or no row when stored is
+// nil.
+func (c *coverageTest) expectStoredFailure(stored *holdoutdomain.ScheduledTransitionFailure) {
+	var rows []*holdoutdomain.ScheduledTransitionFailure
+	if stored != nil {
+		rows = append(rows, stored)
+	}
+	c.storage.EXPECT().ListScheduledTransitionFailures(gomock.Any(), "ns0", []string{"hg"}).Return(rows, nil)
+}
+
+// neverStartedHoldout is a group that was stopped at its scheduled stop
+// while it was still waiting.
+func neverStartedHoldout(now int64) *holdoutdomain.HoldoutGroup {
+	group := waitingHoldout(now)
+	group.Status = featureproto.HoldoutGroup_STOPPED
+	group.StartAt = now - 500
+	group.StopAt = now - 100
+	group.StoppedAt = now - 40
+	return group
+}
+
+// missedStartRows are the rows the stop of a group that never started can
+// leave: with and without a failed start.
+func missedStartRows(group *holdoutdomain.HoldoutGroup) map[string]*holdoutdomain.ScheduledTransitionFailure {
+	return map[string]*holdoutdomain.ScheduledTransitionFailure{
+		"no start was tried": holdoutdomain.MarkScheduledStartMissed(nil, group.HoldoutGroup),
+		"the start failed": holdoutdomain.MarkScheduledStartMissed(&holdoutdomain.ScheduledTransitionFailure{
+			HoldoutGroupID: group.Id,
+			EnvironmentID:  group.EnvironmentId,
+			Transition:     holdoutdomain.ScheduledStart,
+			Reason:         featureproto.HoldoutGroupScheduledTransitionFailure_SERVING_GROUP_EXISTS,
+			ScheduledAt:    group.StartAt,
+			FirstFailedAt:  group.StartAt + 10,
+			LastFailedAt:   group.StopAt - 10,
+			Count:          7,
+		}, group.HoldoutGroup),
+	}
 }
 
 func runningHoldout(now int64) *holdoutdomain.HoldoutGroup {
@@ -295,6 +336,11 @@ func TestGetHoldoutGroupCoverageReport(t *testing.T) {
 				c := newCoverageTest(t)
 				group := p.group()
 				c.storage.EXPECT().GetHoldoutGroup(gomock.Any(), "hg", "ns0").Return(group, nil)
+				// Only a group stopped at its scheduled stop can have missed
+				// its start, and no row is stored for one that started.
+				if group.Status == featureproto.HoldoutGroup_STOPPED {
+					c.expectStoredFailure(nil)
+				}
 				c.storage.EXPECT().ListCoverageEntries(gomock.Any(), gomock.Any()).DoAndReturn(
 					func(
 						_ context.Context,
@@ -310,6 +356,59 @@ func TestGetHoldoutGroupCoverageReport(t *testing.T) {
 				assert.Equal(t, p.expected, resp.PeriodEndAt)
 			})
 		}
+	})
+
+	t.Run("a group that was stopped without having started has an empty report and reads no flag", func(t *testing.T) {
+		t.Parallel()
+		for desc, stored := range missedStartRows(neverStartedHoldout(now)) {
+			t.Run(desc, func(t *testing.T) {
+				t.Parallel()
+				c := newCoverageTest(t)
+				group := neverStartedHoldout(now)
+				c.storage.EXPECT().GetHoldoutGroup(gomock.Any(), "hg", "ns0").Return(group, nil)
+				c.expectStoredFailure(stored)
+				resp, err := c.service.GetHoldoutGroupCoverageReport(createContextWithTokenRoleUnassigned(), request())
+				require.NoError(t, err)
+				assert.Equal(t, group.StartAt, resp.PeriodStartAt)
+				assert.Equal(t, group.StartAt, resp.PeriodEndAt)
+				assert.Empty(t, resp.Entries)
+				assert.Equal(t, "0", resp.Cursor)
+				assert.Equal(t, int64(0), resp.TotalCount)
+			})
+		}
+	})
+
+	t.Run("a stored failure that is not a missed start leaves the period of a stopped group", func(t *testing.T) {
+		t.Parallel()
+		c := newCoverageTest(t)
+		group := neverStartedHoldout(now)
+		c.storage.EXPECT().GetHoldoutGroup(gomock.Any(), "hg", "ns0").Return(group, nil)
+		// The failure of the scheduled stop of a group that started.
+		c.expectStoredFailure(&holdoutdomain.ScheduledTransitionFailure{
+			HoldoutGroupID: group.Id,
+			EnvironmentID:  group.EnvironmentId,
+			Transition:     holdoutdomain.ScheduledStop,
+			ScheduledAt:    group.StopAt,
+			FirstFailedAt:  group.StopAt + 5,
+			LastFailedAt:   group.StopAt + 5,
+			Count:          1,
+		})
+		c.storage.EXPECT().ListCoverageEntries(gomock.Any(), gomock.Any()).Return(nil, 0, int64(0), nil)
+		resp, err := c.service.GetHoldoutGroupCoverageReport(createContextWithTokenRoleUnassigned(), request())
+		require.NoError(t, err)
+		assert.Equal(t, group.StartAt, resp.PeriodStartAt)
+		assert.Equal(t, group.StopAt, resp.PeriodEndAt)
+	})
+
+	t.Run("a failed read of the stored failure fails the request", func(t *testing.T) {
+		t.Parallel()
+		c := newCoverageTest(t)
+		c.storage.EXPECT().GetHoldoutGroup(gomock.Any(), "hg", "ns0").Return(neverStartedHoldout(now), nil)
+		c.storage.EXPECT().ListScheduledTransitionFailures(gomock.Any(), "ns0", []string{"hg"}).Return(
+			nil, errors.New("storage is down"),
+		)
+		_, err := c.service.GetHoldoutGroupCoverageReport(createContextWithTokenRoleUnassigned(), request())
+		assert.Equal(t, codes.Unknown, status.Code(err))
 	})
 
 	t.Run("invalid requests are rejected before the storage is read", func(t *testing.T) {
@@ -526,6 +625,9 @@ func TestDismissHoldoutGroupCoverageEntry(t *testing.T) {
 				group.Status = groupStatus
 				group.StoppedAt = now - 10
 				c.expectLockedGroup(group)
+				if groupStatus == featureproto.HoldoutGroup_STOPPED {
+					c.expectStoredFailure(nil)
+				}
 				c.storage.EXPECT().GetCoverageEntry(gomock.Any(), gomock.Any()).Return(coverageEntry("flag", nil), nil)
 				c.storage.EXPECT().UpsertCoverageDismissal(gomock.Any(), gomock.Any()).Return(nil)
 				c.expectEvent(t, eventproto.Event_HOLDOUT_GROUP_COVERAGE_ENTRY_DISMISSED)
@@ -550,6 +652,31 @@ func TestDismissHoldoutGroupCoverageEntry(t *testing.T) {
 		c.expectLockedGroup(waitingHoldout(now))
 		_, err := c.service.DismissHoldoutGroupCoverageEntry(createContextWithTokenRoleUnassigned(), request())
 		assert.Equal(t, codes.NotFound, status.Code(err))
+	})
+
+	t.Run("a group that was stopped without having started has no entry to dismiss", func(t *testing.T) {
+		t.Parallel()
+		for desc, stored := range missedStartRows(neverStartedHoldout(now)) {
+			t.Run(desc, func(t *testing.T) {
+				t.Parallel()
+				c := newCoverageTest(t)
+				c.expectLockedGroup(neverStartedHoldout(now))
+				c.expectStoredFailure(stored)
+				_, err := c.service.DismissHoldoutGroupCoverageEntry(createContextWithTokenRoleUnassigned(), request())
+				assert.Equal(t, codes.NotFound, status.Code(err))
+			})
+		}
+	})
+
+	t.Run("a failed read of the stored failure fails the request", func(t *testing.T) {
+		t.Parallel()
+		c := newCoverageTest(t)
+		c.expectLockedGroup(neverStartedHoldout(now))
+		c.storage.EXPECT().ListScheduledTransitionFailures(gomock.Any(), "ns0", []string{"hg"}).Return(
+			nil, errors.New("storage is down"),
+		)
+		_, err := c.service.DismissHoldoutGroupCoverageEntry(createContextWithTokenRoleUnassigned(), request())
+		assert.Equal(t, codes.Unknown, status.Code(err))
 	})
 
 	t.Run("noncanonical feature id is rejected", func(t *testing.T) {
