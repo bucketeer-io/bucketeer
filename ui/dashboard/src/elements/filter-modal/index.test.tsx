@@ -20,7 +20,7 @@ vi.mock('@queries/environments', () => ({ useQueryEnvironments: vi.fn() }));
 vi.mock('auth', () => ({
   useAuth: () => ({ consoleAccount: {} }),
   getCurrentEnvironment: () => ({ id: 'env', organizationId: 'org' }),
-  getEditorEnvironments: vi.fn()
+  getEnvironments: vi.fn()
 }));
 vi.mock('hooks/use-accounts-loading-more', () => ({
   useAccountsLoader: vi.fn()

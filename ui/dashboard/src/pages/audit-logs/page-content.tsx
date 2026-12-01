@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate, useParams } from 'react-router';
-import { getAccountAccess, getCurrentEnvironment, useAuth } from 'auth';
+import { canInOrganization, getCurrentEnvironment, useAuth } from 'auth';
 import { DOCUMENTATION_LINKS } from 'constants/documentation-links';
 import dayjs from 'dayjs';
 import { usePartialState } from 'hooks';
@@ -32,7 +32,10 @@ const PageContent = () => {
 
   const { consoleAccount } = useAuth();
   const currentEnvironment = getCurrentEnvironment(consoleAccount!);
-  const { isOrganizationAdmin } = getAccountAccess(consoleAccount!);
+  const canReadOrganization = canInOrganization(
+    consoleAccount!,
+    'audit_log:read'
+  );
 
   const { searchOptions, onChangSearchParams } = useSearchParams();
   const searchFilters: Partial<AuditLogsFilters> = searchOptions;
@@ -144,9 +147,7 @@ const PageContent = () => {
             <EntityTypeDropdown
               className="w-fit"
               isSystemAdmin={!!consoleAccount?.isSystemAdmin}
-              isOrganizationAdmin={
-                isOrganizationAdmin || !!consoleAccount?.isSystemAdmin
-              }
+              isOrganizationAdmin={canReadOrganization}
               entityType={filters?.entityType}
               onChangeFilters={onChangeFilters}
             />
@@ -194,9 +195,7 @@ const PageContent = () => {
         <AuditLogDetailsModal
           auditLogId={auditLogId}
           organizationId={
-            isOrganizationAdmin || consoleAccount?.isSystemAdmin
-              ? consoleAccount?.organization.id
-              : undefined
+            canReadOrganization ? consoleAccount?.organization.id : undefined
           }
           isOpen={!!auditLogId}
           onClose={() => {

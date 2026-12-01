@@ -2,7 +2,7 @@ import { useMemo } from 'react';
 import { Trans } from 'react-i18next';
 import { experimentUpdater, ExperimentUpdaterParams } from '@api/experiment';
 import { useMutation } from '@tanstack/react-query';
-import { getCurrentEnvironment, hasEditable, useAuth } from 'auth';
+import { can, getCurrentEnvironment, useAuth } from 'auth';
 import { useToast, useToggleOpen } from 'hooks';
 import { useTranslation } from 'i18n';
 import { Experiment, ExperimentResult } from '@types';
@@ -32,7 +32,7 @@ const ExperimentState = ({
   const { t } = useTranslation(['table', 'form', 'common', 'message']);
   const { consoleAccount } = useAuth();
   const currentEnvironment = getCurrentEnvironment(consoleAccount!);
-  const editable = hasEditable(consoleAccount!);
+  const editable = can(consoleAccount!, 'experiment:write');
 
   const { notify, errorNotify } = useToast();
   const isRunning = experiment.status === 'RUNNING',

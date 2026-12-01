@@ -196,6 +196,7 @@ export const useColumns = ({
         const { isInUseStatus } = goal;
         return (
           <DisabledPopoverTooltip
+            permission="goal:write"
             options={compact([
               searchOptions.status === 'ARCHIVED'
                 ? {

@@ -1,4 +1,4 @@
-import { getEditorEnvironments, useAuth } from 'auth';
+import { getEnvironments, useAuth } from 'auth';
 import { FilterTypes } from 'hooks/use-options';
 import { i18n } from 'i18n';
 import { isEmpty } from 'utils/data-type';
@@ -28,9 +28,11 @@ export const notificationFilterConfig: FilterModalConfig<NotificationFilters> =
         emptyValue: [],
         useData: () => {
           const { consoleAccount } = useAuth();
-          const { editorEnvironments } = getEditorEnvironments(consoleAccount!);
-          const { formattedEnvironments } =
-            onFormatEnvironments(editorEnvironments);
+          const { environments } = getEnvironments(
+            consoleAccount!,
+            'subscription:write'
+          );
+          const { formattedEnvironments } = onFormatEnvironments(environments);
           const options = formattedEnvironments.map(item => ({
             label: item.name,
             // Normalize the empty-id environment to a stable placeholder so

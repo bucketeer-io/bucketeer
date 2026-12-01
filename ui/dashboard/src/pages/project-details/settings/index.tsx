@@ -1,10 +1,9 @@
-import { useMemo } from 'react';
 import { FormProvider, SubmitHandler, useForm } from 'react-hook-form';
 import { IconLaunchOutlined } from 'react-icons-material-design';
 import { Link, useParams } from 'react-router';
 import { projectUpdater } from '@api/project';
 import { yupResolver } from '@hookform/resolvers/yup';
-import { useAuthAccess } from 'auth';
+import { can, useAuth } from 'auth';
 import { DOCUMENTATION_LINKS } from 'constants/documentation-links';
 import { useToast } from 'hooks';
 import useFormSchema, { FormSchemaProps } from 'hooks/use-form-schema';
@@ -36,14 +35,12 @@ const ProjectSettings = ({ project }: { project: Project }) => {
   const { notify, errorNotify } = useToast();
   const { t } = useTranslation(['common', 'form', 'message']);
   const params = useParams();
-  const { envEditable, isOrganizationAdmin } = useAuthAccess();
+  const { consoleAccount } = useAuth();
+  const canManage = can(consoleAccount!, 'project:manage');
 
   const projectDetailsId = params.projectId!;
 
-  const disabled = useMemo(
-    () => !envEditable || !isOrganizationAdmin,
-    [envEditable, isOrganizationAdmin]
-  );
+  const disabled = !canManage;
 
   const form = useForm({
     resolver: yupResolver(useFormSchema(formSchema)),
@@ -99,7 +96,7 @@ const ProjectSettings = ({ project }: { project: Project }) => {
                 </Button>
               </Link>
               <DisabledButtonTooltip
-                type={!isOrganizationAdmin ? 'admin' : 'editor'}
+                type="admin"
                 hidden={!disabled}
                 trigger={
                   <Button

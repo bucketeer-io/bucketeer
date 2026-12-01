@@ -4,12 +4,7 @@ import { useNavigate } from 'react-router';
 import { apiKeyUpdater } from '@api/api-key';
 import { useQueryAPIKey } from '@queries/api-key-details';
 import { useMutation } from '@tanstack/react-query';
-import {
-  getAccountAccess,
-  getCurrentEnvironment,
-  getEditorEnvironments,
-  useAuth
-} from 'auth';
+import { can, getCurrentEnvironment, getEnvironments, useAuth } from 'auth';
 import { ID_NEW, PAGE_PATH_APIKEYS } from 'constants/routing';
 import { useToast } from 'hooks';
 import useActionWithURL from 'hooks/use-action-with-url';
@@ -27,21 +22,16 @@ const PageLoader = () => {
   const { t } = useTranslation(['table', 'message', 'common']);
   const { consoleAccount } = useAuth();
   const currentEnvironment = getCurrentEnvironment(consoleAccount!);
-  const { editorEnvironments } = getEditorEnvironments(consoleAccount!);
+  const { environments } = getEnvironments(consoleAccount!);
   const navigate = useNavigate();
 
-  const { envEditable, isOrganizationAdmin } = getAccountAccess(
-    consoleAccount!
-  );
+  const canManage = can(consoleAccount!, 'api_key:manage');
   const commonPath = useMemo(
     () => `/${currentEnvironment.urlCode}${PAGE_PATH_APIKEYS}`,
     [currentEnvironment]
   );
 
-  const isDisabled = useMemo(
-    () => !envEditable || !isOrganizationAdmin,
-    [envEditable, isOrganizationAdmin]
-  );
+  const isDisabled = !canManage;
 
   const {
     id: apiKeyId,
@@ -92,7 +82,7 @@ const PageLoader = () => {
   const onHandleActions = useCallback(
     (apiKey: APIKey, type: APIKeyActionsType) => {
       setSelectedAPIKey(apiKey);
-      const environment = editorEnvironments.find(
+      const environment = environments.find(
         item => item.name === apiKey.environmentName
       );
       switch (type) {
@@ -108,12 +98,12 @@ const PageLoader = () => {
           break;
       }
     },
-    [editorEnvironments, commonPath]
+    [environments, commonPath]
   );
 
   const mutationState = useMutation({
     mutationFn: async (selectedAPIKey: APIKey) => {
-      const environmentId = editorEnvironments.find(
+      const environmentId = environments.find(
         item => item.name === selectedAPIKey.environmentName
       )?.id;
       return apiKeyUpdater({
@@ -166,7 +156,7 @@ const PageLoader = () => {
           apiKeyEnvironmentId={apiKeyEnvironmentId as string}
           isLoadingApiKey={isLoadingApiKey}
           apiKey={selectedAPIKey}
-          environments={editorEnvironments}
+          environments={environments}
           resetApiKey={() => setSelectedAPIKey(undefined)}
           onClose={handleOnCloseModal}
           onCreatedWithSecret={setCreatedApiKeySecret}

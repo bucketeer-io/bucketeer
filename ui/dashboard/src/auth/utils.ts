@@ -78,11 +78,6 @@ export const getCurrentProject = (
   }
 };
 
-export const hasEditable = (account: ConsoleAccount): boolean => {
-  const envRole = currentEnvironmentRole(account);
-  return envRole.role === 'Environment_EDITOR';
-};
-
 export const getUniqueProjects = (roles: EnvironmentRole[]): Project[] => {
   const projectMap = new Map<string, Project>();
 
@@ -102,30 +97,4 @@ export const getEnvironmentsByProjectId = (
   return roles
     .filter(role => role.environment.projectId === projectId)
     .map(role => role.environment);
-};
-
-export const getEditorEnvironments = (account: ConsoleAccount) => {
-  const environmentsEditorRole = account.environmentRoles.filter(
-    item => item.role === 'Environment_EDITOR'
-  );
-  const editorEnvironments = environmentsEditorRole.map(
-    item => item.environment
-  );
-  const editorEnvironmentIDs = editorEnvironments.map(item => item.id);
-  const projects = environmentsEditorRole.map(item => item.project);
-
-  return {
-    editorEnvironments,
-    editorEnvironmentIDs,
-    projects
-  };
-};
-
-export const getAccountAccess = (account: ConsoleAccount) => {
-  const envEditable = hasEditable(account);
-  const isOrganizationAdmin = [
-    'Organization_OWNER',
-    'Organization_ADMIN'
-  ].includes(account?.organizationRole);
-  return { envEditable, isOrganizationAdmin };
 };

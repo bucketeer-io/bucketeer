@@ -3,7 +3,7 @@ import { Trans } from 'react-i18next';
 import { useParams } from 'react-router';
 import { environmentArchive, environmentUnarchive } from '@api/environment';
 import { useMutation } from '@tanstack/react-query';
-import { getCurrentEnvironment, useAuth, useAuthAccess } from 'auth';
+import { can, getCurrentEnvironment, useAuth } from 'auth';
 import {
   PAGE_PATH_ENVIRONMENTS,
   PAGE_PATH_NEW,
@@ -24,10 +24,10 @@ const ProjectEnvironments = ({
   organizationId: string;
 }) => {
   const { t } = useTranslation(['common', 'table']);
-  const { envEditable, isOrganizationAdmin } = useAuthAccess();
   const params = useParams();
   const { consoleAccount, onMeFetcher } = useAuth();
   const currentEnvironment = getCurrentEnvironment(consoleAccount!);
+  const canManage = can(consoleAccount!, 'environment:manage');
   const [selectedEnvironment, setSelectedEnvironment] = useState<Environment>();
   const [isArchiving, setIsArchiving] = useState<boolean>();
 
@@ -126,7 +126,7 @@ const ProjectEnvironments = ({
             />
           }
           loading={mutation.isPending}
-          disabled={!envEditable || !isOrganizationAdmin}
+          disabled={!canManage}
         />
       )}
     </>

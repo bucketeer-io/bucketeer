@@ -1,5 +1,5 @@
 import { useMemo } from 'react';
-import { hasEditable, useAuth } from 'auth';
+import { can, useAuth } from 'auth';
 import { useTranslation } from 'i18n';
 import { cn } from 'utils/style';
 import {
@@ -29,7 +29,7 @@ const AddRule = ({
 }) => {
   const { t } = useTranslation(['form', 'table']);
   const { consoleAccount } = useAuth();
-  const editable = hasEditable(consoleAccount!);
+  const editable = can(consoleAccount!, 'feature:write');
 
   const options = useMemo(
     () => [

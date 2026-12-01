@@ -37,7 +37,6 @@ import {
 import { setWalkthroughPendingStorage } from 'storage/walkthrough';
 import { AuthToken, ConsoleAccount, Organization } from '@types';
 import { onChangeFontWithLocalized } from 'utils/function';
-import { getAccountAccess } from './utils';
 
 interface AuthContextType {
   logout: () => void;
@@ -254,9 +253,4 @@ export const useAuth = (): AuthContextType => {
     throw new Error(t('auth-context-error'));
   }
   return context;
-};
-
-export const useAuthAccess = () => {
-  const { consoleAccount } = useAuth();
-  return getAccountAccess(consoleAccount!);
 };

@@ -9,7 +9,7 @@ import { EnvironmentRoleItem } from '@api/account/account-creator';
 import { accountUpdater } from '@api/account/account-updater';
 import { yupResolver } from '@hookform/resolvers/yup';
 import { useQueryTeams } from '@queries/teams';
-import { getCurrentEnvironment, getEditorEnvironments, useAuth } from 'auth';
+import { getCurrentEnvironment, getEnvironments, useAuth } from 'auth';
 import { useToast } from 'hooks';
 import useFormSchema, { FormSchemaProps } from 'hooks/use-form-schema';
 import useOptions from 'hooks/use-options';
@@ -102,7 +102,7 @@ const EditMemberModal = ({ isOpen, onClose, member }: EditMemberModalProps) => {
   const { notify } = useToast();
   const { organizationRoles } = useOptions();
   const currentEnvironment = getCurrentEnvironment(consoleAccount!);
-  const { editorEnvironments } = getEditorEnvironments(consoleAccount!);
+  const { environments } = getEnvironments(consoleAccount!);
 
   const [teamOptions, setTeamOptions] = useState<DropdownOption[]>([]);
 
@@ -114,7 +114,7 @@ const EditMemberModal = ({ isOpen, onClose, member }: EditMemberModalProps) => {
   });
 
   const { emptyEnvironmentId, formattedEnvironments } =
-    onFormatEnvironments(editorEnvironments);
+    onFormatEnvironments(environments);
 
   const teams = teamCollection?.teams || [];
   const form = useForm<EditMemberForm>({

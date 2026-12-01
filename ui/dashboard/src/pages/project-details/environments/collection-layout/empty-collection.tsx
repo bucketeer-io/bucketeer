@@ -20,7 +20,7 @@ export const EmptyCollection = ({ onAdd }: { onAdd?: () => void }) => {
       {isProjectManagement && (
         <EmptyState.Actions>
           <EmptyState.ActionButton
-            isNeedAdminAccess
+            permission="environment:manage"
             type={'new'}
             variant="primary"
             onClick={onAdd}

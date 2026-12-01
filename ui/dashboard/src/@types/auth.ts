@@ -9,6 +9,9 @@ export interface ServerError {
   message: string;
 }
 
+// Permission is one "<resource>:<verb>" entry of the permissions GetMe returns.
+export type Permission = `${string}:${'read' | 'write' | 'manage'}`;
+
 export type EnvironmentRoleType =
   'Environment_UNASSIGNED' | 'Environment_EDITOR' | 'Environment_VIEWER';
 
@@ -48,6 +51,7 @@ export interface EnvironmentRole {
   environment: Environment;
   project: Project;
   role: EnvironmentRoleType;
+  permissions: Permission[];
 }
 
 export interface ConsoleAccount {
@@ -58,6 +62,7 @@ export interface ConsoleAccount {
   organization: Organization;
   environmentRoles: EnvironmentRole[];
   organizationRole: OrganizationRole;
+  organizationPermissions: Permission[];
   firstName: string;
   lastName: string;
   language: string;
