@@ -3,6 +3,9 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   holdoutGroupAnalysisStarter,
   holdoutGroupArchiver,
+  holdoutGroupCoverageEntryDismisser,
+  holdoutGroupCoverageEntryRestorer,
+  holdoutGroupCoverageReportFetcher,
   holdoutGroupCreator,
   holdoutGroupDeleter,
   holdoutGroupFeaturesAdder,
@@ -111,6 +114,41 @@ describe('holdout group requests', () => {
       ['/v1/holdout_group/remove_features', remove]
     ]);
   });
+
+  it('reads a page of the coverage report', async () => {
+    await holdoutGroupCoverageReportFetcher({
+      ...ID,
+      pageSize: 50,
+      cursor: '50'
+    });
+    expect(client.get).toHaveBeenCalledWith(
+      '/v1/holdout_group/coverage_report?cursor=50&environmentId=env-1&id=group-1&pageSize=50'
+    );
+  });
+
+  it('asks the coverage report for the open or for the dismissed entries', async () => {
+    await holdoutGroupCoverageReportFetcher({ ...ID, dismissed: false });
+    await holdoutGroupCoverageReportFetcher({ ...ID, dismissed: true });
+    expect(client.get.mock.calls).toEqual([
+      [
+        '/v1/holdout_group/coverage_report?dismissed=false&environmentId=env-1&id=group-1'
+      ],
+      [
+        '/v1/holdout_group/coverage_report?dismissed=true&environmentId=env-1&id=group-1'
+      ]
+    ]);
+  });
+
+  it('dismisses and restores an entry of the coverage report', async () => {
+    const dismiss = { ...ID, featureId: 'flag-1', note: 'internal tool' };
+    const restore = { ...ID, featureId: 'flag-1' };
+    await holdoutGroupCoverageEntryDismisser(dismiss);
+    await holdoutGroupCoverageEntryRestorer(restore);
+    expect(client.post.mock.calls).toEqual([
+      ['/v1/holdout_group/coverage_report/dismiss', dismiss],
+      ['/v1/holdout_group/coverage_report/restore', restore]
+    ]);
+  });
 });
 
 describe('holdout group cache invalidation', () => {
@@ -155,5 +193,97 @@ describe('holdout group cache invalidation', () => {
 
   it('does not match the list endpoint', () => {
     expect(resolveInvalidationKeys('/v1/holdout_groups?cursor=0')).toEqual([]);
+  });
+
+  it('invalidates the coverage report after every mutation of the group', () => {
+    for (const url of MUTATIONS) {
+      expect(resolveInvalidationKeys(url)).toContain(
+        'holdout-group-coverage-report'
+      );
+    }
+  });
+
+  it('invalidates the coverage report after a flag write', () => {
+    for (const url of [
+      '/v1/feature',
+      '/v1/feature/clone',
+      '/v1/feature/bulk_clone'
+    ]) {
+      expect(resolveInvalidationKeys(url)).toContain(
+        'holdout-group-coverage-report'
+      );
+    }
+  });
+
+  // Both write the flag: a scheduled change can rename, enable, disable or
+  // archive it, and the first step of a rollout enables it.
+  it('invalidates the coverage report after a scheduled flag change or a rollout step is executed', () => {
+    for (const url of [
+      '/v1/scheduled_flag_change/execute',
+      '/v1/progressive_rollout/execute'
+    ]) {
+      const keys = resolveInvalidationKeys(url);
+      expect(keys).toContain('holdout-group-coverage-report');
+      // The flag caches are still invalidated with it.
+      expect(keys).toEqual(expect.arrayContaining(['features', 'audit-logs']));
+    }
+  });
+
+  it('leaves the coverage report alone when a schedule or a rollout is created, changed or deleted', () => {
+    for (const url of [
+      '/v1/scheduled_flag_change',
+      '/v1/scheduled_flag_change?environmentId=env-1&id=change-1',
+      '/v1/progressive_rollout',
+      '/v1/progressive_rollout/stop',
+      '/v1/progressive_rollout?environmentId=env-1&id=rollout-1'
+    ]) {
+      expect(resolveInvalidationKeys(url)).not.toContain(
+        'holdout-group-coverage-report'
+      );
+    }
+  });
+});
+
+describe('coverage report cache invalidation', () => {
+  const MUTATIONS = [
+    '/v1/holdout_group/coverage_report/dismiss',
+    '/v1/holdout_group/coverage_report/restore'
+  ];
+
+  it('invalidates the report and the audit log after a dismissal and a restore', () => {
+    for (const url of MUTATIONS) {
+      expect(resolveInvalidationKeys(url).sort()).toEqual([
+        'audit-logs',
+        'histories',
+        'holdout-group-coverage-report'
+      ]);
+    }
+  });
+
+  // A dismissal is a note. It changes neither the group nor what is
+  // measured, for a group with goals and for one without.
+  it('leaves the group, the experiments and the goals alone', () => {
+    for (const url of MUTATIONS) {
+      const keys = resolveInvalidationKeys(url);
+      [
+        'holdout-groups',
+        'holdout-group-details',
+        'experiments',
+        'experiment-details',
+        'experiment-result-details',
+        'goals',
+        'goal-details',
+        'features',
+        'feature-details'
+      ].forEach(key => expect(keys).not.toContain(key));
+    }
+  });
+
+  it('does not match the read of the report', () => {
+    expect(
+      resolveInvalidationKeys(
+        '/v1/holdout_group/coverage_report?environmentId=env-1&id=group-1'
+      )
+    ).toEqual([]);
   });
 });

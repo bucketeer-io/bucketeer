@@ -25,7 +25,9 @@ const ACTIONS: HoldoutGroupAction[] = [
   'ARCHIVE',
   'DELETE',
   'ADD_FEATURES',
-  'REMOVE_FEATURES'
+  'REMOVE_FEATURES',
+  'DISMISS_COVERAGE_ENTRY',
+  'RESTORE_COVERAGE_ENTRY'
 ];
 
 // The statuses at which the API accepts each action for a group that is
@@ -38,7 +40,21 @@ const ALLOWED: Record<HoldoutGroupAction, HoldoutGroupStatus[]> = {
   ARCHIVE: ['STOPPED', 'FORCE_STOPPED'],
   DELETE: ['WAITING'],
   ADD_FEATURES: ['WAITING', 'RUNNING'],
-  REMOVE_FEATURES: ['WAITING', 'RUNNING', 'ANALYSIS']
+  REMOVE_FEATURES: ['WAITING', 'RUNNING', 'ANALYSIS'],
+  DISMISS_COVERAGE_ENTRY: [
+    'WAITING',
+    'RUNNING',
+    'ANALYSIS',
+    'STOPPED',
+    'FORCE_STOPPED'
+  ],
+  RESTORE_COVERAGE_ENTRY: [
+    'WAITING',
+    'RUNNING',
+    'ANALYSIS',
+    'STOPPED',
+    'FORCE_STOPPED'
+  ]
 };
 
 const group = (
