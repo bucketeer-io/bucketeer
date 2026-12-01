@@ -225,9 +225,10 @@ func TestMeasurementOfGroupWithGoals(t *testing.T) {
 // event that is not written has nothing to wait for.
 //
 // Waits: the flag on the gateway and the group serving
-// (cachePropagationTimeout each), one registerUntil (measurementTimeout) and
-// holdoutQuietWindow. Worst case 8 minutes; under a minute when every part
-// follows its change in seconds.
+// (cachePropagationTimeout each), one registerUntil (measurementTimeout),
+// the registration the gateway accepts in full (timeout) and
+// holdoutQuietWindow. Worst case just over 9 minutes; under a minute when
+// every part follows its change in seconds.
 func TestMeasurementOfGroupWithoutGoals(t *testing.T) {
 	lockServing(t)
 	client := newFeatureClient(t)
@@ -263,8 +264,10 @@ func TestMeasurementOfGroupWithoutGoals(t *testing.T) {
 	)
 
 	// The events are registered once more, so that both are processed after
-	// the experiment of the flag is known to be listed.
-	registerEvents(t, evaluations)
+	// the experiment of the flag is known to be listed. The gateway has to
+	// accept both: what is read below is only worth something for an event
+	// that was sent.
+	registerAllEvents(t, evaluations)
 	time.Sleep(holdoutQuietWindow)
 	assert.Empty(t, getHoldoutGroup(t, client, group.Id).ExperimentId)
 	assert.Empty(t, listInternalExperiments(t, experimentClient, group.Id))
@@ -451,10 +454,11 @@ func newGoalEvent(t *testing.T, goalID, userID, tag string, timestamp int64) *ev
 }
 
 // registerEvents registers the events with the client SDK key of the holdout
-// environment. An event the gateway rejects for good fails the test. An
-// error of the call, or an event the gateway asks to send again, is logged:
-// the callers register the events again.
-func registerEvents(t *testing.T, events []*eventproto.Event) {
+// environment and reports whether the gateway accepted every one of them. An
+// event the gateway rejects for good fails the test. An error of the call,
+// or an event the gateway asks to send again, is logged: the callers
+// register the events again.
+func registerEvents(t *testing.T, events []*eventproto.Event) bool {
 	t.Helper()
 	c := newOneShotGatewayClient(t, holdoutEnv.clientKeyPath)
 	defer c.Close()
@@ -463,11 +467,23 @@ func registerEvents(t *testing.T, events []*eventproto.Event) {
 	resp, err := c.RegisterEvents(ctx, &gatewayproto.RegisterEventsRequest{Events: events})
 	if err != nil {
 		t.Logf("RegisterEvents: %v", err)
-		return
+		return false
 	}
 	for id, e := range resp.Errors {
 		require.True(t, e.Retriable, "event %s was rejected: %s", id, e.Message)
 		t.Logf("RegisterEvents: event %s is to be sent again: %s", id, e.Message)
+	}
+	return len(resp.Errors) == 0
+}
+
+// registerAllEvents registers the events until the gateway accepts every
+// one of them in the same call. It fails the test after timeout.
+func registerAllEvents(t *testing.T, events []*eventproto.Event) {
+	t.Helper()
+	deadline := time.Now().Add(timeout)
+	for !registerEvents(t, events) {
+		require.False(t, time.Now().After(deadline), "the gateway did not accept the events in %v", timeout)
+		time.Sleep(pollInterval)
 	}
 }
 
