@@ -63,6 +63,11 @@ const (
 	// gateway's in-memory features cache TTL (1 minute by default).
 	getEvaluationsRetryAttempts = 10
 	getEvaluationsRetryInterval = 10 * time.Second
+	// GetSegmentUsers diffs depend on the subscriber/cache-refresher path and
+	// the gateway L1 segment-users cache (1 minute TTL by default). In CI the
+	// redis-stream redelivery cycle can exceed one minute; see
+	// test/e2e/feature/segment_user_test.go and test/e2e/holdout/main_test.go.
+	segmentCachePropagationTimeout = 150 * time.Second
 )
 
 var (
@@ -739,6 +744,7 @@ func TestGrpcGetSegmentUsersRuleBasedSegment(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	waitForSegmentRuleClauseValue(t, featureClient, segmentRes.Segment.Id, newAttributeValue)
 	require.Eventually(t, func() bool {
 		diffRes := grpcGetSegmentUsers(t, []string{segmentRes.Segment.Id}, fullRes.RequestedAt)
 		su := findSegmentUsers(diffRes.SegmentUsers, segmentRes.Segment.Id)
@@ -747,7 +753,7 @@ func TestGrpcGetSegmentUsersRuleBasedSegment(t *testing.T) {
 		}
 		values := su.Rules[0].Clauses[0].Values
 		return len(values) == 1 && values[0] == newAttributeValue
-	}, 60*time.Second, 2*time.Second, "updated segment rules should be delivered through the diff sync")
+	}, segmentCachePropagationTimeout, 2*time.Second, "updated segment rules should be delivered through the diff sync")
 }
 
 func TestGrpcGetEvaluationsFullState(t *testing.T) {
@@ -1905,6 +1911,43 @@ func addRule(t *testing.T, featureID, variationID string, client featureclient.C
 			continue
 		}
 		t.Fatal(err)
+	}
+}
+
+// waitForSegmentRuleClauseValue polls the feature service until the segment's
+// first rule clause carries the expected value. The gateway diff path depends
+// on cache refresh after UpdateSegment, so we must not poll GetSegmentUsers
+// until the source of truth has converged.
+func waitForSegmentRuleClauseValue(
+	t *testing.T,
+	client featureclient.Client,
+	segmentID, wantValue string,
+) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), segmentCachePropagationTimeout)
+	defer cancel()
+	req := &featureproto.GetSegmentRequest{
+		Id:            segmentID,
+		EnvironmentId: *environmentID,
+	}
+	var lastErr error
+	for i := 0; ; i++ {
+		if err := ctx.Err(); err != nil {
+			t.Fatalf("waitForSegmentRuleClauseValue: context done: %v (last error: %v)", err, lastErr)
+		}
+		res, err := client.GetSegment(ctx, req)
+		lastErr = err
+		if err == nil && res != nil && len(res.Segment.Rules) == 1 &&
+			len(res.Segment.Rules[0].Clauses) == 1 {
+			values := res.Segment.Rules[0].Clauses[0].Values
+			if len(values) == 1 && values[0] == wantValue {
+				return
+			}
+		}
+		if i%15 == 14 {
+			t.Logf("waiting for segment rules to update on the feature service (attempt %d)", i+1)
+		}
+		time.Sleep(2 * time.Second)
 	}
 }
 
