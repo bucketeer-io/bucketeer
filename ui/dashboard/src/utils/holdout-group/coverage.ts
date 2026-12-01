@@ -143,6 +143,10 @@ export const getHoldoutCoverageEntryActions = (
 // start when one was recorded, and its report has an empty period when the
 // API leaves the period of such a group empty. A group that started has
 // neither: its period lasts from its start to its stop.
+//
+// A group whose start was never tried carries no failure. While the API
+// returns a period for it, it is told apart from a group that started by
+// nothing the dashboard reads, and is taken for one that started.
 export const isHoldoutCoverageGroupNeverStarted = (
   group: Pick<HoldoutGroup, 'status' | 'lastScheduledTransitionFailure'>,
   report?: Pick<HoldoutGroupCoverageReport, 'periodStartAt' | 'periodEndAt'>

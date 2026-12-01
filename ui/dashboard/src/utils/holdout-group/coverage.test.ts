@@ -473,6 +473,19 @@ describe('isHoldoutCoverageGroupNeverStarted', () => {
     }
   });
 
+  // A group that is stopped at the first run of the job after its scheduled
+  // stop has no failed start. Its status, its times and the period of its
+  // report are those of a group that started.
+  it('cannot tell a group whose start was never tried from one that started while its report has a period', () => {
+    const neverTried = group('STOPPED');
+    expect(isHoldoutCoverageGroupNeverStarted(neverTried, LISTED)).toBe(false);
+    expect(getHoldoutCoverageReportLimit(neverTried, LISTED)).toBe('STOPPED');
+    // An empty period is what tells it apart.
+    expect(isHoldoutCoverageGroupNeverStarted(neverTried, NOTHING_LISTED)).toBe(
+      true
+    );
+  });
+
   // The start of a waiting group can still succeed, and an empty period
   // before the start means that the period has not begun.
   it('does not take a group that can still start for one that never started', () => {
