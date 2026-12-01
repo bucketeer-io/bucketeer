@@ -749,7 +749,11 @@ func TestGrpcGetEvaluationsByEvaluatedAt(t *testing.T) {
 		if !contains(res.Evaluations.Evaluations, featureID2) {
 			return false
 		}
-		return !res.Evaluations.ForceUpdate
+		eval, err := findFeature(res.Evaluations.Evaluations, featureID2)
+		if err != nil {
+			return false
+		}
+		return eval.VariationValue == req.Variations[0].Value && !res.Evaluations.ForceUpdate
 	}, "evaluated-at diff should include only feature %s", featureID2)
 	eval, err := findFeature(response.Evaluations.Evaluations, featureID2)
 	if err != nil {
