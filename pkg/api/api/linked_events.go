@@ -184,7 +184,7 @@ func (p *LinkedEventPublisher) Publish(
 		t, err := p.getTargets(ctx, environmentID, r.kind)
 		if err != nil {
 			// The caller gave up on the request, so nobody waits for the result
-			if ctx.Err() == nil {
+			if !isCallerContextErr(err) {
 				p.logger.Error("Failed to load linked targets",
 					zap.Error(err),
 					zap.String("environmentId", environmentID),
@@ -341,7 +341,7 @@ func (p *LinkedEventPublisher) getTargets(ctx context.Context, environmentID, ki
 		}
 		return res.Val.(*linkedTargets), nil
 	case <-ctx.Done():
-		return nil, ctx.Err()
+		return nil, fmt.Errorf("%w: %w", errCallerCanceled, ctx.Err())
 	}
 }
 
