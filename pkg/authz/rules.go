@@ -218,6 +218,10 @@ var WebRules = merge(
 		"DeleteHoldoutGroup":            Need(HoldoutGroupManage, InOrgOfEnv("environment_id")),
 		"AddHoldoutGroupFeatures":       Need(HoldoutGroupManage, InOrgOfEnv("environment_id")),
 		"RemoveHoldoutGroupFeatures":    Need(HoldoutGroupManage, InOrgOfEnv("environment_id")),
+
+		"GetHoldoutGroupCoverageReport":    Need(HoldoutGroupRead, InEnv("environment_id")),
+		"DismissHoldoutGroupCoverageEntry": Need(HoldoutGroupManage, InOrgOfEnv("environment_id")),
+		"RestoreHoldoutGroupCoverageEntry": Need(HoldoutGroupManage, InOrgOfEnv("environment_id")),
 	}),
 	rows(InsightsService, map[string]Requirement{
 		"GetInsightsMonthlySummary": Need(InsightsRead, EachEnv("environment_ids")),
