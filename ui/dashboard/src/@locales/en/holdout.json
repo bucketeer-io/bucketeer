@@ -261,12 +261,14 @@
     "title": "Flags created during the period that are not target flags",
     "why": "Every flag listed here reaches the held-out users too. They get what the flag rolls out like everyone else, so the difference between them and the other users shrinks, and the result of the group understates the cumulative effect.",
     "what-to-do": "Add a flag to the group to hold users out of it, or dismiss it with a note that says why it is left out on purpose.",
+    "never-started": "This group never started, so it held no user out. The flags created during its scheduled period reached every user alike, and none of them changed a result of this group.",
     "period": "Flags created from {{from}} to {{to}} are listed.",
     "period-not-begun": "The period of the group has not begun, so no flag is listed yet.",
     "not-listed": "A flag that was created before the period and enabled for the first time during it is not listed. Archived flags are not listed either.",
     "limit": {
       "analysis": "The group is in its analysis period, so no target flag can be added. An entry can still be dismissed with a note, which records that the flag reached held-out users.",
       "stopped": "The group has stopped, so no target flag can be added. An entry can still be dismissed with a note, which records that the flag reached held-out users.",
+      "never-started": "The group has stopped, so no target flag can be added. An entry can still be dismissed with a note.",
       "archived": "The group is archived. The report can be read, and no longer changed."
     },
     "filter": {
@@ -278,7 +280,8 @@
     "empty": {
       "open": "There are no open entries.",
       "dismissed": "No entry has been dismissed.",
-      "all": "No flag that is not a target flag was created during the period."
+      "all": "No flag that is not a target flag was created during the period.",
+      "never-started": "No flag is listed for a group that never started."
     },
     "created-at": "Flag created",
     "details": "Details",
@@ -296,6 +299,7 @@
     "add-dismissed-notice": "{{flag}} is dismissed in the coverage report. Adding it to the group deletes the dismissal and its note.",
     "dismiss-title": "Dismiss Entry",
     "dismiss-desc": "Leave <bold>{{flag}}</bold> out of <bold>{{group}}</bold> on purpose? The flag keeps reaching held-out users. The entry stays in the report with your note.",
+    "dismiss-desc-stopped": "Leave <bold>{{flag}}</bold> out of <bold>{{group}}</bold> on purpose? The entry stays in the report with your note.",
     "edit-note-title": "Edit Note",
     "edit-note-desc": "The note says why <bold>{{flag}}</bold> is left out of <bold>{{group}}</bold>. Saving replaces the note, and records your account and the current time on the dismissal.",
     "note": "Note",

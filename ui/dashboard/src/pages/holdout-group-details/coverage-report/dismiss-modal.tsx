@@ -8,6 +8,7 @@ import { useTranslation } from 'i18n';
 import { HoldoutGroup, HoldoutGroupCoverageEntry } from '@types';
 import {
   countHoldoutCoverageNoteCharacters,
+  getHoldoutCoverageDismissTextKey,
   getHoldoutCoverageNoteError,
   normalizeHoldoutCoverageNote
 } from 'utils/holdout-group';
@@ -75,11 +76,7 @@ const DismissModal = ({
       <div className="flex flex-col w-full gap-y-4 p-5">
         <p className="typo-para-medium text-gray-700 break-words">
           <Trans
-            i18nKey={
-              isDismissed
-                ? 'holdout:coverage.edit-note-desc'
-                : 'holdout:coverage.dismiss-desc'
-            }
+            i18nKey={getHoldoutCoverageDismissTextKey(entry, holdoutGroup)}
             values={{
               flag: entry.featureName || entry.featureId,
               group: holdoutGroup.name

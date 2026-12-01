@@ -22,6 +22,7 @@ import {
   HOLDOUT_COVERAGE_FILTERS,
   HoldoutCoverageFilter,
   isHoldoutCoverageEntryGone,
+  isHoldoutCoverageGroupNeverStarted,
   isHoldoutCoveragePeriodEmpty,
   toHoldoutCoverageReportParams
 } from 'utils/holdout-group';
@@ -52,6 +53,7 @@ const EMPTY_KEYS: Record<HoldoutCoverageFilter, string> = {
 const LIMIT_KEYS = {
   ANALYSIS: 'coverage.limit.analysis',
   STOPPED: 'coverage.limit.stopped',
+  NEVER_STARTED: 'coverage.limit.never-started',
   ARCHIVED: 'coverage.limit.archived'
 };
 
@@ -131,7 +133,14 @@ const Report = ({
     onError: onEntryError
   });
 
-  const limit = getHoldoutCoverageReportLimit(holdoutGroup);
+  const limit = getHoldoutCoverageReportLimit(holdoutGroup, report);
+  // A group that never started held no user out, so the tab does not say
+  // that the flags of its report reached held-out users.
+  const neverStarted = isHoldoutCoverageGroupNeverStarted(holdoutGroup, report);
+  const isPeriodEmpty = !!report && isHoldoutCoveragePeriodEmpty(report);
+  // The report of a group that never started lists nothing when its period
+  // is empty, whichever flags were created meanwhile.
+  const listsNothing = neverStarted && isPeriodEmpty;
 
   return (
     <div className="flex flex-col w-full gap-y-6 pt-6">
@@ -140,23 +149,38 @@ const Report = ({
           <p className="typo-head-bold-small text-gray-800">
             {t('coverage.title')}
           </p>
-          <p className="typo-para-medium text-gray-700">{t('coverage.why')}</p>
-          <p className="typo-para-medium text-gray-700">
-            {t('coverage.what-to-do')}
-          </p>
-          {report && (
+          {neverStarted ? (
+            <p className="typo-para-medium text-gray-700">
+              {t('coverage.never-started')}
+            </p>
+          ) : (
+            <>
+              <p className="typo-para-medium text-gray-700">
+                {t('coverage.why')}
+              </p>
+              <p className="typo-para-medium text-gray-700">
+                {t('coverage.what-to-do')}
+              </p>
+            </>
+          )}
+          {report && !isPeriodEmpty && (
             <p className="typo-para-small text-gray-600">
-              {isHoldoutCoveragePeriodEmpty(report)
-                ? t('coverage.period-not-begun')
-                : t('coverage.period', {
-                    from: formatHoldoutGroupDateTime(report.periodStartAt),
-                    to: formatHoldoutGroupDateTime(report.periodEndAt)
-                  })}
+              {t('coverage.period', {
+                from: formatHoldoutGroupDateTime(report.periodStartAt),
+                to: formatHoldoutGroupDateTime(report.periodEndAt)
+              })}
             </p>
           )}
-          <p className="typo-para-small text-gray-600">
-            {t('coverage.not-listed')}
-          </p>
+          {isPeriodEmpty && !neverStarted && (
+            <p className="typo-para-small text-gray-600">
+              {t('coverage.period-not-begun')}
+            </p>
+          )}
+          {!listsNothing && (
+            <p className="typo-para-small text-gray-600">
+              {t('coverage.not-listed')}
+            </p>
+          )}
         </div>
         {limit && (
           <InfoMessage isToggleable={false} title={t(LIMIT_KEYS[limit])} />
@@ -203,7 +227,9 @@ const Report = ({
           />
         ) : (
           <p className="typo-para-medium text-gray-600">
-            {t(EMPTY_KEYS[filter])}
+            {t(
+              listsNothing ? 'coverage.empty.never-started' : EMPTY_KEYS[filter]
+            )}
           </p>
         )}
         {!isError && !isReading && (

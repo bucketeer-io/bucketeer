@@ -1,8 +1,13 @@
 import { HOLDOUT_GROUP_COVERAGE_REFETCH_INTERVAL_MS } from 'constants/holdout-group';
 import { describe, expect, it } from 'vitest';
-import { HoldoutGroup, HoldoutGroupStatus } from '@types';
+import {
+  HoldoutGroup,
+  HoldoutGroupScheduledTransitionFailure,
+  HoldoutGroupStatus
+} from '@types';
 import {
   countHoldoutCoverageNoteCharacters,
+  getHoldoutCoverageDismissTextKey,
   getHoldoutCoverageEntryActions,
   getHoldoutCoverageLastPage,
   getHoldoutCoverageNoteError,
@@ -11,6 +16,7 @@ import {
   getHoldoutCoverageReportLimit,
   HOLDOUT_COVERAGE_FILTERS,
   isHoldoutCoverageEntryGone,
+  isHoldoutCoverageGroupNeverStarted,
   isHoldoutCoveragePeriodEmpty,
   normalizeHoldoutCoverageNote,
   toHoldoutCoverageReportParams
@@ -49,6 +55,21 @@ const DISMISSED = {
     dismissedBy: 'admin@example.com',
     dismissedAt: '1800000000'
   }
+};
+
+// The failure of the start that a group stopped without having started
+// carries.
+const START_FAILURE: HoldoutGroupScheduledTransitionFailure = {
+  transition: 'START',
+  reason: 'SERVING_GROUP_EXISTS',
+  firstFailedAt: '1800000100',
+  lastFailedAt: '1800003600',
+  count: 3
+};
+const LISTED = { periodStartAt: '1800000000', periodEndAt: '1810000000' };
+const NOTHING_LISTED = {
+  periodStartAt: '1800000000',
+  periodEndAt: '1800000000'
 };
 
 const apiError = (status: number, message: string, messageKey?: string) => ({
@@ -376,6 +397,138 @@ describe('getHoldoutCoverageReportLimit', () => {
     expect(
       getHoldoutCoverageReportLimit(group('STOPPED', { archived: true }))
     ).toBe('ARCHIVED');
+    expect(
+      getHoldoutCoverageReportLimit(
+        group('STOPPED', {
+          archived: true,
+          lastScheduledTransitionFailure: START_FAILURE
+        }),
+        LISTED
+      )
+    ).toBe('ARCHIVED');
+  });
+
+  // The text of a stopped group says that a dismissal records that the flag
+  // reached held-out users, which a group that never started did not have.
+  it('does not say of a group that never started that its flags reached held-out users', () => {
+    const neverStarted = group('STOPPED', {
+      lastScheduledTransitionFailure: START_FAILURE
+    });
+    expect(getHoldoutCoverageReportLimit(neverStarted)).toBe('NEVER_STARTED');
+    expect(getHoldoutCoverageReportLimit(neverStarted, LISTED)).toBe(
+      'NEVER_STARTED'
+    );
+  });
+
+  it('has nothing to say about dismissing when the report of a group that never started is empty', () => {
+    expect(
+      getHoldoutCoverageReportLimit(group('STOPPED'), NOTHING_LISTED)
+    ).toBeUndefined();
+    expect(
+      getHoldoutCoverageReportLimit(
+        group('STOPPED', { lastScheduledTransitionFailure: START_FAILURE }),
+        NOTHING_LISTED
+      )
+    ).toBeUndefined();
+  });
+
+  it('keeps the text of a stopped group for a group that started', () => {
+    expect(getHoldoutCoverageReportLimit(group('STOPPED'), LISTED)).toBe(
+      'STOPPED'
+    );
+    expect(getHoldoutCoverageReportLimit(group('FORCE_STOPPED'), LISTED)).toBe(
+      'STOPPED'
+    );
+  });
+});
+
+describe('isHoldoutCoverageGroupNeverStarted', () => {
+  it('takes a stopped group that carries the failure of its start for one that never started', () => {
+    expect(
+      isHoldoutCoverageGroupNeverStarted(
+        group('STOPPED', { lastScheduledTransitionFailure: START_FAILURE }),
+        LISTED
+      )
+    ).toBe(true);
+    // The report need not be read for it.
+    expect(
+      isHoldoutCoverageGroupNeverStarted(
+        group('STOPPED', { lastScheduledTransitionFailure: START_FAILURE })
+      )
+    ).toBe(true);
+  });
+
+  it('takes a stopped group whose report has an empty period for one that never started', () => {
+    expect(
+      isHoldoutCoverageGroupNeverStarted(group('STOPPED'), NOTHING_LISTED)
+    ).toBe(true);
+  });
+
+  it('does not take a group that started for one that never did', () => {
+    for (const status of STATUSES) {
+      expect(isHoldoutCoverageGroupNeverStarted(group(status), LISTED)).toBe(
+        false
+      );
+      expect(isHoldoutCoverageGroupNeverStarted(group(status))).toBe(false);
+    }
+  });
+
+  // The start of a waiting group can still succeed, and an empty period
+  // before the start means that the period has not begun.
+  it('does not take a group that can still start for one that never started', () => {
+    expect(
+      isHoldoutCoverageGroupNeverStarted(
+        group('WAITING', { lastScheduledTransitionFailure: START_FAILURE }),
+        LISTED
+      )
+    ).toBe(false);
+    expect(
+      isHoldoutCoverageGroupNeverStarted(group('WAITING'), NOTHING_LISTED)
+    ).toBe(false);
+  });
+
+  it('does not take the failure of another transition for a missed start', () => {
+    expect(
+      isHoldoutCoverageGroupNeverStarted(
+        group('ANALYSIS', {
+          lastScheduledTransitionFailure: {
+            ...START_FAILURE,
+            transition: 'STOP'
+          }
+        }),
+        LISTED
+      )
+    ).toBe(false);
+  });
+});
+
+describe('getHoldoutCoverageDismissTextKey', () => {
+  it('says that the flag keeps reaching held-out users while the group can hold users out', () => {
+    for (const status of ['WAITING', 'RUNNING', 'ANALYSIS'] as const) {
+      expect(getHoldoutCoverageDismissTextKey(OPEN, group(status))).toBe(
+        'holdout:coverage.dismiss-desc'
+      );
+    }
+  });
+
+  it('does not say so of a group that has stopped, whether or not it started', () => {
+    for (const stopped of [
+      group('STOPPED'),
+      group('FORCE_STOPPED'),
+      group('STOPPED', { lastScheduledTransitionFailure: START_FAILURE })
+    ]) {
+      expect(getHoldoutCoverageDismissTextKey(OPEN, stopped)).toBe(
+        'holdout:coverage.dismiss-desc-stopped'
+      );
+    }
+  });
+
+  it('describes the note of an entry that is dismissed already', () => {
+    for (const status of STATUSES) {
+      expect(getHoldoutCoverageDismissTextKey(DISMISSED, group(status))).toBe(
+        'holdout:coverage.edit-note-desc'
+      );
+    }
   });
 });
 

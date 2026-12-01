@@ -12,9 +12,11 @@ import {
 import {
   getHoldoutGroupActionAvailability,
   HoldoutGroupActionAvailability,
-  isHoldoutGroupActionAllowedByStatus
+  isHoldoutGroupActionAllowedByStatus,
+  isHoldoutGroupStopped
 } from './access';
 import { parseHoldoutError } from './errors';
+import { getHoldoutScheduledTransitionFailure } from './scheduled-transition-failure';
 
 type GroupState = Pick<HoldoutGroup, 'status' | 'archived' | 'deleted'>;
 
@@ -133,15 +135,38 @@ export const getHoldoutCoverageEntryActions = (
   };
 };
 
+// Whether the group was stopped without having started, so that it never
+// held a user out. No flag reached a held-out user of such a group, whatever
+// its report lists.
+//
+// The group does not say so itself. Such a group carries the failure of its
+// start when one was recorded, and its report has an empty period when the
+// API leaves the period of such a group empty. A group that started has
+// neither: its period lasts from its start to its stop.
+export const isHoldoutCoverageGroupNeverStarted = (
+  group: Pick<HoldoutGroup, 'status' | 'lastScheduledTransitionFailure'>,
+  report?: Pick<HoldoutGroupCoverageReport, 'periodStartAt' | 'periodEndAt'>
+): boolean =>
+  getHoldoutScheduledTransitionFailure(group)?.kind === 'START_MISSED' ||
+  (group.status === 'STOPPED' &&
+    !!report &&
+    isHoldoutCoveragePeriodEmpty(report));
+
 // Why the report offers less than adding and dismissing.
 // ANALYSIS: the target flags are frozen, an entry can only be dismissed.
 // STOPPED: the group has stopped, an entry can only be dismissed.
+// NEVER_STARTED: the group was stopped without having started, an entry can
+// only be dismissed.
 // ARCHIVED: the report can no longer be changed.
-export type HoldoutCoverageReportLimit = 'ANALYSIS' | 'STOPPED' | 'ARCHIVED';
+export type HoldoutCoverageReportLimit =
+  'ANALYSIS' | 'STOPPED' | 'NEVER_STARTED' | 'ARCHIVED';
 
-// Undefined while an entry can be added and dismissed.
+// Undefined while an entry can be added and dismissed, and for a group that
+// never started whose report has an empty period: it has no entry to
+// dismiss.
 export const getHoldoutCoverageReportLimit = (
-  group: GroupState
+  group: GroupState & Pick<HoldoutGroup, 'lastScheduledTransitionFailure'>,
+  report?: Pick<HoldoutGroupCoverageReport, 'periodStartAt' | 'periodEndAt'>
 ): HoldoutCoverageReportLimit | undefined => {
   if (!isHoldoutGroupActionAllowedByStatus('DISMISS_COVERAGE_ENTRY', group)) {
     return 'ARCHIVED';
@@ -149,7 +174,24 @@ export const getHoldoutCoverageReportLimit = (
   if (isHoldoutGroupActionAllowedByStatus('ADD_FEATURES', group)) {
     return undefined;
   }
-  return group.status === 'ANALYSIS' ? 'ANALYSIS' : 'STOPPED';
+  if (group.status === 'ANALYSIS') return 'ANALYSIS';
+  if (!isHoldoutCoverageGroupNeverStarted(group, report)) return 'STOPPED';
+  return report && isHoldoutCoveragePeriodEmpty(report)
+    ? undefined
+    : 'NEVER_STARTED';
+};
+
+// The text of the dialog that dismisses an entry or replaces its note. A
+// group that has stopped holds no user out, so its text does not say that
+// the flag keeps reaching held-out users.
+export const getHoldoutCoverageDismissTextKey = (
+  entry: Pick<HoldoutGroupCoverageEntry, 'dismissal'>,
+  group: Pick<HoldoutGroup, 'status'>
+): string => {
+  if (entry.dismissal) return 'holdout:coverage.edit-note-desc';
+  return isHoldoutGroupStopped(group)
+    ? 'holdout:coverage.dismiss-desc-stopped'
+    : 'holdout:coverage.dismiss-desc';
 };
 
 // The note of a dismissal as it is sent: the API stores it without the
