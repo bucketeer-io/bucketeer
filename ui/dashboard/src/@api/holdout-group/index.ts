@@ -6,3 +6,4 @@ export * from './holdout-group-transition';
 export * from './holdout-group-archiver';
 export * from './holdout-group-deleter';
 export * from './holdout-group-features';
+export * from './holdout-group-coverage';

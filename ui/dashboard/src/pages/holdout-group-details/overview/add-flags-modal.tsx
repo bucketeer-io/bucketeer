@@ -1,6 +1,8 @@
 import { useMemo, useState } from 'react';
+import { featureFetcher } from '@api/features';
 import { holdoutGroupFeaturesAdder } from '@api/holdout-group';
-import { useMutation } from '@tanstack/react-query';
+import { FEATURE_QUERY_KEY } from '@queries/feature-details';
+import { useMutation, useQueries } from '@tanstack/react-query';
 import { useToast } from 'hooks';
 import { useFeatureFlagsLoader } from 'hooks/use-feature-loading-more';
 import { useHoldoutErrorNotify } from 'hooks/use-holdout-error-notify';
@@ -8,10 +10,11 @@ import { useTranslation } from 'i18n';
 import { Feature, HoldoutGroup } from '@types';
 import {
   canSubmitHoldoutVariationChoices,
+  getHoldoutSelectedFlagState,
   getRecommendedHoldoutVariationId,
   getUnrecommendedHoldoutVariationChoices,
-  HoldoutVariationChoice,
-  toHoldoutFlagChoices
+  toHoldoutFlagChoices,
+  toHoldoutVariationChoices
 } from 'utils/holdout-group';
 import { IconClose } from '@icons';
 import Button from 'components/button';
@@ -20,6 +23,7 @@ import Checkbox from 'components/checkbox';
 import Icon from 'components/icon';
 import InfoMessage from 'components/info-message';
 import DialogModal from 'components/modal/dialog';
+import Spinner from 'components/spinner';
 import DropdownMenuWithSearch from 'elements/dropdown-with-search';
 
 const getVariationLabel = (
@@ -33,25 +37,47 @@ const getVariationLabel = (
 const AddFlagsModal = ({
   isOpen,
   holdoutGroup,
+  initialFlagIds,
+  notice,
   onClose
 }: {
   isOpen: boolean;
   holdoutGroup: HoldoutGroup;
+  // The flags the dialog opens with, selected. They can be deselected and
+  // others selected, as in a dialog that opens with none.
+  initialFlagIds?: string[];
+  // What adding the flags the dialog opens with does besides making them
+  // targets.
+  notice?: string;
   onClose: () => void;
 }) => {
-  const { t } = useTranslation(['holdout', 'common']);
+  const { t } = useTranslation(['holdout', 'common', 'message']);
   const { notify } = useToast();
   const holdoutErrorNotify = useHoldoutErrorNotify();
-
-  // The variation chosen for each selected flag, by flag ID.
-  const [variationIds, setVariationIds] = useState<Record<string, string>>({});
-  const [selectedFlagIds, setSelectedFlagIds] = useState<string[]>([]);
-  const [confirmed, setConfirmed] = useState(false);
 
   const targetFlagIds = useMemo(
     () => (holdoutGroup.features || []).map(feature => feature.featureId),
     [holdoutGroup.features]
   );
+
+  // The variation chosen for each selected flag, by flag ID.
+  const [variationIds, setVariationIds] = useState<Record<string, string>>({});
+  const [selectedFlagIds, setSelectedFlagIds] = useState<string[]>(() =>
+    (initialFlagIds || []).filter(id => !targetFlagIds.includes(id))
+  );
+  const [confirmed, setConfirmed] = useState(false);
+
+  // A flag the dialog opens with is read by itself: the list below loads
+  // page by page and may not have reached it.
+  const initialFlagQueries = useQueries({
+    queries: (initialFlagIds || []).map(id => {
+      const params = { id, environmentId: holdoutGroup.environmentId };
+      return {
+        queryKey: [FEATURE_QUERY_KEY, params],
+        queryFn: () => featureFetcher(params)
+      };
+    })
+  });
 
   const {
     allAvailableFlags,
@@ -81,19 +107,23 @@ const AddFlagsModal = ({
     [filteredFlags, targetFlagIds, t]
   );
 
-  const getFlag = (id: string) =>
-    allAvailableFlags.find(flag => flag.id === id);
+  const getFlag = (id: string): Feature | undefined =>
+    allAvailableFlags.find(flag => flag.id === id) ||
+    initialFlagQueries.find(query => query.data?.feature.id === id)?.data
+      ?.feature;
 
-  const choices: HoldoutVariationChoice[] = selectedFlagIds.map(featureId => {
-    const flag = getFlag(featureId);
-    return {
-      featureId,
-      holdoutVariationId: variationIds[featureId] || '',
-      recommendedVariationId: flag
-        ? getRecommendedHoldoutVariationId(flag)
-        : undefined
-    };
-  });
+  // The read of a flag the dialog opened with. The queries are in the order
+  // of the IDs.
+  const getInitialFlagQuery = (id: string) => {
+    const index = (initialFlagIds || []).indexOf(id);
+    return index < 0 ? undefined : initialFlagQueries[index];
+  };
+
+  const choices = toHoldoutVariationChoices(
+    selectedFlagIds,
+    variationIds,
+    getFlag
+  );
   const unrecommended = getUnrecommendedHoldoutVariationChoices(choices);
 
   const onToggleFlag = (id: string) => {
@@ -139,6 +169,7 @@ const AddFlagsModal = ({
     >
       <div className="flex flex-col w-full gap-y-4 p-5 max-h-[70vh] overflow-y-auto">
         <p className="typo-para-medium text-gray-700">{t('flags.add-desc')}</p>
+        {notice && <InfoMessage isToggleable={false} title={notice} />}
         {holdoutGroup.status === 'RUNNING' && (
           <InfoMessage
             typeOfIcon="warning"
@@ -181,6 +212,8 @@ const AddFlagsModal = ({
             </div>
             {choices.map(choice => {
               const flag = getFlag(choice.featureId);
+              const read = getInitialFlagQuery(choice.featureId);
+              const state = getHoldoutSelectedFlagState(!!flag, read);
               // The recommended variation carries its label in the list and
               // in the closed picker alike.
               const getOptionLabel = (variationId: string) => {
@@ -203,31 +236,52 @@ const AddFlagsModal = ({
                     </p>
                   </div>
                   <div className="w-[300px]">
-                    <DropdownMenuWithSearch
-                      hideSearchInput
-                      placeholder={t('flags.select-variation')}
-                      label={
-                        choice.holdoutVariationId
-                          ? getOptionLabel(choice.holdoutVariationId)
-                          : ''
-                      }
-                      options={(flag?.variations || []).map(variation => ({
-                        label: getOptionLabel(variation.id),
-                        value: variation.id
-                      }))}
-                      selectedOptions={
-                        choice.holdoutVariationId
-                          ? [choice.holdoutVariationId]
-                          : []
-                      }
-                      onSelectOption={value => {
-                        setConfirmed(false);
-                        setVariationIds({
-                          ...variationIds,
-                          [choice.featureId]: String(value)
-                        });
-                      }}
-                    />
+                    {state === 'LOADING' && <Spinner />}
+                    {state === 'FAILED' && (
+                      <div
+                        role="alert"
+                        className="flex items-center justify-between gap-x-2"
+                      >
+                        <p className="typo-para-small text-accent-red-500">
+                          {t('flags.load-failed')}
+                        </p>
+                        <Button
+                          type="button"
+                          variant="text"
+                          size="sm"
+                          onClick={() => read?.refetch()}
+                        >
+                          {t('message:retry')}
+                        </Button>
+                      </div>
+                    )}
+                    {state === 'PICKER' && (
+                      <DropdownMenuWithSearch
+                        hideSearchInput
+                        placeholder={t('flags.select-variation')}
+                        label={
+                          choice.holdoutVariationId
+                            ? getOptionLabel(choice.holdoutVariationId)
+                            : ''
+                        }
+                        options={(flag?.variations || []).map(variation => ({
+                          label: getOptionLabel(variation.id),
+                          value: variation.id
+                        }))}
+                        selectedOptions={
+                          choice.holdoutVariationId
+                            ? [choice.holdoutVariationId]
+                            : []
+                        }
+                        onSelectOption={value => {
+                          setConfirmed(false);
+                          setVariationIds({
+                            ...variationIds,
+                            [choice.featureId]: String(value)
+                          });
+                        }}
+                      />
+                    )}
                   </div>
                   <button
                     type="button"

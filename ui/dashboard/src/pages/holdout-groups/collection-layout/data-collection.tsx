@@ -8,6 +8,7 @@ import DateTooltip from 'elements/date-tooltip';
 import HoldoutGroupStatusBadge from 'elements/holdout-group-status';
 import NameWithTooltip from 'elements/name-with-tooltip';
 import { formatHoldoutGroupDateTime } from '../format';
+import ScheduledTransitionFailureLabel from './scheduled-transition-failure-label';
 
 export const useColumns = ({
   getSegmentName
@@ -50,9 +51,12 @@ export const useColumns = ({
       id: 'status',
       accessorKey: 'status',
       header: `${t('common:status')}`,
-      size: 150,
+      size: 200,
       cell: ({ row }) => (
-        <HoldoutGroupStatusBadge status={row.original.status} />
+        <div className="flex flex-col gap-y-1.5">
+          <HoldoutGroupStatusBadge status={row.original.status} />
+          <ScheduledTransitionFailureLabel holdoutGroup={row.original} />
+        </div>
       )
     },
     {
