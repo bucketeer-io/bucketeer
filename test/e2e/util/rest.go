@@ -16,6 +16,7 @@ package util
 
 import (
 	"bytes"
+	"context"
 	"crypto/tls"
 	"encoding/json"
 	"fmt"
@@ -87,7 +88,7 @@ type Event struct {
 
 // postGatewayJSON posts a JSON body to the gateway without failing the test on
 // HTTP error status codes; callers decide whether to retry.
-func postGatewayJSON(url string, body interface{}, apiKeyPath string) (int, []byte, error) {
+func postGatewayJSON(ctx context.Context, url string, body interface{}, apiKeyPath string) (int, []byte, error) {
 	data, err := os.ReadFile(apiKeyPath)
 	if err != nil {
 		return 0, nil, err
@@ -96,7 +97,7 @@ func postGatewayJSON(url string, body interface{}, apiKeyPath string) (int, []by
 	if err != nil {
 		return 0, nil, err
 	}
-	req, err := http.NewRequest("POST", url, bytes.NewBuffer(encoded))
+	req, err := http.NewRequestWithContext(ctx, "POST", url, bytes.NewBuffer(encoded))
 	if err != nil {
 		return 0, nil, err
 	}
@@ -126,6 +127,7 @@ func isRetryableGatewayHTTPStatus(status int) bool {
 // TryGetEvaluations is like GetEvaluations but returns an error instead of
 // calling t.Fatal, so e2e tests can retry transient gateway failures.
 func TryGetEvaluations(
+	ctx context.Context,
 	tag, userID, gatewayAddr, apiKeyPath string,
 ) (*getEvaluationsResponse, error) {
 	url := fmt.Sprintf("https://%s%s%s%s",
@@ -140,7 +142,7 @@ func TryGetEvaluations(
 			Id: userID,
 		},
 	}
-	status, body, err := postGatewayJSON(url, req, apiKeyPath)
+	status, body, err := postGatewayJSON(ctx, url, req, apiKeyPath)
 	if err != nil {
 		return nil, err
 	}
@@ -164,15 +166,16 @@ func TryGetEvaluations(
 // TryGetEvaluationsRaw is like GetEvaluationsRaw but returns an error instead of
 // calling t.Fatal on retryable gateway failures.
 func TryGetEvaluationsRaw(
+	ctx context.Context,
 	requestBody map[string]interface{},
 	gatewayAddr,
 	apiKeyPath string,
 ) (*getEvaluationsResponse, error) {
-	url := fmt.Sprintf("https://%s%s%s",
+	url := fmt.Sprintf("https://%s%s",
 		gatewayAddr,
 		getEvaluationsAPI,
 	)
-	status, body, err := postGatewayJSON(url, requestBody, apiKeyPath)
+	status, body, err := postGatewayJSON(ctx, url, requestBody, apiKeyPath)
 	if err != nil {
 		return nil, err
 	}
