@@ -95,13 +95,8 @@ func TestAuthService_RefreshToken_SignInAge(t *testing.T) {
 			expectedErr: statusUnauthenticated.Err(),
 		},
 		{
-			desc:           "success: without auth_time, the issued time counts as the sign-in",
-			issuedAt:       now.Add(-time.Hour),
-			expectedSignIn: now.Add(-time.Hour),
-		},
-		{
-			desc:        "err: without auth_time and issued past the age",
-			issuedAt:    now.Add(-31 * 24 * time.Hour),
+			desc:        "err: without auth_time",
+			issuedAt:    now,
 			expectedErr: statusUnauthenticated.Err(),
 		},
 	}
@@ -157,13 +152,8 @@ func TestAuthService_SwitchOrganization_SignInAge(t *testing.T) {
 			expectedErr: statusUnauthenticated.Err(),
 		},
 		{
-			desc:           "success: without auth_time, the issued time counts as the sign-in",
-			issuedAt:       now.Add(-time.Hour),
-			expectedSignIn: now.Add(-time.Hour),
-		},
-		{
-			desc:        "err: without auth_time and issued past the age",
-			issuedAt:    now.Add(-31 * 24 * time.Hour),
+			desc:        "err: without auth_time",
+			issuedAt:    now,
 			expectedErr: statusUnauthenticated.Err(),
 		},
 	}
