@@ -12,9 +12,8 @@ interface Options {
 }
 
 // The holdout groups of the current environment a page reads to say what a
-// holdout does to what it shows. `groups` is undefined until they are read,
-// after a read that failed, and while the console does not show holdout
-// groups.
+// holdout does to what it shows. `groups` is undefined until they are read
+// and after a read that failed.
 export const useHoldoutIndicatorGroups = (
   scope: HoldoutIndicatorScope,
   { enabled }: Options = {}

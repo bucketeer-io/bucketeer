@@ -1,6 +1,5 @@
 import { allHoldoutGroupsFetcher } from '@api/holdout-group';
 import { useQuery } from '@tanstack/react-query';
-import { HOLDOUT_GROUPS_ENABLED } from 'configs';
 import { HoldoutGroup } from '@types';
 import { HOLDOUT_GROUP_ACTIVE_STATUSES } from 'utils/holdout-group';
 import { HOLDOUT_GROUPS_QUERY_KEY } from './holdout-groups';
@@ -23,7 +22,7 @@ interface Options {
 // The query of the groups of a scope. Every page that reads a scope shares
 // one cache entry, and a change of any group invalidates it, because its key
 // starts with the key of the list of the groups. It is disabled, so no
-// request is sent, while the console does not show holdout groups.
+// request is sent, without an environment or while the caller asks it not to.
 export const getHoldoutIndicatorGroupsQueryOptions = ({
   environmentId,
   scope,
@@ -35,7 +34,7 @@ export const getHoldoutIndicatorGroupsQueryOptions = ({
       environmentId: environmentId!,
       statuses: scope === 'ACTIVE' ? [...HOLDOUT_GROUP_ACTIVE_STATUSES] : []
     }),
-  enabled: HOLDOUT_GROUPS_ENABLED && !!environmentId && enabled
+  enabled: !!environmentId && enabled
 });
 
 export const useQueryHoldoutIndicatorGroups = (options: Options) =>
@@ -78,7 +77,7 @@ export const getHoldoutConfirmationGroupsQueryOptions = ({
       },
       { timeout: HOLDOUT_CONFIRMATION_READ_TIMEOUT_MS }
     ),
-  enabled: HOLDOUT_GROUPS_ENABLED && !!environmentId && enabled,
+  enabled: !!environmentId && enabled,
   staleTime: 0,
   gcTime: 0,
   retry: false,

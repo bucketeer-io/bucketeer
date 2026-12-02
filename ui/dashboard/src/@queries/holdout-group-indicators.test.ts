@@ -14,14 +14,8 @@ import {
   HoldoutIndicatorScope
 } from './holdout-group-indicators';
 
-const config = vi.hoisted(() => ({ holdoutGroupsEnabled: false }));
 const client = vi.hoisted(() => ({ get: vi.fn() }));
 
-vi.mock('configs', () => ({
-  get HOLDOUT_GROUPS_ENABLED() {
-    return config.holdoutGroupsEnabled;
-  }
-}));
 vi.mock('@api/axios-client', () => ({ default: client }));
 
 const groupsOf = (count: number, from = 0) =>
@@ -61,27 +55,7 @@ beforeEach(() => {
 });
 
 describe('the groups the indicators read', () => {
-  describe('while the console does not show holdout groups', () => {
-    beforeEach(() => {
-      config.holdoutGroupsEnabled = false;
-    });
-
-    it('sends no request', async () => {
-      for (const scope of ['ACTIVE', 'ALL'] as const) {
-        const result = await read(scope);
-        expect(result.data).toBeUndefined();
-        expect(result.isLoading).toBe(false);
-      }
-      expect(client.get).not.toHaveBeenCalled();
-    });
-  });
-
-  describe('once the console shows holdout groups', () => {
-    beforeEach(() => {
-      config.holdoutGroupsEnabled = true;
-    });
-
-    it('costs an environment without groups one request', async () => {
+  it('costs an environment without groups one request', async () => {
       const result = await read('ACTIVE');
       expect(result.data).toEqual([]);
       expect(client.get).toHaveBeenCalledTimes(1);
@@ -160,7 +134,6 @@ describe('the groups the indicators read', () => {
         })
       ].map(options => JSON.stringify(options.queryKey));
       expect(new Set(keys).size).toBe(3);
-    });
   });
 
   it('are read again after any change of a group', () => {
@@ -185,10 +158,6 @@ describe('the groups the indicators read', () => {
 });
 
 describe('the groups a page acts on', () => {
-  beforeEach(() => {
-    config.holdoutGroupsEnabled = true;
-  });
-
   it('are none after a read that failed, whatever an earlier read found', async () => {
     client.get.mockResolvedValueOnce({
       data: { holdoutGroups: groupsOf(1), cursor: '1', totalCount: '1' }
@@ -238,10 +207,6 @@ describe('the groups a confirmation reads', () => {
     unsubscribe();
     return result;
   };
-
-  beforeEach(() => {
-    config.holdoutGroupsEnabled = true;
-  });
 
   it('are the waiting and the serving groups, asked for with a time limit', async () => {
     await open(new QueryClient());
@@ -304,13 +269,6 @@ describe('the groups a confirmation reads', () => {
     const result = await open(queryClient);
     expect(result.isError).toBe(true);
     expect(getReadHoldoutGroups(result)).toBeUndefined();
-  });
-
-  it('are not asked for while the console does not show holdout groups', async () => {
-    config.holdoutGroupsEnabled = false;
-    const result = await open(new QueryClient());
-    expect(result.isFetching).toBe(false);
-    expect(client.get).not.toHaveBeenCalled();
   });
 
   it('are not asked for while the confirmation does not need them', async () => {
@@ -386,7 +344,6 @@ describe('the time limit of a read of all groups', () => {
 
   it('ends the read of a confirmation that is held up, as a failed read', async () => {
     vi.useFakeTimers();
-    config.holdoutGroupsEnabled = true;
     client.get.mockImplementation(neverAnswered);
     const queryClient = new QueryClient();
     const observer = new QueryObserver(
