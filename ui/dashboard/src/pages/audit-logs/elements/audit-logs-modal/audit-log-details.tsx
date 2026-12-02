@@ -12,7 +12,11 @@ import AuditLogAvatar from 'pages/audit-logs/collection-layout/audit-log-avatar'
 import AuditLogTitle from 'pages/audit-logs/collection-layout/audit-log-title';
 import ReactDiffViewer from 'pages/audit-logs/collection-layout/json-compare';
 import { AuditLogTab } from 'pages/audit-logs/types';
-import { getActionText } from 'pages/audit-logs/utils';
+import {
+  getActionText,
+  resolveAuditLogEntityId,
+  resolveAuditLogEntityName
+} from 'pages/audit-logs/utils';
 import SlideModal from 'components/modal/slide';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from 'components/tabs';
 import DateTooltip from 'elements/date-tooltip';
@@ -141,13 +145,16 @@ const AuditLogDetailsModal = ({
                   {auditLog && (
                     <AuditLogTitle
                       isHaveEntityData={isHaveEntityData}
-                      entityId={parsedEntityData?.id}
+                      entityId={resolveAuditLogEntityId(
+                        auditLog,
+                        parsedEntityData
+                      )}
                       action={getActionText(auditLog.type, isLanguageJapanese)}
-                      entityName={
-                        parsedEntityData?.name ||
-                        parsedEntityData?.feature_name ||
-                        ''
-                      }
+                      entityName={resolveAuditLogEntityName(
+                        auditLog,
+                        parsedEntityData
+                      )}
+                      type={auditLog.type}
                       entityType={auditLog.entityType}
                       urlCode={currentEnvironment.urlCode}
                       username={auditLog.editor.name || auditLog.editor.email}

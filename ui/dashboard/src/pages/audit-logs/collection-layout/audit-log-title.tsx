@@ -1,8 +1,8 @@
 import { Trans } from 'react-i18next';
 import { Link, useNavigate } from 'react-router';
 import { useTranslation } from 'i18n';
-import { DomainEventEntityType } from '@types';
-import { getPathName } from '../utils';
+import { DomainEventEntityType, DomainEventType } from '@types';
+import { getAuditLogTitleKey, getPathName } from '../utils';
 import useEntityLocalized from './use-entity-localized';
 
 interface Props {
@@ -10,6 +10,7 @@ interface Props {
   entityId?: string;
   username: string;
   action: string;
+  type: DomainEventType;
   entityType: DomainEventEntityType;
   entityName: string;
   urlCode: string;
@@ -21,6 +22,7 @@ const AuditLogTitle = ({
   entityId,
   username,
   action,
+  type,
   entityType,
   entityName,
   urlCode,
@@ -32,11 +34,7 @@ const AuditLogTitle = ({
 
   return (
     <Trans
-      i18nKey={
-        isHaveEntityData
-          ? 'table:audit-log-title'
-          : 'table:audit-log-title-no-entity'
-      }
+      i18nKey={getAuditLogTitleKey(type, entityType, isHaveEntityData)}
       values={{
         username,
         action,
@@ -48,11 +46,11 @@ const AuditLogTitle = ({
         b: <span className="font-bold text-gray-700" />,
         highlight: (
           <Link
-            to={getPathName(entityId, entityType) as string}
+            to={getPathName(entityId, entityType, type) as string}
             onClick={e => {
               e.preventDefault();
               e.stopPropagation();
-              const pathName = getPathName(entityId, entityType);
+              const pathName = getPathName(entityId, entityType, type);
               if (pathName) navigate(`/${urlCode}${pathName}`);
             }}
             className="text-primary-500 underline truncate"
