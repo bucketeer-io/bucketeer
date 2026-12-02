@@ -125,6 +125,7 @@
     "feature-flag-description": "Get notified when someone adds or updates a feature flag",
     "goal": "Goal",
     "goal-description": "Get notified when someone adds or updates a goal",
+    "holdout-group": "Holdout group",
     "mau-count": "Monthly Active Users count",
     "mau-count-description": "Get notified the monthly active users count on the first day of every month",
     "notification": "Notification",
