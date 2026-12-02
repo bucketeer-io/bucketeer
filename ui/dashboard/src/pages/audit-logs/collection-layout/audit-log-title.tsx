@@ -32,6 +32,11 @@ const AuditLogTitle = ({
   const { getEntityLocalized } = useEntityLocalized();
   const navigate = useNavigate();
 
+  // The path under the environment. It is the href of the link as well as
+  // where a click leads, so the link also works in a new tab.
+  const pathName = getPathName(entityId, entityType, type);
+  const linkPath = pathName ? `/${urlCode}${pathName}` : null;
+
   return (
     <Trans
       i18nKey={getAuditLogTitleKey(type, entityType, isHaveEntityData)}
@@ -46,12 +51,11 @@ const AuditLogTitle = ({
         b: <span className="font-bold text-gray-700" />,
         highlight: (
           <Link
-            to={getPathName(entityId, entityType, type) as string}
+            to={linkPath as string}
             onClick={e => {
               e.preventDefault();
               e.stopPropagation();
-              const pathName = getPathName(entityId, entityType, type);
-              if (pathName) navigate(`/${urlCode}${pathName}`);
+              if (linkPath) navigate(linkPath);
             }}
             className="text-primary-500 underline truncate"
           />
