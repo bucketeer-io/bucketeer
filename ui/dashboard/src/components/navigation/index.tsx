@@ -101,7 +101,6 @@ const Navigation = ({ isCollapsed, onToggleCollapsed }: NavigationProps) => {
     }
   ];
 
-  const holdoutGroupsPath = getHoldoutGroupNavigationPath(envUrlCode);
   const mainMenuSections = [
     {
       title: t('management'),
@@ -147,12 +146,12 @@ const Navigation = ({ isCollapsed, onToggleCollapsed }: NavigationProps) => {
           icon: IconSystem.IconProton,
           href: `/${envUrlCode}${ROUTING.PAGE_PATH_EXPERIMENTS}`
         },
-        ...(holdoutGroupsPath
+        ...(envUrlCode
           ? [
               {
                 label: t(`navigation.holdout-groups`),
                 icon: IconDonutLargeOutlined,
-                href: holdoutGroupsPath
+                href: getHoldoutGroupNavigationPath(envUrlCode)
               }
             ]
           : [])

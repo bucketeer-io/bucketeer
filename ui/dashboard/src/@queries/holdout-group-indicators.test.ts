@@ -14,14 +14,8 @@ import {
   HoldoutIndicatorScope
 } from './holdout-group-indicators';
 
-const config = vi.hoisted(() => ({ holdoutGroupsEnabled: false }));
 const client = vi.hoisted(() => ({ get: vi.fn() }));
 
-vi.mock('configs', () => ({
-  get HOLDOUT_GROUPS_ENABLED() {
-    return config.holdoutGroupsEnabled;
-  }
-}));
 vi.mock('@api/axios-client', () => ({ default: client }));
 
 const groupsOf = (count: number, from = 0) =>
@@ -61,106 +55,85 @@ beforeEach(() => {
 });
 
 describe('the groups the indicators read', () => {
-  describe('while the console does not show holdout groups', () => {
-    beforeEach(() => {
-      config.holdoutGroupsEnabled = false;
-    });
-
-    it('sends no request', async () => {
-      for (const scope of ['ACTIVE', 'ALL'] as const) {
-        const result = await read(scope);
-        expect(result.data).toBeUndefined();
-        expect(result.isLoading).toBe(false);
-      }
-      expect(client.get).not.toHaveBeenCalled();
-    });
+  it('costs an environment without groups one request', async () => {
+    const result = await read('ACTIVE');
+    expect(result.data).toEqual([]);
+    expect(client.get).toHaveBeenCalledTimes(1);
   });
 
-  describe('once the console shows holdout groups', () => {
-    beforeEach(() => {
-      config.holdoutGroupsEnabled = true;
-    });
+  it('asks for the waiting and the serving groups', async () => {
+    await read('ACTIVE');
+    expect(client.get).toHaveBeenCalledWith(
+      '/v1/holdout_groups?cursor=0&environmentId=env-1&pageSize=100&statuses=WAITING&statuses=RUNNING&statuses=ANALYSIS'
+    );
+  });
 
-    it('costs an environment without groups one request', async () => {
-      const result = await read('ACTIVE');
-      expect(result.data).toEqual([]);
-      expect(client.get).toHaveBeenCalledTimes(1);
-    });
+  it('asks for every group, stopped and archived ones included', async () => {
+    await read('ALL');
+    expect(client.get).toHaveBeenCalledWith(
+      '/v1/holdout_groups?cursor=0&environmentId=env-1&pageSize=100'
+    );
+  });
 
-    it('asks for the waiting and the serving groups', async () => {
-      await read('ACTIVE');
-      expect(client.get).toHaveBeenCalledWith(
-        '/v1/holdout_groups?cursor=0&environmentId=env-1&pageSize=100&statuses=WAITING&statuses=RUNNING&statuses=ANALYSIS'
-      );
-    });
-
-    it('asks for every group, stopped and archived ones included', async () => {
-      await read('ALL');
-      expect(client.get).toHaveBeenCalledWith(
-        '/v1/holdout_groups?cursor=0&environmentId=env-1&pageSize=100'
-      );
-    });
-
-    it('reads one page after another until it has every group', async () => {
-      client.get
-        .mockResolvedValueOnce({
-          data: {
-            holdoutGroups: groupsOf(100),
-            cursor: '100',
-            totalCount: '130'
-          }
-        })
-        .mockResolvedValueOnce({
-          data: {
-            holdoutGroups: groupsOf(30, 100),
-            cursor: '130',
-            totalCount: '130'
-          }
-        });
-      const result = await read('ALL');
-      expect(result.data).toHaveLength(130);
-      expect(client.get).toHaveBeenCalledTimes(2);
-      expect(client.get).toHaveBeenLastCalledWith(
-        '/v1/holdout_groups?cursor=100&environmentId=env-1&pageSize=100'
-      );
-    });
-
-    it('stops at an empty page whatever the total says', async () => {
-      client.get.mockResolvedValue({
-        data: { holdoutGroups: [], cursor: '0', totalCount: '5' }
+  it('reads one page after another until it has every group', async () => {
+    client.get
+      .mockResolvedValueOnce({
+        data: {
+          holdoutGroups: groupsOf(100),
+          cursor: '100',
+          totalCount: '130'
+        }
+      })
+      .mockResolvedValueOnce({
+        data: {
+          holdoutGroups: groupsOf(30, 100),
+          cursor: '130',
+          totalCount: '130'
+        }
       });
-      const result = await read('ALL');
-      expect(result.data).toEqual([]);
-      expect(client.get).toHaveBeenCalledTimes(1);
-    });
+    const result = await read('ALL');
+    expect(result.data).toHaveLength(130);
+    expect(client.get).toHaveBeenCalledTimes(2);
+    expect(client.get).toHaveBeenLastCalledWith(
+      '/v1/holdout_groups?cursor=100&environmentId=env-1&pageSize=100'
+    );
+  });
 
-    it('sends no request without an environment', async () => {
-      await read('ACTIVE', '');
-      expect(client.get).not.toHaveBeenCalled();
+  it('stops at an empty page whatever the total says', async () => {
+    client.get.mockResolvedValue({
+      data: { holdoutGroups: [], cursor: '0', totalCount: '5' }
     });
+    const result = await read('ALL');
+    expect(result.data).toEqual([]);
+    expect(client.get).toHaveBeenCalledTimes(1);
+  });
 
-    it('sends no request while the page does not ask', async () => {
-      await read('ACTIVE', 'env-1', false);
-      expect(client.get).not.toHaveBeenCalled();
-    });
+  it('sends no request without an environment', async () => {
+    await read('ACTIVE', '');
+    expect(client.get).not.toHaveBeenCalled();
+  });
 
-    it('keeps the scopes and the environments apart in the cache', () => {
-      const keys = [
-        getHoldoutIndicatorGroupsQueryOptions({
-          environmentId: 'env-1',
-          scope: 'ACTIVE'
-        }),
-        getHoldoutIndicatorGroupsQueryOptions({
-          environmentId: 'env-1',
-          scope: 'ALL'
-        }),
-        getHoldoutIndicatorGroupsQueryOptions({
-          environmentId: 'env-2',
-          scope: 'ACTIVE'
-        })
-      ].map(options => JSON.stringify(options.queryKey));
-      expect(new Set(keys).size).toBe(3);
-    });
+  it('sends no request while the page does not ask', async () => {
+    await read('ACTIVE', 'env-1', false);
+    expect(client.get).not.toHaveBeenCalled();
+  });
+
+  it('keeps the scopes and the environments apart in the cache', () => {
+    const keys = [
+      getHoldoutIndicatorGroupsQueryOptions({
+        environmentId: 'env-1',
+        scope: 'ACTIVE'
+      }),
+      getHoldoutIndicatorGroupsQueryOptions({
+        environmentId: 'env-1',
+        scope: 'ALL'
+      }),
+      getHoldoutIndicatorGroupsQueryOptions({
+        environmentId: 'env-2',
+        scope: 'ACTIVE'
+      })
+    ].map(options => JSON.stringify(options.queryKey));
+    expect(new Set(keys).size).toBe(3);
   });
 
   it('are read again after any change of a group', () => {
@@ -185,10 +158,6 @@ describe('the groups the indicators read', () => {
 });
 
 describe('the groups a page acts on', () => {
-  beforeEach(() => {
-    config.holdoutGroupsEnabled = true;
-  });
-
   it('are none after a read that failed, whatever an earlier read found', async () => {
     client.get.mockResolvedValueOnce({
       data: { holdoutGroups: groupsOf(1), cursor: '1', totalCount: '1' }
@@ -238,10 +207,6 @@ describe('the groups a confirmation reads', () => {
     unsubscribe();
     return result;
   };
-
-  beforeEach(() => {
-    config.holdoutGroupsEnabled = true;
-  });
 
   it('are the waiting and the serving groups, asked for with a time limit', async () => {
     await open(new QueryClient());
@@ -304,13 +269,6 @@ describe('the groups a confirmation reads', () => {
     const result = await open(queryClient);
     expect(result.isError).toBe(true);
     expect(getReadHoldoutGroups(result)).toBeUndefined();
-  });
-
-  it('are not asked for while the console does not show holdout groups', async () => {
-    config.holdoutGroupsEnabled = false;
-    const result = await open(new QueryClient());
-    expect(result.isFetching).toBe(false);
-    expect(client.get).not.toHaveBeenCalled();
   });
 
   it('are not asked for while the confirmation does not need them', async () => {
@@ -386,7 +344,6 @@ describe('the time limit of a read of all groups', () => {
 
   it('ends the read of a confirmation that is held up, as a failed read', async () => {
     vi.useFakeTimers();
-    config.holdoutGroupsEnabled = true;
     client.get.mockImplementation(neverAnswered);
     const queryClient = new QueryClient();
     const observer = new QueryObserver(

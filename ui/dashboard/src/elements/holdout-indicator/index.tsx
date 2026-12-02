@@ -22,7 +22,6 @@ export const HoldoutGroupLink = ({
   const currentEnvironment = getCurrentEnvironment(consoleAccount!);
   const path = getHoldoutGroupDetailsPath(currentEnvironment.urlCode, group.id);
 
-  if (!path) return <span className={className}>{group.name}</span>;
   return (
     <Link
       to={path}
