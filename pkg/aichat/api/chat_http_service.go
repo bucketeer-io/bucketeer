@@ -42,6 +42,11 @@ import (
 
 const maxRequestBodyBytes = 64 * 1024 // 64KB
 
+const (
+	chatHTTPServiceName = "bucketeer.aichat.AIChatService"
+	chatHTTPMethodName  = "ChatHTTP"
+)
+
 // httpPageTypeMap maps HTTP page type strings from the frontend
 // to proto PageType enum values.
 var httpPageTypeMap = map[string]aichatproto.PageContext_PageType{
@@ -175,6 +180,9 @@ func (h *chatHTTPService) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		h.logger.Warn("authentication failed", zap.Error(err))
 		writeJSONError(w, "Unauthorized", http.StatusUnauthorized)
 		return
+	}
+	if accessToken.IsServiceToken && rpc.FromPublicListener(r.Header.Values(rpc.ListenerHeader)) {
+		rpc.ReportServiceTokenOnPublicListener(h.logger, chatHTTPServiceName, chatHTTPMethodName, accessToken.Email)
 	}
 
 	// Rate limit check (per email)
