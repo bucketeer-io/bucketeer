@@ -174,7 +174,7 @@ func (s *Server) setupRPC() {
 	}
 
 	if s.verifier != nil {
-		interceptors = append(interceptors, AuthUnaryServerInterceptor(s.verifier))
+		interceptors = append(interceptors, AuthUnaryServerInterceptor(s.verifier, s.logger))
 	}
 
 	// The recovery interceptor must stay last so it wraps the handler directly

@@ -31,12 +31,15 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.uber.org/mock/gomock"
 	"go.uber.org/zap"
+	"go.uber.org/zap/zapcore"
+	"go.uber.org/zap/zaptest/observer"
 
 	accountclient "github.com/bucketeer-io/bucketeer/v2/pkg/account/client"
 	accountclientmock "github.com/bucketeer-io/bucketeer/v2/pkg/account/client/mock"
 	"github.com/bucketeer-io/bucketeer/v2/pkg/aichat/llm"
 	llmmock "github.com/bucketeer-io/bucketeer/v2/pkg/aichat/llm/mock"
 	"github.com/bucketeer-io/bucketeer/v2/pkg/aichat/ratelimit"
+	"github.com/bucketeer-io/bucketeer/v2/pkg/rpc"
 	"github.com/bucketeer-io/bucketeer/v2/pkg/token"
 	accountproto "github.com/bucketeer-io/bucketeer/v2/proto/account"
 	aichatproto "github.com/bucketeer-io/bucketeer/v2/proto/aichat"
@@ -290,6 +293,66 @@ func TestChatHTTPServiceAuthorization(t *testing.T) {
 
 			assert.Equal(t, p.expectedStatus, rec.Code)
 			assert.Contains(t, rec.Body.String(), p.expectedBody)
+		})
+	}
+}
+
+func TestChatHTTPServiceReportsServiceTokenOnPublicListener(t *testing.T) {
+	t.Parallel()
+	patterns := []struct {
+		desc             string
+		serviceToken     bool
+		listener         string
+		expectedReported bool
+	}{
+		{
+			desc:             "reported: service token through the public listener",
+			serviceToken:     true,
+			listener:         rpc.PublicListener,
+			expectedReported: true,
+		},
+		{
+			desc:         "not reported: service token without the mark",
+			serviceToken: true,
+		},
+		{
+			desc:     "not reported: access token through the public listener",
+			listener: rpc.PublicListener,
+		},
+	}
+	for _, p := range patterns {
+		t.Run(p.desc, func(t *testing.T) {
+			t.Parallel()
+			v := &mockVerifier{
+				token: &token.AccessToken{
+					Email:          "batch",
+					IsSystemAdmin:  p.serviceToken,
+					IsServiceToken: p.serviceToken,
+				},
+			}
+			core, logs := observer.New(zapcore.WarnLevel)
+			handler := NewChatHTTPService(nil, nil, ChatConfig{}, v, nil, nil, zap.New(core))
+
+			body := `{"messages":[{"role":"user","content":"hi"}],"environmentId":"env-1"}`
+			req := httptest.NewRequest(http.MethodPost, "/v1/aichat/chat", strings.NewReader(body))
+			req.Header.Set("Authorization", "Bearer valid-token")
+			if p.listener != "" {
+				req.Header.Set(rpc.ListenerHeader, p.listener)
+			}
+			rec := httptest.NewRecorder()
+
+			handler.ServeHTTP(rec, req)
+
+			reported := logs.FilterMessage("Service token arrived through the public listener")
+			if !p.expectedReported {
+				assert.Equal(t, 0, reported.Len())
+				return
+			}
+			require.Equal(t, 1, reported.Len())
+			fields := reported.All()[0].ContextMap()
+			assert.Equal(t, chatHTTPServiceName, fields["service"])
+			assert.Equal(t, chatHTTPMethodName, fields["method"])
+			assert.Equal(t, "batch", fields["subject"])
 		})
 	}
 }

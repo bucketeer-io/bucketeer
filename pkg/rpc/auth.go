@@ -18,6 +18,7 @@ import (
 	"context"
 	"strings"
 
+	"go.uber.org/zap"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/metadata"
@@ -31,6 +32,13 @@ type contextKey int
 const (
 	AccessTokenKey contextKey = iota
 	DemoCreationTokenKey
+)
+
+const (
+	// ListenerHeader carries the mark the public listener adds to what it forwards.
+	ListenerHeader = "x-bucketeer-listener"
+	// PublicListener is the mark of the listener the Ingress targets.
+	PublicListener = "public"
 )
 
 const (
@@ -99,7 +107,31 @@ var (
 	}
 )
 
-func AuthUnaryServerInterceptor(verifier token.Verifier) grpc.UnaryServerInterceptor {
+// FromPublicListener reports whether the listener mark names the public listener.
+func FromPublicListener(marks []string) bool {
+	for _, mark := range marks {
+		if mark == PublicListener {
+			return true
+		}
+	}
+	return false
+}
+
+// ReportServiceTokenOnPublicListener logs and counts a service token that
+// arrived through the public listener, which will stop accepting it.
+func ReportServiceTokenOnPublicListener(logger *zap.Logger, service, method, subject string) {
+	publicListenerServiceTokenCounter.WithLabelValues(service, method).Inc()
+	logger.Warn("Service token arrived through the public listener",
+		zap.String("service", service),
+		zap.String("method", method),
+		zap.String("subject", subject),
+	)
+}
+
+func AuthUnaryServerInterceptor(verifier token.Verifier, logger *zap.Logger) grpc.UnaryServerInterceptor {
+	if logger == nil {
+		logger = zap.NewNop()
+	}
 	return func(
 		ctx context.Context,
 		req interface{},
@@ -130,11 +162,16 @@ func AuthUnaryServerInterceptor(verifier token.Verifier) grpc.UnaryServerInterce
 		if len(subs) != 2 {
 			return nil, status.Error(codes.Unauthenticated, "token is malformed")
 		}
-		token, err := authConfig.authFunc(verifier, subs[1])
+		caller, err := authConfig.authFunc(verifier, subs[1])
 		if err != nil {
 			return nil, status.Errorf(codes.Unauthenticated, "token is invalid: %s", err.Error())
 		}
-		ctx = context.WithValue(ctx, authConfig.key, token)
+		if accessToken, ok := caller.(*token.AccessToken); ok &&
+			accessToken.IsServiceToken && FromPublicListener(md.Get(ListenerHeader)) {
+			service, method := splitFullMethodName(info.FullMethod)
+			ReportServiceTokenOnPublicListener(logger, service, method, accessToken.Email)
+		}
+		ctx = context.WithValue(ctx, authConfig.key, caller)
 		return handler(ctx, req)
 	}
 }
