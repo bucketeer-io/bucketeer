@@ -152,8 +152,13 @@ const EnvironmentTabs = ({
   );
 
   return (
-    <div className={cn('flex items-center gap-x-2', className)}>
-      <Icon icon={IconFolder} size="sm" color="gray-500" />
+    // The icon takes the width of the back button of the page header and the
+    // gap is the one after it, so the icon is under the button and the tabs
+    // start where the title does.
+    <div className={cn('flex items-center gap-x-4', className)}>
+      <span className="flex-center size-6 min-w-6">
+        <Icon icon={IconFolder} size="sm" color="gray-500" />
+      </span>
       {hasOtherEnvironment || !disabledReason ? (
         group
       ) : (

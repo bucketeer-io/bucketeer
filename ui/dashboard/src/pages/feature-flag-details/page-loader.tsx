@@ -70,7 +70,7 @@ const PageLoader = () => {
           currentEnvironment={currentEnvironment}
           enabled={feature.enabled}
           archived={feature.archived}
-          className="mt-3 pl-10"
+          className="mt-3"
         />
         <HoldoutFlagBadge feature={feature} className="mt-3 ml-10" />
       </PageDetailsHeader>
