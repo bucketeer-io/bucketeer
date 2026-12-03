@@ -327,6 +327,25 @@ message BulkCloneFeatureResponse {
   repeated BulkCloneFeatureResult results = 1;
 }
 
+message ListFeatureEnvironmentsRequest {
+  string id = 1 [(google.api.field_behavior) = REQUIRED];
+  string environment_id = 2 [(google.api.field_behavior) = REQUIRED];
+}
+
+// FeatureEnvironment describes the state of a feature flag in one environment.
+message FeatureEnvironment {
+  string environment_id = 1;
+  string environment_name = 2;
+  string environment_url_code = 3;
+  string project_id = 4;
+  bool enabled = 5;
+  bool archived = 6;
+}
+
+message ListFeatureEnvironmentsResponse {
+  repeated FeatureEnvironment environments = 1;
+}
+
 message CreateSegmentRequest {
   reserved 1;  // CreateSegmentCommand
   reserved 2;
@@ -1165,6 +1184,51 @@ service FeatureService {
           examples: {
             key: "application/json"
             value: '{ "code": 5, "message": "not found", "details": [] }'
+          }
+        }
+      }
+    };
+  }
+  rpc ListFeatureEnvironments(ListFeatureEnvironmentsRequest)
+      returns (ListFeatureEnvironmentsResponse) {
+    option (google.api.http) = {
+      get: "/v1/feature/environments"
+    };
+    option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
+      summary: "List Feature Flag Environments",
+      description: "List the environments in the same project where the feature flag exists and the caller has access. To call this API, you need at least a VIEWER role in the specified environment.",
+      tags: "Feature",
+      operation_id: "web.v1.feature.environments.list",
+      responses: {
+        key: "400"
+        value: {
+          description: "Returned for bad requests that may have failed validation."
+          schema: { json_schema: { ref: ".google.rpc.Status" } }
+          examples: {
+            key: "application/json"
+            value: '{ "code": 3, "message": "invalid arguments error", "details": [] }'
+          }
+        }
+      }
+      responses: {
+        key: "401"
+        value: {
+          description: "Request could not be authenticated (authentication required)."
+          schema: { json_schema: { ref: ".google.rpc.Status" } }
+          examples: {
+            key: "application/json"
+            value: '{ "code": 16, "message": "not authenticated", "details": [] }'
+          }
+        }
+      }
+      responses: {
+        key: "403"
+        value: {
+          description: "Request does not have permission to access the resource."
+          schema: { json_schema: { ref: ".google.rpc.Status" } }
+          examples: {
+            key: "application/json"
+            value: '{ "code": 7, "message": "not authorized", "details": [] }'
           }
         }
       }

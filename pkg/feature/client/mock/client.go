@@ -674,6 +674,26 @@ func (mr *MockClientMockRecorder) ListEnabledFeatures(ctx, in any, opts ...any) 
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ListEnabledFeatures", reflect.TypeOf((*MockClient)(nil).ListEnabledFeatures), varargs...)
 }
 
+// ListFeatureEnvironments mocks base method.
+func (m *MockClient) ListFeatureEnvironments(ctx context.Context, in *feature.ListFeatureEnvironmentsRequest, opts ...grpc.CallOption) (*feature.ListFeatureEnvironmentsResponse, error) {
+	m.ctrl.T.Helper()
+	varargs := []any{ctx, in}
+	for _, a := range opts {
+		varargs = append(varargs, a)
+	}
+	ret := m.ctrl.Call(m, "ListFeatureEnvironments", varargs...)
+	ret0, _ := ret[0].(*feature.ListFeatureEnvironmentsResponse)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// ListFeatureEnvironments indicates an expected call of ListFeatureEnvironments.
+func (mr *MockClientMockRecorder) ListFeatureEnvironments(ctx, in any, opts ...any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	varargs := append([]any{ctx, in}, opts...)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ListFeatureEnvironments", reflect.TypeOf((*MockClient)(nil).ListFeatureEnvironments), varargs...)
+}
+
 // ListFeatures mocks base method.
 func (m *MockClient) ListFeatures(ctx context.Context, in *feature.ListFeaturesRequest, opts ...grpc.CallOption) (*feature.ListFeaturesResponse, error) {
 	m.ctrl.T.Helper()

@@ -5494,6 +5494,67 @@ paths:
             $ref: '#/definitions/featureCloneFeatureRequest'
       tags:
         - Feature
+  /v1/feature/environments:
+    get:
+      summary: List Feature Flag Environments
+      description: List the environments in the same project where the feature flag exists and the caller has access. To call this API, you need at least a VIEWER role in the specified environment.
+      operationId: web.v1.feature.environments.list
+      responses:
+        "200":
+          description: A successful response.
+          schema:
+            $ref: '#/definitions/featureListFeatureEnvironmentsResponse'
+        "400":
+          description: Returned for bad requests that may have failed validation.
+          schema:
+            $ref: '#/definitions/googlerpcStatus'
+          examples:
+            application/json:
+              code: 3
+              details: []
+              message: invalid arguments error
+        "401":
+          description: Request could not be authenticated (authentication required).
+          schema:
+            $ref: '#/definitions/googlerpcStatus'
+          examples:
+            application/json:
+              code: 16
+              details: []
+              message: not authenticated
+        "403":
+          description: Request does not have permission to access the resource.
+          schema:
+            $ref: '#/definitions/googlerpcStatus'
+          examples:
+            application/json:
+              code: 7
+              details: []
+              message: not authorized
+        "503":
+          description: Returned for internal errors.
+          schema:
+            $ref: '#/definitions/googlerpcStatus'
+          examples:
+            application/json:
+              code: 13
+              details: []
+              message: internal
+        default:
+          description: An unexpected error response.
+          schema:
+            $ref: '#/definitions/googlerpcStatus'
+      parameters:
+        - name: id
+          in: query
+          required: true
+          type: string
+        - name: environmentId
+          in: query
+          required: true
+          type: string
+      tags:
+        - Feature
   /v1/feature/user-attribute-keys:
     get:
       summary: Get User Attribute Keys
@@ -14019,6 +14080,22 @@ definitions:
         $ref: '#/definitions/featureAutoOpsSummary'
       variationValueSchema:
         $ref: '#/definitions/featureVariationValueSchema'
+  featureFeatureEnvironment:
+    type: object
+    properties:
+      environmentId:
+        type: string
+      environmentName:
+        type: string
+      environmentUrlCode:
+        type: string
+      projectId:
+        type: string
+      enabled:
+        type: boolean
+      archived:
+        type: boolean
+    description: FeatureEnvironment describes the state of a feature flag in one environment.
   featureFeatureLastUsedInfo:
     type: object
     properties:
@@ -14393,6 +14470,14 @@ definitions:
           $ref: '#/definitions/featureFeature'
       cursor:
         type: string
+  featureListFeatureEnvironmentsResponse:
+    type: object
+    properties:
+      environments:
+        type: array
+        items:
+          type: object
+          $ref: '#/definitions/featureFeatureEnvironment'
   featureListFeaturesRequestOrderBy:
     type: string
     enum:
