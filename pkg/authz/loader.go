@@ -18,11 +18,19 @@ import (
 	"context"
 
 	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 
 	accountproto "github.com/bucketeer-io/bucketeer/v2/proto/account"
 	environmentproto "github.com/bucketeer-io/bucketeer/v2/proto/environment"
 )
+
+// loaderMark is the metadata of the RPCs the loader makes, which the interceptor does not shadow.
+const loaderMark = "x-bucketeer-authz-loader"
+
+func markLoaderCall(ctx context.Context) context.Context {
+	return metadata.AppendToOutgoingContext(ctx, loaderMark, "1")
+}
 
 type accountServiceLoader struct {
 	client accountproto.AccountServiceClient
@@ -40,7 +48,7 @@ func (l *accountServiceLoader) Account(
 ) (*accountproto.AccountV2, error) {
 	switch scope.Kind {
 	case OrganizationScope:
-		resp, err := l.client.GetAccountV2(ctx, &accountproto.GetAccountV2Request{
+		resp, err := l.client.GetAccountV2(markLoaderCall(ctx), &accountproto.GetAccountV2Request{
 			Email:          email,
 			OrganizationId: scope.ID,
 		})
@@ -49,10 +57,10 @@ func (l *accountServiceLoader) Account(
 		}
 		return resp.GetAccount(), nil
 	case EnvironmentScope, OrganizationOfEnvironmentScope:
-		resp, err := l.client.GetAccountV2ByEnvironmentID(ctx, &accountproto.GetAccountV2ByEnvironmentIDRequest{
-			Email:         email,
-			EnvironmentId: scope.ID,
-		})
+		resp, err := l.client.GetAccountV2ByEnvironmentID(
+			markLoaderCall(ctx),
+			&accountproto.GetAccountV2ByEnvironmentIDRequest{Email: email, EnvironmentId: scope.ID},
+		)
 		if err != nil {
 			return nil, err
 		}
@@ -64,7 +72,7 @@ func (l *accountServiceLoader) Account(
 
 // SystemAdmin loads the caller's enabled account in a system admin organization.
 func (l *accountServiceLoader) SystemAdmin(ctx context.Context, email string) (*accountproto.AccountV2, error) {
-	resp, err := l.client.GetMyOrganizationsByEmail(ctx, &accountproto.GetMyOrganizationsByEmailRequest{
+	resp, err := l.client.GetMyOrganizationsByEmail(markLoaderCall(ctx), &accountproto.GetMyOrganizationsByEmailRequest{
 		Email: email,
 	})
 	if err != nil {
@@ -96,7 +104,7 @@ func NewLookups(client environmentproto.EnvironmentServiceClient) Lookups {
 }
 
 func (l *lookups) OrganizationOfProject(ctx context.Context, projectID string) (string, error) {
-	resp, err := l.client.GetProject(ctx, &environmentproto.GetProjectRequest{Id: projectID})
+	resp, err := l.client.GetProject(markLoaderCall(ctx), &environmentproto.GetProjectRequest{Id: projectID})
 	if err != nil {
 		return "", err
 	}

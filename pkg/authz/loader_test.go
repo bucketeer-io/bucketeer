@@ -19,8 +19,11 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	"go.uber.org/mock/gomock"
+	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 
 	accountclientmock "github.com/bucketeer-io/bucketeer/v2/pkg/account/client/mock"
@@ -221,6 +224,84 @@ func TestLookups(t *testing.T) {
 			actual, err := NewLookups(client).OrganizationOfProject(context.Background(), "proj-1")
 			assert.Equal(t, p.expectedErr, err)
 			assert.Equal(t, p.expected, actual)
+		})
+	}
+}
+
+func TestLoaderMarksItsCalls(t *testing.T) {
+	t.Parallel()
+	marked := func(ctx context.Context) bool {
+		md, ok := metadata.FromOutgoingContext(ctx)
+		return ok && len(md.Get(loaderMark)) > 0
+	}
+	patterns := []struct {
+		desc string
+		call func(t *testing.T, ctrl *gomock.Controller) bool
+	}{
+		{
+			desc: "account by organization",
+			call: func(t *testing.T, ctrl *gomock.Controller) bool {
+				var got context.Context
+				c := accountclientmock.NewMockClient(ctrl)
+				c.EXPECT().GetAccountV2(gomock.Any(), gomock.Any()).DoAndReturn(
+					func(ctx context.Context, _ *accountproto.GetAccountV2Request, _ ...grpc.CallOption) (*accountproto.GetAccountV2Response, error) {
+						got = ctx
+						return &accountproto.GetAccountV2Response{}, nil
+					})
+				_, err := NewAccountLoader(c).Account(context.Background(), "a@example.com", ScopeID{Kind: OrganizationScope, ID: "org-1"})
+				require.NoError(t, err)
+				return marked(got)
+			},
+		},
+		{
+			desc: "account by environment",
+			call: func(t *testing.T, ctrl *gomock.Controller) bool {
+				var got context.Context
+				c := accountclientmock.NewMockClient(ctrl)
+				c.EXPECT().GetAccountV2ByEnvironmentID(gomock.Any(), gomock.Any()).DoAndReturn(
+					func(ctx context.Context, _ *accountproto.GetAccountV2ByEnvironmentIDRequest, _ ...grpc.CallOption) (*accountproto.GetAccountV2ByEnvironmentIDResponse, error) {
+						got = ctx
+						return &accountproto.GetAccountV2ByEnvironmentIDResponse{}, nil
+					})
+				_, err := NewAccountLoader(c).Account(context.Background(), "a@example.com", ScopeID{Kind: EnvironmentScope, ID: "env-1"})
+				require.NoError(t, err)
+				return marked(got)
+			},
+		},
+		{
+			desc: "system admin",
+			call: func(t *testing.T, ctrl *gomock.Controller) bool {
+				var got context.Context
+				c := accountclientmock.NewMockClient(ctrl)
+				c.EXPECT().GetMyOrganizationsByEmail(gomock.Any(), gomock.Any()).DoAndReturn(
+					func(ctx context.Context, _ *accountproto.GetMyOrganizationsByEmailRequest, _ ...grpc.CallOption) (*accountproto.GetMyOrganizationsResponse, error) {
+						got = ctx
+						return &accountproto.GetMyOrganizationsResponse{}, nil
+					})
+				_, err := NewAccountLoader(c).SystemAdmin(context.Background(), "a@example.com")
+				require.Equal(t, codes.NotFound, status.Code(err))
+				return marked(got)
+			},
+		},
+		{
+			desc: "organization of project",
+			call: func(t *testing.T, ctrl *gomock.Controller) bool {
+				var got context.Context
+				c := environmentclientmock.NewMockClient(ctrl)
+				c.EXPECT().GetProject(gomock.Any(), gomock.Any()).DoAndReturn(
+					func(ctx context.Context, _ *environmentproto.GetProjectRequest, _ ...grpc.CallOption) (*environmentproto.GetProjectResponse, error) {
+						got = ctx
+						return &environmentproto.GetProjectResponse{}, nil
+					})
+				_, err := NewLookups(c).OrganizationOfProject(context.Background(), "project-1")
+				require.NoError(t, err)
+				return marked(got)
+			},
+		},
+	}
+	for _, p := range patterns {
+		t.Run(p.desc, func(t *testing.T) {
+			assert.True(t, p.call(t, gomock.NewController(t)))
 		})
 	}
 }

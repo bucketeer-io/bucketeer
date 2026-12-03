@@ -27,6 +27,7 @@ import (
 	"go.uber.org/zap"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
 
@@ -143,7 +144,7 @@ func (i *Interceptor) Unary() grpc.UnaryServerInterceptor {
 			return handler(ctx, req)
 		}
 		mode := i.mode(info.FullMethod)
-		if mode == Shadow && !i.sampled() {
+		if mode == Shadow && (fromLoader(ctx) || !i.sampled()) {
 			return handler(ctx, req)
 		}
 		caller := CallerFromContext(ctx)
@@ -173,7 +174,7 @@ func (i *Interceptor) Stream() grpc.StreamServerInterceptor {
 			return handler(srv, ss)
 		}
 		mode := i.mode(info.FullMethod)
-		if mode == Shadow && !i.sampled() {
+		if mode == Shadow && (fromLoader(ss.Context()) || !i.sampled()) {
 			return handler(srv, ss)
 		}
 		stream := &authorizedStream{ServerStream: ss, interceptor: i, method: info.FullMethod}
@@ -354,6 +355,12 @@ func (i *Interceptor) recordDecision(caller Caller, method string, authzErr, han
 		outcome(outcomeWouldAllow)
 		i.logger.Warn("Would allow", append(fields, zap.Error(handlerErr))...)
 	}
+}
+
+// fromLoader is true for an RPC the authorizer's own loader made; shadowing it would start another.
+func fromLoader(ctx context.Context) bool {
+	md, ok := metadata.FromIncomingContext(ctx)
+	return ok && len(md.Get(loaderMark)) > 0
 }
 
 // isGRPCInternal is true for the methods gRPC itself serves, such as the health check.
