@@ -1,6 +1,9 @@
 import { useCallback, useMemo } from 'react';
 import { useNavigate, useParams } from 'react-router';
-import { useQueryFeatureEnvironments } from '@queries/feature-environments';
+import {
+  getFeatureEnvironmentsScope,
+  useQueryFeatureEnvironments
+} from '@queries/feature-environments';
 import { getEnvironmentsByProjectId, useAuth } from 'auth';
 import { ENVIRONMENT_WITH_EMPTY_ID } from 'constants/app';
 import { allowNavigation, useConfirm } from 'hooks/use-unsaved-leave-page';
@@ -61,11 +64,18 @@ const EnvironmentSwitcher = ({
   const { consoleAccount } = useAuth();
   const { isShow: hasUnsavedChanges, confirm, setIsShow } = useConfirm();
 
+  const account = consoleAccount!;
+
+  const scope = useMemo(
+    () => getFeatureEnvironmentsScope(account, currentEnvironment.projectId),
+    [account, currentEnvironment.projectId]
+  );
   const { data, isLoading, isError } = useQueryFeatureEnvironments({
     params: {
       id: flagId,
       environmentId: currentEnvironment.id
-    }
+    },
+    scope
   });
 
   const environments = useMemo(
@@ -73,11 +83,11 @@ const EnvironmentSwitcher = ({
       getSwitchableEnvironments(
         data?.environments ?? [],
         getEnvironmentsByProjectId(
-          consoleAccount?.environmentRoles ?? [],
+          account.environmentRoles,
           currentEnvironment.projectId
         )
       ),
-    [data, consoleAccount, currentEnvironment.projectId]
+    [data, account, currentEnvironment.projectId]
   );
 
   const switchTo = useCallback(
