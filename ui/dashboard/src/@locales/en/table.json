@@ -245,6 +245,17 @@
     "code-references": "Code Refs",
     "experiments": "Experiments",
     "history": "History",
+    "environment-switcher": {
+      "title": "Switch environment",
+      "on": "ON",
+      "off": "OFF",
+      "more": "More",
+      "flag-on": "The flag is ON in this environment.",
+      "flag-off": "The flag is OFF in this environment.",
+      "flag-archived": "The flag is archived in this environment.",
+      "no-other-environment": "There is no other environment to switch to.",
+      "load-failed": "The other environments of this flag could not be loaded."
+    },
     "when-targeting": "When targeting is {{state}}",
     "serve": "Serve",
     "add-rule": "Add Rule",
