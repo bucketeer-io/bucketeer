@@ -17,6 +17,9 @@ const getStateKey = ({ enabled, archived }: SwitchableEnvironment) =>
     ? 'common:archived'
     : `feature-flags.environment-switcher.${enabled ? 'on' : 'off'}`;
 
+const getStateSentenceKey = ({ enabled, archived }: SwitchableEnvironment) =>
+  `feature-flags.environment-switcher.flag-${archived ? 'archived' : enabled ? 'on' : 'off'}`;
+
 // The state of the flag in an environment, as the dot of its tab.
 const StateDot = ({ enabled, archived }: SwitchableEnvironment) => (
   <span
@@ -87,13 +90,13 @@ const EnvironmentTabs = ({
           item.environment,
           currentEnvironment
         );
-        return (
+        const key = `${item.environment.projectId}/${item.environment.id}`;
+        const tab = (
           <button
-            key={`${item.environment.projectId}/${item.environment.id}`}
+            key={key}
             type="button"
             aria-current={isCurrent ? 'true' : undefined}
             disabled={!hasOtherEnvironment}
-            title={item.environment.name}
             className={cn(
               'flex items-center gap-x-1.5 h-7 px-3 rounded-md typo-para-small whitespace-nowrap transition-colors',
               isCurrent
@@ -115,6 +118,23 @@ const EnvironmentTabs = ({
               <span className="sr-only">{t(getStateKey(item))}</span>
             )}
           </button>
+        );
+        // With a single environment the tabs are disabled, and the tooltip
+        // of the whole group says why.
+        if (!hasOtherEnvironment) return tab;
+        return (
+          <Tooltip
+            key={key}
+            side="bottom"
+            className="max-w-[320px]"
+            trigger={tab}
+            content={
+              <div className="flex flex-col gap-y-0.5 py-0.5">
+                <p className="font-bold break-words">{item.environment.name}</p>
+                <p>{t(getStateSentenceKey(item))}</p>
+              </div>
+            }
+          />
         );
       })}
       {more.length > 0 && (
