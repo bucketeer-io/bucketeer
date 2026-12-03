@@ -245,6 +245,13 @@
     "code-references": "コードリファレンス",
     "experiments": "エクスペリメント",
     "history": "履歴",
+    "environment-switcher": {
+      "title": "環境を切り替える",
+      "on": "オン",
+      "off": "オフ",
+      "only-environment": "このフラグは、このプロジェクト内でアクセスできる他の環境には存在しません。",
+      "load-failed": "このフラグの他の環境を読み込めませんでした。"
+    },
     "when-targeting": "ターゲティングが{{state}}の時",
     "serve": "配信",
     "add-rule": "ルールを追加",

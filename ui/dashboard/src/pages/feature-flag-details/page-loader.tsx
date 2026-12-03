@@ -10,6 +10,7 @@ import { HoldoutFlagBadge } from 'elements/holdout-indicator/flag-indicators';
 import PageDetailsHeader from 'elements/page-details-header';
 import HeaderDetailsID from 'elements/page-details-header/header-details-id';
 import PageLayout from 'elements/page-layout';
+import EnvironmentSwitcher from './elements/environment-switcher';
 import PageContent from './page-content';
 
 const PageLoader = () => {
@@ -59,6 +60,10 @@ const PageLoader = () => {
               trigger={<FlagStatus status={flagStatus} />}
               content={t(`feature-flags.${flagStatus}-description`)}
               className="max-w-[300px]"
+            />
+            <EnvironmentSwitcher
+              flagId={feature.id}
+              currentEnvironment={currentEnvironment}
             />
           </>
         }
