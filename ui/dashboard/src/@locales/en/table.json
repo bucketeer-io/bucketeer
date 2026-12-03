@@ -249,7 +249,8 @@
       "title": "Switch environment",
       "on": "On",
       "off": "Off",
-      "only-environment": "This flag is not in any other environment of this project that you can access.",
+      "more": "More",
+      "no-other-environment": "There is no other environment to switch to.",
       "load-failed": "The other environments of this flag could not be loaded."
     },
     "when-targeting": "When targeting is {{state}}",

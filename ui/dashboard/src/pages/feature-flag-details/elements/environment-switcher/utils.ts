@@ -43,6 +43,57 @@ export const getSwitchableEnvironments = (
   return switchable;
 };
 
+// Makes sure the list contains the current environment, with the state of the
+// flag the page is showing.
+//
+// The page holds a fresher state of the flag than the list, which can be up to
+// five minutes old, and it knows the current environment before the list has
+// loaded or when it failed to load. When the list does not have the current
+// environment, it comes first.
+export const withCurrentEnvironment = (
+  environments: SwitchableEnvironment[],
+  current: SwitchableEnvironment
+): SwitchableEnvironment[] => {
+  const isCurrent = (item: SwitchableEnvironment) =>
+    isSameEnvironment(item.environment, current.environment);
+  if (!environments.some(isCurrent)) return [current, ...environments];
+  return environments.map(item => (isCurrent(item) ? current : item));
+};
+
+// The most environments shown as tabs before the rest goes under "More".
+export const MAX_ENVIRONMENT_TABS = 5;
+
+// Splits the environments between the ones shown as tabs and the ones listed
+// under "More", keeping their order.
+//
+// Up to `maxTabs` environments are all tabs. Above that, "More" takes the
+// place of a tab, so `maxTabs - 1` environments stay as tabs and "More" never
+// holds a single environment. The current environment is always a tab: when
+// it is not among the first ones, it takes the place of the last of them.
+export const splitEnvironmentTabs = (
+  environments: SwitchableEnvironment[],
+  current: Environment,
+  maxTabs: number = MAX_ENVIRONMENT_TABS
+): { tabs: SwitchableEnvironment[]; more: SwitchableEnvironment[] } => {
+  if (environments.length <= maxTabs) return { tabs: environments, more: [] };
+  const tabCount = Math.max(maxTabs - 1, 1);
+  const isCurrent = (item: SwitchableEnvironment) =>
+    isSameEnvironment(item.environment, current);
+  const currentIndex = environments.findIndex(isCurrent);
+  if (currentIndex < tabCount) {
+    return {
+      tabs: environments.slice(0, tabCount),
+      more: environments.slice(tabCount)
+    };
+  }
+  return {
+    tabs: [...environments.slice(0, tabCount - 1), environments[currentIndex]],
+    more: environments.filter(
+      (item, index) => index >= tabCount - 1 && !isCurrent(item)
+    )
+  };
+};
+
 // The legacy environment has an empty ID, which the dashboard may hold as a
 // placeholder, so both forms have to map to the same key.
 const environmentKey = (projectId: string, environmentId: string) =>

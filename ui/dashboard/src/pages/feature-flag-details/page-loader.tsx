@@ -61,14 +61,17 @@ const PageLoader = () => {
               content={t(`feature-flags.${flagStatus}-description`)}
               className="max-w-[300px]"
             />
-            <EnvironmentSwitcher
-              flagId={feature.id}
-              currentEnvironment={currentEnvironment}
-            />
           </>
         }
       >
         <HeaderDetailsID id={feature.id} />
+        <EnvironmentSwitcher
+          flagId={feature.id}
+          currentEnvironment={currentEnvironment}
+          enabled={feature.enabled}
+          archived={feature.archived}
+          className="mt-3 pl-10"
+        />
         <HoldoutFlagBadge feature={feature} className="mt-3 ml-10" />
       </PageDetailsHeader>
       {/*
