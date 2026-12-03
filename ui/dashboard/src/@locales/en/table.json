@@ -253,7 +253,7 @@
       "flag-on": "The flag is ON in this environment.",
       "flag-off": "The flag is OFF in this environment.",
       "flag-archived": "The flag is archived in this environment.",
-      "no-other-environment": "This flag is not available in any other environment.",
+      "no-other-environment": "This flag hasn't been created in any other environment.",
       "load-failed": "The other environments of this flag could not be loaded."
     },
     "when-targeting": "When targeting is {{state}}",

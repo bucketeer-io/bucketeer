@@ -253,7 +253,7 @@
       "flag-on": "この環境ではフラグはONです。",
       "flag-off": "この環境ではフラグはOFFです。",
       "flag-archived": "この環境ではフラグはアーカイブ済みです。",
-      "no-other-environment": "このフラグは他の環境では利用できません。",
+      "no-other-environment": "このフラグは他の環境には作成されていません。",
       "load-failed": "このフラグの他の環境を読み込めませんでした。"
     },
     "when-targeting": "ターゲティングが{{state}}の時",
