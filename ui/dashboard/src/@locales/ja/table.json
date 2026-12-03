@@ -247,11 +247,11 @@
     "history": "履歴",
     "environment-switcher": {
       "title": "環境を切り替える",
-      "on": "オン",
-      "off": "オフ",
+      "on": "ON",
+      "off": "OFF",
       "more": "その他",
-      "flag-on": "この環境ではフラグはオンです。",
-      "flag-off": "この環境ではフラグはオフです。",
+      "flag-on": "この環境ではフラグはONです。",
+      "flag-off": "この環境ではフラグはOFFです。",
       "flag-archived": "この環境ではフラグはアーカイブ済みです。",
       "no-other-environment": "切り替えられる他の環境はありません。",
       "load-failed": "このフラグの他の環境を読み込めませんでした。"
