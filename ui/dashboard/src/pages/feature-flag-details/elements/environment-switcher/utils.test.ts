@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest';
 import { Environment } from '@types';
 import {
   getFlagPathInEnvironment,
+  getNoOtherEnvironmentReason,
   getSwitchableEnvironments,
   isSameEnvironment,
   MAX_ENVIRONMENT_TABS,
@@ -117,6 +118,69 @@ describe('getSwitchableEnvironments', () => {
     expect(getSwitchableEnvironments([featureEnvironment('dev')], [])).toEqual(
       []
     );
+  });
+});
+
+describe('getNoOtherEnvironmentReason', () => {
+  const current = environment('dev');
+
+  it('says the flag was not created elsewhere when the account sees every environment', () => {
+    for (const featureEnvironments of [[], [featureEnvironment('dev')]]) {
+      expect(
+        getNoOtherEnvironmentReason({
+          seesEveryEnvironment: true,
+          featureEnvironments,
+          current
+        })
+      ).toBe('no-other-environment');
+    }
+  });
+
+  it('only says the flag is not available when the account may not see every environment', () => {
+    expect(
+      getNoOtherEnvironmentReason({
+        seesEveryEnvironment: false,
+        featureEnvironments: [featureEnvironment('dev')],
+        current
+      })
+    ).toBe('not-available');
+  });
+
+  it('only says the flag is not available when it is in an environment the account does not list', () => {
+    expect(
+      getNoOtherEnvironmentReason({
+        seesEveryEnvironment: true,
+        featureEnvironments: [
+          featureEnvironment('dev'),
+          featureEnvironment('prod')
+        ],
+        current
+      })
+    ).toBe('not-available');
+  });
+
+  it('matches the current environment by both forms of the empty ID', () => {
+    for (const id of ['', ENVIRONMENT_WITH_EMPTY_ID]) {
+      expect(
+        getNoOtherEnvironmentReason({
+          seesEveryEnvironment: true,
+          featureEnvironments: [featureEnvironment('')],
+          current: environment(id)
+        })
+      ).toBe('no-other-environment');
+    }
+  });
+
+  it('does not take the same ID in another project for the current environment', () => {
+    expect(
+      getNoOtherEnvironmentReason({
+        seesEveryEnvironment: true,
+        featureEnvironments: [
+          featureEnvironment('dev', { projectId: 'project-2' })
+        ],
+        current
+      })
+    ).toBe('not-available');
   });
 });
 

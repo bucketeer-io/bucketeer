@@ -4,7 +4,7 @@ import {
   getFeatureEnvironmentsScope,
   useQueryFeatureEnvironments
 } from '@queries/feature-environments';
-import { getEnvironmentsByProjectId, useAuth } from 'auth';
+import { getEnvironmentsByProjectId, useAuth, useAuthAccess } from 'auth';
 import { ENVIRONMENT_WITH_EMPTY_ID } from 'constants/app';
 import { allowNavigation, useConfirm } from 'hooks/use-unsaved-leave-page';
 import { useTranslation } from 'i18n';
@@ -14,6 +14,7 @@ import { Environment } from '@types';
 import EnvironmentTabs from './environment-tabs';
 import {
   getFlagPathInEnvironment,
+  getNoOtherEnvironmentReason,
   getSwitchableEnvironments,
   withCurrentEnvironment
 } from './utils';
@@ -43,6 +44,7 @@ const EnvironmentSwitcher = ({
   const { isShow: hasUnsavedChanges, confirm, setIsShow } = useConfirm();
 
   const account = consoleAccount!;
+  const { isOrganizationAdmin } = useAuthAccess();
 
   const scope = useMemo(
     () => getFeatureEnvironmentsScope(account, currentEnvironment.projectId),
@@ -109,11 +111,21 @@ const EnvironmentSwitcher = ({
     [hasUnsavedChanges, confirm, setIsShow, switchTo]
   );
 
+  const noOtherEnvironmentReason = useMemo(
+    () =>
+      getNoOtherEnvironmentReason({
+        seesEveryEnvironment: !!account.isSystemAdmin || isOrganizationAdmin,
+        featureEnvironments: data?.environments ?? [],
+        current: currentEnvironment
+      }),
+    [account.isSystemAdmin, isOrganizationAdmin, data, currentEnvironment]
+  );
+
   // No reason while the environments are loading: there may be some.
   const disabledReason = isLoading
     ? undefined
     : t(
-        `feature-flags.environment-switcher.${isError ? 'load-failed' : 'no-other-environment'}`
+        `feature-flags.environment-switcher.${isError ? 'load-failed' : noOtherEnvironmentReason}`
       );
 
   return (
