@@ -71,7 +71,18 @@ const PageLoader = () => {
         <HeaderDetailsID id={feature.id} />
         <HoldoutFlagBadge feature={feature} className="mt-3 ml-10" />
       </PageDetailsHeader>
-      <PageContent feature={feature} refetchFeature={refetch} />
+      {/*
+        The tabs keep the flag in form state. The environment switcher moves
+        to the same flag in another environment without leaving this page, and
+        when that flag is already in the cache there is no loading state in
+        between to unmount them. The key makes every environment and flag
+        start from its own values instead of the ones on screen.
+      */}
+      <PageContent
+        key={`${currentEnvironment.projectId}/${currentEnvironment.id}/${feature.id}`}
+        feature={feature}
+        refetchFeature={refetch}
+      />
     </>
   );
 };
