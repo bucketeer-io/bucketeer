@@ -60,6 +60,39 @@ export const withCurrentEnvironment = (
   return environments.map(item => (isCurrent(item) ? current : item));
 };
 
+// Why the flag cannot be opened in another environment, as the key of the
+// sentence shown to the user.
+export type NoOtherEnvironmentReason = 'no-other-environment' | 'not-available';
+
+// Picks the reason shown when the current environment is the only one the
+// flag can be opened in.
+//
+// "The flag has not been created in another environment" is said only when it
+// is known: the account sees every environment of the project, and the list
+// holds no environment besides the current one. Otherwise the flag may be in
+// an environment the account cannot open, so the reason only says that it is
+// not available, which is true either way and says nothing about access.
+export const getNoOtherEnvironmentReason = ({
+  seesEveryEnvironment,
+  featureEnvironments,
+  current
+}: {
+  // System admins and the organization's admins and owners see every
+  // environment. Members only see the environments they hold a role in.
+  seesEveryEnvironment: boolean;
+  featureEnvironments: FeatureEnvironment[];
+  current: Environment;
+}): NoOtherEnvironmentReason => {
+  if (!seesEveryEnvironment) return 'not-available';
+  const currentKey = environmentKey(current.projectId, current.id);
+  // The list can hold an environment that the account does not list yet, for
+  // example one created after the account was loaded.
+  const isElsewhere = featureEnvironments.some(
+    item => environmentKey(item.projectId, item.environmentId) !== currentKey
+  );
+  return isElsewhere ? 'not-available' : 'no-other-environment';
+};
+
 // The most environments shown as tabs before the rest goes under "More".
 export const MAX_ENVIRONMENT_TABS = 5;
 
