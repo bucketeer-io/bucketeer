@@ -70,9 +70,6 @@ import (
 	dwhbigquery "github.com/bucketeer-io/bucketeer/v2/pkg/subscriber/storage/dwhstorage/bigquery"
 	dwhmysql "github.com/bucketeer-io/bucketeer/v2/pkg/subscriber/storage/dwhstorage/mysql"
 	dwhpostgres "github.com/bucketeer-io/bucketeer/v2/pkg/subscriber/storage/dwhstorage/postgres"
-	"github.com/bucketeer-io/bucketeer/v2/pkg/subscriber/storage/operationalstorage"
-	opmysql "github.com/bucketeer-io/bucketeer/v2/pkg/subscriber/storage/operationalstorage/mysql"
-	oppostgres "github.com/bucketeer-io/bucketeer/v2/pkg/subscriber/storage/operationalstorage/postgres"
 	subscriptionclient "github.com/bucketeer-io/bucketeer/v2/pkg/subscription/client"
 	subscriptionsender "github.com/bucketeer-io/bucketeer/v2/pkg/subscription/sender"
 	"github.com/bucketeer-io/bucketeer/v2/pkg/subscription/sender/notifier"
@@ -131,10 +128,8 @@ type server struct {
 	experimentCalculatorService *string
 	batchService                *string
 	// PubSub config
-	subscriberConfig         *string
-	onDemandSubscriberConfig *string
-	processorsConfig         *string
-	onDemandProcessorsConfig *string
+	subscriberConfig *string
+	processorsConfig *string
 	// Persistent Redis
 	persistentRedisServerName            *string
 	persistentRedisAddr                  *string
@@ -261,17 +256,9 @@ func RegisterCommand(r cli.CommandRegistry, p cli.ParentCommand) cli.Command {
 			"subscriber-config",
 			"Path to subscribers config.",
 		).Required().String(),
-		onDemandSubscriberConfig: cmd.Flag(
-			"on-demand-subscriber-config",
-			"Path to on-demand subscribers config.",
-		).Required().String(),
 		processorsConfig: cmd.Flag(
 			"processors-config",
 			"Path to processors config.",
-		).Required().String(),
-		onDemandProcessorsConfig: cmd.Flag(
-			"on-demand-processors-config",
-			"Path to on-demand processors config.",
 		).Required().String(),
 		persistentRedisServerName: cmd.Flag(
 			"persistent-redis-server-name",
@@ -395,8 +382,6 @@ func (s *server) Run(ctx context.Context, metrics metrics.Metrics, logger *zap.L
 	var accountStorage accstorage.AccountStorage
 	var holdoutStorage v2hs.HoldoutStorage
 	var auditLogStorage v2als.AuditLogStorage
-	var experimentStorage operationalstorage.ExperimentStorage
-	var autoOpsRuleStorage operationalstorage.AutoOpsRuleStorage
 	if *s.operationalDatabaseType == "postgres" {
 		if *s.postgresUser == "" || *s.postgresHost == "" || *s.postgresDBName == "" {
 			return fmt.Errorf("postgres-user, postgres-host, and postgres-db-name are required when storage-type=postgres")
@@ -413,8 +398,6 @@ func (s *server) Run(ctx context.Context, metrics metrics.Metrics, logger *zap.L
 		accountStorage = accountpostgres.NewAccountStorage(postgresClient)
 		holdoutStorage = holdoutpostgres.NewHoldoutStorage(postgresClient)
 		auditLogStorage = auditlogpostgres.NewAuditLogStorage(postgresClient)
-		experimentStorage = oppostgres.NewExperimentStorage(postgresClient)
-		autoOpsRuleStorage = oppostgres.NewAutoOpsRuleStorage(postgresClient)
 	} else {
 		if *s.mysqlUser == "" || *s.mysqlHost == "" || *s.mysqlPort == 0 || *s.mysqlDBName == "" {
 			return fmt.Errorf("mysql-user, mysql-host, mysql-port, and mysql-db-name are required when storage-type=mysql")
@@ -431,8 +414,6 @@ func (s *server) Run(ctx context.Context, metrics metrics.Metrics, logger *zap.L
 		accountStorage = accountmysql.NewAccountStorage(mysqlClient)
 		holdoutStorage = holdoutmysql.NewHoldoutStorage(mysqlClient)
 		auditLogStorage = auditlogmysql.NewAuditLogStorage(mysqlClient)
-		experimentStorage = opmysql.NewExperimentStorage(mysqlClient)
-		autoOpsRuleStorage = opmysql.NewAutoOpsRuleStorage(mysqlClient)
 	}
 	pushStorage = pushstorage.NewEncryptedPushStorage(pushStorage, fieldEncryptor)
 
@@ -597,8 +578,6 @@ func (s *server) Run(ctx context.Context, metrics metrics.Metrics, logger *zap.L
 		auditLogStorage,
 		accountStorage,
 		holdoutStorage,
-		experimentStorage,
-		autoOpsRuleStorage,
 		persistentRedisClient,
 		nonPersistentRedisClient,
 		experimentClient,
@@ -1115,36 +1094,6 @@ func (s *server) startMultiPubSub(
 			subscriber.WithMetrics(registerer),
 		))
 	}
-	onDemandSubscriberConfigBytes, err := os.ReadFile(*s.onDemandSubscriberConfig)
-	if err != nil {
-		logger.Error("subscriber: failed to read subscriber config", zap.Error(err))
-	} else {
-		var onDemandConfigMap map[string]subscriber.OnDemandConfiguration
-		if err := json.Unmarshal(onDemandSubscriberConfigBytes, &onDemandConfigMap); err != nil {
-			logger.Error("subscriber: failed to unmarshal onDemand subscriber config",
-				zap.Error(err),
-			)
-			return nil, err
-		}
-		for name, config := range onDemandConfigMap {
-			p, err := processors.GetProcessorByName(name)
-			if err != nil {
-				logger.Error("subscriber: onDemand processor not found",
-					zap.String("name", name),
-					zap.Error(err),
-				)
-				// since we will keep old and new configmap at the same time during canary release,
-				// we should skip the error, just log it here
-				continue
-			}
-			multiSubscriber.AddSubscriber(subscriber.NewOnDemandSubscriber(
-				name, config, p.(subscriber.OnDemandProcessor),
-				subscriber.WithLogger(logger),
-				subscriber.WithMetrics(registerer),
-			))
-		}
-	}
-
 	multiSubscriber.Start(ctx)
 	return multiSubscriber, nil
 }
@@ -1161,8 +1110,6 @@ func (s *server) registerPubSubProcessorMap(
 	auditLogStorage v2als.AuditLogStorage,
 	accountStorage accstorage.AccountStorage,
 	holdoutStorage v2hs.HoldoutStorage,
-	experimentStorage operationalstorage.ExperimentStorage,
-	autoOpsRuleStorage operationalstorage.AutoOpsRuleStorage,
 	persistentRedisClient redisv3.Client,
 	nonPersistentRedisClient redisv3.Client,
 	exClient experimentclient.Client,
@@ -1313,20 +1260,7 @@ func (s *server) registerPubSubProcessorMap(
 		)
 	}
 
-	var onDemandProcessorsConfigMap map[string]interface{}
-	onDemandProcessorsConfigBytes, err := os.ReadFile(*s.onDemandProcessorsConfig)
-	if err != nil {
-		logger.Error("subscriber: failed to read onDemand processors config", zap.Error(err))
-	} else {
-		if err := json.Unmarshal(onDemandProcessorsConfigBytes, &onDemandProcessorsConfigMap); err != nil {
-			logger.Error("subscriber: failed to unmarshal onDemand processors config",
-				zap.Error(err),
-			)
-			return nil, nil, err
-		}
-	}
-
-	dwhPersisters, opsPersisters := eventPersisterConfigs(processorsConfigMap, onDemandProcessorsConfigMap)
+	dwhPersisters, opsPersisters := eventPersisterConfigs(processorsConfigMap)
 
 	if len(dwhPersisters) > 0 {
 		// Initialize the data-warehouse client(s) here, separately from the operational
@@ -1357,7 +1291,6 @@ func (s *server) registerPubSubProcessorMap(
 				evalEventWriter,
 				goalEventWriter,
 				goalEventStorage,
-				experimentStorage,
 				holdoutStorage,
 				segmentUserStorage,
 				dwhLocation,
@@ -1383,7 +1316,6 @@ func (s *server) registerPubSubProcessorMap(
 		p, err := processor.NewEventsOPSPersister(
 			ctx,
 			config,
-			autoOpsRuleStorage,
 			persistentRedisClient, // use persistent redis instance here
 			opsClient,
 			ftClient,
@@ -1402,48 +1334,36 @@ func (s *server) registerPubSubProcessorMap(
 	return processors, dwhCleanup, nil
 }
 
-// eventPersisterConfigs collects the configured DWH and OPS persisters.
-// On-demand persisters consume the shared evaluation and goal topics; the
-// dedicated ones are always on and consume the DWH/OPS topics.
+// eventPersisterConfigs collects the configured DWH and OPS persisters,
+// which consume the dedicated DWH/OPS topics.
 func eventPersisterConfigs(
-	processorsConfigMap, onDemandProcessorsConfigMap map[string]interface{},
+	processorsConfigMap map[string]interface{},
 ) (map[string]interface{}, map[string]interface{}) {
 	dwhPersisters := map[string]interface{}{}
 	opsPersisters := map[string]interface{}{}
-	collect := func(dst, src map[string]interface{}, names ...string) {
+	collect := func(dst map[string]interface{}, names ...string) {
 		for _, name := range names {
-			if config, ok := src[name]; ok {
+			if config, ok := processorsConfigMap[name]; ok {
 				dst[name] = config
 			}
 		}
 	}
-	collect(dwhPersisters, onDemandProcessorsConfigMap,
-		processor.EvaluationCountEventDWHPersisterName,
-		processor.GoalCountEventDWHPersisterName,
-	)
-	collect(opsPersisters, onDemandProcessorsConfigMap,
-		processor.EvaluationCountEventOPSPersisterName,
-		processor.GoalCountEventOPSPersisterName,
-	)
-	collect(dwhPersisters, processorsConfigMap,
+	collect(dwhPersisters,
 		processor.EvaluationEventDWHPersisterName,
 		processor.GoalEventDWHPersisterName,
 	)
-	collect(opsPersisters, processorsConfigMap,
+	collect(opsPersisters,
 		processor.EvaluationEventOPSPersisterName,
 		processor.GoalEventOPSPersisterName,
 	)
 	return dwhPersisters, opsPersisters
 }
 
-// dwhPersisterConfig returns the config holding the data-warehouse settings,
-// preferring the on-demand evaluation persister for backward compatibility.
+// dwhPersisterConfig returns the config holding the data-warehouse settings.
 func dwhPersisterConfig(persisters map[string]interface{}) interface{} {
 	for _, name := range []string{
-		processor.EvaluationCountEventDWHPersisterName,
 		processor.EvaluationEventDWHPersisterName,
 		processor.GoalEventDWHPersisterName,
-		processor.GoalCountEventDWHPersisterName,
 	} {
 		if config, ok := persisters[name]; ok {
 			return config

@@ -256,7 +256,7 @@ func newGoalWriterHarness(t *testing.T) *goalWriterHarness {
 		maxRetryGoalEventPeriod: time.Hour,
 		retryGoalEventInterval:  time.Minute,
 		// The counters of each test have their own label.
-		subscriberType: subscriberGoalEventDWH + ":" + t.Name(),
+		subscriberType: subscriberDedicatedGoalEventDWH + ":" + t.Name(),
 	}
 	return h
 }
