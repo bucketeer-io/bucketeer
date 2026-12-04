@@ -33,6 +33,12 @@ var (
 	// ErrEvaluationEventHeldOut is returned when the evaluation event has the
 	// HOLDOUT reason. The experiment of the flag does not count such a user.
 	ErrEvaluationEventHeldOut = errors.New("eventpersister: evaluation event of a held-out user")
+	// ErrEvaluationEventNotEnrolled is returned when the only experiments that
+	// have the flag version of the evaluation event are bound to one strategy
+	// of the flag, and none of them counts the event: another strategy served
+	// the user, the user is outside the audience of the bound strategy, or
+	// the event is outside the window of the experiment.
+	ErrEvaluationEventNotEnrolled = errors.New("eventpersister: evaluation event is not enrolled in an experiment")
 	// errMeasuredHoldoutGroupsChanged is returned when the measured holdout
 	// groups read from the storage were replaced in the cache by a list read
 	// later, and that list cannot be used either. The events are retried.

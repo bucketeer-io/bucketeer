@@ -215,6 +215,7 @@ func TestCreateExperimentMySQL(t *testing.T) {
 				).DoAndReturn(func(ctx context.Context, fn func(ctx context.Context) error) error {
 					return fn(ctx)
 				})
+				expectNoOtherExperiment(s)
 				s.experimentStorage.(*storagemock.MockExperimentStorage).EXPECT().CreateExperiment(gomock.Any(), gomock.Any(), gomock.Any()).Return(errStorage)
 				// Publish must not be called because the transaction is rolled back
 			},
@@ -243,6 +244,7 @@ func TestCreateExperimentMySQL(t *testing.T) {
 					}
 					return errCommit
 				})
+				expectNoOtherExperiment(s)
 				s.experimentStorage.(*storagemock.MockExperimentStorage).EXPECT().CreateExperiment(gomock.Any(), gomock.Any(), gomock.Any()).Return(nil)
 				// Publish must not be called because the commit failed
 			},
@@ -268,6 +270,7 @@ func TestCreateExperimentMySQL(t *testing.T) {
 				).DoAndReturn(func(ctx context.Context, fn func(ctx context.Context) error) error {
 					return fn(ctx)
 				})
+				expectNoOtherExperiment(s)
 				s.experimentStorage.(*storagemock.MockExperimentStorage).EXPECT().CreateExperiment(gomock.Any(), gomock.Any(), gomock.Any()).Return(nil)
 				s.publisher.(*publishermock.MockPublisher).EXPECT().Publish(
 					gomock.Any(), gomock.Any(),
@@ -295,6 +298,7 @@ func TestCreateExperimentMySQL(t *testing.T) {
 				).DoAndReturn(func(ctx context.Context, fn func(ctx context.Context) error) error {
 					return fn(ctx)
 				})
+				expectNoOtherExperiment(s)
 				s.experimentStorage.(*storagemock.MockExperimentStorage).EXPECT().CreateExperiment(gomock.Any(), gomock.Any(), gomock.Any()).Return(nil)
 				s.publisher.(*publishermock.MockPublisher).EXPECT().Publish(
 					gomock.Any(), gomock.Any(),
@@ -392,6 +396,7 @@ func TestUpdateExperimentMySQL(t *testing.T) {
 				).DoAndReturn(func(ctx context.Context, fn func(ctx context.Context) error) error {
 					return fn(ctx)
 				})
+				expectNoOtherExperiment(s)
 				s.experimentStorage.(*storagemock.MockExperimentStorage).EXPECT().UpdateExperiment(gomock.Any(), gomock.Any(), gomock.Any()).Return(errStorage)
 				// Publish must not be called because the transaction is rolled back
 			},
@@ -418,6 +423,7 @@ func TestUpdateExperimentMySQL(t *testing.T) {
 					}
 					return errCommit
 				})
+				expectNoOtherExperiment(s)
 				s.experimentStorage.(*storagemock.MockExperimentStorage).EXPECT().UpdateExperiment(gomock.Any(), gomock.Any(), gomock.Any()).Return(nil)
 				// Publish must not be called because the commit failed
 			},
@@ -441,6 +447,7 @@ func TestUpdateExperimentMySQL(t *testing.T) {
 				).DoAndReturn(func(ctx context.Context, fn func(ctx context.Context) error) error {
 					return fn(ctx)
 				})
+				expectNoOtherExperiment(s)
 				s.experimentStorage.(*storagemock.MockExperimentStorage).EXPECT().UpdateExperiment(gomock.Any(), gomock.Any(), gomock.Any()).Return(nil)
 				s.publisher.(*publishermock.MockPublisher).EXPECT().Publish(
 					gomock.Any(), gomock.Any(),
@@ -466,6 +473,7 @@ func TestUpdateExperimentMySQL(t *testing.T) {
 				).DoAndReturn(func(ctx context.Context, fn func(ctx context.Context) error) error {
 					return fn(ctx)
 				})
+				expectNoOtherExperiment(s)
 				s.experimentStorage.(*storagemock.MockExperimentStorage).EXPECT().UpdateExperiment(gomock.Any(), gomock.Any(), gomock.Any()).Return(nil)
 				s.publisher.(*publishermock.MockPublisher).EXPECT().Publish(
 					gomock.Any(), gomock.Any(),

@@ -78,6 +78,7 @@ func (s *experimentStorage) CreateExperiment(
 		e.Maintainer,
 		environmentId,
 		int32(e.Kind),
+		v2es.EnrollmentJSON{Val: e.Enrollment},
 	)
 	if err != nil {
 		if errors.Is(err, mysqlstorage.ErrDuplicateEntry) {
@@ -162,6 +163,7 @@ func (s *experimentStorage) GetExperiment(
 		&experiment.Maintainer,
 		&status,
 		&kind,
+		v2es.EnrollmentJSONScanner{Val: &experiment.Enrollment},
 		&mysqlstorage.JSONObject{Val: &experiment.Goals},
 	)
 	if err != nil {
@@ -216,6 +218,7 @@ func (s *experimentStorage) ListExperiments(
 			&experiment.Maintainer,
 			&status,
 			&kind,
+			v2es.EnrollmentJSONScanner{Val: &experiment.Enrollment},
 			&mysqlstorage.JSONObject{Val: &experiment.Goals},
 		)
 		if err != nil {

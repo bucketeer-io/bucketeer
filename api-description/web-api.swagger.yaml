@@ -13293,6 +13293,11 @@ definitions:
         type: string
       baseVariationId:
         type: string
+      enrollmentTarget:
+        $ref: '#/definitions/experimentEnrollmentTarget'
+        description: |-
+          The strategy of the flag that enrolls users. Unset creates an experiment
+          that counts every evaluation of the flag version.
     required:
       - environmentId
       - featureId
@@ -13332,6 +13337,28 @@ definitions:
     type: object
   experimentDeleteGoalResponse:
     type: object
+  experimentEnrollment:
+    type: object
+    properties:
+      ruleId:
+        type: string
+        description: ID of the bound rule. Empty means the default strategy.
+      samplingSeed:
+        type: string
+        description: The sampling seed of the flag when the experiment was created.
+      rolloutStrategy:
+        $ref: '#/definitions/featureRolloutStrategy'
+        description: The rollout strategy of the bound rule when the experiment was created.
+    description: |-
+      Enrollment binds an experiment to one strategy of its flag. It keeps what
+      that strategy was when the experiment was created, so that whether a user
+      was enrolled can be decided later without reading the flag.
+  experimentEnrollmentTarget:
+    type: object
+    properties:
+      ruleId:
+        type: string
+        description: ID of a rule of the flag. Empty selects the default strategy.
   experimentExperiment:
     type: object
     properties:
@@ -13391,6 +13418,12 @@ definitions:
           $ref: '#/definitions/ExperimentGoalReference'
       kind:
         $ref: '#/definitions/ExperimentKind'
+      enrollment:
+        $ref: '#/definitions/experimentEnrollment'
+        description: |-
+          Set when the experiment counts only the users one strategy of the flag
+          enrolled. Unset for an experiment that counts every evaluation of the
+          flag version.
   experimentExperimentStatus:
     type: string
     enum:
@@ -13610,10 +13643,10 @@ definitions:
       percentage:
         type: integer
         format: int32
-        title: Percentage of traffic to include in experiment (0-100)
+        title: Percentage of traffic included in the rollout (0-100)
       defaultVariation:
         type: string
-        title: Variation to serve to users not in experiment
+        title: Variation served to users not included in the rollout
   featureAutoOpsSummary:
     type: object
     properties:

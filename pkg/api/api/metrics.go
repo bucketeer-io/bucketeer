@@ -197,6 +197,15 @@ var (
 			Help: "Total number of events the holdout rule of the linked event publisher decided on: " +
 				"evaluation events only that rule published, and goal events it kept off the dedicated topic",
 		}, []string{"type", "code"})
+	linkedEnrollmentEventCounter = prometheus.NewCounterVec(
+		prometheus.CounterOpts{
+			Namespace: "bucketeer",
+			Subsystem: "gateway",
+			Name:      "api_linked_enrollment_events_total",
+			Help: "Total number of events the linked event publisher kept off the dedicated topics " +
+				"for the experiments bound to one strategy of their flag: evaluation events that are " +
+				"not enrolled, and goal events of users outside the audience",
+		}, []string{"type", "code"})
 	metricsQueueDepthGauge = prometheus.NewGauge(
 		prometheus.GaugeOpts{
 			Namespace: "bucketeer",
@@ -384,6 +393,7 @@ func registerMetrics(r metrics.Registerer) {
 			eventCounter,
 			linkedEventCounter,
 			linkedHoldoutEventCounter,
+			linkedEnrollmentEventCounter,
 			metricsQueueDepthGauge,
 			metricsWorkerPanicCounter,
 			metricsOverflowCounter,
