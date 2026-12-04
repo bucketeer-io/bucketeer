@@ -13571,6 +13571,9 @@ definitions:
         description: if true, the experiment will be archived
       status:
         $ref: '#/definitions/UpdateExperimentRequestUpdatedStatus'
+      comment:
+        type: string
+        description: The reason for the update. It is recorded in the audit log.
     required:
       - id
       - environmentId

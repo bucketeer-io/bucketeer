@@ -145,6 +145,9 @@ func (s *AutoOpsService) CreateAutoOpsRule(
 		)
 		return nil, api.NewGRPCStatus(err).Err()
 	}
+	if err := s.checkScheduleAgainstExperiments(ctx, autoOpsRule, req.EnvironmentId); err != nil {
+		return nil, err
+	}
 	opsEventRateClauses, err := autoOpsRule.ExtractOpsEventRateClauses()
 	if err != nil {
 		s.logger.Error(
@@ -710,6 +713,9 @@ func (s *AutoOpsService) UpdateAutoOpsRule(
 		if err != nil {
 			return err
 		}
+		if err := s.checkScheduleAgainstExperiments(ctx, updated, req.EnvironmentId); err != nil {
+			return err
+		}
 
 		event, err = domainevent.NewEvent(
 			editor,
@@ -747,7 +753,7 @@ func (s *AutoOpsService) returnUpdateAutoOpsRuleError(
 	if errors.Is(err, v2as.ErrAutoOpsRuleNotFound) || errors.Is(err, v2as.ErrAutoOpsRuleUnexpectedAffectedRows) {
 		return statusAutoOpsRuleNotFound.Err()
 	}
-	if status.Code(err) == codes.InvalidArgument {
+	if code := status.Code(err); code == codes.InvalidArgument || code == codes.FailedPrecondition {
 		return err
 	}
 	s.logger.Error(
@@ -1058,6 +1064,11 @@ func (s *AutoOpsService) ExecuteAutoOps(
 			)...,
 		)
 		return nil, api.NewGRPCStatus(err).Err()
+	}
+	// The experiments are stopped only when the operation changed the flag,
+	// and only now that the change is committed.
+	if featureEvent != nil {
+		s.stopExperimentsAfterFlagChange(ctx, req.EnvironmentId, featureEvent.EntityId)
 	}
 	if err := s.publishDomainEvents(ctx, featureEvent, event); err != nil {
 		return nil, err

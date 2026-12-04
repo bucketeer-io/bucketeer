@@ -207,6 +207,7 @@ func TestCreateExperimentMySQL(t *testing.T) {
 		{
 			desc: "storage write fails, event is not published",
 			setup: func(s *experimentService) {
+				expectFlagWithoutOperations(s)
 				s.goalStorage.(*storagemock.MockGoalStorage).EXPECT().GetGoal(gomock.Any(), gomock.Any(), gomock.Any()).Return(&domain.Goal{
 					Goal: &experimentproto.Goal{Id: "goalId", ConnectionType: experimentproto.Goal_EXPERIMENT},
 				}, nil)
@@ -233,6 +234,7 @@ func TestCreateExperimentMySQL(t *testing.T) {
 		{
 			desc: "commit fails, event is not published",
 			setup: func(s *experimentService) {
+				expectFlagWithoutOperations(s)
 				s.goalStorage.(*storagemock.MockGoalStorage).EXPECT().GetGoal(gomock.Any(), gomock.Any(), gomock.Any()).Return(&domain.Goal{
 					Goal: &experimentproto.Goal{Id: "goalId", ConnectionType: experimentproto.Goal_EXPERIMENT},
 				}, nil)
@@ -262,6 +264,7 @@ func TestCreateExperimentMySQL(t *testing.T) {
 		{
 			desc: "publish fails after commit",
 			setup: func(s *experimentService) {
+				expectFlagWithoutOperations(s)
 				s.goalStorage.(*storagemock.MockGoalStorage).EXPECT().GetGoal(gomock.Any(), gomock.Any(), gomock.Any()).Return(&domain.Goal{
 					Goal: &experimentproto.Goal{Id: "goalId", ConnectionType: experimentproto.Goal_EXPERIMENT},
 				}, nil)
@@ -290,6 +293,7 @@ func TestCreateExperimentMySQL(t *testing.T) {
 		{
 			desc: "success",
 			setup: func(s *experimentService) {
+				expectFlagWithoutOperations(s)
 				s.goalStorage.(*storagemock.MockGoalStorage).EXPECT().GetGoal(gomock.Any(), gomock.Any(), gomock.Any()).Return(&domain.Goal{
 					Goal: &experimentproto.Goal{Id: "goalId", ConnectionType: experimentproto.Goal_EXPERIMENT},
 				}, nil)
@@ -388,6 +392,8 @@ func TestUpdateExperimentMySQL(t *testing.T) {
 		{
 			desc: "storage write fails, event is not published",
 			setup: func(s *experimentService) {
+				// The request changes the period, so the schedules of the flag are checked.
+				expectNoAutoOpsRule(s)
 				s.experimentStorage.(*storagemock.MockExperimentStorage).EXPECT().GetExperiment(gomock.Any(), gomock.Any(), gomock.Any()).Return(&domain.Experiment{
 					Experiment: &experimentproto.Experiment{Id: "id-1"},
 				}, nil)
@@ -412,6 +418,8 @@ func TestUpdateExperimentMySQL(t *testing.T) {
 		{
 			desc: "commit fails, event is not published",
 			setup: func(s *experimentService) {
+				// The request changes the period, so the schedules of the flag are checked.
+				expectNoAutoOpsRule(s)
 				s.experimentStorage.(*storagemock.MockExperimentStorage).EXPECT().GetExperiment(gomock.Any(), gomock.Any(), gomock.Any()).Return(&domain.Experiment{
 					Experiment: &experimentproto.Experiment{Id: "id-1"},
 				}, nil)
@@ -439,6 +447,8 @@ func TestUpdateExperimentMySQL(t *testing.T) {
 		{
 			desc: "publish fails after commit",
 			setup: func(s *experimentService) {
+				// The request changes the period, so the schedules of the flag are checked.
+				expectNoAutoOpsRule(s)
 				s.experimentStorage.(*storagemock.MockExperimentStorage).EXPECT().GetExperiment(gomock.Any(), gomock.Any(), gomock.Any()).Return(&domain.Experiment{
 					Experiment: &experimentproto.Experiment{Id: "id-1"},
 				}, nil)
@@ -465,6 +475,8 @@ func TestUpdateExperimentMySQL(t *testing.T) {
 		{
 			desc: "success",
 			setup: func(s *experimentService) {
+				// The request changes the period, so the schedules of the flag are checked.
+				expectNoAutoOpsRule(s)
 				s.experimentStorage.(*storagemock.MockExperimentStorage).EXPECT().GetExperiment(gomock.Any(), gomock.Any(), gomock.Any()).Return(&domain.Experiment{
 					Experiment: &experimentproto.Experiment{Id: "id-1"},
 				}, nil)
