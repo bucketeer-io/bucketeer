@@ -131,7 +131,10 @@ func TestCreateExperimentEnrollmentTargetRejections(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 	experimentClient := newExperimentClient(t)
-	defer experimentClient.Close()
+	// The experiments this test creates are stopped by cleanups that use the
+	// client. Cleanups run last registered first, and after every deferred
+	// call, so the client is closed by the first cleanup registered.
+	t.Cleanup(experimentClient.Close)
 	featureClient := newFeatureClient(t)
 	defer featureClient.Close()
 	goalIDs := createGoals(ctx, t, experimentClient, 1)
