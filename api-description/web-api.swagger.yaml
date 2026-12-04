@@ -13293,6 +13293,11 @@ definitions:
         type: string
       baseVariationId:
         type: string
+      enrollmentTarget:
+        $ref: '#/definitions/experimentEnrollmentTarget'
+        description: |-
+          The strategy of the flag that enrolls users. Unset creates an experiment
+          that counts every evaluation of the flag version.
     required:
       - environmentId
       - featureId
@@ -13348,6 +13353,12 @@ definitions:
       Enrollment binds an experiment to one strategy of its flag. It keeps what
       that strategy was when the experiment was created, so that whether a user
       was enrolled can be decided later without reading the flag.
+  experimentEnrollmentTarget:
+    type: object
+    properties:
+      ruleId:
+        type: string
+        description: ID of a rule of the flag. Empty selects the default strategy.
   experimentExperiment:
     type: object
     properties:

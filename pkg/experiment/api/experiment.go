@@ -204,6 +204,9 @@ func (s *experimentService) CreateExperiment(
 		)
 		return nil, api.NewGRPCStatus(err).Err()
 	}
+	if err := s.bindEnrollmentTarget(ctx, experiment, getFeatureResp.Feature, req); err != nil {
+		return nil, err
+	}
 	var event *eventproto.Event
 	err = s.dbClient.RunInTransactionV2(ctx, func(ctxWithTx context.Context) error {
 		for _, gid := range req.GoalIds {
@@ -346,6 +349,9 @@ func (s *experimentService) UpdateExperiment(
 		if err != nil {
 			return err
 		}
+		if err := s.checkExperimentPeriodChange(ctxWithTx, experiment, updated, req.EnvironmentId); err != nil {
+			return err
+		}
 
 		var eventMsg pb.Message
 		if req.Archived != nil {
@@ -387,6 +393,9 @@ func (s *experimentService) UpdateExperiment(
 		}
 		if errors.Is(err, statusExperimentOwnedByHoldoutGroup.Err()) {
 			return nil, statusExperimentOwnedByHoldoutGroup.Err()
+		}
+		if errors.Is(err, statusExperimentPeriodOverlap.Err()) {
+			return nil, statusExperimentPeriodOverlap.Err()
 		}
 		s.logger.Error(
 			"Failed to update experiment",

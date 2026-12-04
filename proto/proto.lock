@@ -27787,11 +27787,26 @@
                     "value": "REQUIRED"
                   }
                 ]
+              },
+              {
+                "id": 11,
+                "name": "enrollment_target",
+                "type": "EnrollmentTarget"
               }
             ],
             "reserved_ids": [
               1,
               2
+            ]
+          },
+          {
+            "name": "EnrollmentTarget",
+            "fields": [
+              {
+                "id": 1,
+                "name": "rule_id",
+                "type": "string"
+              }
             ]
           },
           {
@@ -42984,6 +42999,11 @@
                     "value": "REQUIRED"
                   }
                 ]
+              },
+              {
+                "id": 11,
+                "name": "enrollment_target",
+                "type": "experiment.EnrollmentTarget"
               }
             ]
           },
