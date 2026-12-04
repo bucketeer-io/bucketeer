@@ -196,9 +196,8 @@ func TestScheduleBeforeRunningExperimentStopIsRejected(t *testing.T) {
 	createFeature(ctx, t, featureID)
 	feature := getFeature(ctx, t, featureID)
 	goalIDs := createGoals(ctx, t, c, 1)
-	startAt := time.Now()
-	stopAt := startAt.Add(2 * time.Hour)
-	experiment := createRunningExperiment(ctx, t, c, feature, goalIDs, startAt, stopAt)
+	stopAt := time.Now().Add(2 * time.Hour)
+	experiment := createRunningExperiment(ctx, t, c, feature, goalIDs, stopAt)
 	t.Cleanup(func() { forceStopExperiment(t, experiment.Id) })
 
 	newScheduleRequest := func(at time.Time) *autoopsproto.CreateAutoOpsRuleRequest {
@@ -260,8 +259,7 @@ func TestFlagTriggerTurningFlagOffStopsRunningExperiment(t *testing.T) {
 	feature := getFeature(ctx, t, featureID)
 	require.True(t, feature.Enabled)
 	goalIDs := createGoals(ctx, t, c, 1)
-	startAt := time.Now()
-	experiment := createRunningExperiment(ctx, t, c, feature, goalIDs, startAt, startAt.Add(time.Hour))
+	experiment := createRunningExperiment(ctx, t, c, feature, goalIDs, time.Now().Add(time.Hour))
 	t.Cleanup(func() { forceStopExperiment(t, experiment.Id) })
 
 	// The running experiment locks the flag against an update.
@@ -314,8 +312,7 @@ func TestFlagTriggerThatChangesNothingStopsNothing(t *testing.T) {
 	feature := getFeature(ctx, t, featureID)
 	require.True(t, feature.Enabled)
 	goalIDs := createGoals(ctx, t, c, 1)
-	startAt := time.Now()
-	experiment := createRunningExperiment(ctx, t, c, feature, goalIDs, startAt, startAt.Add(time.Hour))
+	experiment := createRunningExperiment(ctx, t, c, feature, goalIDs, time.Now().Add(time.Hour))
 	t.Cleanup(func() { forceStopExperiment(t, experiment.Id) })
 
 	// The flag is on, and the trigger turns it on.
@@ -351,15 +348,23 @@ func newCreateExperimentRequest(
 
 // createRunningExperiment creates an experiment and starts it at once,
 // instead of waiting for the batch job that starts the waiting experiments.
+// stopAt must be more than a minute away.
+//
+// The experiment is created with a start time that is still to come. The
+// batch job leaves such an experiment alone, so it cannot start it between
+// the two calls below, which would make the second one fail. Starting the
+// experiment by hand moves its start time to now.
 func createRunningExperiment(
 	ctx context.Context,
 	t *testing.T,
 	client experimentclient.Client,
 	feature *featureproto.Feature,
 	goalIDs []string,
-	startAt, stopAt time.Time,
+	stopAt time.Time,
 ) *experimentproto.Experiment {
 	t.Helper()
+	startAt := stopAt.Add(-time.Minute)
+	require.True(t, startAt.After(time.Now()), "stopAt is too close: %v", stopAt)
 	resp, err := client.CreateExperiment(ctx, newCreateExperimentRequest(feature, goalIDs, startAt, stopAt))
 	require.NoError(t, err)
 	_, err = client.UpdateExperiment(ctx, &experimentproto.UpdateExperimentRequest{
