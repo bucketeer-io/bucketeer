@@ -332,29 +332,13 @@ func (w *evalEvtWriter) checkEnrollment(
 		}
 		hasBound = true
 		if facts == nil {
-			facts = evaluationFacts(e)
+			facts = experimentdomain.NewEvaluationFacts(e)
 		}
 		if experimentdomain.IsEnrolled(exp, facts) {
 			return true, true
 		}
 	}
 	return hasBound, false
-}
-
-// evaluationFacts returns what the enrollment of an experiment reads of the
-// event. The user ID is the one the row of the event is written with.
-func evaluationFacts(e *eventproto.EvaluationEvent) *experimentdomain.EvaluationFacts {
-	userID := e.UserId
-	if userID == "" {
-		userID = e.GetUser().GetId()
-	}
-	return &experimentdomain.EvaluationFacts{
-		FeatureID:      e.FeatureId,
-		FeatureVersion: e.FeatureVersion,
-		Timestamp:      e.Timestamp,
-		Reason:         e.Reason,
-		UserID:         userID,
-	}
 }
 
 func (w *evalEvtWriter) convToEvaluationEvent(

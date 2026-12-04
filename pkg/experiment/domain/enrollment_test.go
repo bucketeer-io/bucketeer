@@ -22,6 +22,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	evaluation "github.com/bucketeer-io/bucketeer/v2/evaluation/go"
+	eventproto "github.com/bucketeer-io/bucketeer/v2/proto/event/client"
 	experimentproto "github.com/bucketeer-io/bucketeer/v2/proto/experiment"
 	featureproto "github.com/bucketeer-io/bucketeer/v2/proto/feature"
 	userproto "github.com/bucketeer-io/bucketeer/v2/proto/user"
@@ -520,4 +521,57 @@ func TestIsInEnrollmentAudienceMatchesEvaluator(t *testing.T) {
 	}
 	assert.NotZero(t, in)
 	assert.NotZero(t, out)
+}
+
+func TestNewEvaluationFacts(t *testing.T) {
+	t.Parallel()
+	reason := enrollmentTestRuleReason(enrollmentTestRuleID)
+	patterns := []struct {
+		desc     string
+		event    *eventproto.EvaluationEvent
+		expected *EvaluationFacts
+	}{
+		{
+			desc:     "no event",
+			event:    nil,
+			expected: &EvaluationFacts{},
+		},
+		{
+			desc: "the user ID of the event",
+			event: &eventproto.EvaluationEvent{
+				FeatureId:      enrollmentTestFeatureID,
+				FeatureVersion: enrollmentTestFeatureVersion,
+				Timestamp:      1500,
+				Reason:         reason,
+				UserId:         "user-1",
+				User:           &userproto.User{Id: "user-2"},
+			},
+			expected: &EvaluationFacts{
+				FeatureID:      enrollmentTestFeatureID,
+				FeatureVersion: enrollmentTestFeatureVersion,
+				Timestamp:      1500,
+				Reason:         reason,
+				UserID:         "user-1",
+			},
+		},
+		{
+			desc: "the ID of the user when the event has no user ID",
+			event: &eventproto.EvaluationEvent{
+				FeatureId: enrollmentTestFeatureID,
+				User:      &userproto.User{Id: "user-2"},
+			},
+			expected: &EvaluationFacts{FeatureID: enrollmentTestFeatureID, UserID: "user-2"},
+		},
+		{
+			desc:     "an event without a user",
+			event:    &eventproto.EvaluationEvent{FeatureId: enrollmentTestFeatureID},
+			expected: &EvaluationFacts{FeatureID: enrollmentTestFeatureID},
+		},
+	}
+	for _, p := range patterns {
+		t.Run(p.desc, func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, p.expected, NewEvaluationFacts(p.event))
+		})
+	}
 }

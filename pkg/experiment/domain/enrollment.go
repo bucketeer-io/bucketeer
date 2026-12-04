@@ -16,6 +16,7 @@ package domain
 
 import (
 	evaluation "github.com/bucketeer-io/bucketeer/v2/evaluation/go"
+	eventproto "github.com/bucketeer-io/bucketeer/v2/proto/event/client"
 	experimentproto "github.com/bucketeer-io/bucketeer/v2/proto/experiment"
 	featureproto "github.com/bucketeer-io/bucketeer/v2/proto/feature"
 )
@@ -29,6 +30,26 @@ type EvaluationFacts struct {
 	Reason    *featureproto.Reason
 	// UserID is the ID the flag was evaluated for.
 	UserID string
+}
+
+// NewEvaluationFacts returns what the enrollment rule reads of the evaluation
+// event. The user ID is the one the row of the event is written with: the ID
+// of the event, or the ID of its user when the event has none.
+//
+// The subscriber and the gateway both read an event through this function,
+// so that they test the same user.
+func NewEvaluationFacts(event *eventproto.EvaluationEvent) *EvaluationFacts {
+	userID := event.GetUserId()
+	if userID == "" {
+		userID = event.GetUser().GetId()
+	}
+	return &EvaluationFacts{
+		FeatureID:      event.GetFeatureId(),
+		FeatureVersion: event.GetFeatureVersion(),
+		Timestamp:      event.GetTimestamp(),
+		Reason:         event.GetReason(),
+		UserID:         userID,
+	}
 }
 
 // HasEnrollment reports whether the experiment is bound to one strategy of its
