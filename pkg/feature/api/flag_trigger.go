@@ -542,6 +542,8 @@ func (s *FeatureService) updateEnableFeature(
 	enabled bool,
 ) error {
 	var event *eventproto.Event
+	// The version of the flag after the change. It is set with the event.
+	var newVersion int32
 	err := s.dbClient.RunInTransactionV2(ctx, func(contextWithTx context.Context) error {
 		// Enable and disable write the whole flag row. Lock the row on read so
 		// this save cannot replace a variation enrolled after the snapshot.
@@ -575,6 +577,7 @@ func (s *FeatureService) updateEnableFeature(
 		if updated.Version == feature.Version {
 			return nil
 		}
+		newVersion = updated.Version
 		eventType := eventproto.Event_FEATURE_DISABLED
 		var eventData pb.Message = &eventproto.FeatureDisabledEvent{Id: featureId}
 		if enabled {
@@ -614,20 +617,25 @@ func (s *FeatureService) updateEnableFeature(
 	if event == nil {
 		return nil
 	}
+	publishErr := s.domainPublisher.Publish(ctx, event)
+	if publishErr != nil {
+		s.logger.Error(
+			"Failed to publish event",
+			log.FieldsFromIncomingContext(ctx).AddFields(zap.Error(publishErr))...,
+		)
+	}
 	// The trigger changed the flag and the change is committed. An experiment
 	// does not block a trigger, so the experiments of the flag are stopped
 	// instead. A failure to stop them is logged and counted there, and does
-	// not fail the trigger.
-	stopper.Stop(ctx, s.experimentClient, s.logger, environmentId, featureId, stopper.CauseFlagTrigger)
-	err = s.domainPublisher.Publish(ctx, event)
-	if err != nil {
-		s.logger.Error(
-			"Failed to publish event",
-			log.FieldsFromIncomingContext(ctx).AddFields(zap.Error(err))...,
-		)
-		return err
-	}
-	return nil
+	// not fail the trigger. The stop comes after the event so that it cannot
+	// delay it, and it runs whether or not the event was published.
+	stopper.Stop(ctx, s.experimentClient, s.logger, stopper.FlagChange{
+		EnvironmentID: environmentId,
+		FeatureID:     featureId,
+		Version:       newVersion,
+		Cause:         stopper.CauseFlagTrigger,
+	})
+	return publishErr
 }
 
 func (s *FeatureService) generateTriggerURL(

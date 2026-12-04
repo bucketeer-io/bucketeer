@@ -35,6 +35,9 @@ import (
 const (
 	triggerTestFeatureID = "feature-id"
 	triggerTestEnvID     = "env-id"
+	// triggerTestVersionBefore is the version of the flag before the trigger
+	// changes it. The change commits the next one.
+	triggerTestVersionBefore = int32(3)
 
 	// commentStoppedByFlagTrigger is the comment that the audit log entry of
 	// a stop caused by a flag trigger carries.
@@ -82,14 +85,20 @@ func expectStopByFlagTrigger(s *FeatureService, id string, err error) *gomock.Ca
 
 func newTriggeredFeature(enabled bool) *domain.Feature {
 	f := makeFeature(triggerTestFeatureID)
-	f.Version = 3
+	f.Version = triggerTestVersionBefore
 	f.Enabled = enabled
 	return f
 }
 
+// experimentOfTriggeredFlag is an experiment that the flag had before the
+// trigger changed it.
+func experimentOfTriggeredFlag(id string, status experimentproto.Experiment_Status) *experimentproto.Experiment {
+	return &experimentproto.Experiment{Id: id, Status: status, FeatureVersion: triggerTestVersionBefore}
+}
+
 // expectTriggeredFlagChange makes the trigger change the flag from the given
 // state and commit. It returns the commit and the publish of the flag event,
-// so that a case can place the stop between them.
+// so that a case can place the stop after them.
 func expectTriggeredFlagChange(s *FeatureService, enabledBefore bool) (commit, publish *gomock.Call) {
 	commit = s.dbClient.(*databasemock.MockClient).EXPECT().RunInTransactionV2(
 		gomock.Any(), gomock.Any(),
@@ -112,6 +121,7 @@ func TestUpdateEnableFeatureStopsExperiments(t *testing.T) {
 	t.Parallel()
 	errStop := errors.New("unavailable")
 	errStorage := errors.New("storage")
+	errPublish := errors.New("publish")
 
 	patterns := []struct {
 		desc  string
@@ -123,18 +133,19 @@ func TestUpdateEnableFeatureStopsExperiments(t *testing.T) {
 		expectedErr error
 	}{
 		{
-			desc: "turning the flag off stops the waiting and the running experiment, after the commit",
+			// The stop comes last, so that it cannot delay the flag event.
+			desc: "turning the flag off stops the waiting and the running experiment, after the commit and the event",
 			setup: func(s *FeatureService) {
 				commit, publish := expectTriggeredFlagChange(s, true)
 				gomock.InOrder(
 					commit,
+					publish,
 					expectExperimentsOfTriggeredFlag(s,
-						&experimentproto.Experiment{Id: "waiting", Status: experimentproto.Experiment_WAITING},
-						&experimentproto.Experiment{Id: "running", Status: experimentproto.Experiment_RUNNING},
+						experimentOfTriggeredFlag("waiting", experimentproto.Experiment_WAITING),
+						experimentOfTriggeredFlag("running", experimentproto.Experiment_RUNNING),
 					),
 					expectStopByFlagTrigger(s, "waiting", nil),
 					expectStopByFlagTrigger(s, "running", nil),
-					publish,
 				)
 			},
 			enabled: false,
@@ -145,12 +156,47 @@ func TestUpdateEnableFeatureStopsExperiments(t *testing.T) {
 				commit, publish := expectTriggeredFlagChange(s, false)
 				gomock.InOrder(
 					commit,
+					publish,
 					expectExperimentsOfTriggeredFlag(s,
-						&experimentproto.Experiment{Id: "running", Status: experimentproto.Experiment_RUNNING},
+						experimentOfTriggeredFlag("running", experimentproto.Experiment_RUNNING),
 					),
 					expectStopByFlagTrigger(s, "running", nil),
-					publish,
 				)
+			},
+			enabled: true,
+		},
+		{
+			// The flag change is committed whether or not its event is
+			// published, so the experiment is stopped all the same. The
+			// failure of the event is still returned.
+			desc: "the flag event cannot be published: the experiment is still stopped",
+			setup: func(s *FeatureService) {
+				_, publish := expectTriggeredFlagChange(s, true)
+				publish.Return(errPublish)
+				expectExperimentsOfTriggeredFlag(s,
+					experimentOfTriggeredFlag("running", experimentproto.Experiment_RUNNING),
+				)
+				expectStopByFlagTrigger(s, "running", nil)
+			},
+			enabled:     false,
+			expectedErr: errPublish,
+		},
+		{
+			// An experiment can be created between the commit and the stop.
+			// It has the version that the trigger committed, so the flag did
+			// not change under it: the mock has no expectation for its stop.
+			desc: "an experiment created on the changed flag is not stopped",
+			setup: func(s *FeatureService) {
+				expectTriggeredFlagChange(s, false)
+				expectExperimentsOfTriggeredFlag(s,
+					experimentOfTriggeredFlag("created-before", experimentproto.Experiment_RUNNING),
+					&experimentproto.Experiment{
+						Id:             "created-after",
+						Status:         experimentproto.Experiment_WAITING,
+						FeatureVersion: triggerTestVersionBefore + 1,
+					},
+				)
+				expectStopByFlagTrigger(s, "created-before", nil)
 			},
 			enabled: true,
 		},
@@ -160,8 +206,8 @@ func TestUpdateEnableFeatureStopsExperiments(t *testing.T) {
 			setup: func(s *FeatureService) {
 				expectTriggeredFlagChange(s, true)
 				expectExperimentsOfTriggeredFlag(s,
-					&experimentproto.Experiment{Id: "first", Status: experimentproto.Experiment_RUNNING},
-					&experimentproto.Experiment{Id: "second", Status: experimentproto.Experiment_RUNNING},
+					experimentOfTriggeredFlag("first", experimentproto.Experiment_RUNNING),
+					experimentOfTriggeredFlag("second", experimentproto.Experiment_RUNNING),
 				)
 				expectStopByFlagTrigger(s, "first", errStop)
 				expectStopByFlagTrigger(s, "second", nil)
@@ -186,9 +232,10 @@ func TestUpdateEnableFeatureStopsExperiments(t *testing.T) {
 			setup: func(s *FeatureService) {
 				expectTriggeredFlagChange(s, true)
 				expectExperimentsOfTriggeredFlag(s, &experimentproto.Experiment{
-					Id:     "holdout",
-					Status: experimentproto.Experiment_RUNNING,
-					Kind:   experimentproto.Experiment_HOLDOUT,
+					Id:             "holdout",
+					Status:         experimentproto.Experiment_RUNNING,
+					Kind:           experimentproto.Experiment_HOLDOUT,
+					FeatureVersion: triggerTestVersionBefore,
 				})
 			},
 			enabled: false,
@@ -316,7 +363,7 @@ func TestFlagTriggerWebhookStopsExperiments(t *testing.T) {
 				expectTrigger(s, proto.FlagTrigger_Action_OFF, true)
 				expectTriggeredFlagChange(s, true)
 				expectExperimentsOfTriggeredFlag(s,
-					&experimentproto.Experiment{Id: "running", Status: experimentproto.Experiment_RUNNING},
+					experimentOfTriggeredFlag("running", experimentproto.Experiment_RUNNING),
 				)
 				expectStopByFlagTrigger(s, "running", nil)
 				expectUsageRecorded(s)
@@ -328,7 +375,7 @@ func TestFlagTriggerWebhookStopsExperiments(t *testing.T) {
 				expectTrigger(s, proto.FlagTrigger_Action_ON, false)
 				expectTriggeredFlagChange(s, false)
 				expectExperimentsOfTriggeredFlag(s,
-					&experimentproto.Experiment{Id: "running", Status: experimentproto.Experiment_RUNNING},
+					experimentOfTriggeredFlag("running", experimentproto.Experiment_RUNNING),
 				)
 				expectStopByFlagTrigger(s, "running", nil)
 				expectUsageRecorded(s)
@@ -340,7 +387,7 @@ func TestFlagTriggerWebhookStopsExperiments(t *testing.T) {
 				expectTrigger(s, proto.FlagTrigger_Action_OFF, true)
 				expectTriggeredFlagChange(s, true)
 				expectExperimentsOfTriggeredFlag(s,
-					&experimentproto.Experiment{Id: "running", Status: experimentproto.Experiment_RUNNING},
+					experimentOfTriggeredFlag("running", experimentproto.Experiment_RUNNING),
 				)
 				expectStopByFlagTrigger(s, "running", errStop)
 				expectUsageRecorded(s)

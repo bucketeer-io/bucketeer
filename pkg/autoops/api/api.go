@@ -1065,13 +1065,16 @@ func (s *AutoOpsService) ExecuteAutoOps(
 		)
 		return nil, api.NewGRPCStatus(err).Err()
 	}
+	publishErr := s.publishDomainEvents(ctx, featureEvent, event)
 	// The experiments are stopped only when the operation changed the flag,
-	// and only now that the change is committed.
+	// and only now that the change is committed. The stop comes after the
+	// events so that it cannot delay them, and it runs whether or not they
+	// were published.
 	if featureEvent != nil {
-		s.stopExperimentsAfterFlagChange(ctx, req.EnvironmentId, featureEvent.EntityId)
+		s.stopExperimentsAfterFlagChange(ctx, req.EnvironmentId, featureEvent)
 	}
-	if err := s.publishDomainEvents(ctx, featureEvent, event); err != nil {
-		return nil, err
+	if publishErr != nil {
+		return nil, publishErr
 	}
 	return &autoopsproto.ExecuteAutoOpsResponse{AlreadyTriggered: false}, nil
 }
