@@ -179,6 +179,11 @@ func (s *experimentService) CreateExperiment(
 		)
 		return nil, api.NewGRPCStatus(err).Err()
 	}
+	if err := s.checkFeatureAcceptsExperiment(
+		ctx, getFeatureResp.Feature, req.EnvironmentId, req.StopAt,
+	); err != nil {
+		return nil, err
+	}
 	experiment, err := domain.NewExperiment(
 		req.FeatureId,
 		getFeatureResp.Feature.Version,
@@ -346,6 +351,9 @@ func (s *experimentService) UpdateExperiment(
 		if err != nil {
 			return err
 		}
+		if err := s.checkScheduleOnPeriodChange(ctx, req, experiment, updated); err != nil {
+			return err
+		}
 
 		var eventMsg pb.Message
 		if req.Archived != nil {
@@ -374,6 +382,7 @@ func (s *experimentService) UpdateExperiment(
 			req.EnvironmentId,
 			updated,
 			experiment,
+			domainevent.WithComment(req.Comment),
 		)
 		if err != nil {
 			return err
@@ -387,6 +396,9 @@ func (s *experimentService) UpdateExperiment(
 		}
 		if errors.Is(err, statusExperimentOwnedByHoldoutGroup.Err()) {
 			return nil, statusExperimentOwnedByHoldoutGroup.Err()
+		}
+		if errors.Is(err, statusScheduleBeforeExperimentStop.Err()) {
+			return nil, statusScheduleBeforeExperimentStop.Err()
 		}
 		s.logger.Error(
 			"Failed to update experiment",

@@ -346,6 +346,7 @@ func TestCreateAutoOpsRuleMySQL(t *testing.T) {
 		{
 			desc: "err: storage write fails, event is not published",
 			setup: func(s *AutoOpsService) {
+				expectNoExperiment(s)
 				s.dbClient.(*dbmock.MockClient).EXPECT().RunInTransactionV2(
 					gomock.Any(), gomock.Any(),
 				).DoAndReturn(func(ctx context.Context, fn func(ctx context.Context) error) error {
@@ -368,6 +369,7 @@ func TestCreateAutoOpsRuleMySQL(t *testing.T) {
 		{
 			desc: "err: commit fails, event is not published",
 			setup: func(s *AutoOpsService) {
+				expectNoExperiment(s)
 				s.dbClient.(*dbmock.MockClient).EXPECT().RunInTransactionV2(
 					gomock.Any(), gomock.Any(),
 				).DoAndReturn(func(ctx context.Context, fn func(ctx context.Context) error) error {
@@ -393,6 +395,7 @@ func TestCreateAutoOpsRuleMySQL(t *testing.T) {
 		{
 			desc: "err: publish fails after commit",
 			setup: func(s *AutoOpsService) {
+				expectNoExperiment(s)
 				s.dbClient.(*dbmock.MockClient).EXPECT().RunInTransactionV2(
 					gomock.Any(), gomock.Any(),
 				).DoAndReturn(func(ctx context.Context, fn func(ctx context.Context) error) error {
@@ -451,6 +454,7 @@ func TestCreateAutoOpsRuleMySQL(t *testing.T) {
 		{
 			desc: "success schedule",
 			setup: func(s *AutoOpsService) {
+				expectNoExperiment(s)
 				s.dbClient.(*dbmock.MockClient).EXPECT().RunInTransactionV2(
 					gomock.Any(), gomock.Any(),
 				).Do(func(ctx context.Context, fn func(ctx context.Context) error) {
@@ -655,6 +659,7 @@ func TestUpdateAutoOpsRuleMySQL(t *testing.T) {
 		{
 			desc: "err: storage write fails, event is not published",
 			setup: func(s *AutoOpsService) {
+				expectNoExperiment(s)
 				existingClause, _ := anypb.New(&autoopsproto.DatetimeClause{
 					Time:       selfMatchTime,
 					ActionType: autoopsproto.ActionType_ENABLE,
@@ -701,6 +706,7 @@ func TestUpdateAutoOpsRuleMySQL(t *testing.T) {
 		{
 			desc: "err: commit fails, event is not published",
 			setup: func(s *AutoOpsService) {
+				expectNoExperiment(s)
 				existingClause, _ := anypb.New(&autoopsproto.DatetimeClause{
 					Time:       selfMatchTime,
 					ActionType: autoopsproto.ActionType_ENABLE,
@@ -750,6 +756,7 @@ func TestUpdateAutoOpsRuleMySQL(t *testing.T) {
 		{
 			desc: "err: publish fails after commit",
 			setup: func(s *AutoOpsService) {
+				expectNoExperiment(s)
 				existingClause, _ := anypb.New(&autoopsproto.DatetimeClause{
 					Time:       selfMatchTime,
 					ActionType: autoopsproto.ActionType_ENABLE,
@@ -798,6 +805,7 @@ func TestUpdateAutoOpsRuleMySQL(t *testing.T) {
 		{
 			desc: "success",
 			setup: func(s *AutoOpsService) {
+				expectNoExperiment(s)
 				s.autoOpsStorage.(*mockAutoOpsStorage.MockAutoOpsRuleStorage).EXPECT().GetAutoOpsRule(
 					gomock.Any(), gomock.Any(), gomock.All(),
 				).Return(&domain.AutoOpsRule{
@@ -854,6 +862,7 @@ func TestUpdateAutoOpsRuleMySQL(t *testing.T) {
 		{
 			desc: "success: UPDATE clause with same time does not trigger self-duplicate",
 			setup: func(s *AutoOpsService) {
+				expectNoExperiment(s)
 				existingClause, _ := anypb.New(&autoopsproto.DatetimeClause{
 					Time:       selfMatchTime,
 					ActionType: autoopsproto.ActionType_ENABLE,
@@ -1496,6 +1505,8 @@ func TestExecuteAutoOpsRuleMySQL(t *testing.T) {
 		{
 			desc: "err: publish fails after commit",
 			setup: func(s *AutoOpsService) {
+				// The operation changes the flag, so the experiments of the flag are looked up.
+				expectNoExperiment(s)
 				s.autoOpsStorage.(*mockAutoOpsStorage.MockAutoOpsRuleStorage).EXPECT().GetAutoOpsRule(
 					gomock.Any(), gomock.Any(), gomock.Any(),
 				).Return(newExecutableEnableRule(), nil).AnyTimes()
@@ -1534,6 +1545,8 @@ func TestExecuteAutoOpsRuleMySQL(t *testing.T) {
 		{
 			desc: "err: every publish fails after commit, all errors are returned",
 			setup: func(s *AutoOpsService) {
+				// The operation changes the flag, so the experiments of the flag are looked up.
+				expectNoExperiment(s)
 				s.autoOpsStorage.(*mockAutoOpsStorage.MockAutoOpsRuleStorage).EXPECT().GetAutoOpsRule(
 					gomock.Any(), gomock.Any(), gomock.Any(),
 				).Return(newExecutableEnableRule(), nil).AnyTimes()
@@ -1574,6 +1587,8 @@ func TestExecuteAutoOpsRuleMySQL(t *testing.T) {
 		{
 			desc: "success: feature event and rule event are published after commit",
 			setup: func(s *AutoOpsService) {
+				// The operation changes the flag, so the experiments of the flag are looked up.
+				expectNoExperiment(s)
 				s.autoOpsStorage.(*mockAutoOpsStorage.MockAutoOpsRuleStorage).EXPECT().GetAutoOpsRule(
 					gomock.Any(), gomock.Any(), gomock.Any(),
 				).Return(newExecutableEnableRule(), nil).AnyTimes()
@@ -1642,6 +1657,8 @@ func TestExecuteAutoOpsRuleMySQL(t *testing.T) {
 		{
 			desc: "success: no rows affected, only the feature event is published",
 			setup: func(s *AutoOpsService) {
+				// The operation changes the flag, so the experiments of the flag are looked up.
+				expectNoExperiment(s)
 				s.autoOpsStorage.(*mockAutoOpsStorage.MockAutoOpsRuleStorage).EXPECT().GetAutoOpsRule(
 					gomock.Any(), gomock.Any(), gomock.Any(),
 				).Return(newExecutableEnableRule(), nil).AnyTimes()

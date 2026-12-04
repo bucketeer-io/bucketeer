@@ -28,6 +28,7 @@ import (
 
 	"github.com/bucketeer-io/bucketeer/v2/pkg/api/api"
 	domainevent "github.com/bucketeer-io/bucketeer/v2/pkg/domainevent/domain"
+	"github.com/bucketeer-io/bucketeer/v2/pkg/experiment/stopper"
 	"github.com/bucketeer-io/bucketeer/v2/pkg/feature/domain"
 	v2fs "github.com/bucketeer-io/bucketeer/v2/pkg/feature/storage/v2"
 	"github.com/bucketeer-io/bucketeer/v2/pkg/log"
@@ -613,6 +614,11 @@ func (s *FeatureService) updateEnableFeature(
 	if event == nil {
 		return nil
 	}
+	// The trigger changed the flag and the change is committed. An experiment
+	// does not block a trigger, so the experiments of the flag are stopped
+	// instead. A failure to stop them is logged and counted there, and does
+	// not fail the trigger.
+	stopper.Stop(ctx, s.experimentClient, s.logger, environmentId, featureId, stopper.CauseFlagTrigger)
 	err = s.domainPublisher.Publish(ctx, event)
 	if err != nil {
 		s.logger.Error(
