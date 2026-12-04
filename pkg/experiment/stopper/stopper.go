@@ -83,8 +83,17 @@ type ExperimentClient interface {
 	) (*experimentproto.UpdateExperimentResponse, error)
 }
 
-// Stop force-stops every waiting or running experiment of the flag, the same
-// way a user stops an experiment before its end.
+// FlagChange is a committed change of a feature flag.
+type FlagChange struct {
+	EnvironmentID string
+	FeatureID     string
+	// Version is the version of the flag after the change.
+	Version int32
+	Cause   Cause
+}
+
+// Stop force-stops every waiting or running experiment that the flag had when
+// it changed, the same way a user stops an experiment before its end.
 //
 // Call it only after the flag change is committed, and only when the change
 // was a real one: a write that left the flag as it was stops nothing.
@@ -94,16 +103,19 @@ type ExperimentClient interface {
 // undo it. A failure is logged and counted, and the experiment keeps running
 // until someone stops it.
 //
-// An experiment whose kind is HOLDOUT is left alone. It is internal to a
-// holdout group, which spans many flags and owns the lifecycle of that
-// experiment.
+// Two kinds of experiment are left alone:
+//   - An experiment whose kind is HOLDOUT. It is internal to a holdout group,
+//     which spans many flags and owns the lifecycle of that experiment.
+//   - An experiment created on the version that the change committed, or on a
+//     later one. It was created after the change, between the commit and this
+//     call, so the flag did not change under it.
 func Stop(
 	ctx context.Context,
 	client ExperimentClient,
 	logger *zap.Logger,
-	environmentID, featureID string,
-	cause Cause,
+	change FlagChange,
 ) {
+	environmentID, featureID, cause := change.EnvironmentID, change.FeatureID, change.Cause
 	// The request that changed the flag may be cancelled right after its
 	// commit. The stop still has to run.
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), stopTimeout)
@@ -141,6 +153,11 @@ func Stop(
 			continue
 		}
 		if e.Status != experimentproto.Experiment_WAITING && e.Status != experimentproto.Experiment_RUNNING {
+			continue
+		}
+		// An experiment keeps the flag version it was created on. Every
+		// experiment that the flag had before the change has a lower one.
+		if e.FeatureVersion >= change.Version {
 			continue
 		}
 		_, err := client.UpdateExperiment(ctx, &experimentproto.UpdateExperimentRequest{

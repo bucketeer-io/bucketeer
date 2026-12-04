@@ -554,14 +554,26 @@ func TestExecuteAutoOpsStopsExperiments(t *testing.T) {
 			Comment: commentStoppedByAutoOperation,
 		}
 	}
-	// expectFlagChange makes the operation change the flag and commit, and
-	// returns the commit and the publish of the flag event, so that a case
-	// can place the stop between them.
+	// versionBefore is the version of the flag before the operation changes
+	// it. The change commits the next one.
+	versionBefore := newFeature(true).Version
+	// experimentBeforeChange is an experiment that the flag had before the
+	// operation changed it.
+	experimentBeforeChange := func(
+		id string,
+		status experimentproto.Experiment_Status,
+	) *experimentproto.Experiment {
+		return &experimentproto.Experiment{Id: id, Status: status, FeatureVersion: versionBefore}
+	}
+	// expectFlagChange makes the operation change the flag and commit. It
+	// returns the commit and the publish of the two events, the one of the
+	// flag and then the one of the rule, so that a case can place the stop
+	// after them.
 	expectFlagChange := func(
 		s *AutoOpsService,
 		actionType autoopsproto.ActionType,
 		eventType eventproto.Event_Type,
-	) (commit, publish *gomock.Call) {
+	) (commit, publishFlag, publishRule *gomock.Call) {
 		s.autoOpsStorage.(*mockAutoOpsStorage.MockAutoOpsRuleStorage).EXPECT().GetAutoOpsRule(
 			gomock.Any(), gomock.Any(), gomock.Any(),
 		).Return(newExecutableRule(actionType), nil).AnyTimes()
@@ -585,13 +597,13 @@ func TestExecuteAutoOpsStopsExperiments(t *testing.T) {
 		s.autoOpsStorage.(*mockAutoOpsStorage.MockAutoOpsRuleStorage).EXPECT().UpdateAutoOpsRule(
 			gomock.Any(), gomock.Any(), "ns0",
 		).Return(nil)
-		publish = s.publisher.(*publishermock.MockPublisher).EXPECT().Publish(
+		publishFlag = s.publisher.(*publishermock.MockPublisher).EXPECT().Publish(
 			gomock.Any(), eventOfType(eventType),
 		).Return(nil)
-		s.publisher.(*publishermock.MockPublisher).EXPECT().Publish(
+		publishRule = s.publisher.(*publishermock.MockPublisher).EXPECT().Publish(
 			gomock.Any(), eventOfType(eventproto.Event_AUTOOPS_RULE_OPS_STATUS_CHANGED),
 		).Return(nil)
-		return commit, publish
+		return commit, publishFlag, publishRule
 	}
 	listExperiments := func(s *AutoOpsService, experiments ...*experimentproto.Experiment) *gomock.Call {
 		return s.experimentClient.(*experimentclientmock.MockClient).EXPECT().ListExperiments(
@@ -612,37 +624,76 @@ func TestExecuteAutoOpsStopsExperiments(t *testing.T) {
 		expectedErr error
 	}{
 		{
-			desc: "disabling the flag stops the waiting and the running experiment, after the commit",
+			// The stop comes last, so that it cannot delay the events.
+			desc: "disabling the flag stops the waiting and the running experiment, after the commit and the events",
 			setup: func(s *AutoOpsService) {
-				commit, publish := expectFlagChange(
+				commit, publishFlag, publishRule := expectFlagChange(
 					s, autoopsproto.ActionType_DISABLE, eventproto.Event_FEATURE_DISABLED,
 				)
 				gomock.InOrder(
 					commit,
+					publishFlag,
+					publishRule,
 					listExperiments(s,
-						&experimentproto.Experiment{Id: "waiting", Status: experimentproto.Experiment_WAITING},
-						&experimentproto.Experiment{Id: "running", Status: experimentproto.Experiment_RUNNING},
+						experimentBeforeChange("waiting", experimentproto.Experiment_WAITING),
+						experimentBeforeChange("running", experimentproto.Experiment_RUNNING),
 					),
 					stopExperiment(s, "waiting", nil),
 					stopExperiment(s, "running", nil),
-					publish,
 				)
 			},
 		},
 		{
 			desc: "enabling the flag stops the experiment too",
 			setup: func(s *AutoOpsService) {
-				commit, publish := expectFlagChange(
+				commit, publishFlag, publishRule := expectFlagChange(
 					s, autoopsproto.ActionType_ENABLE, eventproto.Event_FEATURE_ENABLED,
 				)
 				gomock.InOrder(
 					commit,
+					publishFlag,
+					publishRule,
 					listExperiments(s,
-						&experimentproto.Experiment{Id: "running", Status: experimentproto.Experiment_RUNNING},
+						experimentBeforeChange("running", experimentproto.Experiment_RUNNING),
 					),
 					stopExperiment(s, "running", nil),
-					publish,
 				)
+			},
+		},
+		{
+			// The flag change is committed whether or not its event is
+			// published, so the experiment is stopped all the same. The
+			// failure of the event is still returned.
+			desc: "the flag event cannot be published: the experiment is still stopped",
+			setup: func(s *AutoOpsService) {
+				_, publishFlag, _ := expectFlagChange(
+					s, autoopsproto.ActionType_DISABLE, eventproto.Event_FEATURE_DISABLED,
+				)
+				publishFlag.Return(errStop)
+				listExperiments(s,
+					experimentBeforeChange("running", experimentproto.Experiment_RUNNING),
+				)
+				stopExperiment(s, "running", nil)
+			},
+			expectedErr: statusInternal.Err(),
+		},
+		{
+			// An experiment can be created between the commit and the stop.
+			// It has the version that the operation committed, so the flag
+			// did not change under it: the mock has no expectation for its
+			// stop.
+			desc: "an experiment created on the changed flag is not stopped",
+			setup: func(s *AutoOpsService) {
+				expectFlagChange(s, autoopsproto.ActionType_ENABLE, eventproto.Event_FEATURE_ENABLED)
+				listExperiments(s,
+					experimentBeforeChange("created-before", experimentproto.Experiment_RUNNING),
+					&experimentproto.Experiment{
+						Id:             "created-after",
+						Status:         experimentproto.Experiment_WAITING,
+						FeatureVersion: versionBefore + 1,
+					},
+				)
+				stopExperiment(s, "created-before", nil)
 			},
 		},
 		{
@@ -651,8 +702,8 @@ func TestExecuteAutoOpsStopsExperiments(t *testing.T) {
 			setup: func(s *AutoOpsService) {
 				expectFlagChange(s, autoopsproto.ActionType_DISABLE, eventproto.Event_FEATURE_DISABLED)
 				listExperiments(s,
-					&experimentproto.Experiment{Id: "first", Status: experimentproto.Experiment_RUNNING},
-					&experimentproto.Experiment{Id: "second", Status: experimentproto.Experiment_RUNNING},
+					experimentBeforeChange("first", experimentproto.Experiment_RUNNING),
+					experimentBeforeChange("second", experimentproto.Experiment_RUNNING),
 				)
 				stopExperiment(s, "first", errStop)
 				stopExperiment(s, "second", nil)
@@ -675,9 +726,10 @@ func TestExecuteAutoOpsStopsExperiments(t *testing.T) {
 			setup: func(s *AutoOpsService) {
 				expectFlagChange(s, autoopsproto.ActionType_DISABLE, eventproto.Event_FEATURE_DISABLED)
 				listExperiments(s, &experimentproto.Experiment{
-					Id:     "holdout",
-					Status: experimentproto.Experiment_RUNNING,
-					Kind:   experimentproto.Experiment_HOLDOUT,
+					Id:             "holdout",
+					Status:         experimentproto.Experiment_RUNNING,
+					Kind:           experimentproto.Experiment_HOLDOUT,
+					FeatureVersion: versionBefore,
 				})
 			},
 		},
@@ -746,11 +798,14 @@ func TestExecuteAutoOpsStopsExperiments(t *testing.T) {
 				EnvironmentId: "ns0",
 				ClauseId:      "testClauseId",
 			})
-			assert.Equal(t, p.expectedErr, err)
-			if p.expectedErr == nil {
-				require.NotNil(t, resp)
-				assert.False(t, resp.AlreadyTriggered)
+			if p.expectedErr != nil {
+				// The failures of the events come back joined into one error.
+				assert.ErrorIs(t, err, p.expectedErr)
+				return
 			}
+			require.NoError(t, err)
+			require.NotNil(t, resp)
+			assert.False(t, resp.AlreadyTriggered)
 		})
 	}
 }

@@ -34,7 +34,20 @@ import (
 const (
 	testEnvironmentID = "env-id"
 	testFeatureID     = "feature-id"
+	// The version of the flag after the change. The experiments of the tests
+	// have no version, which stands for any version before the change.
+	testFeatureVersion = int32(5)
 )
+
+// flagChange is a change that left the flag at testFeatureVersion.
+func flagChange(cause Cause) FlagChange {
+	return FlagChange{
+		EnvironmentID: testEnvironmentID,
+		FeatureID:     testFeatureID,
+		Version:       testFeatureVersion,
+		Cause:         cause,
+	}
+}
 
 // listRequest is the only list the stop may make: the waiting and running
 // experiments of the flag in the environment, without the holdout ones.
@@ -123,6 +136,32 @@ func TestStop(t *testing.T) {
 			comment: "Stopped because a flag trigger changed the feature flag",
 		},
 		{
+			// An experiment can be created between the commit of the change
+			// and the stop. It has the version that the change committed, so
+			// the flag did not change under it.
+			desc:  "an experiment created on the changed flag is not stopped",
+			cause: CauseFlagTrigger,
+			experiments: []*experimentproto.Experiment{
+				{
+					Id:             "created-before",
+					Status:         experimentproto.Experiment_RUNNING,
+					FeatureVersion: testFeatureVersion - 1,
+				},
+				{
+					Id:             "created-after",
+					Status:         experimentproto.Experiment_WAITING,
+					FeatureVersion: testFeatureVersion,
+				},
+				{
+					Id:             "created-after-a-later-change",
+					Status:         experimentproto.Experiment_WAITING,
+					FeatureVersion: testFeatureVersion + 1,
+				},
+			},
+			stopped: []string{"created-before"},
+			comment: "Stopped because a flag trigger changed the feature flag",
+		},
+		{
 			desc:  "an experiment that is already stopped is not stopped again",
 			cause: CauseAutoOperation,
 			experiments: []*experimentproto.Experiment{
@@ -148,7 +187,7 @@ func TestStop(t *testing.T) {
 			}
 			gomock.InOrder(calls...)
 
-			Stop(context.Background(), client, zap.NewNop(), testEnvironmentID, testFeatureID, p.cause)
+			Stop(context.Background(), client, zap.NewNop(), flagChange(p.cause))
 		})
 	}
 }
@@ -187,7 +226,7 @@ func TestStopRunsAfterTheCallerIsCancelled(t *testing.T) {
 
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	Stop(ctx, client, zap.NewNop(), testEnvironmentID, testFeatureID, CauseFlagTrigger)
+	Stop(ctx, client, zap.NewNop(), flagChange(CauseFlagTrigger))
 }
 
 // The tests below read the failure counter, which is shared by the package,
@@ -206,7 +245,7 @@ func TestStopCountsAListFailure(t *testing.T) {
 	stopBefore := failures(causeLabelAutoOperation, stepStop)
 	otherCauseBefore := failures(causeLabelFlagTrigger, stepList)
 
-	Stop(context.Background(), client, zap.NewNop(), testEnvironmentID, testFeatureID, CauseAutoOperation)
+	Stop(context.Background(), client, zap.NewNop(), flagChange(CauseAutoOperation))
 
 	assert.Equal(t, listBefore+1, failures(causeLabelAutoOperation, stepList))
 	assert.Equal(t, stopBefore, failures(causeLabelAutoOperation, stepStop))
@@ -237,7 +276,7 @@ func TestStopCountsAStopFailureAndGoesOn(t *testing.T) {
 	listBefore := failures(causeLabelFlagTrigger, stepList)
 	stopBefore := failures(causeLabelFlagTrigger, stepStop)
 
-	Stop(context.Background(), client, zap.NewNop(), testEnvironmentID, testFeatureID, CauseFlagTrigger)
+	Stop(context.Background(), client, zap.NewNop(), flagChange(CauseFlagTrigger))
 
 	assert.Equal(t, listBefore, failures(causeLabelFlagTrigger, stepList))
 	assert.Equal(t, stopBefore+2, failures(causeLabelFlagTrigger, stepStop))
@@ -257,7 +296,7 @@ func TestStopCountsNothingOnSuccess(t *testing.T) {
 	listBefore := failures(causeLabelAutoOperation, stepList)
 	stopBefore := failures(causeLabelAutoOperation, stepStop)
 
-	Stop(context.Background(), client, zap.NewNop(), testEnvironmentID, testFeatureID, CauseAutoOperation)
+	Stop(context.Background(), client, zap.NewNop(), flagChange(CauseAutoOperation))
 
 	assert.Equal(t, listBefore, failures(causeLabelAutoOperation, stepList))
 	assert.Equal(t, stopBefore, failures(causeLabelAutoOperation, stepStop))

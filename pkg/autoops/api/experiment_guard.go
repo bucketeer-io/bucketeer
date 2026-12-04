@@ -25,6 +25,7 @@ import (
 	"github.com/bucketeer-io/bucketeer/v2/pkg/experiment/stopper"
 	"github.com/bucketeer-io/bucketeer/v2/pkg/log"
 	autoopsproto "github.com/bucketeer-io/bucketeer/v2/proto/autoops"
+	eventproto "github.com/bucketeer-io/bucketeer/v2/proto/event/domain"
 	experimentproto "github.com/bucketeer-io/bucketeer/v2/proto/experiment"
 )
 
@@ -106,9 +107,18 @@ func (s *AutoOpsService) checkScheduleAgainstExperiments(
 // stopExperimentsAfterFlagChange stops the waiting and running experiments of
 // a flag that an auto operation has just enabled or disabled. It is called
 // after the flag change is committed and never fails: see stopper.Stop.
+//
+// featureEvent is the event of the flag change. It carries the ID of the flag
+// and the version that the change committed.
 func (s *AutoOpsService) stopExperimentsAfterFlagChange(
 	ctx context.Context,
-	environmentID, featureID string,
+	environmentID string,
+	featureEvent *eventproto.Event,
 ) {
-	stopper.Stop(ctx, s.experimentClient, s.logger, environmentID, featureID, stopper.CauseAutoOperation)
+	stopper.Stop(ctx, s.experimentClient, s.logger, stopper.FlagChange{
+		EnvironmentID: environmentID,
+		FeatureID:     featureEvent.EntityId,
+		Version:       featureEvent.GetOptions().GetNewVersion(),
+		Cause:         stopper.CauseAutoOperation,
+	})
 }
