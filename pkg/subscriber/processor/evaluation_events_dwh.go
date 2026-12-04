@@ -128,6 +128,8 @@ func (w *evalEvtWriter) Write(
 					subscriberHandledCounter.WithLabelValues(w.subscriberType, codeEventIssuedAfterExperimentEnded).Inc()
 				case errors.Is(linkErr, ErrEvaluationEventHeldOut):
 					subscriberHandledCounter.WithLabelValues(w.subscriberType, codeEvaluationEventHeldOut).Inc()
+				case errors.Is(linkErr, ErrEvaluationEventNotEnrolled):
+					subscriberHandledCounter.WithLabelValues(w.subscriberType, codeEvaluationEventNotEnrolled).Inc()
 				}
 				match := w.holdoutExposures.match(evt, measuredGroups)
 				if linkErr != nil && match == nil {
@@ -274,14 +276,32 @@ func (w *evalEvtWriter) failedEventID(
 	return exposure.eventID
 }
 
-// checkExperiment reports whether the event is written for the experiment of
+// checkExperiment reports whether the event is written for an experiment of
 // its flag. It returns nil when it is, and the reason when it is not.
+//
+// An experiment that is bound to one strategy of the flag counts only the
+// events that strategy enrolled, so each of them is asked on its own, and the
+// event is written when one of them counts it. The experiments that are not
+// bound keep the test they always had: the first one listed with the flag
+// version of the event decides. An environment without a bound experiment is
+// therefore tested exactly as before.
+//
+// One row is written however many experiments count the event. The row
+// carries no experiment ID: an experiment reads the rows of its flag version
+// in its own window.
 func (w *evalEvtWriter) checkExperiment(
 	e *eventproto.EvaluationEvent,
 	experiments []*exproto.Experiment,
 ) error {
+	hasBound, enrolled := w.checkEnrollment(e, experiments)
+	if enrolled {
+		return nil
+	}
 	exp := w.existExperiment(experiments, e.FeatureId, e.FeatureVersion)
 	if exp == nil {
+		if hasBound {
+			return ErrEvaluationEventNotEnrolled
+		}
 		return ErrExperimentNotFound
 	}
 	if exp.StopAt < e.Timestamp {
@@ -293,6 +313,48 @@ func (w *evalEvtWriter) checkExperiment(
 		return ErrEvaluationEventHeldOut
 	}
 	return nil
+}
+
+// checkEnrollment asks the experiments that are bound to one strategy of the
+// flag of the event. hasBound is true when one of them has the flag version of
+// the event, and enrolled when one of them counts the event.
+func (w *evalEvtWriter) checkEnrollment(
+	e *eventproto.EvaluationEvent,
+	experiments []*exproto.Experiment,
+) (hasBound, enrolled bool) {
+	var facts *experimentdomain.EvaluationFacts
+	for _, exp := range experiments {
+		if exp.Kind == exproto.Experiment_HOLDOUT || !experimentdomain.HasEnrollment(exp) {
+			continue
+		}
+		if exp.FeatureId != e.FeatureId || exp.FeatureVersion != e.FeatureVersion {
+			continue
+		}
+		hasBound = true
+		if facts == nil {
+			facts = evaluationFacts(e)
+		}
+		if experimentdomain.IsEnrolled(exp, facts) {
+			return true, true
+		}
+	}
+	return hasBound, false
+}
+
+// evaluationFacts returns what the enrollment of an experiment reads of the
+// event. The user ID is the one the row of the event is written with.
+func evaluationFacts(e *eventproto.EvaluationEvent) *experimentdomain.EvaluationFacts {
+	userID := e.UserId
+	if userID == "" {
+		userID = e.GetUser().GetId()
+	}
+	return &experimentdomain.EvaluationFacts{
+		FeatureID:      e.FeatureId,
+		FeatureVersion: e.FeatureVersion,
+		Timestamp:      e.Timestamp,
+		Reason:         e.Reason,
+		UserID:         userID,
+	}
 }
 
 func (w *evalEvtWriter) convToEvaluationEvent(
@@ -339,9 +401,11 @@ func (w *evalEvtWriter) convToEvaluationEvent(
 	}, nil
 }
 
-// existExperiment returns the experiment of the flag version. The internal
-// experiment of a holdout group is never one: its feature ID is the ID of
-// the group, and its rows are derived, not written from an event of that ID.
+// existExperiment returns the first experiment listed that counts every
+// evaluation of the flag version. The internal experiment of a holdout group
+// is never one: its feature ID is the ID of the group, and its rows are
+// derived, not written from an event of that ID. An experiment bound to one
+// strategy of the flag is not one either: checkEnrollment asks it.
 func (w *evalEvtWriter) existExperiment(
 	es []*exproto.Experiment,
 	fID string,
@@ -349,6 +413,9 @@ func (w *evalEvtWriter) existExperiment(
 ) *exproto.Experiment {
 	for _, e := range es {
 		if e.Kind == exproto.Experiment_HOLDOUT {
+			continue
+		}
+		if experimentdomain.HasEnrollment(e) {
 			continue
 		}
 		if e.FeatureId == fID && e.FeatureVersion == fVersion {

@@ -271,6 +271,10 @@ func (e ExperimentCalculator) createExperimentResult(
 // counts. Always returns a non-nil result so the UI can render a meaningful
 // diagnostic; on a feature-fetch error or missing goal data, the result is
 // SKIPPED with an explanatory reason rather than nil.
+//
+// The feature is not fetched for an experiment that is bound to one strategy
+// of its flag, nor for the internal experiment of a holdout group: neither
+// takes its expected split from the default strategy of a flag.
 func (e ExperimentCalculator) computeExperimentSRM(
 	ctx context.Context,
 	environmentID string,
@@ -286,6 +290,12 @@ func (e ExperimentCalculator) computeExperimentSRM(
 	}
 	if isHoldoutExperiment(experiment) {
 		return e.computeHoldoutExperimentSRM(ctx, environmentID, experiment, goalResults)
+	}
+	// An experiment bound to one strategy of its flag holds the split it
+	// expects, as the flag had it when the experiment was created. The flag
+	// is not read: it may have changed since the experiment stopped.
+	if experiment.GetEnrollment() != nil {
+		return computeEnrollmentSRM(goalResults[0].VariationResults, experiment.Enrollment, DefaultSRMThreshold)
 	}
 	feature, err := e.getFeatureForSRM(ctx, environmentID, experiment)
 	if err != nil {

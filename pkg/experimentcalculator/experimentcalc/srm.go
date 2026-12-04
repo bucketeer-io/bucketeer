@@ -25,6 +25,7 @@ import (
 
 	holdoutdomain "github.com/bucketeer-io/bucketeer/v2/pkg/holdout/domain"
 	"github.com/bucketeer-io/bucketeer/v2/proto/eventcounter"
+	experimentproto "github.com/bucketeer-io/bucketeer/v2/proto/experiment"
 	featureproto "github.com/bucketeer-io/bucketeer/v2/proto/feature"
 )
 
@@ -91,6 +92,9 @@ var (
 		"holdout group assigns users by segment (no expected split to test against)")
 	errSRMSmallExpectedCell = errors.New(
 		"smallest expected per-variation count below the chi-square reliability floor")
+	// errSRMEnrollmentStrategyMissing is the skip reason of an experiment that
+	// is bound to a strategy of its flag and holds no copy of that strategy.
+	errSRMEnrollmentStrategyMissing = errors.New("the experiment holds no rollout strategy")
 )
 
 // computeSRM compares each variation's observed user count (from
@@ -149,6 +153,53 @@ func computeSRM(
 ) *eventcounter.SrmResult {
 	fractions, err := extractExpectedFractions(feature)
 	return computeSRMFromFractions(variationResults, fractions, err, threshold)
+}
+
+// computeEnrollmentSRM is computeSRM for an experiment that is bound to one
+// strategy of its flag. The expected split comes from the copy of that
+// strategy the experiment holds, not from the flag: see
+// enrollmentExpectedFractions.
+func computeEnrollmentSRM(
+	variationResults []*eventcounter.VariationResult,
+	enrollment *experimentproto.Enrollment,
+	threshold float64,
+) *eventcounter.SrmResult {
+	fractions, err := enrollmentExpectedFractions(enrollment)
+	return computeSRMFromFractions(variationResults, fractions, err, threshold)
+}
+
+// enrollmentExpectedFractions returns the expected fraction of the users of
+// an experiment bound to one strategy of its flag in each variation of that
+// strategy: the weights of the rollout strategy the experiment holds.
+//
+// Unlike extractExpectedFractions, it adds no share to the default variation
+// of the audience. The rows of such an experiment are the rows of the users
+// the bound strategy enrolled, and a user the audience left out is not one of
+// them, so the users counted are split by the weights alone.
+//
+// For the same reason the caveat of computeSRM does not apply: a user served
+// by another rule or by an individual target is not counted either.
+func enrollmentExpectedFractions(enrollment *experimentproto.Enrollment) (map[string]float64, error) {
+	rs := enrollment.GetRolloutStrategy()
+	if rs == nil {
+		return nil, errSRMEnrollmentStrategyMissing
+	}
+	if len(rs.Variations) == 0 {
+		return nil, errSRMNoRolloutVariations
+	}
+	var totalWeight int64
+	for _, v := range rs.Variations {
+		totalWeight += int64(v.Weight)
+	}
+	if totalWeight <= 0 {
+		return nil, errSRMAllWeightsZero
+	}
+	fractions := make(map[string]float64, len(rs.Variations))
+	for _, v := range rs.Variations {
+		// A variation listed twice has the sum of its weights.
+		fractions[v.Variation] += float64(v.Weight) / float64(totalWeight)
+	}
+	return fractions, nil
 }
 
 // computeHoldoutSRM is computeSRM for the internal experiment of a holdout
