@@ -7832,10 +7832,10 @@ definitions:
       percentage:
         type: integer
         format: int32
-        title: Percentage of traffic to include in experiment (0-100)
+        title: Percentage of traffic included in the rollout (0-100)
       defaultVariation:
         type: string
-        title: Variation to serve to users not in experiment
+        title: Variation served to users not included in the rollout
   featureAutoOpsSummary:
     type: object
     properties:
