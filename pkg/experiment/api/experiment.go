@@ -179,6 +179,11 @@ func (s *experimentService) CreateExperiment(
 		)
 		return nil, api.NewGRPCStatus(err).Err()
 	}
+	if err := s.checkFeatureAcceptsExperiment(
+		ctx, getFeatureResp.Feature, req.EnvironmentId, req.StopAt,
+	); err != nil {
+		return nil, err
+	}
 	experiment, err := domain.NewExperiment(
 		req.FeatureId,
 		getFeatureResp.Feature.Version,
@@ -324,6 +329,9 @@ func (s *experimentService) UpdateExperiment(
 		)
 		return nil, err
 	}
+	if err := s.checkScheduleOnPeriodChange(ctx, req); err != nil {
+		return nil, err
+	}
 
 	var experimentPb *proto.Experiment
 	var event *eventproto.Event
@@ -374,6 +382,7 @@ func (s *experimentService) UpdateExperiment(
 			req.EnvironmentId,
 			updated,
 			experiment,
+			domainevent.WithComment(req.Comment),
 		)
 		if err != nil {
 			return err

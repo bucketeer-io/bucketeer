@@ -98,6 +98,7 @@ func createExperimentService(c *gomock.Controller, specifiedEnvironmentId *strin
 		Feature: &featureproto.Feature{
 			Id:      "fid",
 			Version: 1,
+			Enabled: true,
 			Variations: []*featureproto.Variation{
 				{
 					Id: "variation-a-id",
