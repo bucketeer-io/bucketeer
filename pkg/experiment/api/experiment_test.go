@@ -389,7 +389,7 @@ func TestUpdateExperimentMySQL(t *testing.T) {
 			desc: "storage write fails, event is not published",
 			setup: func(s *experimentService) {
 				// The request changes the period, so the schedules of the flag are checked.
-				expectNoAutoOpsRule(s)
+				expectPeriodCheck(s, "id-1")
 				s.experimentStorage.(*storagemock.MockExperimentStorage).EXPECT().GetExperiment(gomock.Any(), gomock.Any(), gomock.Any()).Return(&domain.Experiment{
 					Experiment: &experimentproto.Experiment{Id: "id-1"},
 				}, nil)
@@ -414,7 +414,7 @@ func TestUpdateExperimentMySQL(t *testing.T) {
 			desc: "commit fails, event is not published",
 			setup: func(s *experimentService) {
 				// The request changes the period, so the schedules of the flag are checked.
-				expectNoAutoOpsRule(s)
+				expectPeriodCheck(s, "id-1")
 				s.experimentStorage.(*storagemock.MockExperimentStorage).EXPECT().GetExperiment(gomock.Any(), gomock.Any(), gomock.Any()).Return(&domain.Experiment{
 					Experiment: &experimentproto.Experiment{Id: "id-1"},
 				}, nil)
@@ -442,7 +442,7 @@ func TestUpdateExperimentMySQL(t *testing.T) {
 			desc: "publish fails after commit",
 			setup: func(s *experimentService) {
 				// The request changes the period, so the schedules of the flag are checked.
-				expectNoAutoOpsRule(s)
+				expectPeriodCheck(s, "id-1")
 				s.experimentStorage.(*storagemock.MockExperimentStorage).EXPECT().GetExperiment(gomock.Any(), gomock.Any(), gomock.Any()).Return(&domain.Experiment{
 					Experiment: &experimentproto.Experiment{Id: "id-1"},
 				}, nil)
@@ -469,7 +469,7 @@ func TestUpdateExperimentMySQL(t *testing.T) {
 			desc: "success",
 			setup: func(s *experimentService) {
 				// The request changes the period, so the schedules of the flag are checked.
-				expectNoAutoOpsRule(s)
+				expectPeriodCheck(s, "id-1")
 				s.experimentStorage.(*storagemock.MockExperimentStorage).EXPECT().GetExperiment(gomock.Any(), gomock.Any(), gomock.Any()).Return(&domain.Experiment{
 					Experiment: &experimentproto.Experiment{Id: "id-1"},
 				}, nil)

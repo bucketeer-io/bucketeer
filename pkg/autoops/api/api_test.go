@@ -659,6 +659,8 @@ func TestUpdateAutoOpsRuleMySQL(t *testing.T) {
 		{
 			desc: "err: storage write fails, event is not published",
 			setup: func(s *AutoOpsService) {
+				// The rule is read before the transaction, to list the experiments of
+				// its flag, and again inside it.
 				expectNoExperiment(s)
 				existingClause, _ := anypb.New(&autoopsproto.DatetimeClause{
 					Time:       selfMatchTime,
@@ -675,7 +677,7 @@ func TestUpdateAutoOpsRuleMySQL(t *testing.T) {
 						Clauses: []*autoopsproto.Clause{
 							{Id: "cid1", ActionType: autoopsproto.ActionType_ENABLE, Clause: existingClause},
 						}},
-				}, nil)
+				}, nil).Times(2)
 				s.dbClient.(*dbmock.MockClient).EXPECT().RunInTransactionV2(
 					gomock.Any(), gomock.Any(),
 				).DoAndReturn(func(ctx context.Context, fn func(ctx context.Context) error) error {
@@ -706,6 +708,8 @@ func TestUpdateAutoOpsRuleMySQL(t *testing.T) {
 		{
 			desc: "err: commit fails, event is not published",
 			setup: func(s *AutoOpsService) {
+				// The rule is read before the transaction, to list the experiments of
+				// its flag, and again inside it.
 				expectNoExperiment(s)
 				existingClause, _ := anypb.New(&autoopsproto.DatetimeClause{
 					Time:       selfMatchTime,
@@ -722,7 +726,7 @@ func TestUpdateAutoOpsRuleMySQL(t *testing.T) {
 						Clauses: []*autoopsproto.Clause{
 							{Id: "cid1", ActionType: autoopsproto.ActionType_ENABLE, Clause: existingClause},
 						}},
-				}, nil)
+				}, nil).Times(2)
 				s.dbClient.(*dbmock.MockClient).EXPECT().RunInTransactionV2(
 					gomock.Any(), gomock.Any(),
 				).DoAndReturn(func(ctx context.Context, fn func(ctx context.Context) error) error {
@@ -756,6 +760,8 @@ func TestUpdateAutoOpsRuleMySQL(t *testing.T) {
 		{
 			desc: "err: publish fails after commit",
 			setup: func(s *AutoOpsService) {
+				// The rule is read before the transaction, to list the experiments of
+				// its flag, and again inside it.
 				expectNoExperiment(s)
 				existingClause, _ := anypb.New(&autoopsproto.DatetimeClause{
 					Time:       selfMatchTime,
@@ -772,7 +778,7 @@ func TestUpdateAutoOpsRuleMySQL(t *testing.T) {
 						Clauses: []*autoopsproto.Clause{
 							{Id: "cid1", ActionType: autoopsproto.ActionType_ENABLE, Clause: existingClause},
 						}},
-				}, nil)
+				}, nil).Times(2)
 				s.dbClient.(*dbmock.MockClient).EXPECT().RunInTransactionV2(
 					gomock.Any(), gomock.Any(),
 				).DoAndReturn(func(ctx context.Context, fn func(ctx context.Context) error) error {
@@ -805,6 +811,8 @@ func TestUpdateAutoOpsRuleMySQL(t *testing.T) {
 		{
 			desc: "success",
 			setup: func(s *AutoOpsService) {
+				// The rule is read before the transaction, to list the experiments of
+				// its flag, and again inside it.
 				expectNoExperiment(s)
 				s.autoOpsStorage.(*mockAutoOpsStorage.MockAutoOpsRuleStorage).EXPECT().GetAutoOpsRule(
 					gomock.Any(), gomock.Any(), gomock.All(),
@@ -818,7 +826,7 @@ func TestUpdateAutoOpsRuleMySQL(t *testing.T) {
 							{Id: "cid", ActionType: autoopsproto.ActionType_ENABLE, Clause: &anypb.Any{}},
 							{Id: "cid2", ActionType: autoopsproto.ActionType_ENABLE, Clause: &anypb.Any{}},
 						}},
-				}, nil)
+				}, nil).Times(2)
 				s.dbClient.(*dbmock.MockClient).EXPECT().RunInTransactionV2(
 					gomock.Any(), gomock.Any(),
 				).Do(func(ctx context.Context, fn func(ctx context.Context) error) {
@@ -862,6 +870,8 @@ func TestUpdateAutoOpsRuleMySQL(t *testing.T) {
 		{
 			desc: "success: UPDATE clause with same time does not trigger self-duplicate",
 			setup: func(s *AutoOpsService) {
+				// The rule is read before the transaction, to list the experiments of
+				// its flag, and again inside it.
 				expectNoExperiment(s)
 				existingClause, _ := anypb.New(&autoopsproto.DatetimeClause{
 					Time:       selfMatchTime,
@@ -878,7 +888,7 @@ func TestUpdateAutoOpsRuleMySQL(t *testing.T) {
 						Clauses: []*autoopsproto.Clause{
 							{Id: "cid1", ActionType: autoopsproto.ActionType_ENABLE, Clause: existingClause},
 						}},
-				}, nil)
+				}, nil).Times(2)
 				s.dbClient.(*dbmock.MockClient).EXPECT().RunInTransactionV2(
 					gomock.Any(), gomock.Any(),
 				).Do(func(ctx context.Context, fn func(ctx context.Context) error) {
@@ -2479,7 +2489,8 @@ func TestUpdateAutoOpsRule_MixedScheduleTypes(t *testing.T) {
 						Clauses: []*autoopsproto.Clause{
 							{Id: "cid1", ActionType: autoopsproto.ActionType_ENABLE, Clause: existingClause},
 						}},
-				}, nil)
+				}, nil).Times(2)
+				expectNoExperiment(s)
 				s.dbClient.(*dbmock.MockClient).EXPECT().RunInTransactionV2(
 					gomock.Any(), gomock.Any(),
 				).DoAndReturn(func(ctx context.Context, fn func(ctx context.Context) error) error {
@@ -2531,7 +2542,8 @@ func TestUpdateAutoOpsRule_MixedScheduleTypes(t *testing.T) {
 						Clauses: []*autoopsproto.Clause{
 							{Id: "cid1", ActionType: autoopsproto.ActionType_ENABLE, IsRecurring: true, Clause: existingClause},
 						}},
-				}, nil)
+				}, nil).Times(2)
+				expectNoExperiment(s)
 				s.dbClient.(*dbmock.MockClient).EXPECT().RunInTransactionV2(
 					gomock.Any(), gomock.Any(),
 				).DoAndReturn(func(ctx context.Context, fn func(ctx context.Context) error) error {
