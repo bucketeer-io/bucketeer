@@ -1406,7 +1406,7 @@ func (s *server) Run(ctx context.Context, metrics metrics.Metrics, logger *zap.L
 		// Chat HTTP service for dashboard REST server (SSE streaming)
 		chatHTTPSvc := aichatapi.NewChatHTTPService(
 			llmClient, ragSearcher, chatCfg,
-			verifier, accountClient, featureClient,
+			verifier, authorizer, featureClient,
 			logger,
 			aichatapi.WithRateLimiter(rateLimiter),
 		)
