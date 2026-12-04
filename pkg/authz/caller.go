@@ -48,6 +48,9 @@ type Caller struct {
 	Service string
 	// PublicAPI is set when the request was relayed by the public API gateway.
 	PublicAPI *eventproto.Editor_PublicAPIEditor
+	// Key is the API key of a relayed or SDK request, once the gateway passes
+	// its role and scope on (RFC 0050 step 8); until then the maintainer alone is judged.
+	Key *APIKey
 }
 
 // HasFullAccess reports whether the caller skips the permission checks: a
