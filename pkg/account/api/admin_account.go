@@ -28,6 +28,7 @@ import (
 	"github.com/bucketeer-io/bucketeer/v2/pkg/account/domain"
 	v2as "github.com/bucketeer-io/bucketeer/v2/pkg/account/storage/v2"
 	"github.com/bucketeer-io/bucketeer/v2/pkg/api/api"
+	"github.com/bucketeer-io/bucketeer/v2/pkg/authz"
 	"github.com/bucketeer-io/bucketeer/v2/pkg/log"
 	"github.com/bucketeer-io/bucketeer/v2/pkg/rpc"
 	accountproto "github.com/bucketeer-io/bucketeer/v2/proto/account"
@@ -183,7 +184,11 @@ func (s *AccountService) GetMe(
 			return nil, api.NewGRPCStatus(orgErr).Err()
 		}
 
-		return &accountproto.GetMeResponse{Account: &accountproto.ConsoleAccount{
+		var member *accountproto.AccountV2
+		if orgErr == nil {
+			member = orgAccount.AccountV2
+		}
+		return &accountproto.GetMeResponse{Account: withPermissions(&accountproto.ConsoleAccount{
 			Email:            sysAdminAccount.Email,
 			Name:             sysAdminAccount.Name,
 			AvatarUrl:        sysAdminAccount.AvatarImageUrl,
@@ -198,7 +203,7 @@ func (s *AccountService) GetMe(
 			LastName:         sysAdminAccount.LastName,
 			Language:         sysAdminAccount.Language,
 			LastSeen:         lastSeen,
-		}}, nil
+		}, req.OrganizationId, member, true)}, nil
 	}
 	// non admin account response
 	account, err := s.getAccount(ctx, t.Email, req.OrganizationId)
@@ -226,7 +231,7 @@ func (s *AccountService) GetMe(
 		)
 	}
 
-	return &accountproto.GetMeResponse{Account: &accountproto.ConsoleAccount{
+	return &accountproto.GetMeResponse{Account: withPermissions(&accountproto.ConsoleAccount{
 		Email:            account.Email,
 		Name:             account.Name,
 		AvatarUrl:        account.AvatarImageUrl,
@@ -241,7 +246,27 @@ func (s *AccountService) GetMe(
 		LastName:         account.LastName,
 		Language:         account.Language,
 		LastSeen:         lastSeen,
-	}}, nil
+	}, req.OrganizationId, account, false)}, nil
+}
+
+// withPermissions fills in the permissions the account holds in the
+// organization and in each environment listed; account is nil for a system
+// admin who is not a member.
+func withPermissions(
+	console *accountproto.ConsoleAccount,
+	organizationID string,
+	account *accountproto.AccountV2,
+	systemAdmin bool,
+) *accountproto.ConsoleAccount {
+	console.OrganizationPermissions = authz.EffectivePermissions(
+		account, systemAdmin, authz.ScopeID{Kind: authz.OrganizationScope, ID: organizationID},
+	)
+	for _, r := range console.EnvironmentRoles {
+		r.Permissions = authz.EffectivePermissions(
+			account, systemAdmin, authz.ScopeID{Kind: authz.EnvironmentScope, ID: r.Environment.Id},
+		)
+	}
+	return console
 }
 
 // getAccount also checks if the account exists or is disabled
