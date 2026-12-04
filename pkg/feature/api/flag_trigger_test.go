@@ -603,8 +603,6 @@ func TestUpdateEnableFeature(t *testing.T) {
 			desc: "err: publish fails after commit",
 			setup: func(s *FeatureService, stored **domain.Feature, published **eventproto.Event) {
 				runTx(s)
-				// The flag changes, so the experiments of the flag are looked up.
-				expectNoExperiments(s)
 				s.featureStorage.(*mock.MockFeatureStorage).EXPECT().GetFeatureForUpdate(
 					gomock.Any(), featureID, envID,
 				).Return(newFeature(false), nil)
@@ -639,8 +637,6 @@ func TestUpdateEnableFeature(t *testing.T) {
 			desc: "success: enable increments the version and publishes the event",
 			setup: func(s *FeatureService, stored **domain.Feature, published **eventproto.Event) {
 				runTx(s)
-				// The flag changes, so the experiments of the flag are looked up.
-				expectNoExperiments(s)
 				s.featureStorage.(*mock.MockFeatureStorage).EXPECT().GetFeatureForUpdate(
 					gomock.Any(), featureID, envID,
 				).Return(newFeature(false), nil)
@@ -664,8 +660,6 @@ func TestUpdateEnableFeature(t *testing.T) {
 			desc: "success: disable increments the version and publishes the event",
 			setup: func(s *FeatureService, stored **domain.Feature, published **eventproto.Event) {
 				runTx(s)
-				// The flag changes, so the experiments of the flag are looked up.
-				expectNoExperiments(s)
 				s.featureStorage.(*mock.MockFeatureStorage).EXPECT().GetFeatureForUpdate(
 					gomock.Any(), featureID, envID,
 				).Return(newFeature(true), nil)
@@ -693,7 +687,7 @@ func TestUpdateEnableFeature(t *testing.T) {
 			var stored *domain.Feature
 			var published *eventproto.Event
 			p.setup(s, &stored, &published)
-			err := s.updateEnableFeature(ctx, featureID, envID, p.enabled)
+			_, err := s.updateEnableFeature(ctx, featureID, envID, p.enabled)
 			assert.Equal(t, p.expectedErr, err)
 			if stored == nil {
 				return
