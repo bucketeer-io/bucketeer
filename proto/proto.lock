@@ -26925,6 +26925,11 @@
                 "id": 22,
                 "name": "kind",
                 "type": "Kind"
+              },
+              {
+                "id": 23,
+                "name": "enrollment",
+                "type": "Enrollment"
               }
             ],
             "reserved_ids": [
@@ -26949,6 +26954,26 @@
             ]
           },
           {
+            "name": "Enrollment",
+            "fields": [
+              {
+                "id": 1,
+                "name": "rule_id",
+                "type": "string"
+              },
+              {
+                "id": 2,
+                "name": "sampling_seed",
+                "type": "string"
+              },
+              {
+                "id": 3,
+                "name": "rollout_strategy",
+                "type": "bucketeer.feature.RolloutStrategy"
+              }
+            ]
+          },
+          {
             "name": "Experiments",
             "fields": [
               {
@@ -26961,6 +26986,9 @@
           }
         ],
         "imports": [
+          {
+            "path": "proto/feature/strategy.proto"
+          },
           {
             "path": "proto/feature/variation.proto"
           }

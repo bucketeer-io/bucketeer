@@ -17,6 +17,7 @@ syntax = "proto3";
 package bucketeer.experiment;
 option go_package = "github.com/bucketeer-io/bucketeer/v2/proto/experiment";
 
+import "proto/feature/strategy.proto";
 import "proto/feature/variation.proto";
 
 message Experiment {
@@ -62,6 +63,22 @@ message Experiment {
   bool archived = 20;
   repeated GoalReference goals = 21;
   Kind kind = 22;
+  // Set when the experiment counts only the users one strategy of the flag
+  // enrolled. Unset for an experiment that counts every evaluation of the
+  // flag version.
+  Enrollment enrollment = 23;
+}
+
+// Enrollment binds an experiment to one strategy of its flag. It keeps what
+// that strategy was when the experiment was created, so that whether a user
+// was enrolled can be decided later without reading the flag.
+message Enrollment {
+  // ID of the bound rule. Empty means the default strategy.
+  string rule_id = 1;
+  // The sampling seed of the flag when the experiment was created.
+  string sampling_seed = 2;
+  // The rollout strategy of the bound rule when the experiment was created.
+  bucketeer.feature.RolloutStrategy rollout_strategy = 3;
 }
 
 message Experiments {

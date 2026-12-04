@@ -13332,6 +13332,22 @@ definitions:
     type: object
   experimentDeleteGoalResponse:
     type: object
+  experimentEnrollment:
+    type: object
+    properties:
+      ruleId:
+        type: string
+        description: ID of the bound rule. Empty means the default strategy.
+      samplingSeed:
+        type: string
+        description: The sampling seed of the flag when the experiment was created.
+      rolloutStrategy:
+        $ref: '#/definitions/featureRolloutStrategy'
+        description: The rollout strategy of the bound rule when the experiment was created.
+    description: |-
+      Enrollment binds an experiment to one strategy of its flag. It keeps what
+      that strategy was when the experiment was created, so that whether a user
+      was enrolled can be decided later without reading the flag.
   experimentExperiment:
     type: object
     properties:
@@ -13391,6 +13407,12 @@ definitions:
           $ref: '#/definitions/ExperimentGoalReference'
       kind:
         $ref: '#/definitions/ExperimentKind'
+      enrollment:
+        $ref: '#/definitions/experimentEnrollment'
+        description: |-
+          Set when the experiment counts only the users one strategy of the flag
+          enrolled. Unset for an experiment that counts every evaluation of the
+          flag version.
   experimentExperimentStatus:
     type: string
     enum:
