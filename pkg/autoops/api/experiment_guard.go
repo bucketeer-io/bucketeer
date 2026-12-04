@@ -16,11 +16,13 @@ package api
 
 import (
 	"context"
+	"errors"
 
 	"go.uber.org/zap"
 
 	"github.com/bucketeer-io/bucketeer/v2/pkg/api/api"
 	"github.com/bucketeer-io/bucketeer/v2/pkg/autoops/domain"
+	v2as "github.com/bucketeer-io/bucketeer/v2/pkg/autoops/storage/v2"
 	pkgErr "github.com/bucketeer-io/bucketeer/v2/pkg/error"
 	"github.com/bucketeer-io/bucketeer/v2/pkg/experiment/stopper"
 	"github.com/bucketeer-io/bucketeer/v2/pkg/log"
@@ -42,11 +44,6 @@ var statusScheduleBeforeExperimentStop = api.NewGRPCStatus(
 // An experiment measures a flag that stays as it is until the experiment
 // ends, and a schedule is known in advance to change it.
 //
-// The next execution is the earliest pending one, for a one-time clause and
-// for a recurring clause alike, so a later execution cannot be before it.
-// It is zero when nothing is pending, for example when the recurrence has
-// already ended.
-//
 // A rule of another type is never rejected: nobody knows in advance whether
 // an event rate rule fires.
 func (s *AutoOpsService) checkScheduleAgainstExperiments(
@@ -57,6 +54,94 @@ func (s *AutoOpsService) checkScheduleAgainstExperiments(
 	if rule.OpsType != autoopsproto.OpsType_SCHEDULE {
 		return nil
 	}
+	next, err := s.nextExecutionTime(ctx, rule, environmentID)
+	if err != nil {
+		return err
+	}
+	if next == 0 {
+		return nil
+	}
+	experiments, err := s.listWaitingOrRunningExperiments(ctx, rule.FeatureId, environmentID)
+	if err != nil {
+		return err
+	}
+	return checkExecutionAgainstExperiments(next, experiments)
+}
+
+// listExperimentsForScheduleUpdate returns the waiting and running
+// experiments of the flag of a schedule, when the request adds or changes a
+// clause of that schedule. Every other update gets none: an update that only
+// deletes clauses cannot make the schedule run earlier.
+//
+// UpdateAutoOpsRule calls it before its transaction and checks the updated
+// rule against the result inside it. The experiments come from the experiment
+// service, and a transaction must not hold its database connection while it
+// waits for another service. The rule is read here only to know its flag;
+// a rule that is missing or completed is left to the transaction to reject.
+func (s *AutoOpsService) listExperimentsForScheduleUpdate(
+	ctx context.Context,
+	req *autoopsproto.UpdateAutoOpsRuleRequest,
+) ([]*experimentproto.Experiment, error) {
+	addsOrChangesClause := false
+	for _, c := range req.DatetimeClauseChanges {
+		if c.ChangeType != autoopsproto.ChangeType_DELETE {
+			addsOrChangesClause = true
+			break
+		}
+	}
+	if !addsOrChangesClause {
+		return nil, nil
+	}
+	rule, err := s.autoOpsStorage.GetAutoOpsRule(ctx, req.Id, req.EnvironmentId)
+	if err != nil {
+		if errors.Is(err, v2as.ErrAutoOpsRuleNotFound) {
+			return nil, nil
+		}
+		s.logger.Error(
+			"Failed to get auto ops rule",
+			log.FieldsFromIncomingContext(ctx).AddFields(
+				zap.Error(err),
+				zap.String("environmentId", req.EnvironmentId),
+				zap.String("id", req.Id),
+			)...,
+		)
+		return nil, api.NewGRPCStatus(err).Err()
+	}
+	if rule.OpsType != autoopsproto.OpsType_SCHEDULE || rule.IsFinished() || rule.IsStopped() {
+		return nil, nil
+	}
+	return s.listWaitingOrRunningExperiments(ctx, rule.FeatureId, req.EnvironmentId)
+}
+
+// checkUpdatedScheduleAgainstExperiments is checkScheduleAgainstExperiments
+// for a rule that an update has just changed, against the experiments that
+// listExperimentsForScheduleUpdate returned. It calls no other service, so it
+// can run inside the transaction of the update.
+func (s *AutoOpsService) checkUpdatedScheduleAgainstExperiments(
+	ctx context.Context,
+	updated *domain.AutoOpsRule,
+	environmentID string,
+	experiments []*experimentproto.Experiment,
+) error {
+	if len(experiments) == 0 || updated.OpsType != autoopsproto.OpsType_SCHEDULE {
+		return nil
+	}
+	next, err := s.nextExecutionTime(ctx, updated, environmentID)
+	if err != nil {
+		return err
+	}
+	return checkExecutionAgainstExperiments(next, experiments)
+}
+
+// nextExecutionTime returns the time of the earliest pending execution of a
+// schedule, for one-time and recurring clauses alike, so no later execution
+// can be before it. It is zero when nothing is pending, for example when the
+// recurrence has already ended.
+func (s *AutoOpsService) nextExecutionTime(
+	ctx context.Context,
+	rule *domain.AutoOpsRule,
+	environmentID string,
+) (int64, error) {
 	next, err := rule.GetNextExecutionTime()
 	if err != nil {
 		s.logger.Error(
@@ -67,13 +152,17 @@ func (s *AutoOpsService) checkScheduleAgainstExperiments(
 				zap.String("featureId", rule.FeatureId),
 			)...,
 		)
-		return statusInternal.Err()
+		return 0, statusInternal.Err()
 	}
-	if next == 0 {
-		return nil
-	}
+	return next, nil
+}
+
+func (s *AutoOpsService) listWaitingOrRunningExperiments(
+	ctx context.Context,
+	featureID, environmentID string,
+) ([]*experimentproto.Experiment, error) {
 	resp, err := s.experimentClient.ListExperiments(ctx, &experimentproto.ListExperimentsRequest{
-		FeatureId:     rule.FeatureId,
+		FeatureId:     featureID,
 		EnvironmentId: environmentID,
 		Statuses: []experimentproto.Experiment_Status{
 			experimentproto.Experiment_WAITING,
@@ -91,12 +180,21 @@ func (s *AutoOpsService) checkScheduleAgainstExperiments(
 			log.FieldsFromIncomingContext(ctx).AddFields(
 				zap.Error(err),
 				zap.String("environmentId", environmentID),
-				zap.String("featureId", rule.FeatureId),
+				zap.String("featureId", featureID),
 			)...,
 		)
-		return statusInternal.Err()
+		return nil, statusInternal.Err()
 	}
-	for _, e := range resp.Experiments {
+	return resp.Experiments, nil
+}
+
+// checkExecutionAgainstExperiments rejects a schedule whose next execution,
+// when it has one, is at or before the stop time of one of the experiments.
+func checkExecutionAgainstExperiments(next int64, experiments []*experimentproto.Experiment) error {
+	if next == 0 {
+		return nil
+	}
+	for _, e := range experiments {
 		if next <= e.StopAt {
 			return statusScheduleBeforeExperimentStop.Err()
 		}

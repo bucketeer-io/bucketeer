@@ -27,6 +27,7 @@ import (
 
 	"github.com/bucketeer-io/bucketeer/v2/pkg/api/api"
 	"github.com/bucketeer-io/bucketeer/v2/pkg/autoops/domain"
+	v2as "github.com/bucketeer-io/bucketeer/v2/pkg/autoops/storage/v2"
 	mockAutoOpsStorage "github.com/bucketeer-io/bucketeer/v2/pkg/autoops/storage/v2/mock"
 	experimentclientmock "github.com/bucketeer-io/bucketeer/v2/pkg/experiment/client/mock"
 	ftdomain "github.com/bucketeer-io/bucketeer/v2/pkg/feature/domain"
@@ -364,15 +365,40 @@ func TestUpdateAutoOpsRuleWithExperiment(t *testing.T) {
 	t.Parallel()
 	ctx := createContextWithTokenRoleOwner(t)
 	stopAt := time.Now().AddDate(0, 0, 7).Unix()
+	errStorage := errors.New("storage")
 
-	// The stored rule runs once, after the experiment stops.
+	// The stored rule runs twice, after the experiment stops.
 	storedRule := func(t *testing.T) *domain.AutoOpsRule {
-		rule := newScheduleRule(t, &autoopsproto.DatetimeClause{
-			Time:       stopAt + 3600,
-			ActionType: autoopsproto.ActionType_DISABLE,
-		})
+		rule := newScheduleRule(t,
+			&autoopsproto.DatetimeClause{Time: stopAt + 3600, ActionType: autoopsproto.ActionType_DISABLE},
+			&autoopsproto.DatetimeClause{Time: stopAt + 86400, ActionType: autoopsproto.ActionType_ENABLE},
+		)
 		rule.AutoOpsStatus = autoopsproto.AutoOpsStatus_WAITING
 		return rule
+	}
+	// moveFirstClause moves the first clause of the rule to the given time.
+	moveFirstClause := func(at int64) func(rule *domain.AutoOpsRule) *autoopsproto.UpdateAutoOpsRuleRequest {
+		return func(rule *domain.AutoOpsRule) *autoopsproto.UpdateAutoOpsRuleRequest {
+			return &autoopsproto.UpdateAutoOpsRuleRequest{
+				Id:            rule.Id,
+				EnvironmentId: "ns0",
+				DatetimeClauseChanges: []*autoopsproto.DatetimeClauseChange{{
+					Id:         rule.Clauses[0].Id,
+					ChangeType: autoopsproto.ChangeType_UPDATE,
+					Clause: &autoopsproto.DatetimeClause{
+						Time:       at,
+						ActionType: autoopsproto.ActionType_DISABLE,
+					},
+				}},
+			}
+		}
+	}
+	// expectRead is one read of the stored rule: the one that tells which
+	// flag the rule belongs to, or the one of the transaction.
+	expectRead := func(s *AutoOpsService, rule *domain.AutoOpsRule, err error) {
+		s.autoOpsStorage.(*mockAutoOpsStorage.MockAutoOpsRuleStorage).EXPECT().GetAutoOpsRule(
+			gomock.Any(), gomock.Any(), "ns0",
+		).Return(rule, err)
 	}
 	runningExperiment := func(s *AutoOpsService) {
 		s.experimentClient.(*experimentclientmock.MockClient).EXPECT().ListExperiments(
@@ -381,7 +407,20 @@ func TestUpdateAutoOpsRuleWithExperiment(t *testing.T) {
 			{Id: "eid", StopAt: stopAt, Status: experimentproto.Experiment_RUNNING},
 		}}, nil)
 	}
-	expectWrite := func(s *AutoOpsService) {
+	// expectTransaction is the transaction of the update and its own read of
+	// the rule.
+	expectTransaction := func(s *AutoOpsService, rule *domain.AutoOpsRule, err error) {
+		s.dbClient.(*dbmock.MockClient).EXPECT().RunInTransactionV2(
+			gomock.Any(), gomock.Any(),
+		).DoAndReturn(func(ctx context.Context, fn func(ctx context.Context) error) error {
+			return fn(ctx)
+		})
+		expectRead(s, rule, err)
+	}
+	// expectUpdate makes the update run its transaction, reach the storage
+	// and publish its event.
+	expectUpdate := func(s *AutoOpsService, rule *domain.AutoOpsRule) {
+		expectTransaction(s, rule, nil)
 		s.autoOpsStorage.(*mockAutoOpsStorage.MockAutoOpsRuleStorage).EXPECT().UpdateAutoOpsRule(
 			gomock.Any(), gomock.Any(), "ns0",
 		).Return(nil)
@@ -392,28 +431,24 @@ func TestUpdateAutoOpsRuleWithExperiment(t *testing.T) {
 		desc string
 		rule func(t *testing.T) *domain.AutoOpsRule
 		// changes builds the clause changes from the stored rule.
-		changes     func(rule *domain.AutoOpsRule) *autoopsproto.UpdateAutoOpsRuleRequest
-		setup       func(*AutoOpsService)
+		changes func(rule *domain.AutoOpsRule) *autoopsproto.UpdateAutoOpsRuleRequest
+		// setup holds every call the update may make: the mocks reject a call
+		// they do not expect. A case without ListExperiments asserts that the
+		// experiments are not listed, a case without a transaction that the
+		// update is rejected before it starts one, and a case with one read
+		// only that the rule is not read before the transaction.
+		setup       func(s *AutoOpsService, rule *domain.AutoOpsRule)
 		expectedErr error
 	}{
 		{
-			desc: "err: a clause is moved before the stop time of a running experiment",
-			rule: storedRule,
-			changes: func(rule *domain.AutoOpsRule) *autoopsproto.UpdateAutoOpsRuleRequest {
-				return &autoopsproto.UpdateAutoOpsRuleRequest{
-					Id:            rule.Id,
-					EnvironmentId: "ns0",
-					DatetimeClauseChanges: []*autoopsproto.DatetimeClauseChange{{
-						Id:         rule.Clauses[0].Id,
-						ChangeType: autoopsproto.ChangeType_UPDATE,
-						Clause: &autoopsproto.DatetimeClause{
-							Time:       stopAt - 3600,
-							ActionType: autoopsproto.ActionType_DISABLE,
-						},
-					}},
-				}
+			desc:    "err: a clause is moved before the stop time of a running experiment",
+			rule:    storedRule,
+			changes: moveFirstClause(stopAt - 3600),
+			setup: func(s *AutoOpsService, rule *domain.AutoOpsRule) {
+				expectRead(s, rule, nil)
+				runningExperiment(s)
+				expectTransaction(s, rule, nil)
 			},
-			setup:       runningExperiment,
 			expectedErr: statusScheduleBeforeExperimentStop.Err(),
 		},
 		{
@@ -432,34 +467,94 @@ func TestUpdateAutoOpsRuleWithExperiment(t *testing.T) {
 					}},
 				}
 			},
-			setup:       runningExperiment,
+			setup: func(s *AutoOpsService, rule *domain.AutoOpsRule) {
+				expectRead(s, rule, nil)
+				runningExperiment(s)
+				expectTransaction(s, rule, nil)
+			},
 			expectedErr: statusScheduleBeforeExperimentStop.Err(),
 		},
 		{
-			desc: "success: a clause is moved and stays after the stop time of a running experiment",
+			desc:    "err: the rule cannot be read before the transaction",
+			rule:    storedRule,
+			changes: moveFirstClause(stopAt - 3600),
+			setup: func(s *AutoOpsService, rule *domain.AutoOpsRule) {
+				expectRead(s, nil, errStorage)
+			},
+			expectedErr: api.NewGRPCStatus(errStorage).Err(),
+		},
+		{
+			desc:    "err: the experiments cannot be listed",
+			rule:    storedRule,
+			changes: moveFirstClause(stopAt + 7200),
+			setup: func(s *AutoOpsService, rule *domain.AutoOpsRule) {
+				expectRead(s, rule, nil)
+				s.experimentClient.(*experimentclientmock.MockClient).EXPECT().ListExperiments(
+					gomock.Any(), gomock.Any(),
+				).Return(nil, errors.New("unavailable"))
+			},
+			expectedErr: statusInternal.Err(),
+		},
+		{
+			// The experiment is not what is wrong with this request.
+			desc: "err: an invalid update is reported as invalid, whatever the experiments of the flag",
 			rule: storedRule,
 			changes: func(rule *domain.AutoOpsRule) *autoopsproto.UpdateAutoOpsRuleRequest {
 				return &autoopsproto.UpdateAutoOpsRuleRequest{
 					Id:            rule.Id,
 					EnvironmentId: "ns0",
 					DatetimeClauseChanges: []*autoopsproto.DatetimeClauseChange{{
-						Id:         rule.Clauses[0].Id,
-						ChangeType: autoopsproto.ChangeType_UPDATE,
+						ChangeType: autoopsproto.ChangeType_CREATE,
 						Clause: &autoopsproto.DatetimeClause{
-							Time:       stopAt + 7200,
-							ActionType: autoopsproto.ActionType_DISABLE,
+							Time:       36000,
+							ActionType: autoopsproto.ActionType_ENABLE,
+							Recurrence: &autoopsproto.RecurrenceRule{
+								Frequency: autoopsproto.RecurrenceRule_DAILY,
+								Timezone:  "UTC",
+								StartDate: time.Now().Add(24 * time.Hour).Unix(),
+							},
 						},
 					}},
 				}
 			},
-			setup: func(s *AutoOpsService) {
+			setup: func(s *AutoOpsService, rule *domain.AutoOpsRule) {
+				expectRead(s, rule, nil)
 				runningExperiment(s)
-				expectWrite(s)
+				expectTransaction(s, rule, nil)
+			},
+			expectedErr: statusCannotMixRecurringAndOneTime.Err(),
+		},
+		{
+			desc:    "success: a clause is moved and stays after the stop time of a running experiment",
+			rule:    storedRule,
+			changes: moveFirstClause(stopAt + 7200),
+			setup: func(s *AutoOpsService, rule *domain.AutoOpsRule) {
+				expectRead(s, rule, nil)
+				runningExperiment(s)
+				expectUpdate(s, rule)
 			},
 			expectedErr: nil,
 		},
 		{
-			// The experiments of the flag are not even listed.
+			// Deleting a clause cannot make the schedule run earlier.
+			desc: "success: a clause is deleted, the experiments of the flag are not listed",
+			rule: storedRule,
+			changes: func(rule *domain.AutoOpsRule) *autoopsproto.UpdateAutoOpsRuleRequest {
+				return &autoopsproto.UpdateAutoOpsRuleRequest{
+					Id:            rule.Id,
+					EnvironmentId: "ns0",
+					DatetimeClauseChanges: []*autoopsproto.DatetimeClauseChange{{
+						Id:         rule.Clauses[1].Id,
+						ChangeType: autoopsproto.ChangeType_DELETE,
+					}},
+				}
+			},
+			setup: func(s *AutoOpsService, rule *domain.AutoOpsRule) {
+				expectUpdate(s, rule)
+			},
+			expectedErr: nil,
+		},
+		{
 			desc: "success: an event rate rule is updated whatever the experiments of the flag",
 			rule: func(t *testing.T) *domain.AutoOpsRule {
 				rule := newEventRateRule(t)
@@ -484,15 +579,39 @@ func TestUpdateAutoOpsRuleWithExperiment(t *testing.T) {
 					}},
 				}
 			},
-			setup: func(s *AutoOpsService) {
+			setup: func(s *AutoOpsService, rule *domain.AutoOpsRule) {
 				s.experimentClient.(*experimentclientmock.MockClient).EXPECT().GetGoal(
 					gomock.Any(), gomock.Any(),
 				).Return(&experimentproto.GetGoalResponse{
 					Goal: &experimentproto.Goal{Id: "gid", ConnectionType: experimentproto.Goal_OPERATION},
 				}, nil)
-				expectWrite(s)
+				expectUpdate(s, rule)
 			},
 			expectedErr: nil,
+		},
+		{
+			desc:    "err: the rule does not exist, the transaction reports it",
+			rule:    storedRule,
+			changes: moveFirstClause(stopAt - 3600),
+			setup: func(s *AutoOpsService, rule *domain.AutoOpsRule) {
+				expectRead(s, nil, v2as.ErrAutoOpsRuleNotFound)
+				expectTransaction(s, nil, v2as.ErrAutoOpsRuleNotFound)
+			},
+			expectedErr: statusAutoOpsRuleNotFound.Err(),
+		},
+		{
+			desc: "err: the rule is finished, the transaction reports it and the experiments are not listed",
+			rule: func(t *testing.T) *domain.AutoOpsRule {
+				rule := storedRule(t)
+				rule.AutoOpsStatus = autoopsproto.AutoOpsStatus_FINISHED
+				return rule
+			},
+			changes: moveFirstClause(stopAt - 3600),
+			setup: func(s *AutoOpsService, rule *domain.AutoOpsRule) {
+				expectRead(s, rule, nil)
+				expectTransaction(s, rule, nil)
+			},
+			expectedErr: statusAutoOpsRuleCompleted.Err(),
 		},
 	}
 	for _, p := range patterns {
@@ -501,15 +620,7 @@ func TestUpdateAutoOpsRuleWithExperiment(t *testing.T) {
 			mockController := gomock.NewController(t)
 			s := createAutoOpsService(mockController)
 			rule := p.rule(t)
-			s.dbClient.(*dbmock.MockClient).EXPECT().RunInTransactionV2(
-				gomock.Any(), gomock.Any(),
-			).DoAndReturn(func(ctx context.Context, fn func(ctx context.Context) error) error {
-				return fn(ctx)
-			})
-			s.autoOpsStorage.(*mockAutoOpsStorage.MockAutoOpsRuleStorage).EXPECT().GetAutoOpsRule(
-				gomock.Any(), rule.Id, "ns0",
-			).Return(rule, nil)
-			p.setup(s)
+			p.setup(s, rule)
 
 			_, err := s.UpdateAutoOpsRule(ctx, p.changes(rule))
 			assert.Equal(t, p.expectedErr, err)

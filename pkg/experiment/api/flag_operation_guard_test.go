@@ -26,8 +26,10 @@ import (
 	"google.golang.org/protobuf/types/known/anypb"
 	"google.golang.org/protobuf/types/known/wrapperspb"
 
+	"github.com/bucketeer-io/bucketeer/v2/pkg/api/api"
 	autoopsclientmock "github.com/bucketeer-io/bucketeer/v2/pkg/autoops/client/mock"
 	"github.com/bucketeer-io/bucketeer/v2/pkg/experiment/domain"
+	v2es "github.com/bucketeer-io/bucketeer/v2/pkg/experiment/storage/v2"
 	storagemock "github.com/bucketeer-io/bucketeer/v2/pkg/experiment/storage/v2/mock"
 	featureclientmock "github.com/bucketeer-io/bucketeer/v2/pkg/feature/client/mock"
 	"github.com/bucketeer-io/bucketeer/v2/pkg/pubsub/publisher"
@@ -55,6 +57,16 @@ func expectNoAutoOpsRule(s *experimentService) {
 	s.autoOpsClient.(*autoopsclientmock.MockClient).EXPECT().ListAutoOpsRules(
 		gomock.Any(), gomock.Any(),
 	).Return(&autoopsproto.ListAutoOpsRulesResponse{}, nil)
+}
+
+// expectPeriodCheck is what UpdateExperiment does before its transaction when
+// the request changes the period: it reads the experiment and finds no
+// schedule on its flag.
+func expectPeriodCheck(s *experimentService, id string) {
+	s.experimentStorage.(*storagemock.MockExperimentStorage).EXPECT().GetExperiment(
+		gomock.Any(), id, gomock.Any(),
+	).Return(&domain.Experiment{Experiment: &experimentproto.Experiment{Id: id}}, nil)
+	expectNoAutoOpsRule(s)
 }
 
 // expectFlagWithoutOperations makes the flag pass the checks that every new
@@ -437,6 +449,7 @@ func TestCreateExperimentRejectedByFlagOperation(t *testing.T) {
 func TestUpdateExperimentScheduleCheck(t *testing.T) {
 	t.Parallel()
 	ctx := createContextWithToken()
+	errStorage := errors.New("storage")
 
 	// The stored experiment has started and stops in the future. The schedule
 	// of the flag runs at scheduleAt, after the experiment.
@@ -453,6 +466,12 @@ func TestUpdateExperimentScheduleCheck(t *testing.T) {
 			Status:    status,
 		}}
 	}
+	// expectRead is one read of the stored experiment.
+	expectRead := func(s *experimentService, experiment *domain.Experiment, err error) {
+		s.experimentStorage.(*storagemock.MockExperimentStorage).EXPECT().GetExperiment(
+			gomock.Any(), "id-1", "ns0",
+		).Return(experiment, err)
+	}
 	scheduleAfterExperiment := func(s *experimentService) {
 		s.autoOpsClient.(*autoopsclientmock.MockClient).EXPECT().ListAutoOpsRules(
 			gomock.Any(),
@@ -461,8 +480,20 @@ func TestUpdateExperimentScheduleCheck(t *testing.T) {
 			scheduleRule(autoopsproto.AutoOpsStatus_WAITING, oneTimeClause(t, "c", scheduleAt, 0)),
 		}}, nil)
 	}
-	// expectWrite makes the update reach the storage and publish its event.
-	expectWrite := func(s *experimentService) {
+	// expectTransaction is the transaction of the update and its own read of
+	// the experiment.
+	expectTransaction := func(s *experimentService, experiment *domain.Experiment, err error) {
+		s.dbClient.(*dbmock.MockClient).EXPECT().RunInTransactionV2(
+			gomock.Any(), gomock.Any(),
+		).DoAndReturn(func(ctx context.Context, fn func(ctx context.Context) error) error {
+			return fn(ctx)
+		})
+		expectRead(s, experiment, err)
+	}
+	// expectUpdate makes the update run its transaction, reach the storage
+	// and publish its event.
+	expectUpdate := func(s *experimentService, status experimentproto.Experiment_Status) {
+		expectTransaction(s, newExperiment(status), nil)
 		s.experimentStorage.(*storagemock.MockExperimentStorage).EXPECT().UpdateExperiment(
 			gomock.Any(), gomock.Any(), gomock.Any(),
 		).Return(nil)
@@ -470,19 +501,22 @@ func TestUpdateExperimentScheduleCheck(t *testing.T) {
 	}
 
 	patterns := []struct {
-		desc       string
-		experiment *domain.Experiment
-		// setup holds the expectations on the auto ops client and on the write.
-		// A case without a call to ListAutoOpsRules asserts that the schedules
-		// are not looked up: the mock rejects a call it does not expect.
+		desc string
+		// setup holds every call the update may make: the mocks reject a call
+		// they do not expect. A case without ListAutoOpsRules asserts that the
+		// schedules are not looked up, a case without a transaction that the
+		// update is rejected before it starts one, and a case with one read
+		// only that the experiment is not read for the check.
 		setup       func(*experimentService)
 		req         *experimentproto.UpdateExperimentRequest
 		expectedErr error
 	}{
 		{
-			desc:       "err: the new stop time is after a schedule of the flag",
-			experiment: newExperiment(experimentproto.Experiment_RUNNING),
-			setup:      scheduleAfterExperiment,
+			desc: "err: the new stop time is after a schedule of the flag",
+			setup: func(s *experimentService) {
+				expectRead(s, newExperiment(experimentproto.Experiment_RUNNING), nil)
+				scheduleAfterExperiment(s)
+			},
 			req: &experimentproto.UpdateExperimentRequest{
 				Id:            "id-1",
 				EnvironmentId: "ns0",
@@ -492,9 +526,11 @@ func TestUpdateExperimentScheduleCheck(t *testing.T) {
 			expectedErr: statusScheduleBeforeExperimentStop.Err(),
 		},
 		{
-			desc:       "err: the new stop time is the time of a schedule of the flag",
-			experiment: newExperiment(experimentproto.Experiment_WAITING),
-			setup:      scheduleAfterExperiment,
+			desc: "err: the new stop time is the time of a schedule of the flag",
+			setup: func(s *experimentService) {
+				expectRead(s, newExperiment(experimentproto.Experiment_WAITING), nil)
+				scheduleAfterExperiment(s)
+			},
 			req: &experimentproto.UpdateExperimentRequest{
 				Id:            "id-1",
 				EnvironmentId: "ns0",
@@ -504,11 +540,24 @@ func TestUpdateExperimentScheduleCheck(t *testing.T) {
 			expectedErr: statusScheduleBeforeExperimentStop.Err(),
 		},
 		{
-			desc:       "success: the new stop time is still before the schedule",
-			experiment: newExperiment(experimentproto.Experiment_RUNNING),
+			desc: "err: the experiment cannot be read for the check",
 			setup: func(s *experimentService) {
+				expectRead(s, nil, errStorage)
+			},
+			req: &experimentproto.UpdateExperimentRequest{
+				Id:            "id-1",
+				EnvironmentId: "ns0",
+				StartAt:       wrapperspb.Int64(startAt),
+				StopAt:        wrapperspb.Int64(scheduleAt + 1),
+			},
+			expectedErr: api.NewGRPCStatus(errStorage).Err(),
+		},
+		{
+			desc: "success: the new stop time is still before the schedule",
+			setup: func(s *experimentService) {
+				expectRead(s, newExperiment(experimentproto.Experiment_RUNNING), nil)
 				scheduleAfterExperiment(s)
-				expectWrite(s)
+				expectUpdate(s, experimentproto.Experiment_RUNNING)
 			},
 			req: &experimentproto.UpdateExperimentRequest{
 				Id:            "id-1",
@@ -519,9 +568,11 @@ func TestUpdateExperimentScheduleCheck(t *testing.T) {
 			expectedErr: nil,
 		},
 		{
-			desc:       "success: the request repeats the stored period, the schedules are not looked up",
-			experiment: newExperiment(experimentproto.Experiment_RUNNING),
-			setup:      expectWrite,
+			desc: "success: the request repeats the stored period, the schedules are not looked up",
+			setup: func(s *experimentService) {
+				expectRead(s, newExperiment(experimentproto.Experiment_RUNNING), nil)
+				expectUpdate(s, experimentproto.Experiment_RUNNING)
+			},
 			req: &experimentproto.UpdateExperimentRequest{
 				Id:            "id-1",
 				EnvironmentId: "ns0",
@@ -532,9 +583,10 @@ func TestUpdateExperimentScheduleCheck(t *testing.T) {
 			expectedErr: nil,
 		},
 		{
-			desc:       "success: the request has no period, the schedules are not looked up",
-			experiment: newExperiment(experimentproto.Experiment_RUNNING),
-			setup:      expectWrite,
+			desc: "success: the request has no period, the schedules are not looked up",
+			setup: func(s *experimentService) {
+				expectUpdate(s, experimentproto.Experiment_RUNNING)
+			},
 			req: &experimentproto.UpdateExperimentRequest{
 				Id:            "id-1",
 				EnvironmentId: "ns0",
@@ -546,9 +598,10 @@ func TestUpdateExperimentScheduleCheck(t *testing.T) {
 			// Starting an experiment moves its start time to now. That is not a
 			// period set by the request, so it must not be checked: a schedule
 			// would otherwise keep the experiment from ever starting.
-			desc:       "success: starting the experiment, the schedules are not looked up",
-			experiment: newExperiment(experimentproto.Experiment_WAITING),
-			setup:      expectWrite,
+			desc: "success: starting the experiment, the schedules are not looked up",
+			setup: func(s *experimentService) {
+				expectUpdate(s, experimentproto.Experiment_WAITING)
+			},
 			req: &experimentproto.UpdateExperimentRequest{
 				Id:            "id-1",
 				EnvironmentId: "ns0",
@@ -559,9 +612,11 @@ func TestUpdateExperimentScheduleCheck(t *testing.T) {
 			expectedErr: nil,
 		},
 		{
-			desc:       "success: the request also stops the experiment, the schedules are not looked up",
-			experiment: newExperiment(experimentproto.Experiment_RUNNING),
-			setup:      expectWrite,
+			desc: "success: the request also stops the experiment, the schedules are not looked up",
+			setup: func(s *experimentService) {
+				expectRead(s, newExperiment(experimentproto.Experiment_RUNNING), nil)
+				expectUpdate(s, experimentproto.Experiment_RUNNING)
+			},
 			req: &experimentproto.UpdateExperimentRequest{
 				Id:            "id-1",
 				EnvironmentId: "ns0",
@@ -573,23 +628,48 @@ func TestUpdateExperimentScheduleCheck(t *testing.T) {
 			},
 			expectedErr: nil,
 		},
+		{
+			// The check only answers whether a schedule is in the way. What
+			// else is wrong with the request is for the transaction to say.
+			desc: "err: the experiment does not exist, the transaction reports it",
+			setup: func(s *experimentService) {
+				expectRead(s, nil, v2es.ErrExperimentNotFound)
+				expectTransaction(s, nil, v2es.ErrExperimentNotFound)
+			},
+			req: &experimentproto.UpdateExperimentRequest{
+				Id:            "id-1",
+				EnvironmentId: "ns0",
+				StartAt:       wrapperspb.Int64(startAt),
+				StopAt:        wrapperspb.Int64(scheduleAt + 1),
+			},
+			expectedErr: statusExperimentNotFound.Err(),
+		},
+		{
+			desc: "err: the experiment belongs to a holdout group, the transaction reports it",
+			setup: func(s *experimentService) {
+				holdout := func() *domain.Experiment {
+					e := newExperiment(experimentproto.Experiment_RUNNING)
+					e.Kind = experimentproto.Experiment_HOLDOUT
+					return e
+				}
+				expectRead(s, holdout(), nil)
+				expectTransaction(s, holdout(), nil)
+			},
+			req: &experimentproto.UpdateExperimentRequest{
+				Id:            "id-1",
+				EnvironmentId: "ns0",
+				StartAt:       wrapperspb.Int64(startAt),
+				StopAt:        wrapperspb.Int64(scheduleAt + 1),
+			},
+			expectedErr: statusExperimentOwnedByHoldoutGroup.Err(),
+		},
 	}
 	for _, p := range patterns {
 		t.Run(p.desc, func(t *testing.T) {
 			t.Parallel()
 			mockController := gomock.NewController(t)
 			s := createExperimentService(mockController, nil, nil, nil)
-			s.dbClient.(*dbmock.MockClient).EXPECT().RunInTransactionV2(
-				gomock.Any(), gomock.Any(),
-			).DoAndReturn(func(ctx context.Context, fn func(ctx context.Context) error) error {
-				return fn(ctx)
-			})
-			s.experimentStorage.(*storagemock.MockExperimentStorage).EXPECT().GetExperiment(
-				gomock.Any(), gomock.Any(), gomock.Any(),
-			).Return(p.experiment, nil)
-			if p.setup != nil {
-				p.setup(s)
-			}
+			p.setup(s)
 
 			_, err := s.UpdateExperiment(ctx, p.req)
 			assert.Equal(t, p.expectedErr, err)

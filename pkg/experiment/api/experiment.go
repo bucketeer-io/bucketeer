@@ -332,6 +332,9 @@ func (s *experimentService) UpdateExperiment(
 		)
 		return nil, err
 	}
+	if err := s.checkScheduleOnPeriodChange(ctx, req); err != nil {
+		return nil, err
+	}
 
 	var experimentPb *proto.Experiment
 	var event *eventproto.Event
@@ -355,9 +358,6 @@ func (s *experimentService) UpdateExperiment(
 			return err
 		}
 		if err := s.checkExperimentPeriodChange(ctxWithTx, experiment, updated, req.EnvironmentId); err != nil {
-			return err
-		}
-		if err := s.checkScheduleOnPeriodChange(ctx, req, experiment, updated); err != nil {
 			return err
 		}
 
@@ -405,9 +405,6 @@ func (s *experimentService) UpdateExperiment(
 		}
 		if errors.Is(err, statusExperimentPeriodOverlap.Err()) {
 			return nil, statusExperimentPeriodOverlap.Err()
-		}
-		if errors.Is(err, statusScheduleBeforeExperimentStop.Err()) {
-			return nil, statusScheduleBeforeExperimentStop.Err()
 		}
 		s.logger.Error(
 			"Failed to update experiment",

@@ -614,6 +614,10 @@ func (s *AutoOpsService) UpdateAutoOpsRule(
 			return nil, statusOpsEventRateClauseGoalNotFound.Err()
 		}
 	}
+	experiments, err := s.listExperimentsForScheduleUpdate(ctx, req)
+	if err != nil {
+		return nil, err
+	}
 	var event *eventproto.Event
 	err = s.dbClient.RunInTransactionV2(ctx, func(contextWithTx context.Context) error {
 		autoOpsRule, err := s.autoOpsStorage.GetAutoOpsRule(contextWithTx, req.Id, req.EnvironmentId)
@@ -713,7 +717,9 @@ func (s *AutoOpsService) UpdateAutoOpsRule(
 		if err != nil {
 			return err
 		}
-		if err := s.checkScheduleAgainstExperiments(ctx, updated, req.EnvironmentId); err != nil {
+		if err := s.checkUpdatedScheduleAgainstExperiments(
+			ctx, updated, req.EnvironmentId, experiments,
+		); err != nil {
 			return err
 		}
 

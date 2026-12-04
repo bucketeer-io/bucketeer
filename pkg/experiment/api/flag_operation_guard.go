@@ -16,13 +16,14 @@ package api
 
 import (
 	"context"
+	"errors"
 
 	"go.uber.org/zap"
 
 	"github.com/bucketeer-io/bucketeer/v2/pkg/api/api"
 	autoopsdomain "github.com/bucketeer-io/bucketeer/v2/pkg/autoops/domain"
 	pkgErr "github.com/bucketeer-io/bucketeer/v2/pkg/error"
-	"github.com/bucketeer-io/bucketeer/v2/pkg/experiment/domain"
+	v2es "github.com/bucketeer-io/bucketeer/v2/pkg/experiment/storage/v2"
 	"github.com/bucketeer-io/bucketeer/v2/pkg/log"
 	autoopsproto "github.com/bucketeer-io/bucketeer/v2/proto/autoops"
 	proto "github.com/bucketeer-io/bucketeer/v2/proto/experiment"
@@ -78,15 +79,50 @@ func (s *experimentService) checkFeatureAcceptsExperiment(
 // a schedule that was after the old stop time can be before the new one.
 // Only a period set by the request counts. A status change that moves the
 // start time, as when the experiment starts, is never rejected here.
+//
+// It runs before the transaction that updates the experiment, and reads the
+// experiment on its own, so that the transaction does not hold its database
+// connection while this check waits for the auto ops service. It only answers
+// whether a schedule is in the way: an experiment that is missing, or that
+// the request cannot update, is left to the transaction to reject.
 func (s *experimentService) checkScheduleOnPeriodChange(
 	ctx context.Context,
 	req *proto.UpdateExperimentRequest,
-	current, updated *domain.Experiment,
 ) error {
 	if req.StartAt == nil || req.StopAt == nil {
 		return nil
 	}
+	current, err := s.experimentStorage.GetExperiment(ctx, req.Id, req.EnvironmentId)
+	if err != nil {
+		if errors.Is(err, v2es.ErrExperimentNotFound) {
+			return nil
+		}
+		s.logger.Error(
+			"Failed to get experiment",
+			log.FieldsFromIncomingContext(ctx).AddFields(
+				zap.Error(err),
+				zap.String("environmentId", req.EnvironmentId),
+				zap.String("id", req.Id),
+			)...,
+		)
+		return api.NewGRPCStatus(err).Err()
+	}
+	if current.Kind == proto.Experiment_HOLDOUT {
+		return nil
+	}
 	if req.StartAt.Value == current.StartAt && req.StopAt.Value == current.StopAt {
+		return nil
+	}
+	// The experiment as the request would leave it. Update returns a copy.
+	updated, err := current.Update(
+		req.Name,
+		req.Description,
+		req.StartAt,
+		req.StopAt,
+		req.Status,
+		req.Archived,
+	)
+	if err != nil {
 		return nil
 	}
 	if updated.Status != proto.Experiment_WAITING && updated.Status != proto.Experiment_RUNNING {
