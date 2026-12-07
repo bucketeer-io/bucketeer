@@ -65,7 +65,8 @@ func newEnrollmentRollout(percentage int32) *featureproto.RolloutStrategy {
 }
 
 // newEnrollmentFeature is a flag whose default strategy is a rollout, with a
-// rule that is a rollout and a rule that serves one variation.
+// rule that is a rollout, a rule that serves one variation, and two rules
+// whose rollout gives a weight to one variation only.
 func newEnrollmentFeature() *featureproto.Feature {
 	return &featureproto.Feature{
 		Id:           "fid",
@@ -92,12 +93,44 @@ func newEnrollmentFeature() *featureproto.Feature {
 					FixedStrategy: &featureproto.FixedStrategy{Variation: "variation-a-id"},
 				},
 			},
+			{
+				Id: "rule-one-weight",
+				Strategy: &featureproto.Strategy{
+					Type: featureproto.Strategy_ROLLOUT,
+					RolloutStrategy: &featureproto.RolloutStrategy{
+						Variations: []*featureproto.RolloutStrategy_Variation{
+							{Variation: "variation-a-id", Weight: 100000},
+							{Variation: "variation-b-id", Weight: 0},
+						},
+					},
+				},
+			},
+			{
+				Id: "rule-one-variation-twice",
+				Strategy: &featureproto.Strategy{
+					Type: featureproto.Strategy_ROLLOUT,
+					RolloutStrategy: &featureproto.RolloutStrategy{
+						Variations: []*featureproto.RolloutStrategy_Variation{
+							{Variation: "variation-a-id", Weight: 50000},
+							{Variation: "variation-a-id", Weight: 50000},
+						},
+					},
+				},
+			},
 		},
 		DefaultStrategy: &featureproto.Strategy{
 			Type:            featureproto.Strategy_ROLLOUT,
 			RolloutStrategy: newEnrollmentRollout(0),
 		},
 	}
+}
+
+func enrollmentVariationIDs(variations []*featureproto.Variation) []string {
+	ids := make([]string, 0, len(variations))
+	for _, v := range variations {
+		ids = append(ids, v.Id)
+	}
+	return ids
 }
 
 func TestNewEnrollment(t *testing.T) {
@@ -185,6 +218,56 @@ func TestNewEnrollment(t *testing.T) {
 			expectedErr:     statusEnrollmentStrategyNotRollout.Err(),
 		},
 		{
+			desc:            "the rollout gives a weight to one variation",
+			target:          &experimentproto.EnrollmentTarget{RuleId: "rule-one-weight"},
+			baseVariationID: "variation-a-id",
+			expectedErr:     statusEnrollmentRolloutServesOneVariation.Err(),
+		},
+		{
+			desc:            "the rollout gives a weight to one variation, and the base variation has none",
+			target:          &experimentproto.EnrollmentTarget{RuleId: "rule-one-weight"},
+			baseVariationID: "variation-b-id",
+			expectedErr:     statusEnrollmentRolloutServesOneVariation.Err(),
+		},
+		{
+			desc:            "a variation the rollout lists twice is one variation",
+			target:          &experimentproto.EnrollmentTarget{RuleId: "rule-one-variation-twice"},
+			baseVariationID: "variation-a-id",
+			expectedErr:     statusEnrollmentRolloutServesOneVariation.Err(),
+		},
+		{
+			desc: "the rollout gives a weight to no variation",
+			feature: func(f *featureproto.Feature) {
+				for _, v := range f.DefaultStrategy.RolloutStrategy.Variations {
+					v.Weight = 0
+				}
+			},
+			target:          &experimentproto.EnrollmentTarget{},
+			baseVariationID: "variation-a-id",
+			expectedErr:     statusEnrollmentRolloutServesOneVariation.Err(),
+		},
+		{
+			desc: "the rollout lists no variation",
+			feature: func(f *featureproto.Feature) {
+				f.DefaultStrategy.RolloutStrategy.Variations = nil
+			},
+			target:          &experimentproto.EnrollmentTarget{},
+			baseVariationID: "variation-a-id",
+			expectedErr:     statusEnrollmentRolloutServesOneVariation.Err(),
+		},
+		{
+			desc: "the second variation with a weight is not a variation of the flag",
+			feature: func(f *featureproto.Feature) {
+				f.DefaultStrategy.RolloutStrategy.Variations = []*featureproto.RolloutStrategy_Variation{
+					{Variation: "variation-a-id", Weight: 50000},
+					{Variation: "variation-of-another-flag", Weight: 50000},
+				}
+			},
+			target:          &experimentproto.EnrollmentTarget{},
+			baseVariationID: "variation-a-id",
+			expectedErr:     statusEnrollmentRolloutServesOneVariation.Err(),
+		},
+		{
 			desc:            "the base variation has a weight of 0 in the rollout",
 			target:          &experimentproto.EnrollmentTarget{RuleId: "rule-rollout"},
 			baseVariationID: "variation-c-id",
@@ -234,6 +317,78 @@ func TestNewEnrollmentCopiesTheStrategy(t *testing.T) {
 		SamplingSeed:    "flag-seed",
 		RolloutStrategy: newEnrollmentRollout(10),
 	}, enrollment), "got %v", enrollment)
+}
+
+func TestServedVariations(t *testing.T) {
+	t.Parallel()
+	weights := func(pairs ...any) *featureproto.RolloutStrategy {
+		rollout := &featureproto.RolloutStrategy{}
+		for i := 0; i < len(pairs); i += 2 {
+			rollout.Variations = append(rollout.Variations, &featureproto.RolloutStrategy_Variation{
+				Variation: pairs[i].(string), Weight: int32(pairs[i+1].(int)),
+			})
+		}
+		return rollout
+	}
+	patterns := []struct {
+		desc     string
+		rollout  *featureproto.RolloutStrategy
+		expected []string
+	}{
+		{
+			desc:     "the variations with a weight, without the one that has none and the one that is not listed",
+			rollout:  newEnrollmentRollout(10),
+			expected: []string{"variation-a-id", "variation-b-id"},
+		},
+		{
+			desc: "in the order of the flag, not of the rollout",
+			rollout: weights(
+				"variation-d-id", 10000, "variation-b-id", 20000, "variation-a-id", 30000, "variation-c-id", 40000,
+			),
+			expected: []string{"variation-a-id", "variation-b-id", "variation-c-id", "variation-d-id"},
+		},
+		{
+			desc:     "a variation listed twice is one variation",
+			rollout:  weights("variation-a-id", 0, "variation-b-id", 50000, "variation-a-id", 50000),
+			expected: []string{"variation-a-id", "variation-b-id"},
+		},
+		{
+			desc:     "a variation that is not one of the flag is left out",
+			rollout:  weights("variation-a-id", 50000, "variation-of-another-flag", 50000),
+			expected: []string{"variation-a-id"},
+		},
+		{
+			desc: "the default variation of the audience is not served by the weights",
+			rollout: func() *featureproto.RolloutStrategy {
+				rollout := weights("variation-a-id", 50000, "variation-b-id", 50000)
+				rollout.Audience = &featureproto.Audience{Percentage: 10, DefaultVariation: "variation-c-id"}
+				return rollout
+			}(),
+			expected: []string{"variation-a-id", "variation-b-id"},
+		},
+		{
+			desc:     "no weight",
+			rollout:  weights("variation-a-id", 0, "variation-b-id", 0),
+			expected: []string{},
+		},
+		{
+			desc:     "no rollout",
+			rollout:  nil,
+			expected: []string{},
+		},
+	}
+	for _, p := range patterns {
+		t.Run(p.desc, func(t *testing.T) {
+			t.Parallel()
+			feature := newEnrollmentFeature()
+			served := servedVariations(feature, p.rollout)
+			assert.Equal(t, p.expected, enrollmentVariationIDs(served))
+			// The variations are the ones of the flag, as the flag has them.
+			for _, v := range served {
+				assert.Contains(t, feature.Variations, v)
+			}
+		})
+	}
 }
 
 func TestOverlapsExperimentWithEnrollment(t *testing.T) {
@@ -404,6 +559,11 @@ func TestCreateExperimentWithEnrollmentTarget(t *testing.T) {
 		expectedErr error
 	}{
 		{
+			desc:        "the rollout of the rule gives a weight to one variation",
+			req:         newRequest(&experimentproto.EnrollmentTarget{RuleId: "rule-one-weight"}, "variation-a-id"),
+			expectedErr: statusEnrollmentRolloutServesOneVariation.Err(),
+		},
+		{
 			desc: "a rule: the experiment keeps the strategy of the rule",
 			setup: func(s *experimentService, stored **domain.Experiment) {
 				expectNoOtherExperiment(s)
@@ -536,6 +696,16 @@ func TestCreateExperimentWithEnrollmentTarget(t *testing.T) {
 			}
 			assert.Equal(t, int32(3), stored.FeatureVersion)
 			assert.Equal(t, p.req.BaseVariationId, stored.BaseVariationId)
+			// An experiment bound to a strategy has the variations the
+			// strategy serves: both rollouts of the flag give a weight to
+			// the first two. An experiment that is not bound has every
+			// variation of the flag, as it always had.
+			variations := []string{"variation-a-id", "variation-b-id", "variation-c-id", "variation-d-id"}
+			if p.expected != nil {
+				variations = variations[:2]
+			}
+			assert.Equal(t, variations, enrollmentVariationIDs(stored.Variations))
+			assert.Equal(t, variations, enrollmentVariationIDs(resp.Experiment.Variations))
 		})
 	}
 }

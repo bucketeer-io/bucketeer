@@ -47,6 +47,14 @@ var (
 			pkgErr.ExperimentPackageName,
 			"the strategy of the enrollment target is not a rollout strategy",
 		))
+	// statusEnrollmentRolloutServesOneVariation rejects a target whose rollout
+	// gives a weight above 0 to fewer than two variations. Like a fixed
+	// strategy it serves one variation, and the experiment would have one arm.
+	statusEnrollmentRolloutServesOneVariation = api.NewGRPCStatus(
+		pkgErr.NewErrorFailedPrecondition(
+			pkgErr.ExperimentPackageName,
+			"the rollout strategy of the enrollment target serves fewer than two variations",
+		))
 	// statusEnrollmentBaseVariationNotInRollout rejects a base variation that
 	// the rollout of the target does not serve. A rollout can list a
 	// variation with a weight of 0, and the control arm would have no users.
@@ -70,9 +78,16 @@ var (
 // the new experiment, and checks that the period of the new experiment can
 // stand beside the other experiments of the flag.
 //
-// Without a target the experiment gets no enrollment and counts every
-// evaluation of the flag version. The period is checked for it all the same,
-// because another experiment of the flag may have an enrollment.
+// With a target, the variations of the experiment become the ones the bound
+// strategy serves. The experiment counts only the users that strategy
+// enrolled, so another variation of the flag never gets a user: it would be
+// an arm without data in every result, and the calculation of the goal
+// values, which waits for every arm to have a conversion, would never run.
+//
+// Without a target the experiment gets no enrollment, keeps every variation
+// of the flag and counts every evaluation of the flag version. The period is
+// checked for it all the same, because another experiment of the flag may
+// have an enrollment.
 //
 // The error it returns is the one to return to the caller.
 func (s *experimentService) bindEnrollmentTarget(
@@ -85,7 +100,10 @@ func (s *experimentService) bindEnrollmentTarget(
 	if err != nil {
 		return err
 	}
-	experiment.Enrollment = enrollment
+	if enrollment != nil {
+		experiment.Enrollment = enrollment
+		experiment.Variations = servedVariations(feature, enrollment.RolloutStrategy)
+	}
 	if err := s.checkExperimentPeriodOverlap(ctx, experiment.Experiment, req.EnvironmentId); err != nil {
 		if errors.Is(err, statusExperimentPeriodOverlap.Err()) {
 			return err
@@ -176,6 +194,9 @@ func newEnrollment(
 	if strategy.GetType() != featureproto.Strategy_ROLLOUT || strategy.GetRolloutStrategy() == nil {
 		return nil, statusEnrollmentStrategyNotRollout.Err()
 	}
+	if len(servedVariations(feature, strategy.RolloutStrategy)) < 2 {
+		return nil, statusEnrollmentRolloutServesOneVariation.Err()
+	}
 	if !servesVariation(strategy.RolloutStrategy, baseVariationID) {
 		return nil, statusEnrollmentBaseVariationNotInRollout.Err()
 	}
@@ -210,6 +231,22 @@ func servesVariation(rollout *featureproto.RolloutStrategy, variationID string) 
 		}
 	}
 	return false
+}
+
+// servedVariations returns the variations of the flag that the rollout lists
+// with a weight above 0, in the order the flag has them. They are the arms
+// of an experiment bound to the rollout.
+func servedVariations(
+	feature *featureproto.Feature,
+	rollout *featureproto.RolloutStrategy,
+) []*featureproto.Variation {
+	served := make([]*featureproto.Variation, 0, len(feature.GetVariations()))
+	for _, v := range feature.GetVariations() {
+		if servesVariation(rollout, v.GetId()) {
+			served = append(served, v)
+		}
+	}
+	return served
 }
 
 // overlapsExperimentWithEnrollment reports whether the period of the

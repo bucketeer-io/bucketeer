@@ -122,8 +122,10 @@ func TestExperimentWithoutEnrollmentTarget(t *testing.T) {
 }
 
 // A target is rejected when it names no rule of the flag, when its strategy
-// serves one variation, and when the rollout gives the base variation no
-// user. The period of an experiment is rejected when it overlaps the period
+// serves one variation, as a fixed strategy or as a rollout that gives a
+// weight to one variation only, and when the rollout gives the base variation
+// no user. The experiment that is created has the variations its strategy
+// serves. The period of an experiment is rejected when it overlaps the period
 // of another experiment of the flag that is not finished and one of the two
 // has an enrollment.
 func TestCreateExperimentEnrollmentTargetRejections(t *testing.T) {
@@ -139,22 +141,47 @@ func TestCreateExperimentEnrollmentTargetRejections(t *testing.T) {
 	defer featureClient.Close()
 	goalIDs := createGoals(ctx, t, experimentClient, 1)
 
-	// The default strategy of the flag serves variation A. One rule is a
-	// rollout that gives every user variation A and lists variation B with a
-	// weight of 0. The other rule serves variation B.
+	// The flag has three variations, and its default strategy serves
+	// variation A. One rule is a rollout that divides its users between
+	// variations A and B and lists variation C with a weight of 0. Another
+	// is a rollout that gives every user variation A. The last one serves
+	// variation B.
 	featureID := createFeatureID(t)
 	createFeature(ctx, t, featureID)
-	feature := getFeature(ctx, t, featureID)
-	variationA, variationB := feature.Variations[0].Id, feature.Variations[1].Id
-	rolloutRule := newEnrollmentRule(t, "rollout", &featureproto.Strategy{
-		Type: featureproto.Strategy_ROLLOUT,
-		RolloutStrategy: &featureproto.RolloutStrategy{
-			Variations: []*featureproto.RolloutStrategy_Variation{
-				{Variation: variationA, Weight: 100000},
-				{Variation: variationB, Weight: 0},
+	variationC := newUUID(t)
+	updateEnrollmentFeature(t, featureClient, &featureproto.UpdateFeatureRequest{
+		Id:            featureID,
+		EnvironmentId: *environmentID,
+		VariationChanges: []*featureproto.VariationChange{
+			{
+				ChangeType: featureproto.ChangeType_CREATE,
+				Variation: &featureproto.Variation{
+					Id:          variationC,
+					Value:       "C",
+					Name:        "Variation C",
+					Description: "Thing does C",
+				},
 			},
 		},
 	})
+	feature := getFeature(ctx, t, featureID)
+	require.Len(t, feature.Variations, 3)
+	variationA, variationB := feature.Variations[0].Id, feature.Variations[1].Id
+	require.Equal(t, variationC, feature.Variations[2].Id)
+	newRollout := func(weightA, weightB int32) *featureproto.Strategy {
+		return &featureproto.Strategy{
+			Type: featureproto.Strategy_ROLLOUT,
+			RolloutStrategy: &featureproto.RolloutStrategy{
+				Variations: []*featureproto.RolloutStrategy_Variation{
+					{Variation: variationA, Weight: weightA},
+					{Variation: variationB, Weight: weightB},
+					{Variation: variationC, Weight: 0},
+				},
+			},
+		}
+	}
+	rolloutRule := newEnrollmentRule(t, "rollout", newRollout(50000, 50000))
+	oneWeightRule := newEnrollmentRule(t, "one-weight", newRollout(100000, 0))
 	fixedRule := newEnrollmentRule(t, "fixed", &featureproto.Strategy{
 		Type:          featureproto.Strategy_FIXED,
 		FixedStrategy: &featureproto.FixedStrategy{Variation: variationB},
@@ -164,10 +191,18 @@ func TestCreateExperimentEnrollmentTargetRejections(t *testing.T) {
 		EnvironmentId: *environmentID,
 		RuleChanges: []*featureproto.RuleChange{
 			{ChangeType: featureproto.ChangeType_CREATE, Rule: rolloutRule},
+			{ChangeType: featureproto.ChangeType_CREATE, Rule: oneWeightRule},
 			{ChangeType: featureproto.ChangeType_CREATE, Rule: fixedRule},
 		},
 	})
 	feature = getFeature(ctx, t, featureID)
+	variationIDs := func(e *experimentproto.Experiment) []string {
+		ids := make([]string, 0, len(e.Variations))
+		for _, v := range e.Variations {
+			ids = append(ids, v.Id)
+		}
+		return ids
+	}
 
 	// The experiments wait for a period that has not started, so no job
 	// starts them during the test.
@@ -225,9 +260,15 @@ func TestCreateExperimentEnrollmentTargetRejections(t *testing.T) {
 			expected:        codes.FailedPrecondition,
 		},
 		{
+			desc:            "the rollout of the rule gives a weight to one variation",
+			target:          &experimentproto.EnrollmentTarget{RuleId: oneWeightRule.Id},
+			baseVariationID: variationA,
+			expected:        codes.FailedPrecondition,
+		},
+		{
 			desc:            "the base variation has a weight of 0 in the rollout",
 			target:          &experimentproto.EnrollmentTarget{RuleId: rolloutRule.Id},
-			baseVariationID: variationB,
+			baseVariationID: variationC,
 			expected:        codes.InvalidArgument,
 		},
 	}
@@ -252,6 +293,10 @@ func TestCreateExperimentEnrollmentTargetRejections(t *testing.T) {
 	})
 	require.NoError(t, err)
 	assert.True(t, proto.Equal(expected, got.Experiment.Enrollment), "read %v", got.Experiment.Enrollment)
+	// Its variations are the ones the rollout gives a weight to. Variation C
+	// gets no user from the rule, and is not an arm of the experiment.
+	assert.Equal(t, []string{variationA, variationB}, variationIDs(bound))
+	assert.Equal(t, []string{variationA, variationB}, variationIDs(got.Experiment))
 
 	// No other experiment of the flag can have a period that overlaps the
 	// period of the bound experiment, with a target or without one. Both
@@ -265,6 +310,8 @@ func TestCreateExperimentEnrollmentTargetRejections(t *testing.T) {
 	later, err := create(nil, variationA, stopAt.Add(time.Hour), stopAt.Add(2*time.Hour))
 	require.NoError(t, err, "a period after the period of the bound experiment")
 	assert.Nil(t, later.Enrollment)
+	// An experiment without a target has every variation of the flag.
+	assert.Equal(t, []string{variationA, variationB, variationC}, variationIDs(later))
 
 	// A change of period is checked like a new period. Another change of
 	// the experiment is not.
