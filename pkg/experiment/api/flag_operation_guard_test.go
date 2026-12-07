@@ -491,7 +491,9 @@ func TestUpdateExperimentScheduleCheck(t *testing.T) {
 		expectRead(s, experiment, err)
 	}
 	// expectUpdate makes the update run its transaction, reach the storage
-	// and publish its event.
+	// and publish its event. An update that moves the period also lists the
+	// other experiments of the flag in its transaction: see
+	// expectNoOtherExperiment.
 	expectUpdate := func(s *experimentService, status experimentproto.Experiment_Status) {
 		expectTransaction(s, newExperiment(status), nil)
 		s.experimentStorage.(*storagemock.MockExperimentStorage).EXPECT().UpdateExperiment(
@@ -558,6 +560,7 @@ func TestUpdateExperimentScheduleCheck(t *testing.T) {
 				expectRead(s, newExperiment(experimentproto.Experiment_RUNNING), nil)
 				scheduleAfterExperiment(s)
 				expectUpdate(s, experimentproto.Experiment_RUNNING)
+				expectNoOtherExperiment(s)
 			},
 			req: &experimentproto.UpdateExperimentRequest{
 				Id:            "id-1",
@@ -601,6 +604,7 @@ func TestUpdateExperimentScheduleCheck(t *testing.T) {
 			desc: "success: starting the experiment, the schedules are not looked up",
 			setup: func(s *experimentService) {
 				expectUpdate(s, experimentproto.Experiment_WAITING)
+				expectNoOtherExperiment(s)
 			},
 			req: &experimentproto.UpdateExperimentRequest{
 				Id:            "id-1",
@@ -616,6 +620,7 @@ func TestUpdateExperimentScheduleCheck(t *testing.T) {
 			setup: func(s *experimentService) {
 				expectRead(s, newExperiment(experimentproto.Experiment_RUNNING), nil)
 				expectUpdate(s, experimentproto.Experiment_RUNNING)
+				expectNoOtherExperiment(s)
 			},
 			req: &experimentproto.UpdateExperimentRequest{
 				Id:            "id-1",
