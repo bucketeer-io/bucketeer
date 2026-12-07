@@ -1122,3 +1122,132 @@ func TestExecuteAutoOpsStopsExperiments(t *testing.T) {
 		})
 	}
 }
+
+func TestExecuteAutoOpsReadsTheRuleUnderTheFlagLock(t *testing.T) {
+	t.Parallel()
+	ctx := createContextWithTokenRoleOwner(t)
+	req := &autoopsproto.ExecuteAutoOpsRequest{
+		Id:            "aid1",
+		EnvironmentId: "ns0",
+		ClauseId:      "testClauseId",
+	}
+	// ruleWithSecondClause is a running schedule that enables the flag with
+	// the clause that the request executes, and has a second clause.
+	ruleWithSecondClause := func(secondClauseID string) *domain.AutoOpsRule {
+		rule := newExecutableRule(autoopsproto.ActionType_ENABLE)
+		rule.Clauses = append(rule.Clauses, &autoopsproto.Clause{
+			Id:         secondClauseID,
+			ActionType: autoopsproto.ActionType_DISABLE,
+			Clause:     &anypb.Any{},
+		})
+		return rule
+	}
+	readRule := func(s *AutoOpsService, rule *domain.AutoOpsRule) *gomock.Call {
+		return s.autoOpsStorage.(*mockAutoOpsStorage.MockAutoOpsRuleStorage).EXPECT().GetAutoOpsRule(
+			gomock.Any(), "aid1", "ns0",
+		).Return(rule, nil)
+	}
+	expectTransaction := func(s *AutoOpsService) *gomock.Call {
+		return s.dbClient.(*dbmock.MockClient).EXPECT().RunInTransactionV2(
+			gomock.Any(), gomock.Any(),
+		).DoAndReturn(func(ctx context.Context, fn func(ctx context.Context) error) error {
+			return fn(ctx)
+		})
+	}
+	lockFlag := func(s *AutoOpsService) *gomock.Call {
+		// The flag is already enabled, so the operation leaves it as it is
+		// and no experiment is looked up.
+		return s.featureStorage.(*mockFeatureStorage.MockFeatureStorage).EXPECT().GetFeatureForUpdate(
+			gomock.Any(), "fid", "ns0",
+		).Return(newFeature(true), nil)
+	}
+
+	// An update of the schedule that is committed while the execution waits
+	// for the lock of the flag replaces the second clause. The execution must
+	// write the clauses of that update, and not the ones that it read before
+	// it had the lock.
+	t.Run("the rule that is written is the one read under the lock", func(t *testing.T) {
+		t.Parallel()
+		s := createAutoOpsService(gomock.NewController(t))
+		var written *domain.AutoOpsRule
+		gomock.InOrder(
+			readRule(s, ruleWithSecondClause("clauseBeforeUpdate")),
+			expectTransaction(s),
+			lockFlag(s),
+			readRule(s, ruleWithSecondClause("clauseAfterUpdate")),
+			s.autoOpsStorage.(*mockAutoOpsStorage.MockAutoOpsRuleStorage).EXPECT().UpdateAutoOpsRule(
+				gomock.Any(), gomock.Any(), "ns0",
+			).DoAndReturn(func(_ context.Context, rule *domain.AutoOpsRule, _ string) error {
+				written = rule
+				return nil
+			}),
+			s.publisher.(*publishermock.MockPublisher).EXPECT().Publish(
+				gomock.Any(), eventOfType(eventproto.Event_AUTOOPS_RULE_OPS_STATUS_CHANGED),
+			).Return(nil),
+		)
+
+		resp, err := s.ExecuteAutoOps(ctx, req)
+		require.NoError(t, err)
+		assert.False(t, resp.AlreadyTriggered)
+		require.NotNil(t, written)
+		require.Len(t, written.Clauses, 2)
+		assert.Equal(t, "testClauseId", written.Clauses[0].Id)
+		assert.NotZero(t, written.Clauses[0].ExecutedAt)
+		assert.Equal(t, "clauseAfterUpdate", written.Clauses[1].Id)
+	})
+
+	// A rule can end while the execution waits for the lock of the flag. An
+	// experiment can then be accepted because the rule has ended, so the rule
+	// must not change the flag and must not be put back to running. The mocks
+	// have no expectation for a write, an event or a stop.
+	ended := []struct {
+		desc string
+		end  func(*domain.AutoOpsRule)
+	}{
+		{
+			desc: "stopped",
+			end:  func(r *domain.AutoOpsRule) { r.AutoOpsStatus = autoopsproto.AutoOpsStatus_STOPPED },
+		},
+		{
+			desc: "finished",
+			end:  func(r *domain.AutoOpsRule) { r.AutoOpsStatus = autoopsproto.AutoOpsStatus_FINISHED },
+		},
+		{
+			desc: "deleted",
+			end:  func(r *domain.AutoOpsRule) { r.Deleted = true },
+		},
+	}
+	for _, p := range ended {
+		t.Run("a rule that was "+p.desc+" before the lock was taken is not executed", func(t *testing.T) {
+			t.Parallel()
+			s := createAutoOpsService(gomock.NewController(t))
+			endedRule := newExecutableRule(autoopsproto.ActionType_DISABLE)
+			p.end(endedRule)
+			gomock.InOrder(
+				readRule(s, newExecutableRule(autoopsproto.ActionType_DISABLE)),
+				expectTransaction(s),
+				lockFlag(s),
+				readRule(s, endedRule),
+			)
+
+			resp, err := s.ExecuteAutoOps(ctx, req)
+			require.NoError(t, err)
+			assert.True(t, resp.AlreadyTriggered)
+		})
+	}
+
+	// A rule that the transaction does not find is reported as not found.
+	t.Run("the rule is gone when the lock is taken", func(t *testing.T) {
+		t.Parallel()
+		s := createAutoOpsService(gomock.NewController(t))
+		gomock.InOrder(
+			readRule(s, newExecutableRule(autoopsproto.ActionType_DISABLE)),
+			expectTransaction(s),
+			lockFlag(s),
+			readRule(s, nil).Return(nil, v2as.ErrAutoOpsRuleNotFound),
+		)
+
+		_, err := s.ExecuteAutoOps(ctx, req)
+		assert.Equal(t, statusAutoOpsRuleNotFound.Err(), err)
+	})
+}

@@ -1296,13 +1296,12 @@ func TestExecuteAutoOpsLocksFeatureRow(t *testing.T) {
 		Clauses:   []*autoopsproto.Clause{{Id: "clause"}},
 	}}
 	gomock.InOrder(
+		// The rule is read before the transaction for the ID of its flag.
 		service.autoOpsStorage.(*storagemock.MockAutoOpsRuleStorage).EXPECT().GetAutoOpsRule(
 			gomock.Any(), "rule", "ns0",
 		).Return(rule, nil),
-		service.autoOpsStorage.(*storagemock.MockAutoOpsRuleStorage).EXPECT().GetAutoOpsRule(
-			gomock.Any(), "rule", "ns0",
-		).Return(rule, nil),
-		// The flag is read with a row lock, never with a plain read.
+		// The flag is read with a row lock, never with a plain read, and
+		// before the transaction reads anything else.
 		service.featureStorage.(*mockFeatureStorage.MockFeatureStorage).EXPECT().GetFeatureForUpdate(
 			gomock.Any(), "fid", "ns0",
 		).Return(nil, v2fs.ErrFeatureNotFound),
