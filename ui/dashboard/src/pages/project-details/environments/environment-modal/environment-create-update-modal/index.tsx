@@ -35,6 +35,7 @@ import TextArea from 'components/textarea';
 import { Tooltip } from 'components/tooltip';
 import DisabledButtonTooltip from 'elements/disabled-button-tooltip';
 import FormLoading from 'elements/form-loading';
+import { toEnvironmentUpdatePayload } from './utils';
 
 interface EnvironmentCreateUpdateModalProps {
   organizationId: string;
@@ -176,18 +177,9 @@ const EnvironmentCreateUpdateModal = ({
       try {
         let resp: EnvironmentResponse | null = null;
         if (environmentDetail) {
-          resp = await environmentUpdater({
-            id: environmentDetail!.id,
-            name: values.name,
-            description: values.description,
-            requireComment: values.requireComment,
-            autoArchiveEnabled: values.autoArchiveEnabled,
-            // The API rejects these fields unless auto-archive ends up enabled
-            ...(values.autoArchiveEnabled && {
-              autoArchiveUnusedDays: values.autoArchiveUnusedDays,
-              autoArchiveCheckCodeRefs: values.autoArchiveCheckCodeRefs
-            })
-          });
+          resp = await environmentUpdater(
+            toEnvironmentUpdatePayload(environmentDetail.id, values)
+          );
         } else {
           resp = await environmentCreator({
             ...values
