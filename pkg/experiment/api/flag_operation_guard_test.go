@@ -238,6 +238,21 @@ func TestCheckFeatureAcceptsExperiment(t *testing.T) {
 			expectedErr: statusWaitingOrRunningProgressiveRolloutExists.Err(),
 		},
 		{
+			// MySQL matches an ID without regard to case, so the list of the
+			// flag "fid" returns a rollout stored for "FID". It is a rollout
+			// of the same flag.
+			desc:    "err: a running progressive rollout whose flag ID differs in case from the one of the flag",
+			feature: enabled,
+			listRollouts: func() (*autoopsproto.ListProgressiveRolloutsResponse, error) {
+				return &autoopsproto.ListProgressiveRolloutsResponse{
+					ProgressiveRollouts: []*autoopsproto.ProgressiveRollout{
+						{Id: "pr", FeatureId: "FID", Status: autoopsproto.ProgressiveRollout_RUNNING},
+					},
+				}, nil
+			},
+			expectedErr: statusWaitingOrRunningProgressiveRolloutExists.Err(),
+		},
+		{
 			desc:    "err: the progressive rollouts cannot be listed",
 			feature: enabled,
 			listRollouts: func() (*autoopsproto.ListProgressiveRolloutsResponse, error) {
@@ -418,13 +433,16 @@ func TestCheckNoScheduleBeforeStop(t *testing.T) {
 			expectedErr: nil,
 		},
 		{
-			desc: "success: a schedule of another flag does not count",
+			// MySQL matches an ID without regard to case, so the list of the
+			// flag "fid" returns a schedule stored for "FID". It is a
+			// schedule of the same flag.
+			desc: "err: a schedule whose flag ID differs in case from the one of the experiment",
 			rules: func(t *testing.T) []*autoopsproto.AutoOpsRule {
 				rule := scheduleRule(autoopsproto.AutoOpsStatus_WAITING, oneTimeClause(t, "c", guardStopAt-1, 0))
-				rule.FeatureId = "another-fid"
+				rule.FeatureId = "FID"
 				return []*autoopsproto.AutoOpsRule{rule}
 			},
-			expectedErr: nil,
+			expectedErr: statusScheduleBeforeExperimentStop.Err(),
 		},
 		{
 			desc: "success: an event rate rule is never rejected",

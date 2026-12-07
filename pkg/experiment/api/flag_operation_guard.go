@@ -238,12 +238,11 @@ func (s *experimentService) checkNoWaitingOrRunningProgressiveRollout(
 		)
 		return statusInternal.Err()
 	}
+	// The list is scoped to the flag. The flag ID of a rollout is not compared
+	// with the one of the request again: MySQL matches an ID without regard
+	// to case, so the two can differ in case for the same flag, and such a
+	// comparison would skip a rollout of the flag.
 	for _, rollout := range resp.ProgressiveRollouts {
-		// The feature id is compared here as well, so that a rollout of
-		// another flag can never reject the experiment.
-		if rollout.FeatureId != featureID {
-			continue
-		}
 		if rollout.Status == autoopsproto.ProgressiveRollout_WAITING ||
 			rollout.Status == autoopsproto.ProgressiveRollout_RUNNING {
 			return statusWaitingOrRunningProgressiveRolloutExists.Err()
@@ -275,8 +274,12 @@ func (s *experimentService) checkNoScheduleBeforeStop(
 	if err != nil {
 		return err
 	}
+	// The list is scoped to the flag. The flag ID of a rule is not compared
+	// with the one of the experiment again: MySQL matches an ID without
+	// regard to case, so the two can differ in case for the same flag, and
+	// such a comparison would skip a schedule of the flag.
 	for _, rule := range rules {
-		if rule.FeatureId != featureID || rule.Deleted {
+		if rule.Deleted {
 			continue
 		}
 		if rule.OpsType != autoopsproto.OpsType_SCHEDULE {
