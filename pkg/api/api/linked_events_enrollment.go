@@ -25,7 +25,7 @@ import (
 const (
 	// codeEnrollmentNotEnrolled counts the evaluation events that have the
 	// flag version of an experiment bound to a strategy, and that no
-	// experiment of that flag version counts. codeEnrollmentOutOfAudience
+	// experiment of that flag version can count. codeEnrollmentOutOfAudience
 	// counts the goal events the audience of the bound strategies kept off
 	// the dedicated topic.
 	codeEnrollmentNotEnrolled   = "NotEnrolled"
@@ -42,9 +42,15 @@ const (
 // bound.
 //
 // The subscriber decides what an event counts for. This rule only has to
-// publish every event the subscriber writes a row for. It asks the question
-// the subscriber asks, with the function the subscriber asks it with, and
+// publish every event the subscriber writes a row for. It asks what the
+// subscriber asks, with the functions the subscriber asks it with, and
 // publishes where it has no answer.
+//
+// It does not test the window of an experiment. The window can change while
+// the experiment runs, and the experiments this rule is built from are a copy
+// that is refreshed after the subscriber may have read the change. An event
+// in the part of the window this copy does not have yet would be kept off the
+// topic, and lost. The subscriber tests the window.
 type linkedEnrollmentTargets struct {
 	// features holds the bound experiments by featureID:featureVersion.
 	features map[string][]*experimentproto.Experiment
@@ -142,8 +148,9 @@ func (t *linkedTargets) hasBoundExperiment(key string) bool {
 }
 
 // enrollsEvaluation reports whether a bound experiment of the flag version
-// counts the evaluation event. The subscriber writes the row of the event
-// when one of them does.
+// can count the evaluation event: its strategy served the user, who is in
+// its audience. The subscriber writes the row of the event when one of them
+// does and the event is in its window, which is not tested here.
 func (t *linkedTargets) enrollsEvaluation(key string, e *eventproto.EvaluationEvent) bool {
 	if t == nil || t.enrollment == nil {
 		return false
@@ -154,7 +161,7 @@ func (t *linkedTargets) enrollsEvaluation(key string, e *eventproto.EvaluationEv
 	}
 	facts := experimentdomain.NewEvaluationFacts(e)
 	for _, exp := range bound {
-		if experimentdomain.IsEnrolled(exp, facts) {
+		if experimentdomain.CanEnroll(exp, facts) {
 			return true
 		}
 	}

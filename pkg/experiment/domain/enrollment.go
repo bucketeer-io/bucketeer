@@ -85,18 +85,33 @@ func HasEnrollment(experiment *experimentproto.Experiment) bool {
 // enrolled in such an experiment, and its caller must keep the test it has for
 // it. Test with HasEnrollment first.
 //
-// The evaluation event subscriber and the gateway both decide by this
-// function, so that the gateway publishes what the subscriber writes.
+// The evaluation event subscriber decides by this function what it writes.
 func IsEnrolled(experiment *experimentproto.Experiment, facts *EvaluationFacts) bool {
+	if !CanEnroll(experiment, facts) {
+		return false
+	}
+	return facts.Timestamp >= experiment.StartAt && facts.Timestamp <= experiment.StopAt
+}
+
+// CanEnroll is IsEnrolled without the test of the window: tests 1, 3 and 4.
+// It reports whether the experiment counts the evaluation if its timestamp is
+// inside the window of the experiment.
+//
+// What it tests is set when the experiment is created and never changes. The
+// window can change while the experiment runs, and a reader that holds an
+// older copy of the experiment holds an older window. The gateway is such a
+// reader: it decides by this function which events to publish, and leaves the
+// window to the subscriber, so that it never holds back an event that the
+// subscriber, with a newer window, writes.
+//
+// Like IsEnrolled, it reports false for an experiment without an enrollment.
+func CanEnroll(experiment *experimentproto.Experiment, facts *EvaluationFacts) bool {
 	enrollment := experiment.GetEnrollment()
 	if enrollment == nil || facts == nil {
 		return false
 	}
 	if experiment.FeatureId != facts.FeatureID ||
 		experiment.FeatureVersion != facts.FeatureVersion {
-		return false
-	}
-	if facts.Timestamp < experiment.StartAt || facts.Timestamp > experiment.StopAt {
 		return false
 	}
 	if !namesBoundStrategy(enrollment, facts.Reason) {

@@ -159,6 +159,9 @@ func TestIsEnrolled(t *testing.T) {
 		enrollment *experimentproto.Enrollment
 		facts      *EvaluationFacts
 		expected   bool
+		// outsideWindow is set when the window is the only test that fails.
+		// CanEnroll leaves the window out, and reports true for it.
+		outsideWindow bool
 	}{
 		{
 			desc:       "enrolled: every test passes",
@@ -200,10 +203,11 @@ func TestIsEnrolled(t *testing.T) {
 		},
 		// 2. The window.
 		{
-			desc:       "one second before the start",
-			enrollment: ruleEnrollment(50),
-			facts:      enrolled(func(f *EvaluationFacts) { f.Timestamp = enrollmentTestStartAt - 1 }),
-			expected:   false,
+			desc:          "one second before the start",
+			enrollment:    ruleEnrollment(50),
+			facts:         enrolled(func(f *EvaluationFacts) { f.Timestamp = enrollmentTestStartAt - 1 }),
+			expected:      false,
+			outsideWindow: true,
 		},
 		{
 			desc:       "at the start",
@@ -218,10 +222,11 @@ func TestIsEnrolled(t *testing.T) {
 			expected:   true,
 		},
 		{
-			desc:       "one second after the stop",
-			enrollment: ruleEnrollment(50),
-			facts:      enrolled(func(f *EvaluationFacts) { f.Timestamp = enrollmentTestStopAt + 1 }),
-			expected:   false,
+			desc:          "one second after the stop",
+			enrollment:    ruleEnrollment(50),
+			facts:         enrolled(func(f *EvaluationFacts) { f.Timestamp = enrollmentTestStopAt + 1 }),
+			expected:      false,
+			outsideWindow: true,
 		},
 		// 3. The reason, for an experiment bound to a rule.
 		{
@@ -392,7 +397,10 @@ func TestIsEnrolled(t *testing.T) {
 	for _, p := range patterns {
 		t.Run(p.desc, func(t *testing.T) {
 			t.Parallel()
-			assert.Equal(t, p.expected, IsEnrolled(enrollmentTestExperiment(p.enrollment), p.facts))
+			experiment := enrollmentTestExperiment(p.enrollment)
+			assert.Equal(t, p.expected, IsEnrolled(experiment, p.facts))
+			// Without the window, the answer is the same for every other test.
+			assert.Equal(t, p.expected || p.outsideWindow, CanEnroll(experiment, p.facts))
 		})
 	}
 }
@@ -400,6 +408,38 @@ func TestIsEnrolled(t *testing.T) {
 func TestIsEnrolledNilExperiment(t *testing.T) {
 	t.Parallel()
 	assert.False(t, IsEnrolled(nil, &EvaluationFacts{}))
+	assert.False(t, CanEnroll(nil, &EvaluationFacts{}))
+}
+
+// The window of an experiment can change while it runs. CanEnroll gives the
+// same answer for an evaluation whatever the window is, and IsEnrolled gives
+// that answer inside the window only.
+func TestCanEnrollIgnoresTheWindow(t *testing.T) {
+	t.Parallel()
+	experiment := enrollmentTestExperiment(&experimentproto.Enrollment{
+		RuleId:          enrollmentTestRuleID,
+		SamplingSeed:    enrollmentTestSeed,
+		RolloutStrategy: enrollmentTestStrategy(50),
+	})
+	facts := func(userID string, timestamp int64) *EvaluationFacts {
+		return &EvaluationFacts{
+			FeatureID:      enrollmentTestFeatureID,
+			FeatureVersion: enrollmentTestFeatureVersion,
+			Timestamp:      timestamp,
+			Reason:         enrollmentTestRuleReason(enrollmentTestRuleID),
+			UserID:         userID,
+		}
+	}
+	after := enrollmentTestStopAt + 60
+	assert.True(t, CanEnroll(experiment, facts(enrollmentTestUserIn, after)))
+	assert.False(t, IsEnrolled(experiment, facts(enrollmentTestUserIn, after)))
+	assert.False(t, CanEnroll(experiment, facts(enrollmentTestUserOut, after)))
+
+	// The experiment is extended: the same evaluation is now enrolled.
+	experiment.StopAt = after
+	assert.True(t, CanEnroll(experiment, facts(enrollmentTestUserIn, after)))
+	assert.True(t, IsEnrolled(experiment, facts(enrollmentTestUserIn, after)))
+	assert.False(t, CanEnroll(experiment, facts(enrollmentTestUserOut, after)))
 }
 
 func TestIsInEnrollmentAudience(t *testing.T) {

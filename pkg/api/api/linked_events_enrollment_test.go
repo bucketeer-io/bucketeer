@@ -139,7 +139,9 @@ func TestLinkedEventPublisherEnrollmentEvaluations(t *testing.T) {
 	t.Parallel()
 	in := linkedBoundUser(t, isInLinkedBoundAudience)
 	out := linkedBoundUser(t, func(id string) bool { return !isInLinkedBoundAudience(id) })
-	// One event for each way an event can fail to be enrolled.
+	// One event for each way an event can fail to be enrolled. The events
+	// outside the window of the experiment are published all the same: the
+	// window is left to the subscriber, which may hold a newer one.
 	events := func() []publisher.Message {
 		return []publisher.Message{
 			newLinkedBoundEvaluation(t, "enrolled", in, nil),
@@ -212,6 +214,7 @@ func TestLinkedEventPublisherEnrollmentEvaluations(t *testing.T) {
 			experiments: []*experimentproto.Experiment{newLinkedBoundExperiment(linkedBoundRuleID)},
 			expected: []string{
 				"enrolled", "at-start", "at-stop", "user-of-the-event-only", "user-of-the-user-only",
+				"before-start", "after-stop",
 			},
 		},
 		{
@@ -229,7 +232,8 @@ func TestLinkedEventPublisherEnrollmentEvaluations(t *testing.T) {
 				}(),
 			},
 			expected: []string{
-				"enrolled", "at-start", "at-stop", "user-of-the-event-only", "user-of-the-user-only", "out",
+				"enrolled", "at-start", "at-stop", "user-of-the-event-only", "user-of-the-user-only",
+				"before-start", "after-stop", "out",
 			},
 		},
 		{
@@ -259,7 +263,8 @@ func TestLinkedEventPublisherEnrollmentEvaluations(t *testing.T) {
 				}(),
 			},
 			expected: []string{
-				"enrolled", "at-start", "at-stop", "user-of-the-event-only", "user-of-the-user-only", "other-rule",
+				"enrolled", "at-start", "at-stop", "user-of-the-event-only", "user-of-the-user-only",
+				"before-start", "after-stop", "other-rule",
 			},
 		},
 		{

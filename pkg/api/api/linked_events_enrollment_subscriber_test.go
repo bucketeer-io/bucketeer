@@ -26,6 +26,7 @@ import (
 
 	cachev3 "github.com/bucketeer-io/bucketeer/v2/pkg/cache/v3"
 	experimentdomain "github.com/bucketeer-io/bucketeer/v2/pkg/experiment/domain"
+	redisv3 "github.com/bucketeer-io/bucketeer/v2/pkg/redis/v3"
 	eventproto "github.com/bucketeer-io/bucketeer/v2/proto/event/client"
 	experimentproto "github.com/bucketeer-io/bucketeer/v2/proto/experiment"
 	ftproto "github.com/bucketeer-io/bucketeer/v2/proto/feature"
@@ -236,6 +237,95 @@ func TestLinkedEventPublisherPublishesEveryEnrolledEventTheSubscriberWrites(t *t
 	t.Logf("rows of enrolled events: %d, events not enrolled and not published: %d", enrolledRows, notPublished)
 	assert.Positive(t, enrolledRows)
 	assert.Positive(t, notPublished)
+}
+
+// The period of a running experiment can change, and the gateway and the
+// subscriber do not learn it at the same time: each reads the experiments
+// from a copy of its own. The test gives the gateway the experiment as it
+// was, and the subscriber the experiment with a period extended at both
+// ends, and holds the gateway to the same rule: it publishes every event the
+// subscriber writes a row for, the events of the added parts of the period
+// included.
+func TestLinkedEventPublisherPublishesWhatTheSubscriberWritesAfterThePeriodChanged(t *testing.T) {
+	t.Parallel()
+	const added = int64(3600)
+	old := newLinkedBoundExperiment(linkedBoundRuleID)
+	extended := newLinkedBoundExperiment(linkedBoundRuleID)
+	extended.StartAt, extended.StopAt = old.StartAt-added, old.StopAt+added
+
+	in := linkedBoundUser(t, isInLinkedBoundAudience)
+	out := linkedBoundUser(t, func(id string) bool { return !isInLinkedBoundAudience(id) })
+	event := func(userID string, timestamp int64, reason *ftproto.Reason) *eventproto.EvaluationEvent {
+		return &eventproto.EvaluationEvent{
+			FeatureId:      linkedBoundFlagID,
+			FeatureVersion: 1,
+			VariationId:    "variation-a",
+			UserId:         userID,
+			User:           &userproto.User{Id: userID},
+			Timestamp:      timestamp,
+			Reason:         reason,
+		}
+	}
+	bound := linkedRuleReason(linkedBoundRuleID)
+	s := &linkedGeneratedScenario{
+		experiments: []*experimentproto.Experiment{extended},
+		events: map[string]*eventproto.EvaluationEvent{
+			"in-the-old-period":       event(in, old.StartAt+10, bound),
+			"in-the-added-start":      event(in, old.StartAt-10, bound),
+			"at-the-new-start":        event(in, extended.StartAt, bound),
+			"in-the-added-end":        event(in, old.StopAt+10, bound),
+			"at-the-new-stop":         event(in, extended.StopAt, bound),
+			"before-the-new-start":    event(in, extended.StartAt-1, bound),
+			"after-the-new-stop":      event(in, extended.StopAt+1, bound),
+			"added-end-out":           event(out, old.StopAt+10, bound),
+			"added-end-other-rule":    event(in, old.StopAt+10, linkedRuleReason("rule-2")),
+			"added-end-default":       event(in, old.StopAt+10, &ftproto.Reason{Type: ftproto.Reason_DEFAULT}),
+			"added-start-out":         event(out, old.StartAt-10, bound),
+			"added-start-other-flag":  event(in, old.StartAt-10, bound),
+			"added-end-other-version": event(in, old.StopAt+10, bound),
+		},
+	}
+	s.events["added-start-other-flag"].FeatureId = "flag-other"
+	s.events["added-end-other-version"].FeatureVersion = 2
+
+	// Each side has its own Redis: the gateway reads the experiment as it
+	// was, the subscriber the extended one. Neither has a holdout group.
+	newRedis := func(experiment *experimentproto.Experiment) redisv3.Client {
+		_, client := newLinkedGeneratedRedis(t)
+		cache := cachev3.NewRedisCache(client)
+		require.NoError(t, cachev3.NewExperimentsCache(cache).Put(
+			&experimentproto.Experiments{Experiments: []*experimentproto.Experiment{experiment}}, linkedTestEnvID,
+		))
+		accepted, err := cachev3.NewHoldoutMeasuredGroupsCache(cache).PutIfNewer(
+			&ftproto.HoldoutGroups{}, linkedTestEnvID, 1,
+		)
+		require.NoError(t, err)
+		require.True(t, accepted)
+		return client
+	}
+	ctrl := gomock.NewController(t)
+	published := s.publishedByGateway(t, ctrl, newRedis(old))
+	written := s.writtenBySubscriber(t, ctrl, newRedis(extended))
+
+	for id := range written {
+		assert.Contains(t, published, id, "the subscriber writes a row for event %s, which the gateway did not publish", id)
+	}
+	// The subscriber, with the extended period, writes the events of the
+	// added parts. The comparison above says nothing if it does not.
+	writtenIDs := make([]string, 0, len(written))
+	for id := range written {
+		writtenIDs = append(writtenIDs, id)
+	}
+	assert.ElementsMatch(t, []string{
+		"in-the-old-period", "in-the-added-start", "at-the-new-start", "in-the-added-end", "at-the-new-stop",
+	}, writtenIDs)
+	// The gateway still keeps off the topic what no period can enroll.
+	for _, id := range []string{
+		"added-end-out", "added-end-other-rule", "added-end-default",
+		"added-start-out", "added-start-other-flag", "added-end-other-version",
+	} {
+		assert.NotContains(t, published, id)
+	}
 }
 
 // A goal event may be kept off the dedicated topic only when the goal event
