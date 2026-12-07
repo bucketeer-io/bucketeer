@@ -20,7 +20,6 @@ declare global {
       SCHEDULED_FLAG_CHANGES_ENABLED?: boolean;
       AI_CHAT_ENABLED?: boolean;
       WALKTHROUGH_ENABLED?: boolean;
-      HOLDOUT_GROUPS_ENABLED?: boolean;
     };
   }
 }
@@ -72,13 +71,6 @@ export const AI_CHAT_ENABLED =
   releaseMode !== 'prod'
     ? import.meta.env.VITE_AI_CHAT_ENABLED === 'true'
     : !!window.env?.AI_CHAT_ENABLED;
-
-// Whether the console shows the holdout groups: their sidebar entry and
-// their pages. Off unless explicitly turned on.
-export const HOLDOUT_GROUPS_ENABLED =
-  releaseMode !== 'prod'
-    ? import.meta.env.VITE_HOLDOUT_GROUPS_ENABLED === 'true'
-    : !!window.env?.HOLDOUT_GROUPS_ENABLED;
 
 // Enabled unless explicitly turned off.
 export const WALKTHROUGH_ENABLED =

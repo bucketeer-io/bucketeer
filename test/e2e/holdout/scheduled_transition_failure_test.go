@@ -21,6 +21,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/grpc/codes"
 	"google.golang.org/protobuf/types/known/wrapperspb"
 
 	featureclient "github.com/bucketeer-io/bucketeer/v2/pkg/feature/client"
@@ -124,6 +125,9 @@ func TestScheduledTransitionFailure(t *testing.T) {
 		waitUntilUnix(t, spec.startAt)
 		failing := waitForScheduledTransitionFailure(t, client, group.Id, 1)
 		require.Equal(t, featureproto.HoldoutGroup_WAITING, failing.Status)
+		// A flag created inside the window of the group, which is not one
+		// of its targets.
+		during := createEnabledFeature(t, client)
 
 		// Only now the window is closed. A new stop_at leaves the failure of
 		// the start: start_at is what that failure was scheduled for.
@@ -135,12 +139,7 @@ func TestScheduledTransitionFailure(t *testing.T) {
 		require.NotNil(t, closing.LastScheduledTransitionFailure, "an edit of stop_at leaves the failure of the start")
 
 		waitUntilUnix(t, stopAt)
-		triggerStatusUpdater(t)
-		var stopped *featureproto.HoldoutGroup
-		require.Eventually(t, func() bool {
-			stopped = getHoldoutGroup(t, client, group.Id)
-			return stopped.Status == featureproto.HoldoutGroup_STOPPED
-		}, statusUpdaterTimeout, pollInterval, "the group was not stopped; status %v", stopped.GetStatus())
+		stopped := waitForStoppedNeverStartedHoldoutGroup(t, client, group.Id)
 		failure := stopped.LastScheduledTransitionFailure
 		require.NotNil(t, failure, "the stopped group tells why it never started")
 		assert.Equal(t, featureproto.HoldoutGroupScheduledTransitionFailure_START, failure.Transition)
@@ -148,6 +147,16 @@ func TestScheduledTransitionFailure(t *testing.T) {
 		assert.GreaterOrEqual(t, failure.Count, failing.LastScheduledTransitionFailure.Count)
 		assert.Equal(t, failing.LastScheduledTransitionFailure.FirstFailedAt, failure.FirstFailedAt)
 		assert.GreaterOrEqual(t, failure.LastFailedAt, failing.LastScheduledTransitionFailure.LastFailedAt)
+
+		// The group held no user out, so its coverage report has an empty
+		// period and the flag created inside its window is not an entry.
+		entries, report := coverageReport(t, client, group.Id, nil)
+		assert.Empty(t, entries)
+		assert.Equal(t, stopped.StartAt, report.PeriodStartAt)
+		assert.Equal(t, report.PeriodStartAt, report.PeriodEndAt)
+		assert.Zero(t, report.TotalCount)
+		_, err := dismissCoverageEntry(t, client, group.Id, during.Id, "never started")
+		requireCode(t, err, codes.NotFound, "a group that never started has no entry to dismiss")
 
 		archived := archiveHoldoutGroup(t, client, group.Id)
 		require.NotNil(t, archived.LastScheduledTransitionFailure, "archiving the group leaves the failure")
@@ -213,9 +222,39 @@ func waitForScheduledTransitionFailure(
 	triggerStatusUpdater(t)
 	var group *featureproto.HoldoutGroup
 	require.Eventually(t, func() bool {
+		triggerStatusUpdater(t)
 		group = getHoldoutGroup(t, client, id)
 		return group.LastScheduledTransitionFailure.GetCount() >= minCount
 	}, statusUpdaterTimeout, pollInterval,
 		"holdout group %s has no scheduled-transition failure counted %d times", id, minCount)
 	return group
+}
+
+// waitForStoppedNeverStartedHoldoutGroup waits until a group has stopped without
+// having started: the scheduled stop has marked StartMissed on the stored
+// failure, so holdoutCoveragePeriod returns an empty report period. Status
+// can become STOPPED before that mark is visible to the coverage API.
+func waitForStoppedNeverStartedHoldoutGroup(
+	t *testing.T,
+	client featureclient.Client,
+	id string,
+) *featureproto.HoldoutGroup {
+	t.Helper()
+	var stopped *featureproto.HoldoutGroup
+	require.Eventually(t, func() bool {
+		triggerStatusUpdater(t)
+		stopped = getHoldoutGroup(t, client, id)
+		if stopped.Status != featureproto.HoldoutGroup_STOPPED {
+			return false
+		}
+		if stopped.LastScheduledTransitionFailure == nil {
+			return false
+		}
+		entries, report := coverageReport(t, client, id, nil)
+		return len(entries) == 0 &&
+			report.TotalCount == 0 &&
+			report.PeriodEndAt <= report.PeriodStartAt
+	}, statusUpdaterTimeout, pollInterval,
+		"holdout group %s did not reach stopped never-started; status %v", id, stopped.GetStatus())
+	return stopped
 }

@@ -757,7 +757,8 @@ func TestUpdateEnableFeatureLocksFlagRow(t *testing.T) {
 	service.featureStorage.(*featurestoragemock.MockFeatureStorage).EXPECT().UpdateFeature(
 		gomock.Any(), gomock.Any(), "ns0",
 	).Return(nil)
-	require.NoError(t, service.updateEnableFeature(context.Background(), "fid", "ns0", true))
+	_, err := service.updateEnableFeature(context.Background(), "fid", "ns0", true)
+	require.NoError(t, err)
 }
 
 func pendingScheduledChange(payload *featureproto.ScheduledChangePayload) *featuredomain.ScheduledFlagChange {

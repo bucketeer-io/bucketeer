@@ -28,11 +28,12 @@ func TestCoveragePeriod(t *testing.T) {
 	t.Parallel()
 	const startAt, stopAt, stoppedAt = int64(100), int64(200), int64(150)
 	patterns := []struct {
-		desc      string
-		status    featureproto.HoldoutGroup_Status
-		now       int64
-		stoppedAt int64
-		expected  int64
+		desc         string
+		status       featureproto.HoldoutGroup_Status
+		now          int64
+		stoppedAt    int64
+		neverStarted bool
+		expected     int64
 	}{
 		{
 			desc:     "a waiting group before its start has an empty period",
@@ -91,6 +92,14 @@ func TestCoveragePeriod(t *testing.T) {
 			stoppedAt: 60,
 			expected:  startAt,
 		},
+		{
+			desc:         "a group that was stopped without having started has an empty period",
+			status:       featureproto.HoldoutGroup_STOPPED,
+			now:          1_000,
+			stoppedAt:    230,
+			neverStarted: true,
+			expected:     startAt,
+		},
 	}
 	for _, p := range patterns {
 		t.Run(p.desc, func(t *testing.T) {
@@ -101,7 +110,7 @@ func TestCoveragePeriod(t *testing.T) {
 				StopAt:    stopAt,
 				StoppedAt: p.stoppedAt,
 			}}
-			start, end := group.CoveragePeriod(p.now)
+			start, end := group.CoveragePeriod(p.now, p.neverStarted)
 			assert.Equal(t, startAt, start)
 			assert.Equal(t, p.expected, end)
 		})

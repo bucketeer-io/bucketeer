@@ -114,6 +114,21 @@ func (mr *MockHoldoutStorageMockRecorder) DeleteCoverageDismissals(ctx, environm
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "DeleteCoverageDismissals", reflect.TypeOf((*MockHoldoutStorage)(nil).DeleteCoverageDismissals), ctx, environmentID, groupID, featureIDs)
 }
 
+// DeleteSegmentUserSnapshot mocks base method.
+func (m *MockHoldoutStorage) DeleteSegmentUserSnapshot(ctx context.Context, groupID, environmentID string, limit int64) (int64, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "DeleteSegmentUserSnapshot", ctx, groupID, environmentID, limit)
+	ret0, _ := ret[0].(int64)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// DeleteSegmentUserSnapshot indicates an expected call of DeleteSegmentUserSnapshot.
+func (mr *MockHoldoutStorageMockRecorder) DeleteSegmentUserSnapshot(ctx, groupID, environmentID, limit any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "DeleteSegmentUserSnapshot", reflect.TypeOf((*MockHoldoutStorage)(nil).DeleteSegmentUserSnapshot), ctx, groupID, environmentID, limit)
+}
+
 // GetClearedHoldoutUpdatedAt mocks base method.
 func (m *MockHoldoutStorage) GetClearedHoldoutUpdatedAt(ctx context.Context, environmentID string) (int64, error) {
 	m.ctrl.T.Helper()
@@ -355,6 +370,21 @@ func (m *MockHoldoutStorage) LockEnvironment(ctx context.Context, environmentID 
 func (mr *MockHoldoutStorageMockRecorder) LockEnvironment(ctx, environmentID any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "LockEnvironment", reflect.TypeOf((*MockHoldoutStorage)(nil).LockEnvironment), ctx, environmentID)
+}
+
+// NextSegmentUserSnapshot mocks base method.
+func (m *MockHoldoutStorage) NextSegmentUserSnapshot(ctx context.Context, after v2.SegmentUserSnapshot) (*v2.SegmentUserSnapshot, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "NextSegmentUserSnapshot", ctx, after)
+	ret0, _ := ret[0].(*v2.SegmentUserSnapshot)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// NextSegmentUserSnapshot indicates an expected call of NextSegmentUserSnapshot.
+func (mr *MockHoldoutStorageMockRecorder) NextSegmentUserSnapshot(ctx, after any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "NextSegmentUserSnapshot", reflect.TypeOf((*MockHoldoutStorage)(nil).NextSegmentUserSnapshot), ctx, after)
 }
 
 // RemoveHoldoutGroupFeature mocks base method.

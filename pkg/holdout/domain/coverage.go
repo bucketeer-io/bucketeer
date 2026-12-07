@@ -57,8 +57,16 @@ type CoverageDismissal struct {
 // past its stop_at, so that the report does not change when a scheduled stop
 // is carried out after stop_at. The period is empty, with end equal to
 // start, while start_at is in the future.
-func (g *HoldoutGroup) CoveragePeriod(now int64) (start, end int64) {
+//
+// neverStarted says that the group was stopped without having started. Such
+// a group held no user out, so no flag reached a held-out user of it and its
+// period is empty. The group does not say so itself: its status and its
+// times are those of a group that ran until its scheduled stop.
+func (g *HoldoutGroup) CoveragePeriod(now int64, neverStarted bool) (start, end int64) {
 	start = g.StartAt
+	if neverStarted {
+		return start, start
+	}
 	switch g.Status {
 	case featureproto.HoldoutGroup_STOPPED, featureproto.HoldoutGroup_FORCE_STOPPED:
 		end = InternalExperimentStopAt(g.HoldoutGroup)

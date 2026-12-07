@@ -45,7 +45,6 @@ env:
   logLevel: info
   googleTagManagerId:
   apiEndpoint:
-  holdoutGroupsEnabled: true
   accessTokenTTL: 5m
   refreshTokenTTL: 168h
 tls:

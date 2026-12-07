@@ -26,6 +26,7 @@ import (
 	"github.com/cenkalti/backoff/v4"
 	"go.uber.org/zap"
 
+	redisv3 "github.com/bucketeer-io/bucketeer/v2/pkg/redis/v3"
 	eventproto "github.com/bucketeer-io/bucketeer/v2/proto/event/client"
 	epproto "github.com/bucketeer-io/bucketeer/v2/proto/eventpersisterdwh"
 )
@@ -90,7 +91,8 @@ func (w *goalEvtWriter) scanAndProcess(ctx context.Context) {
 		}
 		return nil
 	})
-	if err != nil {
+	// The client is closed on shutdown
+	if err != nil && ctx.Err() == nil && !errors.Is(err, redisv3.ErrClosed) {
 		w.logger.Error("Scan failed", zap.Error(err))
 	}
 }
@@ -222,7 +224,9 @@ func (w *goalEvtWriter) handleNewRetry(ctx context.Context, msg *retryMessage, k
 			lg.Error("Experiment not found, deleting retry message")
 			w.deleteKey(ctx, key)
 		} else {
-			lg.Error("Linking failed", zap.Error(err))
+			if !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded) {
+				lg.Error("Linking failed", zap.Error(err))
+			}
 			msg.RetryCount++
 			if err := w.storeRetryMessage(msg); err != nil {
 				subscriberHandledCounter.WithLabelValues(w.subscriberType, codeFailedToStoreRetryMessage).Inc()
@@ -247,7 +251,8 @@ func (w *goalEvtWriter) handleNewRetry(ctx context.Context, msg *retryMessage, k
 			w.deleteKey(ctx, key)
 			return
 		}
-		lg.Error("Linking failed", zap.Error(errGoalEventEvaluationNotFound))
+		// A missing evaluation is the normal reason to retry
+		lg.Debug("Evaluation not found yet, retrying later")
 		msg.RetryCount++
 		msg.PendingLinks = result.pending
 		if err := w.storeRetryMessage(msg); err != nil {

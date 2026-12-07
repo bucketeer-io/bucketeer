@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
+import enBackend from './en/backend.json';
 import enHoldout from './en/holdout.json';
+import jaBackend from './ja/backend.json';
 import jaHoldout from './ja/holdout.json';
 
 type Tree = { [key: string]: string | Tree };
@@ -14,6 +16,10 @@ const flatten = (tree: Tree, prefix = ''): Record<string, string> =>
 
 const placeholders = (text: string) =>
   [...text.matchAll(/{{(\w+)}}/g)].map(match => match[1]).sort();
+
+// The components a text places, such as the link to a holdout group.
+const components = (text: string) =>
+  [...text.matchAll(/<(\w+)\s*\/>/g)].map(match => match[1]).sort();
 
 describe('the texts of the holdout groups page', () => {
   const en = flatten(enHoldout);
@@ -32,9 +38,28 @@ describe('the texts of the holdout groups page', () => {
     );
   });
 
+  it('places the same components in both locales', () => {
+    Object.keys(en).forEach(key =>
+      expect({ key, components: components(ja[key]) }).toEqual({
+        key,
+        components: components(en[key])
+      })
+    );
+  });
+
   it('has no empty text', () => {
     [en, ja].forEach(texts =>
       Object.values(texts).forEach(text => expect(text.trim()).not.toBe(''))
+    );
+  });
+});
+
+describe('the text of a variation that a holdout group serves', () => {
+  it('names the group in both locales', () => {
+    [enBackend, jaBackend].forEach(backend =>
+      expect(
+        placeholders(backend.errors.VariationInUseByHoldoutError)
+      ).toContain('holdoutGroupName')
     );
   });
 });

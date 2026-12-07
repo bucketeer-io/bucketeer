@@ -125,6 +125,7 @@
     "feature-flag-description": "フラグが追加または更新されたときに通知されます",
     "goal": "ゴール",
     "goal-description": "ゴールが追加または更新されたときに通知されます",
+    "holdout-group": "ホールドアウトグループ",
     "mau-count": "月間アクティブユーザー数",
     "mau-count-description": "毎月1日に月間アクティブユーザー数の通知されます",
     "notification": "通知",

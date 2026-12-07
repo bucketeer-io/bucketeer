@@ -1,4 +1,4 @@
-h1:OHZr036RPN1qusjmSrLrSIepPYEoPgHxxhTYK+zyxTI=
+h1:ahAjkAqGCWFX/ECf8BDnSN5LlWwxkoau1B7EyQYLlp0=
 20240626022133_initialization.sql h1:reSmqMhqnsrdIdPU2ezv/PXSL0COlRFX4gQA4U3/wMo=
 20240708065726_update_audit_log_table.sql h1:fi8Xxw4WfSlHDyvq2Ni/8JUiZW8z/0qWWyWm6jFdUy8=
 20240815043128_update_auto_ops_rule_table.sql h1:IKSW9W/XO6SWAYl5WPLJSg6KdsfcZ3rfQhIrf7aOnYc=
@@ -55,3 +55,4 @@ h1:OHZr036RPN1qusjmSrLrSIepPYEoPgHxxhTYK+zyxTI=
 20261126000000_sync_organization_owner_role.sql h1:V24EkDAyC/ppFpIuupPIQWSRrgRt97NjIIE9NdKKiHY=
 20261202000000_create_holdout_group_coverage_dismissal_table.sql h1:9CvXLCUVC1BQjkRZgxxgWKCjoMSsVlZ7PZ6XbEJmqEs=
 20261203000000_create_holdout_group_scheduled_transition_failure_table.sql h1:ItDKkzMWt8us3c6hHL7i+4BLDEFeQnVACV27cST1hIQ=
+20261204000000_add_experiment_enrollment.sql h1:DfHjntEeFK7QFR41QvymG4TuRwKqT+XI/OJyKysqbfM=

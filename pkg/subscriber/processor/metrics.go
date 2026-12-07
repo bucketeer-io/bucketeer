@@ -67,6 +67,17 @@ const (
 	codeFailedToAppendGoalEvents            = "FailedToAppendGoalEvents"
 	codeLinked                              = "Linked"
 	appVersion                              = "app_version"
+	// Codes of the DWH persisters for an experiment that is bound to one
+	// strategy of its flag.
+	//
+	// EvaluationEventNotEnrolled: the evaluation event has the flag version of
+	// such an experiment and the experiment does not count it. No row is
+	// written for the experiment.
+	codeEvaluationEventNotEnrolled = "EvaluationEventNotEnrolled"
+	// GoalEventOutOfAudience: the user of the goal event is outside the
+	// audience of the strategy the experiment is bound to, so the experiment
+	// can never count the user. The event is not retried for that experiment.
+	codeGoalEventOutOfAudience = "GoalEventOutOfAudience"
 	// Codes of the evaluation event DWH persisters for holdout groups.
 	codeEvaluationEventHeldOut             = "EvaluationEventHeldOut"
 	codeHoldoutExposureLinked              = "HoldoutExposureLinked"

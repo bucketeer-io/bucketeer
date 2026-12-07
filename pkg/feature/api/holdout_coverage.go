@@ -60,15 +60,20 @@ func (s *FeatureService) GetHoldoutGroupCoverageReport(
 	if err != nil {
 		return nil, s.holdoutError(ctx, "Failed to get holdout group", req.EnvironmentId, err)
 	}
-	start, end := group.CoveragePeriod(time.Now().Unix())
+	start, end, err := s.holdoutCoveragePeriod(ctx, req.EnvironmentId, group, time.Now().Unix())
+	if err != nil {
+		return nil, s.holdoutError(
+			ctx, "Failed to get the scheduled transition failure of the holdout group", req.EnvironmentId, err,
+		)
+	}
 	resp := &featureproto.GetHoldoutGroupCoverageReportResponse{
 		PeriodStartAt: start,
 		PeriodEndAt:   end,
 		Entries:       []*featureproto.HoldoutGroupCoverageEntry{},
 		Cursor:        strconv.Itoa(offset),
 	}
-	// No flag can have been created in an empty period, so the flag table is
-	// not read for a group that has not started.
+	// No flag is an entry of an empty period, so the flag table is not read
+	// for a group that has not started or never did.
 	if end <= start {
 		return resp, nil
 	}
@@ -131,7 +136,10 @@ func (s *FeatureService) DismissHoldoutGroupCoverageEntry(
 		if err := group.CanChangeCoverage(); err != nil {
 			return err
 		}
-		start, end := group.CoveragePeriod(now)
+		start, end, err := s.holdoutCoveragePeriod(txCtx, req.EnvironmentId, group, now)
+		if err != nil {
+			return err
+		}
 		if end <= start {
 			return v2hs.ErrCoverageEntryNotFound
 		}
@@ -246,6 +254,30 @@ func (s *FeatureService) RestoreHoldoutGroupCoverageEntry(
 		return nil, err
 	}
 	return &featureproto.RestoreHoldoutGroupCoverageEntryResponse{}, nil
+}
+
+// holdoutCoveragePeriod returns the period the coverage report of the group
+// covers at now. The period of a group that was stopped without having
+// started is empty, and only the row stored with that stop tells such a
+// group from one that ran until its scheduled stop. Nothing but the
+// scheduled stop of a WAITING group stops a group that has not started, so
+// the row is read for a STOPPED group and for no other.
+func (s *FeatureService) holdoutCoveragePeriod(
+	ctx context.Context,
+	environmentID string,
+	group *holdoutdomain.HoldoutGroup,
+	now int64,
+) (start, end int64, err error) {
+	neverStarted := false
+	if group.Status == featureproto.HoldoutGroup_STOPPED {
+		stored, err := s.storedScheduledTransitionFailure(ctx, environmentID, group.Id)
+		if err != nil {
+			return 0, 0, err
+		}
+		neverStarted = stored.MissedStartOf(group.HoldoutGroup)
+	}
+	start, end = group.CoveragePeriod(now, neverStarted)
+	return start, end, nil
 }
 
 // attachOtherHoldoutGroups sets, on each entry whose flag is a current

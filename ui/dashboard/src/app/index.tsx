@@ -281,9 +281,7 @@ export const EnvironmentRoot = memo(
             // Creating a holdout group depends on the organization role, not
             // on the role in the environment, and its page checks that
             // itself.
-            ...(holdoutPaths
-              ? [{ path: holdoutPaths.create, element: <HoldoutGroupsPage /> }]
-              : []),
+            { path: holdoutPaths.create, element: <HoldoutGroupsPage /> },
             { path: PAGE_PATH_ANY_NEW, element: <AccessDeniedPage /> }
           ]
         : []),
@@ -307,9 +305,7 @@ export const EnvironmentRoot = memo(
         element: <UserSegmentsRoot />
       },
       { path: `${PAGE_PATH_EXPERIMENTS}/*`, element: <ExperimentsRoot /> },
-      ...(holdoutPaths
-        ? [{ path: holdoutPaths.all, element: <HoldoutsRoot /> }]
-        : []),
+      { path: holdoutPaths.all, element: <HoldoutsRoot /> },
       { path: `${PAGE_PATH_AUDIT_LOGS}/*`, element: <AuditLogsPage /> },
       { path: `${PAGE_PATH_DEBUGGER}/*`, element: <DebuggerPage /> },
       { path: `${PAGE_PATH_INSIGHTS}/*`, element: <InsightsPage /> },
