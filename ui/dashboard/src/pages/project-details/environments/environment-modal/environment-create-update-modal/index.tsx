@@ -182,8 +182,11 @@ const EnvironmentCreateUpdateModal = ({
             description: values.description,
             requireComment: values.requireComment,
             autoArchiveEnabled: values.autoArchiveEnabled,
-            autoArchiveUnusedDays: values.autoArchiveUnusedDays,
-            autoArchiveCheckCodeRefs: values.autoArchiveCheckCodeRefs
+            // The API rejects these fields unless auto-archive ends up enabled
+            ...(values.autoArchiveEnabled && {
+              autoArchiveUnusedDays: values.autoArchiveUnusedDays,
+              autoArchiveCheckCodeRefs: values.autoArchiveCheckCodeRefs
+            })
           });
         } else {
           resp = await environmentCreator({
