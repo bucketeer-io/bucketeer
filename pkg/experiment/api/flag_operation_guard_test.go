@@ -67,6 +67,14 @@ func lockedFlag(version int32) *featuredomain.Feature {
 	return &featuredomain.Feature{Feature: &featureproto.Feature{Id: "fid", Version: version}}
 }
 
+// deletedFlag is lockedFlag for a flag that was deleted: its row is still
+// there and is marked as deleted.
+func deletedFlag(version int32) *featuredomain.Feature {
+	flag := lockedFlag(version)
+	flag.Deleted = true
+	return flag
+}
+
 // expectFlagLock expects a transaction to lock the flag, and finds it at
 // guardFlagVersion. It returns the call, for a test to order it, to make it
 // fail, or to return the flag at another version.
@@ -518,6 +526,17 @@ func TestLockUnchangedFlag(t *testing.T) {
 			expectedErr: statusFeatureNotFound.Err(),
 		},
 		{
+			// Deleting a flag marks its row and leaves the version as it is.
+			desc:        "err: the flag is marked as deleted, at the same version",
+			locked:      deletedFlag(guardFlagVersion),
+			expectedErr: statusFeatureNotFound.Err(),
+		},
+		{
+			desc:        "err: the flag is marked as deleted and was changed before",
+			locked:      deletedFlag(guardFlagVersion + 1),
+			expectedErr: statusFeatureNotFound.Err(),
+		},
+		{
 			// The caller logs the error and converts it.
 			desc:        "err: the flag cannot be locked, the error is returned as it is",
 			lockErr:     errStorage,
@@ -617,6 +636,19 @@ func TestCreateExperimentRejectedByFlagOperation(t *testing.T) {
 				expectNoOtherExperiment(s)
 				expectCreateTransaction(s)
 				expectFlagLock(s, "fid", "ns0").Return(nil, v2fs.ErrFeatureNotFound)
+			},
+			expectedErr: statusFeatureNotFound.Err(),
+		},
+		{
+			// Deleting a flag does not change its version, so the flag under
+			// the lock is at the version that was read.
+			desc:    "err: the flag is marked as deleted when it is locked, its schedules are not read",
+			enabled: true,
+			setup: func(s *experimentService) {
+				expectNoProgressiveRollout(s)
+				expectNoOtherExperiment(s)
+				expectCreateTransaction(s)
+				expectFlagLock(s, "fid", "ns0").Return(deletedFlag(guardFlagVersion), nil)
 			},
 			expectedErr: statusFeatureNotFound.Err(),
 		},

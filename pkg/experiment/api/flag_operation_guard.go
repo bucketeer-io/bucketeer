@@ -131,6 +131,10 @@ func (s *experimentService) lockFlag(
 // version, so under the lock the version tells whether the flag changed
 // since the read: a change either is committed before the lock is taken,
 // and is seen here, or waits for the lock, and then finds the experiment.
+//
+// Deleting a flag is the one write that does not increment the version: it
+// only marks the row as deleted. A flag that is marked so is not found, like
+// a flag whose row is gone, whether it was deleted since the read or before.
 func (s *experimentService) lockUnchangedFlag(
 	ctx context.Context,
 	featureID, environmentID string,
@@ -140,7 +144,7 @@ func (s *experimentService) lockUnchangedFlag(
 	if err != nil {
 		return err
 	}
-	if feature == nil {
+	if feature == nil || feature.Deleted {
 		return statusFeatureNotFound.Err()
 	}
 	if feature.Version != version {
