@@ -40,6 +40,20 @@ func (m *MockHoldoutMeasuredGroupsCache) EXPECT() *MockHoldoutMeasuredGroupsCach
 	return m.recorder
 }
 
+// Evict mocks base method.
+func (m *MockHoldoutMeasuredGroupsCache) Evict(environmentID string) error {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "Evict", environmentID)
+	ret0, _ := ret[0].(error)
+	return ret0
+}
+
+// Evict indicates an expected call of Evict.
+func (mr *MockHoldoutMeasuredGroupsCacheMockRecorder) Evict(environmentID any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Evict", reflect.TypeOf((*MockHoldoutMeasuredGroupsCache)(nil).Evict), environmentID)
+}
+
 // Get mocks base method.
 func (m *MockHoldoutMeasuredGroupsCache) Get(environmentID string) (*feature.HoldoutGroups, error) {
 	m.ctrl.T.Helper()

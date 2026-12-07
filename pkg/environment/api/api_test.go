@@ -50,11 +50,11 @@ func TestNewEnvironmentService(t *testing.T) {
 	envStorage := storagemock.NewMockEnvironmentStorage(mockController)
 	accStorage := accstoragemock.NewMockAccountStorage(mockController)
 	teamStorage := teamstoragemock.NewMockTeamStorage(mockController)
-	fluiStorage := ftstoragemock.NewMockFeatureLastUsedInfoStorage(mockController)
+	featureStorage := ftstoragemock.NewMockFeatureStorage(mockController)
 	p := publishermock.NewMockPublisher(mockController)
 	logger := zap.NewNop()
 	s := NewEnvironmentService(
-		ac, db, projectStorage, orgStorage, envStorage, accStorage, teamStorage, fluiStorage, p,
+		ac, db, projectStorage, orgStorage, envStorage, accStorage, teamStorage, featureStorage, p,
 		&auth.OAuthConfig{}, "", "", nil, nil, WithLogger(logger))
 	assert.IsType(t, &EnvironmentService{}, s)
 }
@@ -110,7 +110,7 @@ func newEnvironmentService(t *testing.T, mockController *gomock.Controller, s st
 		environmentStorage: storagemock.NewMockEnvironmentStorage(mockController),
 		accountStorage:     accstoragemock.NewMockAccountStorage(mockController),
 		teamStorage:        teamstoragemock.NewMockTeamStorage(mockController),
-		fluiStorage:        ftstoragemock.NewMockFeatureLastUsedInfoStorage(mockController),
+		featureStorage:     ftstoragemock.NewMockFeatureStorage(mockController),
 		publisher:          publishermock.NewMockPublisher(mockController),
 		logger:             logger.Named("api"),
 	}
@@ -128,7 +128,7 @@ func newDemoEnvironmentService(t *testing.T, mockController *gomock.Controller, 
 		environmentStorage: storagemock.NewMockEnvironmentStorage(mockController),
 		accountStorage:     accstoragemock.NewMockAccountStorage(mockController),
 		teamStorage:        teamstoragemock.NewMockTeamStorage(mockController),
-		fluiStorage:        ftstoragemock.NewMockFeatureLastUsedInfoStorage(mockController),
+		featureStorage:     ftstoragemock.NewMockFeatureStorage(mockController),
 		publisher:          publishermock.NewMockPublisher(mockController),
 		logger:             logger.Named("api"),
 		opts: &options{

@@ -43,6 +43,7 @@ type HoldoutMeasuredGroupsCache interface {
 	// list from storage. Returns false when the write was rejected as stale;
 	// that is not an error.
 	PutIfNewer(groups *ftproto.HoldoutGroups, environmentID string, generation int64) (bool, error)
+	Evict(environmentID string) error
 }
 
 type holdoutMeasuredGroupsCache struct {
@@ -88,6 +89,10 @@ func (c *holdoutMeasuredGroupsCache) PutIfNewer(
 		generation,
 		0,
 	)
+}
+
+func (c *holdoutMeasuredGroupsCache) Evict(environmentID string) error {
+	return c.cache.DeleteWithGeneration(c.key(environmentID), c.generationKey(environmentID))
 }
 
 func (c *holdoutMeasuredGroupsCache) key(environmentID string) string {

@@ -1678,9 +1678,9 @@ func TestEnvironmentService_DeleteOrganizationData(t *testing.T) {
 						Return(int64(2), nil)
 				}
 
-				s.fluiStorage.(*ftstoragemock.MockFeatureLastUsedInfoStorage).EXPECT().
-					SelectFeatureLastUsedInfos(gomock.Any(), gomock.Any()).
-					Return([]*ftproto.FeatureLastUsedInfo{}, nil)
+				s.featureStorage.(*ftstoragemock.MockFeatureStorage).EXPECT().
+					ListFeatures(gomock.Any(), gomock.Any()).
+					Return([]*ftproto.Feature{}, 0, int64(0), nil)
 
 				for range targetEntitiesInEnvironment {
 					s.environmentStorage.(*storagemock.MockEnvironmentStorage).EXPECT().

@@ -25,9 +25,12 @@ import (
 
 // sdkCaches are the Redis caches the API gateway serves SDK requests from.
 type sdkCaches struct {
-	features          cachev3.FeaturesCache
-	segmentUsers      cachev3.SegmentUsersCache
-	environmentAPIKey cachev3.EnvironmentAPIKeyCache
+	features              cachev3.FeaturesCache
+	segmentUsers          cachev3.SegmentUsersCache
+	environmentAPIKey     cachev3.EnvironmentAPIKeyCache
+	experiments           cachev3.ExperimentsCache
+	holdoutGroup          cachev3.HoldoutGroupCache
+	holdoutMeasuredGroups cachev3.HoldoutMeasuredGroupsCache
 }
 
 // sdkCacheEntries are the cached entries of one environment, collected before its rows are deleted.
@@ -98,6 +101,24 @@ func (s *EnvironmentService) evictSDKCaches(entries []sdkCacheEntries) {
 		}
 		if err := s.sdkCaches.features.Evict(entry.environmentID); err != nil {
 			s.logger.Error("Failed to evict features cache of deleted environment",
+				zap.Error(err),
+				zap.String("environmentID", entry.environmentID),
+			)
+		}
+		if err := s.sdkCaches.experiments.Evict(entry.environmentID); err != nil {
+			s.logger.Error("Failed to evict experiments cache of deleted environment",
+				zap.Error(err),
+				zap.String("environmentID", entry.environmentID),
+			)
+		}
+		if err := s.sdkCaches.holdoutGroup.Evict(entry.environmentID); err != nil {
+			s.logger.Error("Failed to evict holdout group cache of deleted environment",
+				zap.Error(err),
+				zap.String("environmentID", entry.environmentID),
+			)
+		}
+		if err := s.sdkCaches.holdoutMeasuredGroups.Evict(entry.environmentID); err != nil {
+			s.logger.Error("Failed to evict holdout measured groups cache of deleted environment",
 				zap.Error(err),
 				zap.String("environmentID", entry.environmentID),
 			)

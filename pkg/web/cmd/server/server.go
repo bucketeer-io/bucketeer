@@ -774,7 +774,6 @@ func (s *server) Run(ctx context.Context, metrics metrics.Metrics, logger *zap.L
 	var subscriptionStorage v2ns.SubscriptionStorage
 	var adminSubscriptionStorage v2ns.AdminSubscriptionStorage
 	var teamStorage teamstorage.TeamStorage
-	var featureLastUsedInfoStorage v2fs.FeatureLastUsedInfoStorage
 	var notificationStorage notificationstorage.NotificationStorage
 	var scheduledFlagChangeStorage v2fs.ScheduledFlagChangeStorage
 	var holdoutStorage v2hs.HoldoutStorage
@@ -809,7 +808,6 @@ func (s *server) Run(ctx context.Context, metrics metrics.Metrics, logger *zap.L
 		subscriptionStorage = subscriptionpostgres.NewSubscriptionStorage(postgresClient)
 		adminSubscriptionStorage = subscriptionpostgres.NewAdminSubscriptionStorage(postgresClient)
 		teamStorage = teampostgres.NewTeamStorage(postgresClient)
-		featureLastUsedInfoStorage = featurepostgres.NewFeatureLastUsedInfoStorage(postgresClient)
 		notificationStorage = notificationpostgres.NewNotificationStorage(postgresClient)
 		scheduledFlagChangeStorage = featurepostgres.NewScheduledFlagChangeStorage(postgresClient)
 		holdoutStorage = holdoutpostgres.NewHoldoutStorage(postgresClient)
@@ -844,7 +842,6 @@ func (s *server) Run(ctx context.Context, metrics metrics.Metrics, logger *zap.L
 		subscriptionStorage = subscriptionmysql.NewSubscriptionStorage(mysqlClient)
 		adminSubscriptionStorage = subscriptionmysql.NewAdminSubscriptionStorage(mysqlClient)
 		teamStorage = teammysql.NewTeamStorage(mysqlClient)
-		featureLastUsedInfoStorage = featuremysql.NewFeatureLastUsedInfoStorage(mysqlClient)
 		notificationStorage = notificationmysql.NewNotificationStorage(mysqlClient)
 		scheduledFlagChangeStorage = featuremysql.NewScheduledFlagChangeStorage(mysqlClient)
 		holdoutStorage = holdoutmysql.NewHoldoutStorage(mysqlClient)
@@ -1095,7 +1092,7 @@ func (s *server) Run(ctx context.Context, metrics metrics.Metrics, logger *zap.L
 		environmentStorage,
 		accountStorage,
 		teamStorage,
-		featureLastUsedInfoStorage,
+		featureStorage,
 		nonPersistentRedisV3Cache,
 		domainTopicPublisher,
 		oAuthConfig,
@@ -1727,7 +1724,7 @@ func (s *server) createEnvironmentService(
 	environmentStorage v2es.EnvironmentStorage,
 	accountStorage v2as.AccountStorage,
 	teamStorage teamstorage.TeamStorage,
-	featureLastUsedInfoStorage v2fs.FeatureLastUsedInfoStorage,
+	featureStorage v2fs.FeatureStorage,
 	nonPersistentRedisV3Cache cache.MultiGetDeleteCountCache,
 	domainTopicPublisher publisher.Publisher,
 	oAuthConfig *auth.OAuthConfig,
@@ -1742,11 +1739,7 @@ func (s *server) createEnvironmentService(
 	serviceOptions := []environmentapi.Option{
 		environmentapi.WithLogger(logger),
 		environmentapi.WithDemoSiteEnabled(*s.isDemoSiteEnabled),
-		environmentapi.WithSDKCaches(
-			cachev3.NewFeaturesCache(nonPersistentRedisV3Cache, 0),
-			cachev3.NewSegmentUsersCache(nonPersistentRedisV3Cache, 0),
-			cachev3.NewEnvironmentAPIKeyCache(nonPersistentRedisV3Cache, 0),
-		),
+		environmentapi.WithSDKCaches(nonPersistentRedisV3Cache),
 	}
 	if *s.emailFilter != "" {
 		filter, err := regexp.Compile(*s.emailFilter)
@@ -1764,7 +1757,7 @@ func (s *server) createEnvironmentService(
 		environmentStorage,
 		accountStorage,
 		teamStorage,
-		featureLastUsedInfoStorage,
+		featureStorage,
 		domainTopicPublisher,
 		oAuthConfig,
 		config.Issuer,

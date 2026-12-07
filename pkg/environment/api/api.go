@@ -32,6 +32,7 @@ import (
 	"github.com/bucketeer-io/bucketeer/v2/pkg/api/api"
 	"github.com/bucketeer-io/bucketeer/v2/pkg/auth"
 	"github.com/bucketeer-io/bucketeer/v2/pkg/auth/google"
+	"github.com/bucketeer-io/bucketeer/v2/pkg/cache"
 	cachev3 "github.com/bucketeer-io/bucketeer/v2/pkg/cache/v3"
 	v2 "github.com/bucketeer-io/bucketeer/v2/pkg/environment/storage/v2"
 	ftstorage "github.com/bucketeer-io/bucketeer/v2/pkg/feature/storage/v2"
@@ -68,17 +69,16 @@ func WithLogger(logger *zap.Logger) Option {
 	}
 }
 
-// WithSDKCaches sets the caches the API gateway reads, so deleting an environment can evict them.
-func WithSDKCaches(
-	features cachev3.FeaturesCache,
-	segmentUsers cachev3.SegmentUsersCache,
-	environmentAPIKey cachev3.EnvironmentAPIKeyCache,
-) Option {
+// WithSDKCaches sets the Redis the API gateway reads, so deleting an environment can evict its caches.
+func WithSDKCaches(redis cache.MultiGetDeleteCountCache) Option {
 	return func(opts *options) {
 		opts.sdkCaches = &sdkCaches{
-			features:          features,
-			segmentUsers:      segmentUsers,
-			environmentAPIKey: environmentAPIKey,
+			features:              cachev3.NewFeaturesCache(redis, 0),
+			segmentUsers:          cachev3.NewSegmentUsersCache(redis, 0),
+			environmentAPIKey:     cachev3.NewEnvironmentAPIKeyCache(redis, 0),
+			experiments:           cachev3.NewExperimentsCache(redis),
+			holdoutGroup:          cachev3.NewHoldoutGroupCache(redis, 0),
+			holdoutMeasuredGroups: cachev3.NewHoldoutMeasuredGroupsCache(redis),
 		}
 	}
 }
@@ -100,7 +100,7 @@ type EnvironmentService struct {
 	environmentStorage  v2.EnvironmentStorage
 	accountStorage      v2acc.AccountStorage
 	teamStorage         teamstorage.TeamStorage
-	fluiStorage         ftstorage.FeatureLastUsedInfoStorage
+	featureStorage      ftstorage.FeatureStorage
 	sdkCaches           *sdkCaches
 	publisher           publisher.Publisher
 	googleAuthenticator auth.Authenticator
@@ -117,7 +117,7 @@ func NewEnvironmentService(
 	environmentStorage v2.EnvironmentStorage,
 	accountStorage v2acc.AccountStorage,
 	teamStorage teamstorage.TeamStorage,
-	fluiStorage ftstorage.FeatureLastUsedInfoStorage,
+	featureStorage ftstorage.FeatureStorage,
 	publisher publisher.Publisher,
 	config *auth.OAuthConfig,
 	issuer string,
@@ -142,7 +142,7 @@ func NewEnvironmentService(
 		accountStorage:     accountStorage,
 		teamStorage:        teamStorage,
 		sdkCaches:          dopts.sdkCaches,
-		fluiStorage:        fluiStorage,
+		featureStorage:     featureStorage,
 		publisher:          publisher,
 		googleAuthenticator: google.NewAuthenticator(
 			&config.GoogleConfig, logger,

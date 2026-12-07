@@ -36,6 +36,7 @@ import (
 	v2es "github.com/bucketeer-io/bucketeer/v2/pkg/environment/storage/v2"
 	storagemock "github.com/bucketeer-io/bucketeer/v2/pkg/environment/storage/v2/mock"
 	pkgErr "github.com/bucketeer-io/bucketeer/v2/pkg/error"
+	ftstorage "github.com/bucketeer-io/bucketeer/v2/pkg/feature/storage/v2"
 	ftstoragemock "github.com/bucketeer-io/bucketeer/v2/pkg/feature/storage/v2/mock"
 	publishermock "github.com/bucketeer-io/bucketeer/v2/pkg/pubsub/publisher/mock"
 	dbmock "github.com/bucketeer-io/bucketeer/v2/pkg/storage/v2/database/mock"
@@ -1082,9 +1083,9 @@ func TestDeleteEnvironmentV2Data(t *testing.T) {
 						CountTargetEntitiesInEnvironmentV2(gomock.Any(), gomock.Any(), gomock.Any()).
 						Return(int64(0), nil)
 				}
-				s.fluiStorage.(*ftstoragemock.MockFeatureLastUsedInfoStorage).EXPECT().
-					SelectFeatureLastUsedInfos(gomock.Any(), gomock.Any()).
-					Return([]*ftproto.FeatureLastUsedInfo{}, nil)
+				s.featureStorage.(*ftstoragemock.MockFeatureStorage).EXPECT().
+					ListFeatures(gomock.Any(), gomock.Any()).
+					Return([]*ftproto.Feature{}, 0, int64(0), nil)
 				for range targetEntitiesInEnvironment {
 					s.environmentStorage.(*storagemock.MockEnvironmentStorage).EXPECT().
 						DeleteTargetFromEnvironmentV2(gomock.Any(), gomock.Any(), gomock.Any()).
@@ -1163,9 +1164,9 @@ func TestDeleteEnvironmentV2Data(t *testing.T) {
 						CountTargetEntitiesInEnvironmentV2(gomock.Any(), gomock.Any(), gomock.Any()).
 						Return(int64(1), nil)
 				}
-				s.fluiStorage.(*ftstoragemock.MockFeatureLastUsedInfoStorage).EXPECT().
-					SelectFeatureLastUsedInfos(gomock.Any(), gomock.Any()).
-					Return([]*ftproto.FeatureLastUsedInfo{}, nil)
+				s.featureStorage.(*ftstoragemock.MockFeatureStorage).EXPECT().
+					ListFeatures(gomock.Any(), gomock.Any()).
+					Return([]*ftproto.Feature{}, 0, int64(0), nil)
 				for range targetEntitiesInEnvironment {
 					s.environmentStorage.(*storagemock.MockEnvironmentStorage).EXPECT().
 						DeleteTargetFromEnvironmentV2(gomock.Any(), gomock.Any(), gomock.Any()).
@@ -1204,6 +1205,37 @@ func TestDeleteEnvironmentV2Data(t *testing.T) {
 					},
 				},
 			},
+		},
+		{
+			desc: "err: running features without force",
+			setup: func(s *EnvironmentService) {
+				s.environmentStorage.(*storagemock.MockEnvironmentStorage).EXPECT().
+					GetEnvironmentV2(gomock.Any(), "env-id").
+					Return(&domain.EnvironmentV2{
+						EnvironmentV2: &proto.EnvironmentV2{Id: "env-id", OrganizationId: "org-id"},
+					}, nil)
+				for range 11 {
+					s.environmentStorage.(*storagemock.MockEnvironmentStorage).EXPECT().
+						CountTargetEntitiesInEnvironmentV2(gomock.Any(), gomock.Any(), gomock.Any()).
+						Return(int64(1), nil)
+				}
+				s.featureStorage.(*ftstoragemock.MockFeatureStorage).EXPECT().
+					ListFeatures(gomock.Any(), ftstorage.ListFeaturesParams{
+						PageSize:      1,
+						EnvironmentID: "env-id",
+						Status:        ftproto.FeatureLastUsedInfo_ACTIVE,
+					}).
+					Return([]*ftproto.Feature{{Id: "feature-id"}}, 0, int64(1), nil)
+				s.dbClient.(*dbmock.MockClient).EXPECT().RunInTransactionV2(
+					gomock.Any(), gomock.Any(),
+				).Do(func(ctx context.Context, fn func(ctx context.Context) error) {
+					_ = fn(ctx)
+				}).Return(statusCannotDeleteEnvironment.Err())
+			},
+			req: &proto.DeleteEnvironmentDataRequest{
+				EnvironmentIds: []string{"env-id"},
+			},
+			expectedErr: statusCannotDeleteEnvironment.Err(),
 		},
 		{
 			desc: "success with force",
@@ -1319,10 +1351,16 @@ func TestDeleteEnvironmentV2Data(t *testing.T) {
 				featuresCache := cachev3mock.NewMockFeaturesCache(mockController)
 				segmentUsersCache := cachev3mock.NewMockSegmentUsersCache(mockController)
 				apiKeyCache := cachev3mock.NewMockEnvironmentAPIKeyCache(mockController)
+				experimentsCache := cachev3mock.NewMockExperimentsCache(mockController)
+				holdoutGroupCache := cachev3mock.NewMockHoldoutGroupCache(mockController)
+				holdoutMeasuredGroupsCache := cachev3mock.NewMockHoldoutMeasuredGroupsCache(mockController)
 				s.sdkCaches = &sdkCaches{
-					features:          featuresCache,
-					segmentUsers:      segmentUsersCache,
-					environmentAPIKey: apiKeyCache,
+					features:              featuresCache,
+					segmentUsers:          segmentUsersCache,
+					environmentAPIKey:     apiKeyCache,
+					experiments:           experimentsCache,
+					holdoutGroup:          holdoutGroupCache,
+					holdoutMeasuredGroups: holdoutMeasuredGroupsCache,
 				}
 				s.accountStorage.(*accstoragemock.MockAccountStorage).EXPECT().
 					ListAPIKeys(gomock.Any(), gomock.Any()).
@@ -1332,6 +1370,9 @@ func TestDeleteEnvironmentV2Data(t *testing.T) {
 				apiKeyCache.EXPECT().Evict("secret-1").Return(nil)
 				segmentUsersCache.EXPECT().Evict("seg-1", "env-id").Return(nil)
 				featuresCache.EXPECT().Evict("env-id").Return(nil)
+				experimentsCache.EXPECT().Evict("env-id").Return(nil)
+				holdoutGroupCache.EXPECT().Evict("env-id").Return(nil)
+				holdoutMeasuredGroupsCache.EXPECT().Evict("env-id").Return(nil)
 				s.environmentStorage.(*storagemock.MockEnvironmentStorage).EXPECT().
 					GetEnvironmentV2(gomock.Any(), "env-id").
 					Return(&domain.EnvironmentV2{

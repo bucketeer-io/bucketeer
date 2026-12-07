@@ -20,7 +20,6 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/jinzhu/copier"
 	"go.uber.org/zap"
@@ -40,12 +39,12 @@ import (
 	accountproto "github.com/bucketeer-io/bucketeer/v2/proto/account"
 	environmentproto "github.com/bucketeer-io/bucketeer/v2/proto/environment"
 	eventproto "github.com/bucketeer-io/bucketeer/v2/proto/event/domain"
+	featureproto "github.com/bucketeer-io/bucketeer/v2/proto/feature"
 )
 
 var (
 	maxOrganizationNameLength = 50
 	organizationUrlCodeRegex  = regexp.MustCompile("^[a-z0-9-]{1,50}$")
-	featureActiveDays         = 7 * 24 * time.Hour
 
 	targetEntitiesInEnvironment = []string{
 		"subscription",
@@ -1384,18 +1383,24 @@ func (s *EnvironmentService) checkRunningFeaturesInEnvironments(
 	if len(environmentIDs) == 0 {
 		return false, nil
 	}
-	flui, err := s.fluiStorage.SelectFeatureLastUsedInfos(ctx, ftstorage.SelectFeatureLastUsedInfosParams{
-		EnvironmentIDs: environmentIDs,
-		LastUsedAfter:  time.Now().Add(-featureActiveDays).Unix(),
-	})
-	if err != nil {
-		s.logger.Error("Could not list feature last used infos",
-			zap.Error(err),
-			zap.Strings("environmentIDs", environmentIDs),
-		)
-		return false, err
+	for _, environmentID := range environmentIDs {
+		features, _, _, err := s.featureStorage.ListFeatures(ctx, ftstorage.ListFeaturesParams{
+			PageSize:      1,
+			EnvironmentID: environmentID,
+			Status:        featureproto.FeatureLastUsedInfo_ACTIVE,
+		})
+		if err != nil {
+			s.logger.Error("Could not list active features",
+				zap.Error(err),
+				zap.String("environmentID", environmentID),
+			)
+			return false, err
+		}
+		if len(features) > 0 {
+			return true, nil
+		}
 	}
-	return len(flui) > 0, nil
+	return false, nil
 }
 
 func (s *EnvironmentService) countTargetDeletionEntitiesInOrganizations(
