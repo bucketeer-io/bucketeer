@@ -231,7 +231,8 @@ func failLoad(messages []publisher.Message, errs map[string]error) []publisher.M
 // linkEvaluations returns the evaluations linked to experiments (DWH) and auto ops rules (OPS).
 // An evaluation is linked to experiments by the experiment of its flag or by the holdout rule.
 // An experiment that is not bound to a strategy links every evaluation of its flag version.
-// One that is bound links the evaluations it counts.
+// One that is bound links the evaluations it can count, whatever their timestamp:
+// the subscriber tests the window of the experiment.
 // The auto ops rules are matched apart from both.
 // The enrollment rule and the holdout rule are applied only when the topic they decide for is configured.
 func (p *LinkedEventPublisher) linkEvaluations(
@@ -251,18 +252,17 @@ func (p *LinkedEventPublisher) linkEvaluations(
 		} else if p.topics.EvaluationDWH != nil {
 			if experiments.enrollsEvaluation(key, e) {
 				dwh = append(dwh, m)
-			} else {
-				if experiments.hasBoundExperiment(key) {
-					notEnrolled++
-				}
+			} else if match := experiments.matchHoldoutEvaluation(e); match != linkedHoldoutNoMatch {
 				// The holdout rule publishes the events it needs on its own
-				if match := experiments.matchHoldoutEvaluation(e); match != linkedHoldoutNoMatch {
-					dwh = append(dwh, m)
-					holdoutLinked++
-					if match == linkedHoldoutUnreadMatch {
-						holdoutGroupNotRead++
-					}
+				dwh = append(dwh, m)
+				holdoutLinked++
+				if match == linkedHoldoutUnreadMatch {
+					holdoutGroupNotRead++
 				}
+			} else if experiments.hasBoundExperiment(key) {
+				// Kept off the topic: no experiment of the flag version can
+				// count the event, and no holdout group needs it.
+				notEnrolled++
 			}
 		}
 		if autoOpsRules.hasFeature(e.FeatureId + ":" + e.VariationId) {

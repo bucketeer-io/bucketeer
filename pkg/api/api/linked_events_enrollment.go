@@ -23,11 +23,12 @@ import (
 )
 
 const (
-	// codeEnrollmentNotEnrolled counts the evaluation events that have the
-	// flag version of an experiment bound to a strategy, and that no
-	// experiment of that flag version can count. codeEnrollmentOutOfAudience
-	// counts the goal events the audience of the bound strategies kept off
-	// the dedicated topic.
+	// codeEnrollmentNotEnrolled counts the evaluation events kept off the
+	// dedicated topic that have the flag version of an experiment bound to
+	// a strategy: no experiment of that flag version can count them, and no
+	// holdout group needs them. codeEnrollmentOutOfAudience counts the goal
+	// events the audience of the bound strategies kept off the dedicated
+	// topic.
 	codeEnrollmentNotEnrolled   = "NotEnrolled"
 	codeEnrollmentOutOfAudience = "OutOfAudience"
 )

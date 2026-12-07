@@ -649,6 +649,44 @@ func TestLinkedEventPublisherEnrollmentCounters(t *testing.T) {
 	}
 }
 
+// An event that is not enrolled and that the holdout rule publishes is not
+// kept off the topic, and is not counted as one. The counters are shared by
+// the package, so this test is not parallel.
+func TestLinkedEventPublisherEnrollmentCounterLeavesOutWhatTheHoldoutRulePublishes(t *testing.T) {
+	group := newLinkedHoldoutHashGroup()
+	group.Features = []*ftproto.HoldoutGroupFeature{
+		{FeatureId: linkedBoundFlagID, AddedAt: linkedHoldoutStartAt - 100},
+	}
+	measured := func(id string) bool {
+		return evaluation.IsHeldOut(group, &userproto.User{Id: id}, nil) ||
+			evaluation.IsInHoldoutComparisonRange(group, id)
+	}
+	measuredIn := linkedBoundUser(t, func(id string) bool { return measured(id) && isInLinkedBoundAudience(id) })
+	outsideIn := linkedBoundUser(t, func(id string) bool { return !measured(id) && isInLinkedBoundAudience(id) })
+	byDefault := func(e *eventproto.EvaluationEvent) { e.Reason = &ftproto.Reason{Type: ftproto.Reason_DEFAULT} }
+	evaluations := []publisher.Message{
+		newLinkedBoundEvaluation(t, "measured-enrolled", measuredIn, nil),
+		newLinkedBoundEvaluation(t, "measured-other-strategy", measuredIn, byDefault),
+		newLinkedBoundEvaluation(t, "outside-enrolled", outsideIn, nil),
+		newLinkedBoundEvaluation(t, "outside-other-strategy", outsideIn, byDefault),
+	}
+	m := newLinkedTestMocks(gomock.NewController(t))
+	m.expectRedis(t, &experimentproto.Experiments{Experiments: []*experimentproto.Experiment{
+		newLinkedBoundExperiment(linkedBoundRuleID), newLinkedHoldoutExperiment(group),
+	}}, &aoproto.AutoOpsRules{})
+	m.expectMeasuredGroups(t, group)
+	m.expectPublish(nil)
+	lp := newLinkedHoldoutPublisher(m)
+	notEnrolled := linkedEnrollmentEventCounter.WithLabelValues(typeEvaluation, codeEnrollmentNotEnrolled)
+	before := testutil.ToFloat64(notEnrolled)
+	assert.Empty(t, lp.Publish(context.Background(), linkedTestEnvID, nil, evaluations))
+	assert.Equal(t, sortedLinkedIDs([]string{
+		"measured-enrolled", "measured-other-strategy", "outside-enrolled",
+	}), m.published[topicEvaluationDWH])
+	// Only the event that was not published is counted.
+	assert.Equal(t, float64(1), testutil.ToFloat64(notEnrolled)-before)
+}
+
 func TestBuildEnrollmentTargets(t *testing.T) {
 	t.Parallel()
 	notBound := &experimentproto.Experiment{
