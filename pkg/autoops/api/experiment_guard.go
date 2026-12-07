@@ -25,6 +25,8 @@ import (
 	v2as "github.com/bucketeer-io/bucketeer/v2/pkg/autoops/storage/v2"
 	pkgErr "github.com/bucketeer-io/bucketeer/v2/pkg/error"
 	"github.com/bucketeer-io/bucketeer/v2/pkg/experiment/stopper"
+	v2es "github.com/bucketeer-io/bucketeer/v2/pkg/experiment/storage/v2"
+	v2fs "github.com/bucketeer-io/bucketeer/v2/pkg/feature/storage/v2"
 	"github.com/bucketeer-io/bucketeer/v2/pkg/log"
 	autoopsproto "github.com/bucketeer-io/bucketeer/v2/proto/autoops"
 	eventproto "github.com/bucketeer-io/bucketeer/v2/proto/event/domain"
@@ -46,6 +48,9 @@ var statusScheduleBeforeExperimentStop = api.NewGRPCStatus(
 //
 // A rule of another type is never rejected: nobody knows in advance whether
 // an event rate rule fires.
+//
+// It runs in the transaction that creates the rule and must be its first
+// read: see lockFlagAndListExperiments.
 func (s *AutoOpsService) checkScheduleAgainstExperiments(
 	ctx context.Context,
 	rule *domain.AutoOpsRule,
@@ -61,27 +66,28 @@ func (s *AutoOpsService) checkScheduleAgainstExperiments(
 	if next == 0 {
 		return nil
 	}
-	experiments, err := s.listWaitingOrRunningExperiments(ctx, rule.FeatureId, environmentID)
+	experiments, err := s.lockFlagAndListExperiments(ctx, rule.FeatureId, environmentID)
 	if err != nil {
 		return err
 	}
 	return checkExecutionAgainstExperiments(next, experiments)
 }
 
-// listExperimentsForScheduleUpdate returns the waiting and running
-// experiments of the flag of a schedule, when the request adds or changes a
-// clause of that schedule. Every other update gets none: an update that only
-// deletes clauses cannot make the schedule run earlier.
+// flagOfScheduleUpdate tells whether the transaction of the update has to
+// lock the flag of the rule, and returns the ID of that flag. It does when
+// the request adds or changes a clause of a schedule. Every other update is
+// not checked: an update that only deletes clauses cannot make the schedule
+// run earlier, and a rule of another type is never rejected.
 //
-// UpdateAutoOpsRule calls it before its transaction and checks the updated
-// rule against the result inside it. The experiments come from the experiment
-// service, and a transaction must not hold its database connection while it
-// waits for another service. The rule is read here only to know its flag;
-// a rule that is missing or completed is left to the transaction to reject.
-func (s *AutoOpsService) listExperimentsForScheduleUpdate(
+// UpdateAutoOpsRule calls it before its transaction, because the transaction
+// must lock the flag before it reads anything, the rule included: see
+// lockFlagAndListExperiments. It answers from what never changes in a rule,
+// its flag and its type. A rule that does not exist needs no lock: the
+// transaction rejects it.
+func (s *AutoOpsService) flagOfScheduleUpdate(
 	ctx context.Context,
 	req *autoopsproto.UpdateAutoOpsRuleRequest,
-) ([]*experimentproto.Experiment, error) {
+) (featureID string, lock bool, err error) {
 	addsOrChangesClause := false
 	for _, c := range req.DatetimeClauseChanges {
 		if c.ChangeType != autoopsproto.ChangeType_DELETE {
@@ -90,12 +96,12 @@ func (s *AutoOpsService) listExperimentsForScheduleUpdate(
 		}
 	}
 	if !addsOrChangesClause {
-		return nil, nil
+		return "", false, nil
 	}
 	rule, err := s.autoOpsStorage.GetAutoOpsRule(ctx, req.Id, req.EnvironmentId)
 	if err != nil {
 		if errors.Is(err, v2as.ErrAutoOpsRuleNotFound) {
-			return nil, nil
+			return "", false, nil
 		}
 		s.logger.Error(
 			"Failed to get auto ops rule",
@@ -105,18 +111,17 @@ func (s *AutoOpsService) listExperimentsForScheduleUpdate(
 				zap.String("id", req.Id),
 			)...,
 		)
-		return nil, api.NewGRPCStatus(err).Err()
+		return "", false, api.NewGRPCStatus(err).Err()
 	}
-	if rule.OpsType != autoopsproto.OpsType_SCHEDULE || rule.IsFinished() || rule.IsStopped() {
-		return nil, nil
+	if rule.OpsType != autoopsproto.OpsType_SCHEDULE {
+		return "", false, nil
 	}
-	return s.listWaitingOrRunningExperiments(ctx, rule.FeatureId, req.EnvironmentId)
+	return rule.FeatureId, true, nil
 }
 
 // checkUpdatedScheduleAgainstExperiments is checkScheduleAgainstExperiments
 // for a rule that an update has just changed, against the experiments that
-// listExperimentsForScheduleUpdate returned. It calls no other service, so it
-// can run inside the transaction of the update.
+// lockFlagAndListExperiments returned at the start of the transaction.
 func (s *AutoOpsService) checkUpdatedScheduleAgainstExperiments(
 	ctx context.Context,
 	updated *domain.AutoOpsRule,
@@ -157,13 +162,43 @@ func (s *AutoOpsService) nextExecutionTime(
 	return next, nil
 }
 
-func (s *AutoOpsService) listWaitingOrRunningExperiments(
+// lockFlagAndListExperiments takes the row lock of the flag, which the
+// transaction then holds until it ends, and returns the waiting and running
+// experiments of the flag. It must be the first read of the transaction.
+//
+// The lock is what makes the check of a schedule against the experiments of
+// its flag and the write of the schedule one step. Creating an experiment, or
+// moving its period, takes the same lock before it looks at the schedules of
+// the flag, so of a schedule and an experiment that are written at the same
+// moment, the second one waits for the first to commit and then sees it.
+// Without the lock both could look before either had written, and both would
+// be accepted.
+//
+// It comes first because of what a transaction can see. A plain read can see
+// only what was committed before the first plain read of its transaction, so
+// a transaction that read before it waited for the lock would not see the
+// experiment that was committed in the meantime.
+//
+// The experiments are read from the storage, on the connection of the
+// transaction, and not from the experiment service: a transaction must not
+// hold its connection and the lock of the flag while it waits for another
+// service.
+//
+// A flag that does not exist has no experiment, and nothing is locked.
+// An error is returned as it is, for the caller to log and convert.
+func (s *AutoOpsService) lockFlagAndListExperiments(
 	ctx context.Context,
 	featureID, environmentID string,
 ) ([]*experimentproto.Experiment, error) {
-	resp, err := s.experimentClient.ListExperiments(ctx, &experimentproto.ListExperimentsRequest{
-		FeatureId:     featureID,
-		EnvironmentId: environmentID,
+	if _, err := s.featureStorage.GetFeatureForUpdate(ctx, featureID, environmentID); err != nil {
+		if errors.Is(err, v2fs.ErrFeatureNotFound) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	experiments, _, _, err := s.experimentStorage.ListExperiments(ctx, v2es.ListExperimentsParams{
+		EnvironmentID: environmentID,
+		FeatureID:     featureID,
 		Statuses: []experimentproto.Experiment_Status{
 			experimentproto.Experiment_WAITING,
 			experimentproto.Experiment_RUNNING,
@@ -175,17 +210,9 @@ func (s *AutoOpsService) listWaitingOrRunningExperiments(
 		},
 	})
 	if err != nil {
-		s.logger.Error(
-			"Failed to list experiments",
-			log.FieldsFromIncomingContext(ctx).AddFields(
-				zap.Error(err),
-				zap.String("environmentId", environmentID),
-				zap.String("featureId", featureID),
-			)...,
-		)
-		return nil, statusInternal.Err()
+		return nil, err
 	}
-	return resp.Experiments, nil
+	return experiments, nil
 }
 
 // checkExecutionAgainstExperiments rejects a schedule whose next execution,

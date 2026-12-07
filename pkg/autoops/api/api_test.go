@@ -34,6 +34,7 @@ import (
 	mockAutoOpsStorage "github.com/bucketeer-io/bucketeer/v2/pkg/autoops/storage/v2/mock"
 	bkterr "github.com/bucketeer-io/bucketeer/v2/pkg/error"
 	experimentclientmock "github.com/bucketeer-io/bucketeer/v2/pkg/experiment/client/mock"
+	mockExperimentStorage "github.com/bucketeer-io/bucketeer/v2/pkg/experiment/storage/v2/mock"
 	featureclientmock "github.com/bucketeer-io/bucketeer/v2/pkg/feature/client/mock"
 	ftdomain "github.com/bucketeer-io/bucketeer/v2/pkg/feature/domain"
 	mockFeatureStorage "github.com/bucketeer-io/bucketeer/v2/pkg/feature/storage/v2/mock"
@@ -82,6 +83,7 @@ func TestNewAutoOpsService(t *testing.T) {
 		prStorageMock,
 		opsCountStorageMock,
 		featureStorageMock,
+		mockExperimentStorage.NewMockExperimentStorage(mockController),
 		featureClientMock,
 		experimentClientMock,
 		accountClientMock,
@@ -659,8 +661,8 @@ func TestUpdateAutoOpsRuleMySQL(t *testing.T) {
 		{
 			desc: "err: storage write fails, event is not published",
 			setup: func(s *AutoOpsService) {
-				// The rule is read before the transaction, to list the experiments of
-				// its flag, and again inside it.
+				// The rule is read before the transaction, to know which flag to lock,
+				// and again inside it.
 				expectNoExperiment(s)
 				existingClause, _ := anypb.New(&autoopsproto.DatetimeClause{
 					Time:       selfMatchTime,
@@ -708,8 +710,8 @@ func TestUpdateAutoOpsRuleMySQL(t *testing.T) {
 		{
 			desc: "err: commit fails, event is not published",
 			setup: func(s *AutoOpsService) {
-				// The rule is read before the transaction, to list the experiments of
-				// its flag, and again inside it.
+				// The rule is read before the transaction, to know which flag to lock,
+				// and again inside it.
 				expectNoExperiment(s)
 				existingClause, _ := anypb.New(&autoopsproto.DatetimeClause{
 					Time:       selfMatchTime,
@@ -760,8 +762,8 @@ func TestUpdateAutoOpsRuleMySQL(t *testing.T) {
 		{
 			desc: "err: publish fails after commit",
 			setup: func(s *AutoOpsService) {
-				// The rule is read before the transaction, to list the experiments of
-				// its flag, and again inside it.
+				// The rule is read before the transaction, to know which flag to lock,
+				// and again inside it.
 				expectNoExperiment(s)
 				existingClause, _ := anypb.New(&autoopsproto.DatetimeClause{
 					Time:       selfMatchTime,
@@ -811,8 +813,8 @@ func TestUpdateAutoOpsRuleMySQL(t *testing.T) {
 		{
 			desc: "success",
 			setup: func(s *AutoOpsService) {
-				// The rule is read before the transaction, to list the experiments of
-				// its flag, and again inside it.
+				// The rule is read before the transaction, to know which flag to lock,
+				// and again inside it.
 				expectNoExperiment(s)
 				s.autoOpsStorage.(*mockAutoOpsStorage.MockAutoOpsRuleStorage).EXPECT().GetAutoOpsRule(
 					gomock.Any(), gomock.Any(), gomock.All(),
@@ -870,8 +872,8 @@ func TestUpdateAutoOpsRuleMySQL(t *testing.T) {
 		{
 			desc: "success: UPDATE clause with same time does not trigger self-duplicate",
 			setup: func(s *AutoOpsService) {
-				// The rule is read before the transaction, to list the experiments of
-				// its flag, and again inside it.
+				// The rule is read before the transaction, to know which flag to lock,
+				// and again inside it.
 				expectNoExperiment(s)
 				existingClause, _ := anypb.New(&autoopsproto.DatetimeClause{
 					Time:       selfMatchTime,
@@ -1516,7 +1518,7 @@ func TestExecuteAutoOpsRuleMySQL(t *testing.T) {
 			desc: "err: publish fails after commit",
 			setup: func(s *AutoOpsService) {
 				// The operation changes the flag, so the experiments of the flag are looked up.
-				expectNoExperiment(s)
+				expectNoExperimentToStop(s)
 				s.autoOpsStorage.(*mockAutoOpsStorage.MockAutoOpsRuleStorage).EXPECT().GetAutoOpsRule(
 					gomock.Any(), gomock.Any(), gomock.Any(),
 				).Return(newExecutableEnableRule(), nil).AnyTimes()
@@ -1556,7 +1558,7 @@ func TestExecuteAutoOpsRuleMySQL(t *testing.T) {
 			desc: "err: every publish fails after commit, all errors are returned",
 			setup: func(s *AutoOpsService) {
 				// The operation changes the flag, so the experiments of the flag are looked up.
-				expectNoExperiment(s)
+				expectNoExperimentToStop(s)
 				s.autoOpsStorage.(*mockAutoOpsStorage.MockAutoOpsRuleStorage).EXPECT().GetAutoOpsRule(
 					gomock.Any(), gomock.Any(), gomock.Any(),
 				).Return(newExecutableEnableRule(), nil).AnyTimes()
@@ -1598,7 +1600,7 @@ func TestExecuteAutoOpsRuleMySQL(t *testing.T) {
 			desc: "success: feature event and rule event are published after commit",
 			setup: func(s *AutoOpsService) {
 				// The operation changes the flag, so the experiments of the flag are looked up.
-				expectNoExperiment(s)
+				expectNoExperimentToStop(s)
 				s.autoOpsStorage.(*mockAutoOpsStorage.MockAutoOpsRuleStorage).EXPECT().GetAutoOpsRule(
 					gomock.Any(), gomock.Any(), gomock.Any(),
 				).Return(newExecutableEnableRule(), nil).AnyTimes()
@@ -1668,7 +1670,7 @@ func TestExecuteAutoOpsRuleMySQL(t *testing.T) {
 			desc: "success: no rows affected, only the feature event is published",
 			setup: func(s *AutoOpsService) {
 				// The operation changes the flag, so the experiments of the flag are looked up.
-				expectNoExperiment(s)
+				expectNoExperimentToStop(s)
 				s.autoOpsStorage.(*mockAutoOpsStorage.MockAutoOpsRuleStorage).EXPECT().GetAutoOpsRule(
 					gomock.Any(), gomock.Any(), gomock.Any(),
 				).Return(newExecutableEnableRule(), nil).AnyTimes()
@@ -1789,16 +1791,17 @@ func createAutoOpsService(c *gomock.Controller) *AutoOpsService {
 	p := publishermock.NewMockPublisher(c)
 	logger := zap.NewNop()
 	return &AutoOpsService{
-		dbClient:         dbmock.NewMockClient(c),
-		featureStorage:   mockFeatureStorage.NewMockFeatureStorage(c),
-		autoOpsStorage:   mockAutoOpsStorage.NewMockAutoOpsRuleStorage(c),
-		prStorage:        mockAutoOpsStorage.NewMockProgressiveRolloutStorage(c),
-		opsCountStorage:  mockOpsCountStorage.NewMockOpsCountStorage(c),
-		featureClient:    featureClientMock,
-		experimentClient: experimentClientMock,
-		accountClient:    accountClientMock,
-		authClient:       authClientMock,
-		publisher:        p,
+		dbClient:          dbmock.NewMockClient(c),
+		featureStorage:    mockFeatureStorage.NewMockFeatureStorage(c),
+		experimentStorage: mockExperimentStorage.NewMockExperimentStorage(c),
+		autoOpsStorage:    mockAutoOpsStorage.NewMockAutoOpsRuleStorage(c),
+		prStorage:         mockAutoOpsStorage.NewMockProgressiveRolloutStorage(c),
+		opsCountStorage:   mockOpsCountStorage.NewMockOpsCountStorage(c),
+		featureClient:     featureClientMock,
+		experimentClient:  experimentClientMock,
+		accountClient:     accountClientMock,
+		authClient:        authClientMock,
+		publisher:         p,
 		opts: &options{
 			logger: zap.NewNop(),
 		},

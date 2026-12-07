@@ -35,6 +35,7 @@ import (
 	v2as "github.com/bucketeer-io/bucketeer/v2/pkg/autoops/storage/v2"
 	domainevent "github.com/bucketeer-io/bucketeer/v2/pkg/domainevent/domain"
 	experimentclient "github.com/bucketeer-io/bucketeer/v2/pkg/experiment/client"
+	v2es "github.com/bucketeer-io/bucketeer/v2/pkg/experiment/storage/v2"
 	featureclient "github.com/bucketeer-io/bucketeer/v2/pkg/feature/client"
 	v2fs "github.com/bucketeer-io/bucketeer/v2/pkg/feature/storage/v2"
 	"github.com/bucketeer-io/bucketeer/v2/pkg/log"
@@ -62,18 +63,21 @@ func WithLogger(l *zap.Logger) Option {
 }
 
 type AutoOpsService struct {
-	dbClient         database.Client
-	opsCountStorage  v2os.OpsCountStorage
-	autoOpsStorage   v2as.AutoOpsRuleStorage
-	prStorage        v2as.ProgressiveRolloutStorage
-	featureStorage   v2fs.FeatureStorage
-	featureClient    featureclient.Client
-	experimentClient experimentclient.Client
-	accountClient    accountclient.Client
-	authClient       authclient.Client
-	publisher        publisher.Publisher
-	opts             *options
-	logger           *zap.Logger
+	dbClient        database.Client
+	opsCountStorage v2os.OpsCountStorage
+	autoOpsStorage  v2as.AutoOpsRuleStorage
+	prStorage       v2as.ProgressiveRolloutStorage
+	featureStorage  v2fs.FeatureStorage
+	// experimentStorage is read in the transactions that write a schedule,
+	// to check the schedule against the experiments of its flag.
+	experimentStorage v2es.ExperimentStorage
+	featureClient     featureclient.Client
+	experimentClient  experimentclient.Client
+	accountClient     accountclient.Client
+	authClient        authclient.Client
+	publisher         publisher.Publisher
+	opts              *options
+	logger            *zap.Logger
 }
 
 func NewAutoOpsService(
@@ -82,6 +86,7 @@ func NewAutoOpsService(
 	prStorage v2as.ProgressiveRolloutStorage,
 	opsCountStorage v2os.OpsCountStorage,
 	featureStorage v2fs.FeatureStorage,
+	experimentStorage v2es.ExperimentStorage,
 	featureClient featureclient.Client,
 	experimentClient experimentclient.Client,
 	accountClient accountclient.Client,
@@ -96,18 +101,19 @@ func NewAutoOpsService(
 		opt(dopts)
 	}
 	return &AutoOpsService{
-		dbClient:         dbClient,
-		opsCountStorage:  opsCountStorage,
-		featureStorage:   featureStorage,
-		autoOpsStorage:   autoOpsStorage,
-		prStorage:        prStorage,
-		featureClient:    featureClient,
-		experimentClient: experimentClient,
-		accountClient:    accountClient,
-		authClient:       authClient,
-		publisher:        publisher,
-		opts:             dopts,
-		logger:           dopts.logger.Named("api"),
+		dbClient:          dbClient,
+		opsCountStorage:   opsCountStorage,
+		featureStorage:    featureStorage,
+		experimentStorage: experimentStorage,
+		autoOpsStorage:    autoOpsStorage,
+		prStorage:         prStorage,
+		featureClient:     featureClient,
+		experimentClient:  experimentClient,
+		accountClient:     accountClient,
+		authClient:        authClient,
+		publisher:         publisher,
+		opts:              dopts,
+		logger:            dopts.logger.Named("api"),
 	}
 }
 
@@ -145,9 +151,6 @@ func (s *AutoOpsService) CreateAutoOpsRule(
 		)
 		return nil, api.NewGRPCStatus(err).Err()
 	}
-	if err := s.checkScheduleAgainstExperiments(ctx, autoOpsRule, req.EnvironmentId); err != nil {
-		return nil, err
-	}
 	opsEventRateClauses, err := autoOpsRule.ExtractOpsEventRateClauses()
 	if err != nil {
 		s.logger.Error(
@@ -175,6 +178,9 @@ func (s *AutoOpsService) CreateAutoOpsRule(
 
 	var event *eventproto.Event
 	err = s.dbClient.RunInTransactionV2(ctx, func(contextWithTx context.Context) error {
+		if err := s.checkScheduleAgainstExperiments(contextWithTx, autoOpsRule, req.EnvironmentId); err != nil {
+			return err
+		}
 		var err error
 		event, err = domainevent.NewEvent(
 			editor,
@@ -201,6 +207,9 @@ func (s *AutoOpsService) CreateAutoOpsRule(
 	if err != nil {
 		if errors.Is(err, v2as.ErrAutoOpsRuleAlreadyExists) {
 			return nil, statusAlreadyExists.Err()
+		}
+		if errors.Is(err, statusScheduleBeforeExperimentStop.Err()) {
+			return nil, statusScheduleBeforeExperimentStop.Err()
 		}
 		s.logger.Error(
 			"Failed to create autoOps",
@@ -614,12 +623,20 @@ func (s *AutoOpsService) UpdateAutoOpsRule(
 			return nil, statusOpsEventRateClauseGoalNotFound.Err()
 		}
 	}
-	experiments, err := s.listExperimentsForScheduleUpdate(ctx, req)
+	flagID, lockFlag, err := s.flagOfScheduleUpdate(ctx, req)
 	if err != nil {
 		return nil, err
 	}
 	var event *eventproto.Event
 	err = s.dbClient.RunInTransactionV2(ctx, func(contextWithTx context.Context) error {
+		var experiments []*experimentproto.Experiment
+		if lockFlag {
+			var err error
+			experiments, err = s.lockFlagAndListExperiments(contextWithTx, flagID, req.EnvironmentId)
+			if err != nil {
+				return err
+			}
+		}
 		autoOpsRule, err := s.autoOpsStorage.GetAutoOpsRule(contextWithTx, req.Id, req.EnvironmentId)
 		if err != nil {
 			return err

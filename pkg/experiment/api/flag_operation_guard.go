@@ -22,8 +22,11 @@ import (
 
 	"github.com/bucketeer-io/bucketeer/v2/pkg/api/api"
 	autoopsdomain "github.com/bucketeer-io/bucketeer/v2/pkg/autoops/domain"
+	v2as "github.com/bucketeer-io/bucketeer/v2/pkg/autoops/storage/v2"
 	pkgErr "github.com/bucketeer-io/bucketeer/v2/pkg/error"
+	"github.com/bucketeer-io/bucketeer/v2/pkg/experiment/domain"
 	v2es "github.com/bucketeer-io/bucketeer/v2/pkg/experiment/storage/v2"
+	v2fs "github.com/bucketeer-io/bucketeer/v2/pkg/feature/storage/v2"
 	"github.com/bucketeer-io/bucketeer/v2/pkg/log"
 	autoopsproto "github.com/bucketeer-io/bucketeer/v2/proto/autoops"
 	proto "github.com/bucketeer-io/bucketeer/v2/proto/experiment"
@@ -53,49 +56,74 @@ var (
 )
 
 // checkFeatureAcceptsExperiment is the set of checks every new experiment
-// passes, whatever it measures. It rejects the experiment when:
+// passes before it is created, whatever it measures. It rejects the
+// experiment when:
 //   - the flag is disabled: it serves the off variation to everyone, and it
 //     cannot be enabled from the console once the experiment locks it;
 //   - the flag has a waiting or running progressive rollout, which changes
-//     the flag while the experiment runs;
-//   - the flag has a schedule that runs before the experiment stops.
+//     the flag while the experiment runs.
+//
+// The schedules of the flag are checked in the transaction that creates the
+// experiment: see checkNoScheduleBeforeStop.
 func (s *experimentService) checkFeatureAcceptsExperiment(
 	ctx context.Context,
 	feature *featureproto.Feature,
 	environmentID string,
-	stopAt int64,
 ) error {
 	if !feature.Enabled {
 		return statusFeatureDisabled.Err()
 	}
-	if err := s.checkNoWaitingOrRunningProgressiveRollout(ctx, feature.Id, environmentID); err != nil {
-		return err
-	}
-	return s.checkNoScheduleBeforeStop(ctx, feature.Id, environmentID, stopAt)
+	return s.checkNoWaitingOrRunningProgressiveRollout(ctx, feature.Id, environmentID)
 }
 
-// checkScheduleOnPeriodChange runs the schedule check again when the request
-// moves the period of an experiment that is still waiting or running, because
-// a schedule that was after the old stop time can be before the new one.
-// Only a period set by the request counts. A status change that moves the
-// start time, as when the experiment starts, is never rejected here.
+// lockFlag takes the row lock of the flag, which the transaction then holds
+// until it ends. It must be the first read of the transaction.
 //
-// It runs before the transaction that updates the experiment, and reads the
-// experiment on its own, so that the transaction does not hold its database
-// connection while this check waits for the auto ops service. It only answers
-// whether a schedule is in the way: an experiment that is missing, or that
-// the request cannot update, is left to the transaction to reject.
-func (s *experimentService) checkScheduleOnPeriodChange(
+// The lock is what makes a check on the schedules of the flag and the write
+// of the experiment one step. Creating or changing a schedule takes the same
+// lock before it looks at the experiments of the flag, so of an experiment
+// and a schedule that are written at the same moment, the second one waits
+// for the first to commit and then sees it. Without the lock both could look
+// before either had written, and both would be accepted.
+//
+// It comes first because of what a transaction can see. A plain read can see
+// only what was committed before the first plain read of its transaction, so
+// a transaction that read before it waited for the lock would not see what
+// the other one committed in the meantime.
+//
+// A flag that does not exist has nothing to lock. An error is returned as it
+// is, for the caller to log and convert.
+func (s *experimentService) lockFlag(ctx context.Context, featureID, environmentID string) error {
+	_, err := s.featureStorage.GetFeatureForUpdate(ctx, featureID, environmentID)
+	if err != nil && !errors.Is(err, v2fs.ErrFeatureNotFound) {
+		return err
+	}
+	return nil
+}
+
+// flagOfPeriodUpdate tells whether the transaction of the update has to lock
+// the flag of the experiment, and returns the ID of that flag. It does when
+// the request sets a period. UpdateExperiment calls it before its
+// transaction, because the transaction must lock the flag before it reads
+// anything, the experiment included: see lockFlag.
+//
+// It answers from what never changes in an experiment. Whether the period
+// really moves, and whether that matters, is decided in the transaction, on
+// the experiment as it is under the lock: see checkScheduleOnPeriodChange.
+//
+// An experiment that does not exist, or that belongs to a holdout group,
+// needs no lock: the transaction rejects both.
+func (s *experimentService) flagOfPeriodUpdate(
 	ctx context.Context,
 	req *proto.UpdateExperimentRequest,
-) error {
+) (featureID string, lock bool, err error) {
 	if req.StartAt == nil || req.StopAt == nil {
-		return nil
+		return "", false, nil
 	}
 	current, err := s.experimentStorage.GetExperiment(ctx, req.Id, req.EnvironmentId)
 	if err != nil {
 		if errors.Is(err, v2es.ErrExperimentNotFound) {
-			return nil
+			return "", false, nil
 		}
 		s.logger.Error(
 			"Failed to get experiment",
@@ -105,30 +133,38 @@ func (s *experimentService) checkScheduleOnPeriodChange(
 				zap.String("id", req.Id),
 			)...,
 		)
-		return api.NewGRPCStatus(err).Err()
+		return "", false, api.NewGRPCStatus(err).Err()
 	}
 	if current.Kind == proto.Experiment_HOLDOUT {
+		return "", false, nil
+	}
+	return current.FeatureId, true, nil
+}
+
+// checkScheduleOnPeriodChange runs the schedule check again when the request
+// moves the period of an experiment that is still waiting or running, because
+// a schedule that was after the old stop time can be before the new one.
+// Only a period set by the request counts. A status change that moves the
+// start time, as when the experiment starts, is never rejected here.
+//
+// flagLocked is what flagOfPeriodUpdate answered. It is false when the
+// request sets no period, and the transaction then holds no lock.
+func (s *experimentService) checkScheduleOnPeriodChange(
+	ctx context.Context,
+	flagLocked bool,
+	current, updated *domain.Experiment,
+	environmentID string,
+) error {
+	if !flagLocked {
 		return nil
 	}
-	if req.StartAt.Value == current.StartAt && req.StopAt.Value == current.StopAt {
-		return nil
-	}
-	// The experiment as the request would leave it. Update returns a copy.
-	updated, err := current.Update(
-		req.Name,
-		req.Description,
-		req.StartAt,
-		req.StopAt,
-		req.Status,
-		req.Archived,
-	)
-	if err != nil {
+	if current.StartAt == updated.StartAt && current.StopAt == updated.StopAt {
 		return nil
 	}
 	if updated.Status != proto.Experiment_WAITING && updated.Status != proto.Experiment_RUNNING {
 		return nil
 	}
-	return s.checkNoScheduleBeforeStop(ctx, updated.FeatureId, req.EnvironmentId, updated.StopAt)
+	return s.checkNoScheduleBeforeStop(ctx, updated.FeatureId, environmentID, updated.StopAt)
 }
 
 func (s *experimentService) checkNoWaitingOrRunningProgressiveRollout(
@@ -167,27 +203,27 @@ func (s *experimentService) checkNoWaitingOrRunningProgressiveRollout(
 // checkNoScheduleBeforeStop rejects when a waiting or running schedule of the
 // flag still has an execution at or before stopAt. An event rate rule is not
 // checked: nobody knows in advance whether it fires.
+//
+// It runs in the transaction that writes the experiment, after lockFlag. It
+// reads the schedules from the storage, on the connection of the transaction,
+// and not from the auto ops service: a transaction must not hold its
+// connection and the lock of the flag while it waits for another service.
+//
+// An error that is not the rejection is returned as it is, for the caller to
+// log and convert.
 func (s *experimentService) checkNoScheduleBeforeStop(
 	ctx context.Context,
 	featureID, environmentID string,
 	stopAt int64,
 ) error {
-	resp, err := s.autoOpsClient.ListAutoOpsRules(ctx, &autoopsproto.ListAutoOpsRulesRequest{
-		EnvironmentId: environmentID,
-		FeatureIds:    []string{featureID},
+	rules, _, err := s.autoOpsRuleStorage.ListAutoOpsRules(ctx, v2as.ListAutoOpsRulesParams{
+		EnvironmentID: environmentID,
+		FeatureIDs:    []string{featureID},
 	})
 	if err != nil {
-		s.logger.Error(
-			"Failed to list auto ops rules",
-			log.FieldsFromIncomingContext(ctx).AddFields(
-				zap.Error(err),
-				zap.String("environmentId", environmentID),
-				zap.String("featureId", featureID),
-			)...,
-		)
-		return statusInternal.Err()
+		return err
 	}
-	for _, rule := range resp.AutoOpsRules {
+	for _, rule := range rules {
 		if rule.FeatureId != featureID || rule.Deleted {
 			continue
 		}
@@ -202,16 +238,7 @@ func (s *experimentService) checkNoScheduleBeforeStop(
 		// zero when every clause of the rule has been executed.
 		next, err := (&autoopsdomain.AutoOpsRule{AutoOpsRule: rule}).GetNextExecutionTime()
 		if err != nil {
-			s.logger.Error(
-				"Failed to get the next execution time of the auto ops rule",
-				log.FieldsFromIncomingContext(ctx).AddFields(
-					zap.Error(err),
-					zap.String("environmentId", environmentID),
-					zap.String("featureId", featureID),
-					zap.String("autoOpsRuleId", rule.Id),
-				)...,
-			)
-			return statusInternal.Err()
+			return err
 		}
 		if next > 0 && next <= stopAt {
 			return statusScheduleBeforeExperimentStop.Err()

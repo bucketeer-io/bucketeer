@@ -505,7 +505,7 @@ func TestOverlapsExperimentWithEnrollment(t *testing.T) {
 
 // createEnrollmentExperimentService is createExperimentService with a flag
 // that has rollout strategies. The flag is enabled and has no progressive
-// rollout and no schedule, so that it accepts one new experiment.
+// rollout, so that it accepts one new experiment.
 func createEnrollmentExperimentService(c *gomock.Controller) *experimentService {
 	s := createExperimentService(c, nil, nil, nil)
 	featureClient := featureclientmock.NewMockClient(c)
@@ -513,15 +513,18 @@ func createEnrollmentExperimentService(c *gomock.Controller) *experimentService 
 		&featureproto.GetFeatureResponse{Feature: newEnrollmentFeature()}, nil,
 	).AnyTimes()
 	s.featureClient = featureClient
-	expectFlagWithoutOperations(s)
+	expectNoProgressiveRollout(s)
 	return s
 }
 
 func TestCreateExperimentWithEnrollmentTarget(t *testing.T) {
 	t.Parallel()
 	ctx := createContextWithToken()
-	// expectCreated expects the experiment to be stored and published.
+	// expectCreated expects the experiment to be stored and published. The
+	// transaction that stores it first locks the flag and finds no schedule
+	// on it.
 	expectCreated := func(s *experimentService, stored **domain.Experiment) {
+		expectNoScheduleUnderFlagLock(s)
 		s.goalStorage.(*storagemock.MockGoalStorage).EXPECT().GetGoal(
 			gomock.Any(), gomock.Any(), gomock.Any(),
 		).Return(&domain.Goal{
@@ -773,12 +776,14 @@ func TestUpdateExperimentPeriodOverlap(t *testing.T) {
 		).Return(&domain.Experiment{Experiment: current}, nil)
 	}
 	// expectReadBeforeTransaction is what a request that sets a period does
-	// before the transaction: it reads the experiment once more, to check a
-	// new period against the schedules of the flag.
+	// more: it reads the experiment before the transaction, to know which
+	// flag the transaction locks. A period that moves is then checked
+	// against the schedules of the flag, after the other experiments.
 	expectReadBeforeTransaction := func(s *experimentService, current *experimentproto.Experiment) {
 		s.experimentStorage.(*storagemock.MockExperimentStorage).EXPECT().GetExperiment(
 			gomock.Any(), "id-1", "ns0",
 		).Return(&domain.Experiment{Experiment: current}, nil)
+		expectFlagLock(s, "fid", "ns0")
 	}
 	expectUpdated := func(s *experimentService, stored **domain.Experiment) {
 		s.experimentStorage.(*storagemock.MockExperimentStorage).EXPECT().UpdateExperiment(
@@ -881,7 +886,6 @@ func TestUpdateExperimentPeriodOverlap(t *testing.T) {
 			desc: "a new period in the period of an experiment with an enrollment",
 			setup: func(s *experimentService, _ **domain.Experiment) {
 				expectReadBeforeTransaction(s, newCurrent(nil))
-				expectNoAutoOpsRule(s)
 				expectRead(s, newCurrent(nil))
 				expectOtherExperiments(s, newCurrent(nil), inNewPeriod(bound))
 			},
@@ -892,7 +896,6 @@ func TestUpdateExperimentPeriodOverlap(t *testing.T) {
 			desc: "a new period of an experiment with an enrollment, in the period of another",
 			setup: func(s *experimentService, _ **domain.Experiment) {
 				expectReadBeforeTransaction(s, newCurrent(bound))
-				expectNoAutoOpsRule(s)
 				expectRead(s, newCurrent(bound))
 				expectOtherExperiments(s, newCurrent(bound), inNewPeriod(nil))
 			},
@@ -936,7 +939,6 @@ func TestUpdateExperimentPeriodOverlap(t *testing.T) {
 			desc: "the experiments of the flag cannot be listed",
 			setup: func(s *experimentService, _ **domain.Experiment) {
 				expectReadBeforeTransaction(s, newCurrent(bound))
-				expectNoAutoOpsRule(s)
 				expectRead(s, newCurrent(bound))
 				s.experimentStorage.(*storagemock.MockExperimentStorage).EXPECT().ListExperiments(
 					gomock.Any(), gomock.Any(),
@@ -982,14 +984,14 @@ func TestUpdateExperimentListsTheExperimentsOfTheFlag(t *testing.T) {
 	).DoAndReturn(func(ctx context.Context, fn func(ctx context.Context) error) error {
 		return fn(ctx)
 	})
-	// The experiment is read before the transaction, to check the new period
-	// against the schedules of the flag, and again inside it.
+	// The experiment is read before the transaction, to know which flag the
+	// transaction locks, and again inside it.
 	s.experimentStorage.(*storagemock.MockExperimentStorage).EXPECT().GetExperiment(
 		gomock.Any(), "id-1", "ns0",
 	).Return(&domain.Experiment{Experiment: &experimentproto.Experiment{
 		Id: "id-1", FeatureId: "fid", StartAt: now + 10, StopAt: now + 20,
 	}}, nil).Times(2)
-	expectNoAutoOpsRule(s)
+	expectFlagLock(s, "fid", "ns0")
 	s.experimentStorage.(*storagemock.MockExperimentStorage).EXPECT().ListExperiments(
 		gomock.Any(),
 		v2es.ListExperimentsParams{

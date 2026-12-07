@@ -26,9 +26,11 @@ import (
 
 	accountclientmock "github.com/bucketeer-io/bucketeer/v2/pkg/account/client/mock"
 	autoopsclientmock "github.com/bucketeer-io/bucketeer/v2/pkg/autoops/client/mock"
+	autoopsstoragemock "github.com/bucketeer-io/bucketeer/v2/pkg/autoops/storage/v2/mock"
 	bkterr "github.com/bucketeer-io/bucketeer/v2/pkg/error"
 	storagemock "github.com/bucketeer-io/bucketeer/v2/pkg/experiment/storage/v2/mock"
 	featureclientmock "github.com/bucketeer-io/bucketeer/v2/pkg/feature/client/mock"
+	featurestoragemock "github.com/bucketeer-io/bucketeer/v2/pkg/feature/storage/v2/mock"
 	publishermock "github.com/bucketeer-io/bucketeer/v2/pkg/pubsub/publisher/mock"
 	"github.com/bucketeer-io/bucketeer/v2/pkg/rpc"
 	dbmock "github.com/bucketeer-io/bucketeer/v2/pkg/storage/v2/database/mock"
@@ -67,6 +69,8 @@ func TestNewExperimentService(t *testing.T) {
 		dbClientMock,
 		experimentStorageMock,
 		goalStorageMock,
+		featurestoragemock.NewMockFeatureStorage(mockController),
+		autoopsstoragemock.NewMockAutoOpsRuleStorage(mockController),
 		p,
 		WithLogger(logger),
 	)
@@ -143,14 +147,16 @@ func createExperimentService(c *gomock.Controller, specifiedEnvironmentId *strin
 	dbClientMock := dbmock.NewMockClient(c)
 	p := publishermock.NewMockPublisher(c)
 	return &experimentService{
-		featureClient:     featureClientMock,
-		accountClient:     accountClientMock,
-		autoOpsClient:     autoOpsClientMock,
-		dbClient:          dbClientMock,
-		experimentStorage: storagemock.NewMockExperimentStorage(c),
-		goalStorage:       storagemock.NewMockGoalStorage(c),
-		publisher:         p,
-		logger:            zap.NewNop().Named("api"),
+		featureClient:      featureClientMock,
+		accountClient:      accountClientMock,
+		autoOpsClient:      autoOpsClientMock,
+		dbClient:           dbClientMock,
+		experimentStorage:  storagemock.NewMockExperimentStorage(c),
+		goalStorage:        storagemock.NewMockGoalStorage(c),
+		featureStorage:     featurestoragemock.NewMockFeatureStorage(c),
+		autoOpsRuleStorage: autoopsstoragemock.NewMockAutoOpsRuleStorage(c),
+		publisher:          p,
+		logger:             zap.NewNop().Named("api"),
 	}
 }
 

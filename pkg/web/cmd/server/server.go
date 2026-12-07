@@ -1072,6 +1072,7 @@ func (s *server) Run(ctx context.Context, metrics metrics.Metrics, logger *zap.L
 		prStorage,
 		opsCountStorage,
 		featureStorage,
+		experimentStorage,
 		featureClient,
 		experimentClient,
 		accountClient,
@@ -1154,6 +1155,8 @@ func (s *server) Run(ctx context.Context, metrics metrics.Metrics, logger *zap.L
 		dbClient,
 		experimentStorage,
 		goalStorage,
+		featureStorage,
+		autoOpsStorage,
 		domainTopicPublisher,
 		experimentapi.WithLogger(logger),
 	)

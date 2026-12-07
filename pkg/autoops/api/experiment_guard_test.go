@@ -30,29 +30,89 @@ import (
 	v2as "github.com/bucketeer-io/bucketeer/v2/pkg/autoops/storage/v2"
 	mockAutoOpsStorage "github.com/bucketeer-io/bucketeer/v2/pkg/autoops/storage/v2/mock"
 	experimentclientmock "github.com/bucketeer-io/bucketeer/v2/pkg/experiment/client/mock"
+	v2es "github.com/bucketeer-io/bucketeer/v2/pkg/experiment/storage/v2"
+	mockExperimentStorage "github.com/bucketeer-io/bucketeer/v2/pkg/experiment/storage/v2/mock"
 	ftdomain "github.com/bucketeer-io/bucketeer/v2/pkg/feature/domain"
+	v2fs "github.com/bucketeer-io/bucketeer/v2/pkg/feature/storage/v2"
 	mockFeatureStorage "github.com/bucketeer-io/bucketeer/v2/pkg/feature/storage/v2/mock"
 	publishermock "github.com/bucketeer-io/bucketeer/v2/pkg/pubsub/publisher/mock"
 	dbmock "github.com/bucketeer-io/bucketeer/v2/pkg/storage/v2/database/mock"
 	autoopsproto "github.com/bucketeer-io/bucketeer/v2/proto/autoops"
 	eventproto "github.com/bucketeer-io/bucketeer/v2/proto/event/domain"
 	experimentproto "github.com/bucketeer-io/bucketeer/v2/proto/experiment"
+	featureproto "github.com/bucketeer-io/bucketeer/v2/proto/feature"
 )
+
+// errGuardStorage is what a storage returns when it fails in the tests of
+// this file.
+var errGuardStorage = errors.New("storage")
 
 // commentStoppedByAutoOperation is the comment that the audit log entry of a
 // stop caused by an auto operation carries.
 const commentStoppedByAutoOperation = "Stopped because an auto operation changed the feature flag"
 
-// expectNoExperiment makes the flag have no waiting or running experiment.
+// expectFlagLock expects the transaction to take the row lock of the flag.
+func expectFlagLock(s *AutoOpsService, featureID, environmentID any) *gomock.Call {
+	return s.featureStorage.(*mockFeatureStorage.MockFeatureStorage).EXPECT().GetFeatureForUpdate(
+		gomock.Any(), featureID, environmentID,
+	).Return(&ftdomain.Feature{Feature: &featureproto.Feature{Id: "fid"}}, nil)
+}
+
+// expectExperimentsUnderFlagLock is what the transaction of a schedule does
+// before anything else: it locks the flag, and only then reads the waiting
+// and running experiments of the flag. It returns the read, for a test to
+// order what comes after it.
+func expectExperimentsUnderFlagLock(
+	s *AutoOpsService,
+	featureID, environmentID string,
+	experiments ...*experimentproto.Experiment,
+) *gomock.Call {
+	lock := expectFlagLock(s, featureID, environmentID)
+	list := s.experimentStorage.(*mockExperimentStorage.MockExperimentStorage).EXPECT().ListExperiments(
+		gomock.Any(), waitingOrRunningExperimentsParams(featureID, environmentID),
+	).Return(experiments, len(experiments), int64(len(experiments)), nil)
+	gomock.InOrder(lock, list)
+	return list
+}
+
+// expectNoExperiment makes the flag, once locked, have no waiting or running
+// experiment.
 func expectNoExperiment(s *AutoOpsService) {
+	lock := expectFlagLock(s, gomock.Any(), gomock.Any())
+	list := s.experimentStorage.(*mockExperimentStorage.MockExperimentStorage).EXPECT().ListExperiments(
+		gomock.Any(), gomock.Any(),
+	).Return(nil, 0, int64(0), nil)
+	gomock.InOrder(lock, list)
+}
+
+// expectNoExperimentToStop makes the flag have no waiting or running
+// experiment when an executed operation looks for the ones to stop.
+func expectNoExperimentToStop(s *AutoOpsService) {
 	s.experimentClient.(*experimentclientmock.MockClient).EXPECT().ListExperiments(
 		gomock.Any(), gomock.Any(),
 	).Return(&experimentproto.ListExperimentsResponse{}, nil)
 }
 
-// waitingOrRunningExperimentsRequest is the list that the schedule check and
-// the stop both make: the waiting and running experiments of the flag in the
-// environment, without the ones that belong to a holdout group.
+// waitingOrRunningExperimentsParams is the list that the schedule check
+// makes: the waiting and running experiments of the flag in the environment,
+// without the ones that belong to a holdout group.
+func waitingOrRunningExperimentsParams(featureID, environmentID string) v2es.ListExperimentsParams {
+	return v2es.ListExperimentsParams{
+		EnvironmentID: environmentID,
+		FeatureID:     featureID,
+		Statuses: []experimentproto.Experiment_Status{
+			experimentproto.Experiment_WAITING,
+			experimentproto.Experiment_RUNNING,
+		},
+		Kinds: []experimentproto.Experiment_Kind{
+			experimentproto.Experiment_KIND_EXPERIMENT,
+		},
+	}
+}
+
+// waitingOrRunningExperimentsRequest is the list that the stop makes: the
+// waiting and running experiments of the flag in the environment, without the
+// ones that belong to a holdout group.
 func waitingOrRunningExperimentsRequest(featureID, environmentID string) *experimentproto.ListExperimentsRequest {
 	return &experimentproto.ListExperimentsRequest{
 		FeatureId:     featureID,
@@ -122,11 +182,13 @@ func TestCheckScheduleAgainstExperiments(t *testing.T) {
 		desc string
 		rule func(t *testing.T) *domain.AutoOpsRule
 		// experiments are the waiting and running experiments of the flag.
-		// When listed is false the experiments must not be listed at all: the
-		// mock rejects a call it does not expect.
+		// When listed is false the flag must not be locked and the
+		// experiments must not be listed at all: the mocks reject a call they
+		// do not expect.
 		listed      bool
 		experiments []*experimentproto.Experiment
-		listErr     error
+		// setup replaces the lock and the list of a case that is listed.
+		setup       func(s *AutoOpsService)
 		expectedErr error
 	}{
 		{
@@ -233,13 +295,39 @@ func TestCheckScheduleAgainstExperiments(t *testing.T) {
 			expectedErr: nil,
 		},
 		{
+			desc: "err: the flag cannot be locked, the experiments are not listed",
+			rule: func(t *testing.T) *domain.AutoOpsRule {
+				return newScheduleRule(t, oneTime(day(1)))
+			},
+			setup: func(s *AutoOpsService) {
+				expectFlagLock(s, "fid", "ns0").Return(nil, errGuardStorage)
+			},
+			expectedErr: errGuardStorage,
+		},
+		{
+			// No experiment can be on a flag that does not exist.
+			desc: "success: the flag does not exist, the experiments are not listed",
+			rule: func(t *testing.T) *domain.AutoOpsRule {
+				return newScheduleRule(t, oneTime(day(1)))
+			},
+			setup: func(s *AutoOpsService) {
+				expectFlagLock(s, "fid", "ns0").Return(nil, v2fs.ErrFeatureNotFound)
+			},
+			expectedErr: nil,
+		},
+		{
 			desc: "err: the experiments cannot be listed",
 			rule: func(t *testing.T) *domain.AutoOpsRule {
 				return newScheduleRule(t, oneTime(day(1)))
 			},
-			listed:      true,
-			listErr:     errors.New("unavailable"),
-			expectedErr: statusInternal.Err(),
+			setup: func(s *AutoOpsService) {
+				lock := expectFlagLock(s, "fid", "ns0")
+				list := s.experimentStorage.(*mockExperimentStorage.MockExperimentStorage).EXPECT().ListExperiments(
+					gomock.Any(), gomock.Any(),
+				).Return(nil, 0, int64(0), errGuardStorage)
+				gomock.InOrder(lock, list)
+			},
+			expectedErr: errGuardStorage,
 		},
 	}
 	for _, p := range patterns {
@@ -247,14 +335,11 @@ func TestCheckScheduleAgainstExperiments(t *testing.T) {
 			t.Parallel()
 			mockController := gomock.NewController(t)
 			s := createAutoOpsService(mockController)
-			if p.listed {
-				var resp *experimentproto.ListExperimentsResponse
-				if p.listErr == nil {
-					resp = &experimentproto.ListExperimentsResponse{Experiments: p.experiments}
-				}
-				s.experimentClient.(*experimentclientmock.MockClient).EXPECT().ListExperiments(
-					gomock.Any(), waitingOrRunningExperimentsRequest("fid", "ns0"),
-				).Return(resp, p.listErr)
+			switch {
+			case p.setup != nil:
+				p.setup(s)
+			case p.listed:
+				expectExperimentsUnderFlagLock(s, "fid", "ns0", p.experiments...)
 			}
 
 			err := s.checkScheduleAgainstExperiments(context.Background(), p.rule(t), "ns0")
@@ -264,28 +349,37 @@ func TestCheckScheduleAgainstExperiments(t *testing.T) {
 }
 
 // A rejected rule is never written and no event is published: the mocks of
-// the database, of the storage and of the publisher have no expectation.
+// the storage and of the publisher have no expectation for it.
 func TestCreateAutoOpsRuleWithExperiment(t *testing.T) {
 	t.Parallel()
 	ctx := createContextWithTokenRoleOwner(t)
 	stopAt := time.Now().AddDate(0, 0, 7).Unix()
-	runningExperiment := func(s *AutoOpsService) {
-		s.experimentClient.(*experimentclientmock.MockClient).EXPECT().ListExperiments(
-			gomock.Any(), waitingOrRunningExperimentsRequest("fid", "ns0"),
-		).Return(&experimentproto.ListExperimentsResponse{Experiments: []*experimentproto.Experiment{
-			{Id: "eid", StopAt: stopAt, Status: experimentproto.Experiment_RUNNING},
-		}}, nil)
-	}
-	expectWrite := func(s *AutoOpsService) {
+	running := &experimentproto.Experiment{Id: "eid", StopAt: stopAt, Status: experimentproto.Experiment_RUNNING}
+	expectTransaction := func(s *AutoOpsService) {
 		s.dbClient.(*dbmock.MockClient).EXPECT().RunInTransactionV2(
 			gomock.Any(), gomock.Any(),
 		).DoAndReturn(func(ctx context.Context, fn func(ctx context.Context) error) error {
 			return fn(ctx)
 		})
-		s.autoOpsStorage.(*mockAutoOpsStorage.MockAutoOpsRuleStorage).EXPECT().CreateAutoOpsRule(
+	}
+	// expectWrite expects the rule to be written and its event published.
+	// It returns the write, for a test to order it.
+	expectWrite := func(s *AutoOpsService) *gomock.Call {
+		write := s.autoOpsStorage.(*mockAutoOpsStorage.MockAutoOpsRuleStorage).EXPECT().CreateAutoOpsRule(
 			gomock.Any(), gomock.Any(), "ns0",
 		).Return(nil)
 		s.publisher.(*publishermock.MockPublisher).EXPECT().Publish(gomock.Any(), gomock.Any()).Return(nil)
+		return write
+	}
+	newSchedule := func(at int64) *autoopsproto.CreateAutoOpsRuleRequest {
+		return &autoopsproto.CreateAutoOpsRuleRequest{
+			FeatureId:     "fid",
+			EnvironmentId: "ns0",
+			OpsType:       autoopsproto.OpsType_SCHEDULE,
+			DatetimeClauses: []*autoopsproto.DatetimeClause{
+				{Time: at, ActionType: autoopsproto.ActionType_DISABLE},
+			},
+		}
 	}
 
 	patterns := []struct {
@@ -295,41 +389,45 @@ func TestCreateAutoOpsRuleWithExperiment(t *testing.T) {
 		expectedErr error
 	}{
 		{
-			desc:  "err: a schedule before the stop time of a running experiment",
-			setup: runningExperiment,
-			req: &autoopsproto.CreateAutoOpsRuleRequest{
-				FeatureId:     "fid",
-				EnvironmentId: "ns0",
-				OpsType:       autoopsproto.OpsType_SCHEDULE,
-				DatetimeClauses: []*autoopsproto.DatetimeClause{
-					{Time: stopAt - 60, ActionType: autoopsproto.ActionType_DISABLE},
-				},
+			desc: "err: a schedule before the stop time of a running experiment",
+			setup: func(s *AutoOpsService) {
+				expectTransaction(s)
+				expectExperimentsUnderFlagLock(s, "fid", "ns0", running)
 			},
+			req:         newSchedule(stopAt - 60),
 			expectedErr: statusScheduleBeforeExperimentStop.Err(),
 		},
 		{
-			desc: "success: a schedule after the stop time of a running experiment",
+			// The lock is what keeps an experiment from being created between
+			// the check and the write, so the rule is written under it.
+			desc: "success: a schedule after the stop time of a running experiment, written under the lock of the flag",
 			setup: func(s *AutoOpsService) {
-				runningExperiment(s)
-				expectWrite(s)
+				expectTransaction(s)
+				gomock.InOrder(
+					expectExperimentsUnderFlagLock(s, "fid", "ns0", running),
+					expectWrite(s),
+				)
 			},
-			req: &autoopsproto.CreateAutoOpsRuleRequest{
-				FeatureId:     "fid",
-				EnvironmentId: "ns0",
-				OpsType:       autoopsproto.OpsType_SCHEDULE,
-				DatetimeClauses: []*autoopsproto.DatetimeClause{
-					{Time: stopAt + 60, ActionType: autoopsproto.ActionType_DISABLE},
-				},
-			},
+			req:         newSchedule(stopAt + 60),
 			expectedErr: nil,
 		},
 		{
-			// The experiments of the flag are not even listed.
+			desc: "err: the flag cannot be locked",
+			setup: func(s *AutoOpsService) {
+				expectTransaction(s)
+				expectFlagLock(s, "fid", "ns0").Return(nil, errGuardStorage)
+			},
+			req:         newSchedule(stopAt + 60),
+			expectedErr: api.NewGRPCStatus(errGuardStorage).Err(),
+		},
+		{
+			// The flag is not locked and its experiments are not listed.
 			desc: "success: an event rate rule is created whatever the experiments of the flag",
 			setup: func(s *AutoOpsService) {
 				s.experimentClient.(*experimentclientmock.MockClient).EXPECT().GetGoal(
 					gomock.Any(), gomock.Any(),
 				).Return(&experimentproto.GetGoalResponse{}, nil)
+				expectTransaction(s)
 				expectWrite(s)
 			},
 			req: &autoopsproto.CreateAutoOpsRuleRequest{
@@ -365,7 +463,6 @@ func TestUpdateAutoOpsRuleWithExperiment(t *testing.T) {
 	t.Parallel()
 	ctx := createContextWithTokenRoleOwner(t)
 	stopAt := time.Now().AddDate(0, 0, 7).Unix()
-	errStorage := errors.New("storage")
 
 	// The stored rule runs twice, after the experiment stops.
 	storedRule := func(t *testing.T) *domain.AutoOpsRule {
@@ -393,34 +490,41 @@ func TestUpdateAutoOpsRuleWithExperiment(t *testing.T) {
 			}
 		}
 	}
-	// expectRead is one read of the stored rule: the one that tells which
-	// flag the rule belongs to, or the one of the transaction.
-	expectRead := func(s *AutoOpsService, rule *domain.AutoOpsRule, err error) {
+	running := &experimentproto.Experiment{Id: "eid", StopAt: stopAt, Status: experimentproto.Experiment_RUNNING}
+	// expectReadBeforeTransaction is the read that tells, before the
+	// transaction starts, which flag it has to lock.
+	expectReadBeforeTransaction := func(s *AutoOpsService, rule *domain.AutoOpsRule, err error) {
 		s.autoOpsStorage.(*mockAutoOpsStorage.MockAutoOpsRuleStorage).EXPECT().GetAutoOpsRule(
 			gomock.Any(), gomock.Any(), "ns0",
 		).Return(rule, err)
 	}
-	runningExperiment := func(s *AutoOpsService) {
-		s.experimentClient.(*experimentclientmock.MockClient).EXPECT().ListExperiments(
-			gomock.Any(), waitingOrRunningExperimentsRequest("fid", "ns0"),
-		).Return(&experimentproto.ListExperimentsResponse{Experiments: []*experimentproto.Experiment{
-			{Id: "eid", StopAt: stopAt, Status: experimentproto.Experiment_RUNNING},
-		}}, nil)
-	}
 	// expectTransaction is the transaction of the update and its own read of
-	// the rule.
-	expectTransaction := func(s *AutoOpsService, rule *domain.AutoOpsRule, err error) {
+	// the rule. It returns the read, for a test to order it.
+	expectTransaction := func(s *AutoOpsService, rule *domain.AutoOpsRule, err error) *gomock.Call {
 		s.dbClient.(*dbmock.MockClient).EXPECT().RunInTransactionV2(
 			gomock.Any(), gomock.Any(),
 		).DoAndReturn(func(ctx context.Context, fn func(ctx context.Context) error) error {
 			return fn(ctx)
 		})
-		expectRead(s, rule, err)
+		return s.autoOpsStorage.(*mockAutoOpsStorage.MockAutoOpsRuleStorage).EXPECT().GetAutoOpsRule(
+			gomock.Any(), gomock.Any(), "ns0",
+		).Return(rule, err)
 	}
-	// expectUpdate makes the update run its transaction, reach the storage
-	// and publish its event.
-	expectUpdate := func(s *AutoOpsService, rule *domain.AutoOpsRule) {
-		expectTransaction(s, rule, nil)
+	// expectLockedTransaction is the transaction of an update that adds or
+	// changes a clause of a schedule. It locks the flag and reads the
+	// experiments of the flag before it reads the rule: a transaction that
+	// read first could not see an experiment committed while it waited for
+	// the lock.
+	expectLockedTransaction := func(
+		s *AutoOpsService, rule *domain.AutoOpsRule, experiments ...*experimentproto.Experiment,
+	) {
+		gomock.InOrder(
+			expectExperimentsUnderFlagLock(s, "fid", "ns0", experiments...),
+			expectTransaction(s, rule, nil),
+		)
+	}
+	// expectWrite expects the rule to be written and its event published.
+	expectWrite := func(s *AutoOpsService) {
 		s.autoOpsStorage.(*mockAutoOpsStorage.MockAutoOpsRuleStorage).EXPECT().UpdateAutoOpsRule(
 			gomock.Any(), gomock.Any(), "ns0",
 		).Return(nil)
@@ -433,10 +537,11 @@ func TestUpdateAutoOpsRuleWithExperiment(t *testing.T) {
 		// changes builds the clause changes from the stored rule.
 		changes func(rule *domain.AutoOpsRule) *autoopsproto.UpdateAutoOpsRuleRequest
 		// setup holds every call the update may make: the mocks reject a call
-		// they do not expect. A case without ListExperiments asserts that the
-		// experiments are not listed, a case without a transaction that the
-		// update is rejected before it starts one, and a case with one read
-		// only that the rule is not read before the transaction.
+		// they do not expect. A case that does not lock the flag asserts that
+		// the experiments are not read, a case without a transaction that
+		// the update is rejected before it starts one, and a case with one
+		// read of the rule only that the rule is not read before the
+		// transaction.
 		setup       func(s *AutoOpsService, rule *domain.AutoOpsRule)
 		expectedErr error
 	}{
@@ -445,9 +550,8 @@ func TestUpdateAutoOpsRuleWithExperiment(t *testing.T) {
 			rule:    storedRule,
 			changes: moveFirstClause(stopAt - 3600),
 			setup: func(s *AutoOpsService, rule *domain.AutoOpsRule) {
-				expectRead(s, rule, nil)
-				runningExperiment(s)
-				expectTransaction(s, rule, nil)
+				expectReadBeforeTransaction(s, rule, nil)
+				expectLockedTransaction(s, rule, running)
 			},
 			expectedErr: statusScheduleBeforeExperimentStop.Err(),
 		},
@@ -468,9 +572,8 @@ func TestUpdateAutoOpsRuleWithExperiment(t *testing.T) {
 				}
 			},
 			setup: func(s *AutoOpsService, rule *domain.AutoOpsRule) {
-				expectRead(s, rule, nil)
-				runningExperiment(s)
-				expectTransaction(s, rule, nil)
+				expectReadBeforeTransaction(s, rule, nil)
+				expectLockedTransaction(s, rule, running)
 			},
 			expectedErr: statusScheduleBeforeExperimentStop.Err(),
 		},
@@ -479,21 +582,42 @@ func TestUpdateAutoOpsRuleWithExperiment(t *testing.T) {
 			rule:    storedRule,
 			changes: moveFirstClause(stopAt - 3600),
 			setup: func(s *AutoOpsService, rule *domain.AutoOpsRule) {
-				expectRead(s, nil, errStorage)
+				expectReadBeforeTransaction(s, nil, errGuardStorage)
 			},
-			expectedErr: api.NewGRPCStatus(errStorage).Err(),
+			expectedErr: api.NewGRPCStatus(errGuardStorage).Err(),
 		},
 		{
-			desc:    "err: the experiments cannot be listed",
+			desc:    "err: the flag cannot be locked, the rule is not read in the transaction",
 			rule:    storedRule,
 			changes: moveFirstClause(stopAt + 7200),
 			setup: func(s *AutoOpsService, rule *domain.AutoOpsRule) {
-				expectRead(s, rule, nil)
-				s.experimentClient.(*experimentclientmock.MockClient).EXPECT().ListExperiments(
+				expectReadBeforeTransaction(s, rule, nil)
+				s.dbClient.(*dbmock.MockClient).EXPECT().RunInTransactionV2(
 					gomock.Any(), gomock.Any(),
-				).Return(nil, errors.New("unavailable"))
+				).DoAndReturn(func(ctx context.Context, fn func(ctx context.Context) error) error {
+					return fn(ctx)
+				})
+				expectFlagLock(s, "fid", "ns0").Return(nil, errGuardStorage)
 			},
-			expectedErr: statusInternal.Err(),
+			expectedErr: api.NewGRPCStatus(errGuardStorage).Err(),
+		},
+		{
+			desc:    "err: the experiments cannot be listed, the rule is not read in the transaction",
+			rule:    storedRule,
+			changes: moveFirstClause(stopAt + 7200),
+			setup: func(s *AutoOpsService, rule *domain.AutoOpsRule) {
+				expectReadBeforeTransaction(s, rule, nil)
+				s.dbClient.(*dbmock.MockClient).EXPECT().RunInTransactionV2(
+					gomock.Any(), gomock.Any(),
+				).DoAndReturn(func(ctx context.Context, fn func(ctx context.Context) error) error {
+					return fn(ctx)
+				})
+				expectFlagLock(s, "fid", "ns0")
+				s.experimentStorage.(*mockExperimentStorage.MockExperimentStorage).EXPECT().ListExperiments(
+					gomock.Any(), gomock.Any(),
+				).Return(nil, 0, int64(0), errGuardStorage)
+			},
+			expectedErr: api.NewGRPCStatus(errGuardStorage).Err(),
 		},
 		{
 			// The experiment is not what is wrong with this request.
@@ -518,9 +642,8 @@ func TestUpdateAutoOpsRuleWithExperiment(t *testing.T) {
 				}
 			},
 			setup: func(s *AutoOpsService, rule *domain.AutoOpsRule) {
-				expectRead(s, rule, nil)
-				runningExperiment(s)
-				expectTransaction(s, rule, nil)
+				expectReadBeforeTransaction(s, rule, nil)
+				expectLockedTransaction(s, rule, running)
 			},
 			expectedErr: statusCannotMixRecurringAndOneTime.Err(),
 		},
@@ -529,15 +652,15 @@ func TestUpdateAutoOpsRuleWithExperiment(t *testing.T) {
 			rule:    storedRule,
 			changes: moveFirstClause(stopAt + 7200),
 			setup: func(s *AutoOpsService, rule *domain.AutoOpsRule) {
-				expectRead(s, rule, nil)
-				runningExperiment(s)
-				expectUpdate(s, rule)
+				expectReadBeforeTransaction(s, rule, nil)
+				expectLockedTransaction(s, rule, running)
+				expectWrite(s)
 			},
 			expectedErr: nil,
 		},
 		{
 			// Deleting a clause cannot make the schedule run earlier.
-			desc: "success: a clause is deleted, the experiments of the flag are not listed",
+			desc: "success: a clause is deleted, the flag is not locked",
 			rule: storedRule,
 			changes: func(rule *domain.AutoOpsRule) *autoopsproto.UpdateAutoOpsRuleRequest {
 				return &autoopsproto.UpdateAutoOpsRuleRequest{
@@ -550,7 +673,8 @@ func TestUpdateAutoOpsRuleWithExperiment(t *testing.T) {
 				}
 			},
 			setup: func(s *AutoOpsService, rule *domain.AutoOpsRule) {
-				expectUpdate(s, rule)
+				expectTransaction(s, rule, nil)
+				expectWrite(s)
 			},
 			expectedErr: nil,
 		},
@@ -585,22 +709,49 @@ func TestUpdateAutoOpsRuleWithExperiment(t *testing.T) {
 				).Return(&experimentproto.GetGoalResponse{
 					Goal: &experimentproto.Goal{Id: "gid", ConnectionType: experimentproto.Goal_OPERATION},
 				}, nil)
-				expectUpdate(s, rule)
+				expectTransaction(s, rule, nil)
+				expectWrite(s)
 			},
 			expectedErr: nil,
 		},
 		{
-			desc:    "err: the rule does not exist, the transaction reports it",
+			desc: "err: a clause of a schedule on an event rate rule, the flag is not locked and the transaction reports it",
+			rule: func(t *testing.T) *domain.AutoOpsRule {
+				rule := newEventRateRule(t)
+				rule.AutoOpsStatus = autoopsproto.AutoOpsStatus_WAITING
+				return rule
+			},
+			changes: func(rule *domain.AutoOpsRule) *autoopsproto.UpdateAutoOpsRuleRequest {
+				return &autoopsproto.UpdateAutoOpsRuleRequest{
+					Id:            rule.Id,
+					EnvironmentId: "ns0",
+					DatetimeClauseChanges: []*autoopsproto.DatetimeClauseChange{{
+						ChangeType: autoopsproto.ChangeType_CREATE,
+						Clause: &autoopsproto.DatetimeClause{
+							Time:       stopAt - 3600,
+							ActionType: autoopsproto.ActionType_ENABLE,
+						},
+					}},
+				}
+			},
+			setup: func(s *AutoOpsService, rule *domain.AutoOpsRule) {
+				expectReadBeforeTransaction(s, rule, nil)
+				expectTransaction(s, rule, nil)
+			},
+			expectedErr: statusIncompatibleOpsType.Err(),
+		},
+		{
+			desc:    "err: the rule does not exist, the flag is not locked and the transaction reports it",
 			rule:    storedRule,
 			changes: moveFirstClause(stopAt - 3600),
 			setup: func(s *AutoOpsService, rule *domain.AutoOpsRule) {
-				expectRead(s, nil, v2as.ErrAutoOpsRuleNotFound)
+				expectReadBeforeTransaction(s, nil, v2as.ErrAutoOpsRuleNotFound)
 				expectTransaction(s, nil, v2as.ErrAutoOpsRuleNotFound)
 			},
 			expectedErr: statusAutoOpsRuleNotFound.Err(),
 		},
 		{
-			desc: "err: the rule is finished, the transaction reports it and the experiments are not listed",
+			desc: "err: the rule is finished, the transaction reports it",
 			rule: func(t *testing.T) *domain.AutoOpsRule {
 				rule := storedRule(t)
 				rule.AutoOpsStatus = autoopsproto.AutoOpsStatus_FINISHED
@@ -608,8 +759,8 @@ func TestUpdateAutoOpsRuleWithExperiment(t *testing.T) {
 			},
 			changes: moveFirstClause(stopAt - 3600),
 			setup: func(s *AutoOpsService, rule *domain.AutoOpsRule) {
-				expectRead(s, rule, nil)
-				expectTransaction(s, rule, nil)
+				expectReadBeforeTransaction(s, rule, nil)
+				expectLockedTransaction(s, rule, running)
 			},
 			expectedErr: statusAutoOpsRuleCompleted.Err(),
 		},

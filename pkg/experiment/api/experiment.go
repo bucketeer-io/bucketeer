@@ -179,9 +179,7 @@ func (s *experimentService) CreateExperiment(
 		)
 		return nil, api.NewGRPCStatus(err).Err()
 	}
-	if err := s.checkFeatureAcceptsExperiment(
-		ctx, getFeatureResp.Feature, req.EnvironmentId, req.StopAt,
-	); err != nil {
+	if err := s.checkFeatureAcceptsExperiment(ctx, getFeatureResp.Feature, req.EnvironmentId); err != nil {
 		return nil, err
 	}
 	experiment, err := domain.NewExperiment(
@@ -214,6 +212,14 @@ func (s *experimentService) CreateExperiment(
 	}
 	var event *eventproto.Event
 	err = s.dbClient.RunInTransactionV2(ctx, func(ctxWithTx context.Context) error {
+		if err := s.lockFlag(ctxWithTx, experiment.FeatureId, req.EnvironmentId); err != nil {
+			return err
+		}
+		if err := s.checkNoScheduleBeforeStop(
+			ctxWithTx, experiment.FeatureId, req.EnvironmentId, experiment.StopAt,
+		); err != nil {
+			return err
+		}
 		for _, gid := range req.GoalIds {
 			goal, err := s.getGoalMySQL(ctxWithTx, gid, req.EnvironmentId)
 			if err != nil {
@@ -262,6 +268,9 @@ func (s *experimentService) CreateExperiment(
 		}
 		if errors.Is(err, v2es.ErrExperimentAlreadyExists) {
 			return nil, statusAlreadyExists.Err()
+		}
+		if errors.Is(err, statusScheduleBeforeExperimentStop.Err()) {
+			return nil, statusScheduleBeforeExperimentStop.Err()
 		}
 		s.logger.Error(
 			"Failed to create experiment",
@@ -332,13 +341,19 @@ func (s *experimentService) UpdateExperiment(
 		)
 		return nil, err
 	}
-	if err := s.checkScheduleOnPeriodChange(ctx, req); err != nil {
+	flagID, lockFlag, err := s.flagOfPeriodUpdate(ctx, req)
+	if err != nil {
 		return nil, err
 	}
 
 	var experimentPb *proto.Experiment
 	var event *eventproto.Event
 	err = s.dbClient.RunInTransactionV2(ctx, func(ctxWithTx context.Context) error {
+		if lockFlag {
+			if err := s.lockFlag(ctxWithTx, flagID, req.EnvironmentId); err != nil {
+				return err
+			}
+		}
 		experiment, err := s.experimentStorage.GetExperiment(ctxWithTx, req.Id, req.EnvironmentId)
 		if err != nil {
 			return err
@@ -358,6 +373,11 @@ func (s *experimentService) UpdateExperiment(
 			return err
 		}
 		if err := s.checkExperimentPeriodChange(ctxWithTx, experiment, updated, req.EnvironmentId); err != nil {
+			return err
+		}
+		if err := s.checkScheduleOnPeriodChange(
+			ctxWithTx, lockFlag, experiment, updated, req.EnvironmentId,
+		); err != nil {
 			return err
 		}
 
@@ -405,6 +425,9 @@ func (s *experimentService) UpdateExperiment(
 		}
 		if errors.Is(err, statusExperimentPeriodOverlap.Err()) {
 			return nil, statusExperimentPeriodOverlap.Err()
+		}
+		if errors.Is(err, statusScheduleBeforeExperimentStop.Err()) {
+			return nil, statusScheduleBeforeExperimentStop.Err()
 		}
 		s.logger.Error(
 			"Failed to update experiment",
