@@ -175,6 +175,7 @@
         "ExperimentFeatureFlagDisabled": "An experiment cannot be created on a disabled feature flag. Please enable the flag first",
         "ExperimentWaitingOrRunningProgressiveRolloutExists": "There is a progressive rollout scheduled to start or running. Please stop the progressive rollout before creating the experiment",
         "ExperimentScheduledOperationBeforeStop": "A scheduled operation of the feature flag runs before the experiment ends. Please delete the schedule, or end the experiment before it runs",
+        "ExperimentFeatureFlagChanged": "The feature flag was changed while the experiment was being created. Please try again",
         "AutoOpsScheduleBeforeExperimentStop": "The schedule runs before a scheduled or running experiment of the feature flag ends. Please stop the experiment, or schedule the operation after it ends"
     },
     "domainEvents": {

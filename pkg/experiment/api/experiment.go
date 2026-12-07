@@ -212,7 +212,9 @@ func (s *experimentService) CreateExperiment(
 	}
 	var event *eventproto.Event
 	err = s.dbClient.RunInTransactionV2(ctx, func(ctxWithTx context.Context) error {
-		if err := s.lockFlag(ctxWithTx, experiment.FeatureId, req.EnvironmentId); err != nil {
+		if err := s.lockUnchangedFlag(
+			ctxWithTx, experiment.FeatureId, req.EnvironmentId, experiment.FeatureVersion,
+		); err != nil {
 			return err
 		}
 		if err := s.checkNoScheduleBeforeStop(
@@ -271,6 +273,12 @@ func (s *experimentService) CreateExperiment(
 		}
 		if errors.Is(err, statusScheduleBeforeExperimentStop.Err()) {
 			return nil, statusScheduleBeforeExperimentStop.Err()
+		}
+		if errors.Is(err, statusFeatureChanged.Err()) {
+			return nil, statusFeatureChanged.Err()
+		}
+		if errors.Is(err, statusFeatureNotFound.Err()) {
+			return nil, statusFeatureNotFound.Err()
 		}
 		s.logger.Error(
 			"Failed to create experiment",
@@ -350,11 +358,17 @@ func (s *experimentService) UpdateExperiment(
 	var event *eventproto.Event
 	err = s.dbClient.RunInTransactionV2(ctx, func(ctxWithTx context.Context) error {
 		if lockFlag {
-			if err := s.lockFlag(ctxWithTx, flagID, req.EnvironmentId); err != nil {
+			if _, err := s.lockFlag(ctxWithTx, flagID, req.EnvironmentId); err != nil {
 				return err
 			}
 		}
-		experiment, err := s.experimentStorage.GetExperiment(ctxWithTx, req.Id, req.EnvironmentId)
+		// The row of the experiment is locked before it is read. An update
+		// writes the whole experiment, so one that read it before another
+		// update was committed would write the old values back: the batch
+		// that starts a waiting experiment could undo a stop made at the
+		// same moment. With the lock, the second update reads what the
+		// first one committed.
+		experiment, err := s.experimentStorage.GetExperimentForUpdate(ctxWithTx, req.Id, req.EnvironmentId)
 		if err != nil {
 			return err
 		}

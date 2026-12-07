@@ -26,6 +26,7 @@ import (
 	pkgErr "github.com/bucketeer-io/bucketeer/v2/pkg/error"
 	"github.com/bucketeer-io/bucketeer/v2/pkg/experiment/domain"
 	v2es "github.com/bucketeer-io/bucketeer/v2/pkg/experiment/storage/v2"
+	featuredomain "github.com/bucketeer-io/bucketeer/v2/pkg/feature/domain"
 	v2fs "github.com/bucketeer-io/bucketeer/v2/pkg/feature/storage/v2"
 	"github.com/bucketeer-io/bucketeer/v2/pkg/log"
 	autoopsproto "github.com/bucketeer-io/bucketeer/v2/proto/autoops"
@@ -53,6 +54,13 @@ var (
 			pkgErr.ExperimentPackageName,
 			"feature flag has a scheduled operation that runs before the experiment stops",
 		).WithMessageKey("ExperimentScheduledOperationBeforeStop"))
+	// statusFeatureChanged asks the caller to create the experiment again:
+	// the flag was changed while the experiment was being created.
+	statusFeatureChanged = api.NewGRPCStatus(
+		pkgErr.NewErrorAborted(
+			pkgErr.ExperimentPackageName,
+			"feature flag was changed while the experiment was being created",
+		).WithMessageKey("ExperimentFeatureFlagChanged"))
 )
 
 // checkFeatureAcceptsExperiment is the set of checks every new experiment
@@ -64,7 +72,8 @@ var (
 //     the flag while the experiment runs.
 //
 // The schedules of the flag are checked in the transaction that creates the
-// experiment: see checkNoScheduleBeforeStop.
+// experiment, which also rejects the experiment when the flag was changed
+// after these checks: see checkNoScheduleBeforeStop and lockUnchangedFlag.
 func (s *experimentService) checkFeatureAcceptsExperiment(
 	ctx context.Context,
 	feature *featureproto.Feature,
@@ -77,26 +86,65 @@ func (s *experimentService) checkFeatureAcceptsExperiment(
 }
 
 // lockFlag takes the row lock of the flag, which the transaction then holds
-// until it ends. It must be the first read of the transaction.
+// until it ends, and returns the flag as it is under the lock. It must be the
+// first read of the transaction.
 //
-// The lock is what makes a check on the schedules of the flag and the write
-// of the experiment one step. Creating or changing a schedule takes the same
-// lock before it looks at the experiments of the flag, so of an experiment
-// and a schedule that are written at the same moment, the second one waits
-// for the first to commit and then sees it. Without the lock both could look
-// before either had written, and both would be accepted.
+// The lock is what makes a check on the flag and the write of the experiment
+// one step. Creating or changing a schedule takes the same lock before it
+// looks at the experiments of the flag, and so does every write that changes
+// the flag. Of an experiment and a schedule that are written at the same
+// moment, the second one waits for the first to commit and then sees it.
+// Without the lock both could look before either had written, and both would
+// be accepted.
 //
 // It comes first because of what a transaction can see. A plain read can see
 // only what was committed before the first plain read of its transaction, so
 // a transaction that read before it waited for the lock would not see what
 // the other one committed in the meantime.
 //
-// A flag that does not exist has nothing to lock. An error is returned as it
-// is, for the caller to log and convert.
-func (s *experimentService) lockFlag(ctx context.Context, featureID, environmentID string) error {
-	_, err := s.featureStorage.GetFeatureForUpdate(ctx, featureID, environmentID)
-	if err != nil && !errors.Is(err, v2fs.ErrFeatureNotFound) {
+// A flag that does not exist has nothing to lock, and the flag returned is
+// nil. An error is returned as it is, for the caller to log and convert.
+func (s *experimentService) lockFlag(
+	ctx context.Context,
+	featureID, environmentID string,
+) (*featuredomain.Feature, error) {
+	feature, err := s.featureStorage.GetFeatureForUpdate(ctx, featureID, environmentID)
+	if err != nil {
+		if errors.Is(err, v2fs.ErrFeatureNotFound) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	return feature, nil
+}
+
+// lockUnchangedFlag is lockFlag for the transaction that creates an
+// experiment. It rejects the experiment when the flag is no longer at the
+// version the experiment was built from.
+//
+// CreateExperiment reads the flag before its transaction, and checks and
+// builds the experiment from that read. A flag trigger or an auto operation
+// that changes the flag after the read looks for the experiments to stop
+// once its change is committed, and finds none when the experiment is
+// written later. The experiment would stay, unstopped, on a flag that is not
+// the one it was checked against. Every change of a flag increments its
+// version, so under the lock the version tells whether the flag changed
+// since the read: a change either is committed before the lock is taken,
+// and is seen here, or waits for the lock, and then finds the experiment.
+func (s *experimentService) lockUnchangedFlag(
+	ctx context.Context,
+	featureID, environmentID string,
+	version int32,
+) error {
+	feature, err := s.lockFlag(ctx, featureID, environmentID)
+	if err != nil {
 		return err
+	}
+	if feature == nil {
+		return statusFeatureNotFound.Err()
+	}
+	if feature.Version != version {
+		return statusFeatureChanged.Err()
 	}
 	return nil
 }

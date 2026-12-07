@@ -200,6 +200,7 @@
         "ExperimentFeatureFlagDisabled": "無効化されているフィーチャーフラグにはエクスペリメントを作成できません。先にフラグを有効化してください",
         "ExperimentWaitingOrRunningProgressiveRolloutExists": "開始予定、もしくは実行中のプログレッシブロールアウトが存在します。エクスペリメントを作成する場合はプログレッシブロールアウトを停止してください",
         "ExperimentScheduledOperationBeforeStop": "エクスペリメントの終了前に実行されるスケジュールがフィーチャーフラグに設定されています。スケジュールを削除するか、スケジュールの実行前にエクスペリメントが終了するようにしてください",
+        "ExperimentFeatureFlagChanged": "エクスペリメントの作成中にフィーチャーフラグが変更されました。もう一度お試しください",
         "AutoOpsScheduleBeforeExperimentStop": "開始予定、もしくは実行中のエクスペリメントの終了前にスケジュールが実行されます。エクスペリメントを停止するか、エクスペリメントの終了後に実行されるようにスケジュールを設定してください"
     },
     "domainEvents": {

@@ -23,6 +23,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/mock/gomock"
+	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/types/known/anypb"
 	"google.golang.org/protobuf/types/known/wrapperspb"
 
@@ -57,12 +58,22 @@ func expectNoProgressiveRollout(s *experimentService) {
 	).Return(&autoopsproto.ListProgressiveRolloutsResponse{}, nil)
 }
 
-// expectFlagLock expects a transaction to lock the flag. It returns the call,
-// for a test to order it or to make it fail.
+// guardFlagVersion is the version of the flag that createExperimentService
+// serves, and that a new experiment is built from in the tests of this file.
+const guardFlagVersion = int32(1)
+
+// lockedFlag is the flag as a transaction finds it under the lock.
+func lockedFlag(version int32) *featuredomain.Feature {
+	return &featuredomain.Feature{Feature: &featureproto.Feature{Id: "fid", Version: version}}
+}
+
+// expectFlagLock expects a transaction to lock the flag, and finds it at
+// guardFlagVersion. It returns the call, for a test to order it, to make it
+// fail, or to return the flag at another version.
 func expectFlagLock(s *experimentService, featureID, environmentID any) *gomock.Call {
 	return s.featureStorage.(*featurestoragemock.MockFeatureStorage).EXPECT().GetFeatureForUpdate(
 		gomock.Any(), featureID, environmentID,
-	).Return(&featuredomain.Feature{Feature: &featureproto.Feature{Id: "fid"}}, nil)
+	).Return(lockedFlag(guardFlagVersion), nil)
 }
 
 // expectAutoOpsRules expects a transaction to read the auto ops rules of the
@@ -84,10 +95,11 @@ func expectNoAutoOpsRule(s *experimentService) *gomock.Call {
 }
 
 // expectNoScheduleUnderFlagLock is what a transaction does before it writes
-// an experiment: it locks the flag, and then finds no schedule on it.
-func expectNoScheduleUnderFlagLock(s *experimentService) {
+// an experiment: it locks the flag, which it finds at the version, and then
+// finds no schedule on it.
+func expectNoScheduleUnderFlagLock(s *experimentService, version int32) {
 	gomock.InOrder(
-		expectFlagLock(s, gomock.Any(), gomock.Any()),
+		expectFlagLock(s, gomock.Any(), gomock.Any()).Return(lockedFlag(version), nil),
 		expectNoAutoOpsRule(s),
 	)
 }
@@ -100,15 +112,16 @@ func expectPeriodCheck(s *experimentService, id string) {
 	s.experimentStorage.(*storagemock.MockExperimentStorage).EXPECT().GetExperiment(
 		gomock.Any(), id, gomock.Any(),
 	).Return(&domain.Experiment{Experiment: &experimentproto.Experiment{Id: id}}, nil)
-	expectNoScheduleUnderFlagLock(s)
+	expectNoScheduleUnderFlagLock(s, guardFlagVersion)
 }
 
 // expectFlagWithoutOperations makes the flag pass the checks that every new
 // experiment goes through after the flag is found enabled: it has no
-// progressive rollout, and the transaction finds no schedule on it.
+// progressive rollout, and the transaction finds it unchanged and with no
+// schedule on it.
 func expectFlagWithoutOperations(s *experimentService) {
 	expectNoProgressiveRollout(s)
-	expectNoScheduleUnderFlagLock(s)
+	expectNoScheduleUnderFlagLock(s, guardFlagVersion)
 }
 
 // newTestClause wraps a datetime clause the way the auto ops service stores it.
@@ -442,9 +455,13 @@ func TestLockFlag(t *testing.T) {
 	patterns := []struct {
 		desc        string
 		lockErr     error
+		expected    *featuredomain.Feature
 		expectedErr error
 	}{
-		{desc: "success: the flag is locked"},
+		{
+			desc:     "success: the flag is locked and returned as it is under the lock",
+			expected: lockedFlag(guardFlagVersion),
+		},
 		{
 			// The caller logs the error and converts it.
 			desc:        "err: the flag cannot be locked, the error is returned as it is",
@@ -454,6 +471,7 @@ func TestLockFlag(t *testing.T) {
 		{
 			desc:        "success: a flag that does not exist has nothing to lock",
 			lockErr:     v2fs.ErrFeatureNotFound,
+			expected:    nil,
 			expectedErr: nil,
 		},
 	}
@@ -467,7 +485,53 @@ func TestLockFlag(t *testing.T) {
 				lock.Return(nil, p.lockErr)
 			}
 
-			assert.Equal(t, p.expectedErr, s.lockFlag(context.Background(), "fid", "ns0"))
+			feature, err := s.lockFlag(context.Background(), "fid", "ns0")
+			assert.Equal(t, p.expectedErr, err)
+			assert.Equal(t, p.expected, feature)
+		})
+	}
+}
+
+func TestLockUnchangedFlag(t *testing.T) {
+	t.Parallel()
+
+	patterns := []struct {
+		desc string
+		// locked is the flag under the lock. Nil means it does not exist.
+		locked      *featuredomain.Feature
+		lockErr     error
+		expectedErr error
+	}{
+		{
+			desc:        "success: the flag is at the version the experiment was built from",
+			locked:      lockedFlag(guardFlagVersion),
+			expectedErr: nil,
+		},
+		{
+			desc:        "err: the flag was changed since it was read",
+			locked:      lockedFlag(guardFlagVersion + 1),
+			expectedErr: statusFeatureChanged.Err(),
+		},
+		{
+			desc:        "err: the flag does not exist any more",
+			lockErr:     v2fs.ErrFeatureNotFound,
+			expectedErr: statusFeatureNotFound.Err(),
+		},
+		{
+			// The caller logs the error and converts it.
+			desc:        "err: the flag cannot be locked, the error is returned as it is",
+			lockErr:     errStorage,
+			expectedErr: errStorage,
+		},
+	}
+	for _, p := range patterns {
+		t.Run(p.desc, func(t *testing.T) {
+			t.Parallel()
+			s := createExperimentService(gomock.NewController(t), nil, nil, nil)
+			expectFlagLock(s, "fid", "ns0").Return(p.locked, p.lockErr)
+
+			err := s.lockUnchangedFlag(context.Background(), "fid", "ns0", guardFlagVersion)
+			assert.Equal(t, p.expectedErr, err)
 		})
 	}
 }
@@ -533,6 +597,30 @@ func TestCreateExperimentRejectedByFlagOperation(t *testing.T) {
 			expectedErr: statusScheduleBeforeExperimentStop.Err(),
 		},
 		{
+			// A flag trigger or an auto operation that changed the flag after
+			// it was read has already looked for the experiments to stop.
+			desc:    "err: the flag was changed after it was read, its schedules are not read",
+			enabled: true,
+			setup: func(s *experimentService) {
+				expectNoProgressiveRollout(s)
+				expectNoOtherExperiment(s)
+				expectCreateTransaction(s)
+				expectFlagLock(s, "fid", "ns0").Return(lockedFlag(guardFlagVersion+1), nil)
+			},
+			expectedErr: statusFeatureChanged.Err(),
+		},
+		{
+			desc:    "err: the flag does not exist any more when it is locked",
+			enabled: true,
+			setup: func(s *experimentService) {
+				expectNoProgressiveRollout(s)
+				expectNoOtherExperiment(s)
+				expectCreateTransaction(s)
+				expectFlagLock(s, "fid", "ns0").Return(nil, v2fs.ErrFeatureNotFound)
+			},
+			expectedErr: statusFeatureNotFound.Err(),
+		},
+		{
 			desc:    "err: the flag cannot be locked, its schedules are not read",
 			enabled: true,
 			setup: func(s *experimentService) {
@@ -565,7 +653,7 @@ func TestCreateExperimentRejectedByFlagOperation(t *testing.T) {
 			featureClient.EXPECT().GetFeature(gomock.Any(), gomock.Any()).Return(&featureproto.GetFeatureResponse{
 				Feature: &featureproto.Feature{
 					Id:         "fid",
-					Version:    1,
+					Version:    guardFlagVersion,
 					Enabled:    p.enabled,
 					Variations: []*featureproto.Variation{{Id: "variation-a-id"}, {Id: "variation-b-id"}},
 				},
@@ -645,31 +733,32 @@ func TestUpdateExperimentScheduleCheck(t *testing.T) {
 			Status:    status,
 		}}
 	}
-	// expectRead is one read of the stored experiment.
-	expectRead := func(s *experimentService, experiment *domain.Experiment, err error) *gomock.Call {
-		return s.experimentStorage.(*storagemock.MockExperimentStorage).EXPECT().GetExperiment(
+	// expectReadBeforeTransaction is the read that tells, before the
+	// transaction starts, which flag it has to lock. It takes no lock.
+	expectReadBeforeTransaction := func(s *experimentService, experiment *domain.Experiment, err error) {
+		s.experimentStorage.(*storagemock.MockExperimentStorage).EXPECT().GetExperiment(
 			gomock.Any(), "id-1", "ns0",
 		).Return(experiment, err)
 	}
-	// expectReadBeforeTransaction is the read that tells, before the
-	// transaction starts, which flag it has to lock.
-	expectReadBeforeTransaction := func(s *experimentService, experiment *domain.Experiment, err error) {
-		expectRead(s, experiment, err)
-	}
 	// expectTransaction is the transaction of the update and its own read of
-	// the experiment. It returns the read, for a test to order it.
+	// the experiment, which locks the row of the experiment: an update that
+	// read without the lock could write back what another update has just
+	// changed. It returns the read, for a test to order it.
 	expectTransaction := func(s *experimentService, experiment *domain.Experiment, err error) *gomock.Call {
 		s.dbClient.(*dbmock.MockClient).EXPECT().RunInTransactionV2(
 			gomock.Any(), gomock.Any(),
 		).DoAndReturn(func(ctx context.Context, fn func(ctx context.Context) error) error {
 			return fn(ctx)
 		})
-		return expectRead(s, experiment, err)
+		return s.experimentStorage.(*storagemock.MockExperimentStorage).EXPECT().GetExperimentForUpdate(
+			gomock.Any(), "id-1", "ns0",
+		).Return(experiment, err)
 	}
 	// expectLockedTransaction is the transaction of an update that sets a
-	// period. It locks the flag before it reads the experiment: a
+	// period. It locks the flag before it locks and reads the experiment: a
 	// transaction that read first could not see a schedule committed while
-	// it waited for the lock.
+	// it waited for the lock, and every write that takes both locks takes
+	// them in that order.
 	expectLockedTransaction := func(s *experimentService, experiment *domain.Experiment) *gomock.Call {
 		read := expectTransaction(s, experiment, nil)
 		gomock.InOrder(expectFlagLock(s, "fid", "ns0"), read)
@@ -854,6 +943,23 @@ func TestUpdateExperimentScheduleCheck(t *testing.T) {
 			expectedErr: nil,
 		},
 		{
+			// The batch starts an experiment that it listed as waiting. When
+			// the experiment was stopped in the meantime, the update reads
+			// it stopped under the lock of its row, and does not start it.
+			desc: "err: starting an experiment that another update has just stopped, the experiment is not written",
+			setup: func(s *experimentService) {
+				expectTransaction(s, newExperiment(experimentproto.Experiment_FORCE_STOPPED), nil)
+			},
+			req: &experimentproto.UpdateExperimentRequest{
+				Id:            "id-1",
+				EnvironmentId: "ns0",
+				Status: &experimentproto.UpdateExperimentRequest_UpdatedStatus{
+					Status: experimentproto.Experiment_RUNNING,
+				},
+			},
+			expectedErr: api.NewGRPCStatus(domain.ErrExperimentStatusInvalid).Err(),
+		},
+		{
 			// Stopping an experiment is how an auto operation and a flag
 			// trigger end it once they have changed the flag. It must never
 			// wait for the lock of the flag.
@@ -934,7 +1040,11 @@ func TestUpdateExperimentScheduleCheck(t *testing.T) {
 			p.setup(s)
 
 			_, err := s.UpdateExperiment(ctx, p.req)
-			assert.Equal(t, p.expectedErr, err)
+			// The code and the message tell the statuses apart. The details
+			// of a status are not compared: the order of their metadata is
+			// not stable.
+			assert.Equal(t, status.Code(p.expectedErr), status.Code(err))
+			assert.Equal(t, status.Convert(p.expectedErr).Message(), status.Convert(err).Message())
 		})
 	}
 }
@@ -962,7 +1072,7 @@ func TestUpdateExperimentRecordsComment(t *testing.T) {
 			).DoAndReturn(func(ctx context.Context, fn func(ctx context.Context) error) error {
 				return fn(ctx)
 			})
-			s.experimentStorage.(*storagemock.MockExperimentStorage).EXPECT().GetExperiment(
+			s.experimentStorage.(*storagemock.MockExperimentStorage).EXPECT().GetExperimentForUpdate(
 				gomock.Any(), gomock.Any(), gomock.Any(),
 			).Return(&domain.Experiment{Experiment: &experimentproto.Experiment{
 				Id:        "id-1",

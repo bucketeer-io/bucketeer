@@ -394,7 +394,7 @@ func TestUpdateExperimentMySQL(t *testing.T) {
 			setup: func(s *experimentService) {
 				// The request changes the period, so the schedules of the flag are checked.
 				expectPeriodCheck(s, "id-1")
-				s.experimentStorage.(*storagemock.MockExperimentStorage).EXPECT().GetExperiment(gomock.Any(), gomock.Any(), gomock.Any()).Return(&domain.Experiment{
+				s.experimentStorage.(*storagemock.MockExperimentStorage).EXPECT().GetExperimentForUpdate(gomock.Any(), gomock.Any(), gomock.Any()).Return(&domain.Experiment{
 					Experiment: &experimentproto.Experiment{Id: "id-1"},
 				}, nil)
 				s.dbClient.(*dbmock.MockClient).EXPECT().RunInTransactionV2(
@@ -420,7 +420,7 @@ func TestUpdateExperimentMySQL(t *testing.T) {
 			setup: func(s *experimentService) {
 				// The request changes the period, so the schedules of the flag are checked.
 				expectPeriodCheck(s, "id-1")
-				s.experimentStorage.(*storagemock.MockExperimentStorage).EXPECT().GetExperiment(gomock.Any(), gomock.Any(), gomock.Any()).Return(&domain.Experiment{
+				s.experimentStorage.(*storagemock.MockExperimentStorage).EXPECT().GetExperimentForUpdate(gomock.Any(), gomock.Any(), gomock.Any()).Return(&domain.Experiment{
 					Experiment: &experimentproto.Experiment{Id: "id-1"},
 				}, nil)
 				s.dbClient.(*dbmock.MockClient).EXPECT().RunInTransactionV2(
@@ -449,7 +449,7 @@ func TestUpdateExperimentMySQL(t *testing.T) {
 			setup: func(s *experimentService) {
 				// The request changes the period, so the schedules of the flag are checked.
 				expectPeriodCheck(s, "id-1")
-				s.experimentStorage.(*storagemock.MockExperimentStorage).EXPECT().GetExperiment(gomock.Any(), gomock.Any(), gomock.Any()).Return(&domain.Experiment{
+				s.experimentStorage.(*storagemock.MockExperimentStorage).EXPECT().GetExperimentForUpdate(gomock.Any(), gomock.Any(), gomock.Any()).Return(&domain.Experiment{
 					Experiment: &experimentproto.Experiment{Id: "id-1"},
 				}, nil)
 				s.dbClient.(*dbmock.MockClient).EXPECT().RunInTransactionV2(
@@ -477,7 +477,7 @@ func TestUpdateExperimentMySQL(t *testing.T) {
 			setup: func(s *experimentService) {
 				// The request changes the period, so the schedules of the flag are checked.
 				expectPeriodCheck(s, "id-1")
-				s.experimentStorage.(*storagemock.MockExperimentStorage).EXPECT().GetExperiment(gomock.Any(), gomock.Any(), gomock.Any()).Return(&domain.Experiment{
+				s.experimentStorage.(*storagemock.MockExperimentStorage).EXPECT().GetExperimentForUpdate(gomock.Any(), gomock.Any(), gomock.Any()).Return(&domain.Experiment{
 					Experiment: &experimentproto.Experiment{Id: "id-1"},
 				}, nil)
 				s.dbClient.(*dbmock.MockClient).EXPECT().RunInTransactionV2(

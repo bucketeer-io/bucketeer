@@ -524,7 +524,7 @@ func TestCreateExperimentWithEnrollmentTarget(t *testing.T) {
 	// transaction that stores it first locks the flag and finds no schedule
 	// on it.
 	expectCreated := func(s *experimentService, stored **domain.Experiment) {
-		expectNoScheduleUnderFlagLock(s)
+		expectNoScheduleUnderFlagLock(s, newEnrollmentFeature().Version)
 		s.goalStorage.(*storagemock.MockGoalStorage).EXPECT().GetGoal(
 			gomock.Any(), gomock.Any(), gomock.Any(),
 		).Return(&domain.Goal{
@@ -771,7 +771,7 @@ func TestUpdateExperimentPeriodOverlap(t *testing.T) {
 		).DoAndReturn(func(ctx context.Context, fn func(ctx context.Context) error) error {
 			return fn(ctx)
 		})
-		s.experimentStorage.(*storagemock.MockExperimentStorage).EXPECT().GetExperiment(
+		s.experimentStorage.(*storagemock.MockExperimentStorage).EXPECT().GetExperimentForUpdate(
 			gomock.Any(), "id-1", "ns0",
 		).Return(&domain.Experiment{Experiment: current}, nil)
 	}
@@ -985,12 +985,18 @@ func TestUpdateExperimentListsTheExperimentsOfTheFlag(t *testing.T) {
 		return fn(ctx)
 	})
 	// The experiment is read before the transaction, to know which flag the
-	// transaction locks, and again inside it.
+	// transaction locks, and again inside it, under the lock of its row.
+	current := func() *domain.Experiment {
+		return &domain.Experiment{Experiment: &experimentproto.Experiment{
+			Id: "id-1", FeatureId: "fid", StartAt: now + 10, StopAt: now + 20,
+		}}
+	}
 	s.experimentStorage.(*storagemock.MockExperimentStorage).EXPECT().GetExperiment(
 		gomock.Any(), "id-1", "ns0",
-	).Return(&domain.Experiment{Experiment: &experimentproto.Experiment{
-		Id: "id-1", FeatureId: "fid", StartAt: now + 10, StopAt: now + 20,
-	}}, nil).Times(2)
+	).Return(current(), nil)
+	s.experimentStorage.(*storagemock.MockExperimentStorage).EXPECT().GetExperimentForUpdate(
+		gomock.Any(), "id-1", "ns0",
+	).Return(current(), nil)
 	expectFlagLock(s, "fid", "ns0")
 	s.experimentStorage.(*storagemock.MockExperimentStorage).EXPECT().ListExperiments(
 		gomock.Any(),
