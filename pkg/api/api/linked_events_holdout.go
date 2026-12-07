@@ -169,6 +169,11 @@ func (t *linkedHoldoutTargets) matchEvaluation(e *eventproto.EvaluationEvent) li
 // it. A goal that a flag experiment has too is never skipped, because that
 // experiment needs the goal events of every user. Neither is a goal event
 // without a user ID.
+//
+// A flag experiment that is bound to one strategy of its flag does not need
+// the goal events of every user, and is left out of this test: hashGoals
+// holds the goal as if that experiment did not have it. This answer is then
+// one of two, and linkedTargets.skipsGoal asks the bound experiment as well.
 func (t *linkedHoldoutTargets) skipsGoal(e *eventproto.GoalEvent) bool {
 	groups, ok := t.hashGoals[e.GoalId]
 	if !ok {
@@ -261,6 +266,10 @@ func (p *LinkedEventPublisher) buildHoldoutTargets(
 	// has it is the internal experiment of a HASH group.
 	untested := make(map[string]struct{})
 	for _, exp := range experiments {
+		// The audience of a bound experiment is tested apart from the ranges.
+		if isLinkedBoundExperiment(exp) {
+			continue
+		}
 		var hashGroup *linkedHoldoutGroup
 		if exp.Kind == experimentproto.Experiment_HOLDOUT {
 			if g := groups[exp.FeatureId]; g.group.AssignmentType == ftproto.HoldoutGroup_HASH {

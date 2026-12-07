@@ -1,0 +1,272 @@
+// Copyright 2026 The Bucketeer Authors.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+package api
+
+import (
+	"context"
+	"errors"
+
+	"go.uber.org/zap"
+	pb "google.golang.org/protobuf/proto"
+
+	"github.com/bucketeer-io/bucketeer/v2/pkg/api/api"
+	pkgErr "github.com/bucketeer-io/bucketeer/v2/pkg/error"
+	"github.com/bucketeer-io/bucketeer/v2/pkg/experiment/domain"
+	v2es "github.com/bucketeer-io/bucketeer/v2/pkg/experiment/storage/v2"
+	"github.com/bucketeer-io/bucketeer/v2/pkg/log"
+	proto "github.com/bucketeer-io/bucketeer/v2/proto/experiment"
+	featureproto "github.com/bucketeer-io/bucketeer/v2/proto/feature"
+)
+
+var (
+	// statusEnrollmentRuleNotFound rejects a target whose rule ID is not the
+	// ID of a rule of the flag.
+	statusEnrollmentRuleNotFound = api.NewGRPCStatus(
+		pkgErr.NewErrorInvalidArgNotMatchFormat(
+			pkgErr.ExperimentPackageName,
+			"enrollment target rule is not a rule of the feature flag",
+			"EnrollmentTarget",
+		))
+	// statusEnrollmentStrategyNotRollout rejects a target whose strategy is
+	// not a rollout. A fixed strategy serves one variation, so an experiment
+	// bound to it has nothing to compare.
+	statusEnrollmentStrategyNotRollout = api.NewGRPCStatus(
+		pkgErr.NewErrorFailedPrecondition(
+			pkgErr.ExperimentPackageName,
+			"the strategy of the enrollment target is not a rollout strategy",
+		))
+	// statusEnrollmentRolloutServesOneVariation rejects a target whose rollout
+	// gives a weight above 0 to fewer than two variations. Like a fixed
+	// strategy it serves one variation, and the experiment would have one arm.
+	statusEnrollmentRolloutServesOneVariation = api.NewGRPCStatus(
+		pkgErr.NewErrorFailedPrecondition(
+			pkgErr.ExperimentPackageName,
+			"the rollout strategy of the enrollment target serves fewer than two variations",
+		))
+	// statusEnrollmentBaseVariationNotInRollout rejects a base variation that
+	// the rollout of the target does not serve. A rollout can list a
+	// variation with a weight of 0, and the control arm would have no users.
+	statusEnrollmentBaseVariationNotInRollout = api.NewGRPCStatus(
+		pkgErr.NewErrorInvalidArgNotMatchFormat(
+			pkgErr.ExperimentPackageName,
+			"base variation has no weight in the rollout of the enrollment target",
+			"BaseVariationID",
+		))
+	// statusExperimentPeriodOverlap rejects a period that overlaps the period
+	// of another experiment of the flag, when one of the two counts only the
+	// users one strategy enrolled.
+	statusExperimentPeriodOverlap = api.NewGRPCStatus(
+		pkgErr.NewErrorFailedPrecondition(
+			pkgErr.ExperimentPackageName,
+			"the period overlaps the period of another experiment of the feature flag that is not finished",
+		))
+)
+
+// bindEnrollmentTarget applies the enrollment target of a create request to
+// the new experiment, and checks that the period of the new experiment can
+// stand beside the other experiments of the flag.
+//
+// With a target, the variations of the experiment become the ones the bound
+// strategy serves. The experiment counts only the users that strategy
+// enrolled, so another variation of the flag never gets a user: it would be
+// an arm without data in every result, and the calculation of the goal
+// values, which waits for every arm to have a conversion, would never run.
+//
+// Without a target the experiment gets no enrollment, keeps every variation
+// of the flag and counts every evaluation of the flag version. The period is
+// checked for it all the same, because another experiment of the flag may
+// have an enrollment.
+//
+// The error it returns is the one to return to the caller.
+func (s *experimentService) bindEnrollmentTarget(
+	ctx context.Context,
+	experiment *domain.Experiment,
+	feature *featureproto.Feature,
+	req *proto.CreateExperimentRequest,
+) error {
+	enrollment, err := newEnrollment(feature, req.EnrollmentTarget, req.BaseVariationId)
+	if err != nil {
+		return err
+	}
+	if enrollment != nil {
+		experiment.Enrollment = enrollment
+		experiment.Variations = servedVariations(feature, enrollment.RolloutStrategy)
+	}
+	if err := s.checkExperimentPeriodOverlap(ctx, experiment.Experiment, req.EnvironmentId); err != nil {
+		if errors.Is(err, statusExperimentPeriodOverlap.Err()) {
+			return err
+		}
+		s.logger.Error(
+			"Failed to list the experiments of the feature flag",
+			log.FieldsFromIncomingContext(ctx).AddFields(
+				zap.Error(err),
+				zap.String("environmentId", req.EnvironmentId),
+				zap.String("featureId", experiment.FeatureId),
+			)...,
+		)
+		return api.NewGRPCStatus(err).Err()
+	}
+	return nil
+}
+
+// checkExperimentPeriodChange checks the period of an updated experiment
+// against the other experiments of the flag. It does nothing when the update
+// leaves the period as it was.
+//
+// Starting an experiment by hand changes its period: it starts now.
+func (s *experimentService) checkExperimentPeriodChange(
+	ctx context.Context,
+	current, updated *domain.Experiment,
+	environmentID string,
+) error {
+	if current.StartAt == updated.StartAt && current.StopAt == updated.StopAt {
+		return nil
+	}
+	return s.checkExperimentPeriodOverlap(ctx, updated.Experiment, environmentID)
+}
+
+// checkExperimentPeriodOverlap returns statusExperimentPeriodOverlap when
+// another experiment of the flag that is not finished has a period that
+// overlaps the period of the experiment, and one of the two has an
+// enrollment.
+//
+// The rows of an evaluation carry the flag version and no experiment ID. An
+// experiment with an enrollment counts the rows of its window, so the rows of
+// another experiment in that window would be counted as its users, and its
+// rows as the users of the other.
+func (s *experimentService) checkExperimentPeriodOverlap(
+	ctx context.Context,
+	experiment *proto.Experiment,
+	environmentID string,
+) error {
+	others, _, _, err := s.experimentStorage.ListExperiments(ctx, v2es.ListExperimentsParams{
+		EnvironmentID: environmentID,
+		FeatureID:     experiment.FeatureId,
+		// An experiment that is not finished is waiting or running.
+		Statuses: []proto.Experiment_Status{
+			proto.Experiment_WAITING,
+			proto.Experiment_RUNNING,
+		},
+		// The internal experiment of a holdout group is not an experiment of a flag.
+		Kinds: []proto.Experiment_Kind{proto.Experiment_KIND_EXPERIMENT},
+	})
+	if err != nil {
+		return err
+	}
+	if overlapsExperimentWithEnrollment(experiment, others) {
+		return statusExperimentPeriodOverlap.Err()
+	}
+	return nil
+}
+
+// newEnrollment returns the enrollment of an experiment created with the
+// target: the ID of the rule, and the sampling seed and the rollout strategy
+// the flag has now. The flag cannot be updated while the experiment is
+// waiting or running, so the copy is what the SDKs evaluate with for as long
+// as the experiment counts users.
+//
+// It returns nil for a nil target, which creates an experiment without an
+// enrollment.
+func newEnrollment(
+	feature *featureproto.Feature,
+	target *proto.EnrollmentTarget,
+	baseVariationID string,
+) (*proto.Enrollment, error) {
+	if target == nil {
+		return nil, nil
+	}
+	strategy, ok := enrollmentTargetStrategy(feature, target.RuleId)
+	if !ok {
+		return nil, statusEnrollmentRuleNotFound.Err()
+	}
+	if strategy.GetType() != featureproto.Strategy_ROLLOUT || strategy.GetRolloutStrategy() == nil {
+		return nil, statusEnrollmentStrategyNotRollout.Err()
+	}
+	if len(servedVariations(feature, strategy.RolloutStrategy)) < 2 {
+		return nil, statusEnrollmentRolloutServesOneVariation.Err()
+	}
+	if !servesVariation(strategy.RolloutStrategy, baseVariationID) {
+		return nil, statusEnrollmentBaseVariationNotInRollout.Err()
+	}
+	return &proto.Enrollment{
+		RuleId:          target.RuleId,
+		SamplingSeed:    feature.GetSamplingSeed(),
+		RolloutStrategy: pb.Clone(strategy.RolloutStrategy).(*featureproto.RolloutStrategy),
+	}, nil
+}
+
+// enrollmentTargetStrategy returns the strategy the rule ID selects: the
+// default strategy of the flag for an empty ID, the strategy of the rule
+// otherwise. The second value is false when the flag has no rule with the ID.
+func enrollmentTargetStrategy(feature *featureproto.Feature, ruleID string) (*featureproto.Strategy, bool) {
+	if ruleID == "" {
+		return feature.GetDefaultStrategy(), true
+	}
+	for _, rule := range feature.GetRules() {
+		if rule.GetId() == ruleID {
+			return rule.GetStrategy(), true
+		}
+	}
+	return nil, false
+}
+
+// servesVariation reports whether the rollout lists the variation with a
+// weight above 0.
+func servesVariation(rollout *featureproto.RolloutStrategy, variationID string) bool {
+	for _, v := range rollout.GetVariations() {
+		if v.GetVariation() == variationID && v.GetWeight() > 0 {
+			return true
+		}
+	}
+	return false
+}
+
+// servedVariations returns the variations of the flag that the rollout lists
+// with a weight above 0, in the order the flag has them. They are the arms
+// of an experiment bound to the rollout.
+func servedVariations(
+	feature *featureproto.Feature,
+	rollout *featureproto.RolloutStrategy,
+) []*featureproto.Variation {
+	served := make([]*featureproto.Variation, 0, len(feature.GetVariations()))
+	for _, v := range feature.GetVariations() {
+		if servesVariation(rollout, v.GetId()) {
+			served = append(served, v)
+		}
+	}
+	return served
+}
+
+// overlapsExperimentWithEnrollment reports whether the period of the
+// experiment overlaps the period of one of the others, when the experiment or
+// that other has an enrollment. Two experiments without an enrollment may
+// overlap, as they always could.
+//
+// Both ends of a period are part of it: an experiment that starts at the
+// second another stops overlaps it.
+func overlapsExperimentWithEnrollment(experiment *proto.Experiment, others []*proto.Experiment) bool {
+	for _, other := range others {
+		if other.Id == experiment.Id {
+			continue
+		}
+		if !domain.HasEnrollment(experiment) && !domain.HasEnrollment(other) {
+			continue
+		}
+		if experiment.StartAt <= other.StopAt && other.StartAt <= experiment.StopAt {
+			return true
+		}
+	}
+	return false
+}
