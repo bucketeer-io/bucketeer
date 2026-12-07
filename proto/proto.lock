@@ -27884,6 +27884,11 @@
                 "id": 14,
                 "name": "status",
                 "type": "UpdatedStatus"
+              },
+              {
+                "id": 15,
+                "name": "comment",
+                "type": "string"
               }
             ],
             "reserved_ids": [

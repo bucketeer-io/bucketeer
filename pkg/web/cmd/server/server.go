@@ -74,6 +74,7 @@ import (
 	eventcounterpostgres "github.com/bucketeer-io/bucketeer/v2/pkg/eventcounter/storage/v2/operational_database/postgres"
 	experimentapi "github.com/bucketeer-io/bucketeer/v2/pkg/experiment/api"
 	experimentclient "github.com/bucketeer-io/bucketeer/v2/pkg/experiment/client"
+	experimentstopper "github.com/bucketeer-io/bucketeer/v2/pkg/experiment/stopper"
 	v2exs "github.com/bucketeer-io/bucketeer/v2/pkg/experiment/storage/v2"
 	experimentmysql "github.com/bucketeer-io/bucketeer/v2/pkg/experiment/storage/v2/mysql"
 	experimentpostgres "github.com/bucketeer-io/bucketeer/v2/pkg/experiment/storage/v2/postgres"
@@ -1060,6 +1061,10 @@ func (s *server) Run(ctx context.Context, metrics metrics.Metrics, logger *zap.L
 	)
 	go auditLogServer.Run()
 
+	// The auto ops service and the feature service stop the experiments of a
+	// flag that an auto operation or a flag trigger changed.
+	experimentstopper.RegisterMetrics(registerer)
+
 	// autoOpsService
 	autoOpsService := autoopsapi.NewAutoOpsService(
 		dbClient,
@@ -1067,6 +1072,7 @@ func (s *server) Run(ctx context.Context, metrics metrics.Metrics, logger *zap.L
 		prStorage,
 		opsCountStorage,
 		featureStorage,
+		experimentStorage,
 		featureClient,
 		experimentClient,
 		accountClient,
@@ -1149,6 +1155,8 @@ func (s *server) Run(ctx context.Context, metrics metrics.Metrics, logger *zap.L
 		dbClient,
 		experimentStorage,
 		goalStorage,
+		featureStorage,
+		autoOpsStorage,
 		domainTopicPublisher,
 		experimentapi.WithLogger(logger),
 	)

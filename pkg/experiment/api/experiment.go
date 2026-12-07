@@ -179,6 +179,9 @@ func (s *experimentService) CreateExperiment(
 		)
 		return nil, api.NewGRPCStatus(err).Err()
 	}
+	if err := s.checkFeatureAcceptsExperiment(ctx, getFeatureResp.Feature, req.EnvironmentId); err != nil {
+		return nil, err
+	}
 	experiment, err := domain.NewExperiment(
 		req.FeatureId,
 		getFeatureResp.Feature.Version,
@@ -209,6 +212,16 @@ func (s *experimentService) CreateExperiment(
 	}
 	var event *eventproto.Event
 	err = s.dbClient.RunInTransactionV2(ctx, func(ctxWithTx context.Context) error {
+		if err := s.lockUnchangedFlag(
+			ctxWithTx, experiment.FeatureId, req.EnvironmentId, experiment.FeatureVersion,
+		); err != nil {
+			return err
+		}
+		if err := s.checkNoScheduleBeforeStop(
+			ctxWithTx, experiment.FeatureId, req.EnvironmentId, experiment.StopAt,
+		); err != nil {
+			return err
+		}
 		for _, gid := range req.GoalIds {
 			goal, err := s.getGoalMySQL(ctxWithTx, gid, req.EnvironmentId)
 			if err != nil {
@@ -257,6 +270,15 @@ func (s *experimentService) CreateExperiment(
 		}
 		if errors.Is(err, v2es.ErrExperimentAlreadyExists) {
 			return nil, statusAlreadyExists.Err()
+		}
+		if errors.Is(err, statusScheduleBeforeExperimentStop.Err()) {
+			return nil, statusScheduleBeforeExperimentStop.Err()
+		}
+		if errors.Is(err, statusFeatureChanged.Err()) {
+			return nil, statusFeatureChanged.Err()
+		}
+		if errors.Is(err, statusFeatureNotFound.Err()) {
+			return nil, statusFeatureNotFound.Err()
 		}
 		s.logger.Error(
 			"Failed to create experiment",
@@ -327,11 +349,26 @@ func (s *experimentService) UpdateExperiment(
 		)
 		return nil, err
 	}
+	flagID, lockFlag, err := s.flagOfPeriodUpdate(ctx, req)
+	if err != nil {
+		return nil, err
+	}
 
 	var experimentPb *proto.Experiment
 	var event *eventproto.Event
 	err = s.dbClient.RunInTransactionV2(ctx, func(ctxWithTx context.Context) error {
-		experiment, err := s.experimentStorage.GetExperiment(ctxWithTx, req.Id, req.EnvironmentId)
+		if lockFlag {
+			if _, err := s.lockFlag(ctxWithTx, flagID, req.EnvironmentId); err != nil {
+				return err
+			}
+		}
+		// The row of the experiment is locked before it is read. An update
+		// writes the whole experiment, so one that read it before another
+		// update was committed would write the old values back: the batch
+		// that starts a waiting experiment could undo a stop made at the
+		// same moment. With the lock, the second update reads what the
+		// first one committed.
+		experiment, err := s.experimentStorage.GetExperimentForUpdate(ctxWithTx, req.Id, req.EnvironmentId)
 		if err != nil {
 			return err
 		}
@@ -350,6 +387,11 @@ func (s *experimentService) UpdateExperiment(
 			return err
 		}
 		if err := s.checkExperimentPeriodChange(ctxWithTx, experiment, updated, req.EnvironmentId); err != nil {
+			return err
+		}
+		if err := s.checkScheduleOnPeriodChange(
+			ctxWithTx, lockFlag, experiment, updated, req.EnvironmentId,
+		); err != nil {
 			return err
 		}
 
@@ -380,6 +422,7 @@ func (s *experimentService) UpdateExperiment(
 			req.EnvironmentId,
 			updated,
 			experiment,
+			domainevent.WithComment(req.Comment),
 		)
 		if err != nil {
 			return err
@@ -396,6 +439,9 @@ func (s *experimentService) UpdateExperiment(
 		}
 		if errors.Is(err, statusExperimentPeriodOverlap.Err()) {
 			return nil, statusExperimentPeriodOverlap.Err()
+		}
+		if errors.Is(err, statusScheduleBeforeExperimentStop.Err()) {
+			return nil, statusScheduleBeforeExperimentStop.Err()
 		}
 		s.logger.Error(
 			"Failed to update experiment",
@@ -454,7 +500,10 @@ func (s *experimentService) DeleteExperiment(
 
 	var experimentPb *domain.Experiment
 	err = s.dbClient.RunInTransactionV2(ctx, func(ctxWithTx context.Context) error {
-		experiment, err := s.experimentStorage.GetExperiment(ctxWithTx, req.Id, req.EnvironmentId)
+		// The row is locked before it is read, as in UpdateExperiment: the
+		// deletion writes the whole row, and must not write back the status
+		// that the experiment had before an update that stopped it.
+		experiment, err := s.experimentStorage.GetExperimentForUpdate(ctxWithTx, req.Id, req.EnvironmentId)
 		if err != nil {
 			s.logger.Error(
 				"Failed to get experiment",

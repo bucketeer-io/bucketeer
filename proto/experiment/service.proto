@@ -212,6 +212,8 @@ message UpdateExperimentRequest {
         description: "if true, the experiment will be archived"
       }];
   UpdatedStatus status = 14;
+  // The reason for the update. It is recorded in the audit log.
+  string comment = 15;
 }
 
 message UpdateExperimentResponse {
