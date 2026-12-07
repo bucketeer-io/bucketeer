@@ -735,7 +735,7 @@ func (s *AutoOpsService) UpdateAutoOpsRule(
 			return err
 		}
 		if err := s.checkUpdatedScheduleAgainstExperiments(
-			ctx, updated, req.EnvironmentId, experiments,
+			ctx, req, updated, req.EnvironmentId, experiments,
 		); err != nil {
 			return err
 		}

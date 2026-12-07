@@ -74,30 +74,26 @@ func (s *AutoOpsService) checkScheduleAgainstExperiments(
 }
 
 // flagOfScheduleUpdate tells whether the transaction of the update has to
-// lock the flag of the rule, and returns the ID of that flag. It does when
-// the request adds or changes a clause of a schedule. Every other update is
-// not checked: an update that only deletes clauses cannot make the schedule
-// run earlier, and a rule of another type is never rejected.
+// lock the flag of the rule, and returns the ID of that flag. It does for
+// every update of a schedule.
+//
+// An update writes all the clauses of the rule. One that read the rule
+// before another update was committed would write the old clauses back, and
+// could so restore a clause that runs before an experiment accepted in the
+// meantime stops. That holds for an update that only deletes clauses too,
+// although such an update is not checked against the experiments. With the
+// lock, the second update reads what the first one committed.
 //
 // UpdateAutoOpsRule calls it before its transaction, because the transaction
 // must lock the flag before it reads anything, the rule included: see
 // lockFlagAndListExperiments. It answers from what never changes in a rule,
 // its flag and its type. A rule that does not exist needs no lock: the
-// transaction rejects it.
+// transaction rejects it. Neither does a rule of another type, which is
+// never checked against the experiments.
 func (s *AutoOpsService) flagOfScheduleUpdate(
 	ctx context.Context,
 	req *autoopsproto.UpdateAutoOpsRuleRequest,
 ) (featureID string, lock bool, err error) {
-	addsOrChangesClause := false
-	for _, c := range req.DatetimeClauseChanges {
-		if c.ChangeType != autoopsproto.ChangeType_DELETE {
-			addsOrChangesClause = true
-			break
-		}
-	}
-	if !addsOrChangesClause {
-		return "", false, nil
-	}
 	rule, err := s.autoOpsStorage.GetAutoOpsRule(ctx, req.Id, req.EnvironmentId)
 	if err != nil {
 		if errors.Is(err, v2as.ErrAutoOpsRuleNotFound) {
@@ -119,16 +115,36 @@ func (s *AutoOpsService) flagOfScheduleUpdate(
 	return rule.FeatureId, true, nil
 }
 
+// addsOrChangesDatetimeClause tells whether the request can make a schedule
+// run earlier. A request that only deletes clauses cannot.
+func addsOrChangesDatetimeClause(req *autoopsproto.UpdateAutoOpsRuleRequest) bool {
+	for _, c := range req.DatetimeClauseChanges {
+		if c.ChangeType != autoopsproto.ChangeType_DELETE {
+			return true
+		}
+	}
+	return false
+}
+
 // checkUpdatedScheduleAgainstExperiments is checkScheduleAgainstExperiments
 // for a rule that an update has just changed, against the experiments that
 // lockFlagAndListExperiments returned at the start of the transaction.
+//
+// Only an update that adds or changes a clause is checked. An update that
+// only deletes clauses cannot make the schedule run earlier, and must stay
+// possible on a schedule that already runs before an experiment stops: it is
+// how such a schedule is taken out of the way.
 func (s *AutoOpsService) checkUpdatedScheduleAgainstExperiments(
 	ctx context.Context,
+	req *autoopsproto.UpdateAutoOpsRuleRequest,
 	updated *domain.AutoOpsRule,
 	environmentID string,
 	experiments []*experimentproto.Experiment,
 ) error {
 	if len(experiments) == 0 || updated.OpsType != autoopsproto.OpsType_SCHEDULE {
+		return nil
+	}
+	if !addsOrChangesDatetimeClause(req) {
 		return nil
 	}
 	next, err := s.nextExecutionTime(ctx, updated, environmentID)

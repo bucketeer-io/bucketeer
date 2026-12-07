@@ -510,11 +510,11 @@ func TestUpdateAutoOpsRuleWithExperiment(t *testing.T) {
 			gomock.Any(), gomock.Any(), "ns0",
 		).Return(rule, err)
 	}
-	// expectLockedTransaction is the transaction of an update that adds or
-	// changes a clause of a schedule. It locks the flag and reads the
-	// experiments of the flag before it reads the rule: a transaction that
-	// read first could not see an experiment committed while it waited for
-	// the lock.
+	// expectLockedTransaction is the transaction of an update of a schedule.
+	// It locks the flag and reads the experiments of the flag before it
+	// reads the rule: a transaction that read first could not see an
+	// experiment, or another update of the rule, committed while it waited
+	// for the lock.
 	expectLockedTransaction := func(
 		s *AutoOpsService, rule *domain.AutoOpsRule, experiments ...*experimentproto.Experiment,
 	) {
@@ -538,10 +538,8 @@ func TestUpdateAutoOpsRuleWithExperiment(t *testing.T) {
 		changes func(rule *domain.AutoOpsRule) *autoopsproto.UpdateAutoOpsRuleRequest
 		// setup holds every call the update may make: the mocks reject a call
 		// they do not expect. A case that does not lock the flag asserts that
-		// the experiments are not read, a case without a transaction that
-		// the update is rejected before it starts one, and a case with one
-		// read of the rule only that the rule is not read before the
-		// transaction.
+		// the experiments are not read, and a case without a transaction
+		// that the update is rejected before it starts one.
 		setup       func(s *AutoOpsService, rule *domain.AutoOpsRule)
 		expectedErr error
 	}{
@@ -659,8 +657,9 @@ func TestUpdateAutoOpsRuleWithExperiment(t *testing.T) {
 			expectedErr: nil,
 		},
 		{
-			// Deleting a clause cannot make the schedule run earlier.
-			desc: "success: a clause is deleted, the flag is not locked",
+			// An update writes all the clauses of the rule, so it must read
+			// them under the lock, whatever it changes.
+			desc: "success: a clause is deleted, the flag is locked before the rule is read",
 			rule: storedRule,
 			changes: func(rule *domain.AutoOpsRule) *autoopsproto.UpdateAutoOpsRuleRequest {
 				return &autoopsproto.UpdateAutoOpsRuleRequest{
@@ -673,10 +672,59 @@ func TestUpdateAutoOpsRuleWithExperiment(t *testing.T) {
 				}
 			},
 			setup: func(s *AutoOpsService, rule *domain.AutoOpsRule) {
-				expectTransaction(s, rule, nil)
+				expectReadBeforeTransaction(s, rule, nil)
+				expectLockedTransaction(s, rule, running)
 				expectWrite(s)
 			},
 			expectedErr: nil,
+		},
+		{
+			// Deleting a clause cannot make the schedule run earlier, and it
+			// is how a schedule that runs before the experiment stops is taken
+			// out of the way.
+			desc: "success: a clause is deleted from a schedule that runs before a running experiment stops",
+			rule: func(t *testing.T) *domain.AutoOpsRule {
+				rule := newScheduleRule(t,
+					&autoopsproto.DatetimeClause{Time: stopAt - 7200, ActionType: autoopsproto.ActionType_DISABLE},
+					&autoopsproto.DatetimeClause{Time: stopAt - 3600, ActionType: autoopsproto.ActionType_ENABLE},
+				)
+				rule.AutoOpsStatus = autoopsproto.AutoOpsStatus_WAITING
+				return rule
+			},
+			changes: func(rule *domain.AutoOpsRule) *autoopsproto.UpdateAutoOpsRuleRequest {
+				return &autoopsproto.UpdateAutoOpsRuleRequest{
+					Id:            rule.Id,
+					EnvironmentId: "ns0",
+					DatetimeClauseChanges: []*autoopsproto.DatetimeClauseChange{{
+						Id:         rule.Clauses[1].Id,
+						ChangeType: autoopsproto.ChangeType_DELETE,
+					}},
+				}
+			},
+			setup: func(s *AutoOpsService, rule *domain.AutoOpsRule) {
+				expectReadBeforeTransaction(s, rule, nil)
+				expectLockedTransaction(s, rule, running)
+				expectWrite(s)
+			},
+			expectedErr: nil,
+		},
+		{
+			// A change next to the deletion can make the schedule run earlier.
+			desc: "err: a clause is deleted and another is moved before the stop time of a running experiment",
+			rule: storedRule,
+			changes: func(rule *domain.AutoOpsRule) *autoopsproto.UpdateAutoOpsRuleRequest {
+				req := moveFirstClause(stopAt - 3600)(rule)
+				req.DatetimeClauseChanges = append(req.DatetimeClauseChanges, &autoopsproto.DatetimeClauseChange{
+					Id:         rule.Clauses[1].Id,
+					ChangeType: autoopsproto.ChangeType_DELETE,
+				})
+				return req
+			},
+			setup: func(s *AutoOpsService, rule *domain.AutoOpsRule) {
+				expectReadBeforeTransaction(s, rule, nil)
+				expectLockedTransaction(s, rule, running)
+			},
+			expectedErr: statusScheduleBeforeExperimentStop.Err(),
 		},
 		{
 			desc: "success: an event rate rule is updated whatever the experiments of the flag",
@@ -709,6 +757,9 @@ func TestUpdateAutoOpsRuleWithExperiment(t *testing.T) {
 				).Return(&experimentproto.GetGoalResponse{
 					Goal: &experimentproto.Goal{Id: "gid", ConnectionType: experimentproto.Goal_OPERATION},
 				}, nil)
+				// The rule is read before the transaction, and is not a
+				// schedule: the flag is not locked.
+				expectReadBeforeTransaction(s, rule, nil)
 				expectTransaction(s, rule, nil)
 				expectWrite(s)
 			},
