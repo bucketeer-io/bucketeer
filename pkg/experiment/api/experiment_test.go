@@ -537,7 +537,7 @@ func TestDeleteExperimentMySQL(t *testing.T) {
 		{
 			name: "experiment not found",
 			setup: func(s *experimentService) {
-				s.experimentStorage.(*storagemock.MockExperimentStorage).EXPECT().GetExperiment(gomock.Any(), gomock.Any(), gomock.Any()).Return(nil, v2es.ErrExperimentNotFound)
+				s.experimentStorage.(*storagemock.MockExperimentStorage).EXPECT().GetExperimentForUpdate(gomock.Any(), gomock.Any(), gomock.Any()).Return(nil, v2es.ErrExperimentNotFound)
 				s.dbClient.(*dbmock.MockClient).EXPECT().RunInTransactionV2(
 					gomock.Any(), gomock.Any(),
 				).Do(func(ctx context.Context, fn func(ctx context.Context) error) {
@@ -553,15 +553,22 @@ func TestDeleteExperimentMySQL(t *testing.T) {
 		{
 			name: "success",
 			setup: func(s *experimentService) {
-				s.experimentStorage.(*storagemock.MockExperimentStorage).EXPECT().GetExperiment(gomock.Any(), gomock.Any(), gomock.Any()).Return(&domain.Experiment{
-					Experiment: &experimentproto.Experiment{Id: "id-1"},
-				}, nil)
 				s.dbClient.(*dbmock.MockClient).EXPECT().RunInTransactionV2(
 					gomock.Any(), gomock.Any(),
 				).Do(func(ctx context.Context, fn func(ctx context.Context) error) {
 					_ = fn(ctx)
 				}).Return(nil)
-				s.experimentStorage.(*storagemock.MockExperimentStorage).EXPECT().UpdateExperiment(gomock.Any(), gomock.Any(), gomock.Any()).Return(nil)
+				// The row is locked before it is read, and written after.
+				gomock.InOrder(
+					s.experimentStorage.(*storagemock.MockExperimentStorage).EXPECT().GetExperimentForUpdate(
+						gomock.Any(), "id-1", "ns0",
+					).Return(&domain.Experiment{
+						Experiment: &experimentproto.Experiment{Id: "id-1"},
+					}, nil),
+					s.experimentStorage.(*storagemock.MockExperimentStorage).EXPECT().UpdateExperiment(
+						gomock.Any(), gomock.Any(), "ns0",
+					).Return(nil),
+				)
 				s.publisher.(*publishermock.MockPublisher).EXPECT().Publish(
 					gomock.Any(), gomock.Any(),
 				).Return(nil).Times(1)

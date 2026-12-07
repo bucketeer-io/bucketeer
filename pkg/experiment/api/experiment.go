@@ -500,7 +500,10 @@ func (s *experimentService) DeleteExperiment(
 
 	var experimentPb *domain.Experiment
 	err = s.dbClient.RunInTransactionV2(ctx, func(ctxWithTx context.Context) error {
-		experiment, err := s.experimentStorage.GetExperiment(ctxWithTx, req.Id, req.EnvironmentId)
+		// The row is locked before it is read, as in UpdateExperiment: the
+		// deletion writes the whole row, and must not write back the status
+		// that the experiment had before an update that stopped it.
+		experiment, err := s.experimentStorage.GetExperimentForUpdate(ctxWithTx, req.Id, req.EnvironmentId)
 		if err != nil {
 			s.logger.Error(
 				"Failed to get experiment",
