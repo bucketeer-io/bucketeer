@@ -573,7 +573,7 @@ func (s *AutoOpsService) validateCreateProgressiveRolloutRequest(
 	if err != nil {
 		return api.NewGRPCStatus(err).Err()
 	}
-	if err := s.validateTargetFeature(ctx, f); err != nil {
+	if err := s.validateTargetFeature(ctx, req.EnvironmentId, f); err != nil {
 		return err
 	}
 	if req.ProgressiveRolloutManualScheduleClause == nil &&
@@ -668,12 +668,13 @@ func (s *AutoOpsService) getFeature(
 
 func (s *AutoOpsService) validateTargetFeature(
 	ctx context.Context,
+	environmentID string,
 	f *featureproto.Feature,
 ) error {
 	if len(f.Variations) < 2 {
 		return statusProgressiveRolloutInsufficientVariations.Err()
 	}
-	if err := s.checkIfHasExperiment(ctx, f.Id); err != nil {
+	if err := s.checkIfHasExperiment(ctx, environmentID, f.Id); err != nil {
 		return err
 	}
 	return nil
@@ -681,11 +682,16 @@ func (s *AutoOpsService) validateTargetFeature(
 
 func (s *AutoOpsService) checkIfHasExperiment(
 	ctx context.Context,
+	environmentID string,
 	featureID string,
 ) error {
-	// Check if the feature has scheduled or running experiment
+	// Check if the feature has scheduled or running experiment.
+	// The experiments are listed in the environment of the flag: a list
+	// without the environment finds no experiment in any environment that
+	// has an ID.
 	resp, err := s.experimentClient.ListExperiments(ctx, &exprpto.ListExperimentsRequest{
-		FeatureId: featureID,
+		FeatureId:     featureID,
+		EnvironmentId: environmentID,
 		Statuses: []exprpto.Experiment_Status{
 			exprpto.Experiment_WAITING,
 			exprpto.Experiment_RUNNING,

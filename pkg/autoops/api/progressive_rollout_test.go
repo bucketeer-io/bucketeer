@@ -963,10 +963,12 @@ func TestCheckIfHasExperimentListsOnlyExperimentsOnFeatureFlags(t *testing.T) {
 	for _, p := range patterns {
 		t.Run(p.desc, func(t *testing.T) {
 			s := createAutoOpsService(mockController)
+			// The list is made in the environment of the flag.
 			s.experimentClient.(*experimentclientmock.MockClient).EXPECT().ListExperiments(
 				gomock.Any(),
 				&experimentproto.ListExperimentsRequest{
-					FeatureId: "fid",
+					FeatureId:     "fid",
+					EnvironmentId: "ns0",
 					Statuses: []experimentproto.Experiment_Status{
 						experimentproto.Experiment_WAITING,
 						experimentproto.Experiment_RUNNING,
@@ -977,10 +979,40 @@ func TestCheckIfHasExperimentListsOnlyExperimentsOnFeatureFlags(t *testing.T) {
 				},
 			).Return(&experimentproto.ListExperimentsResponse{Experiments: p.experiments}, nil)
 
-			err := s.checkIfHasExperiment(context.Background(), "fid")
+			err := s.checkIfHasExperiment(context.Background(), "ns0", "fid")
 			assert.Equal(t, p.expectedErr, err)
 		})
 	}
+}
+
+// A progressive rollout is rejected on a flag that has a waiting or running
+// experiment. The experiments are looked up in the environment of the
+// request: the mock accepts no list for another environment.
+func TestCreateProgressiveRolloutRejectedByExperimentOfTheEnvironment(t *testing.T) {
+	t.Parallel()
+	s := createAutoOpsService(gomock.NewController(t))
+	s.featureClient.(*featureclientmock.MockClient).EXPECT().GetFeature(
+		gomock.Any(), &featureproto.GetFeatureRequest{EnvironmentId: "ns0", Id: "fid"},
+	).Return(&featureproto.GetFeatureResponse{Feature: &featureproto.Feature{
+		Id:         "fid",
+		Variations: []*featureproto.Variation{{Id: "vid-1"}, {Id: "vid-2"}},
+		Enabled:    true,
+	}}, nil)
+	s.experimentClient.(*experimentclientmock.MockClient).EXPECT().ListExperiments(
+		gomock.Any(), waitingOrRunningExperimentsRequest("fid", "ns0"),
+	).Return(&experimentproto.ListExperimentsResponse{
+		Experiments: []*experimentproto.Experiment{{Id: "eid", Status: experimentproto.Experiment_RUNNING}},
+	}, nil)
+
+	_, err := s.CreateProgressiveRollout(
+		createContextWithTokenRoleOwner(t),
+		&autoopsproto.CreateProgressiveRolloutRequest{
+			EnvironmentId:                          "ns0",
+			FeatureId:                              "fid",
+			ProgressiveRolloutManualScheduleClause: &autoopsproto.ProgressiveRolloutManualScheduleClause{},
+		},
+	)
+	assert.Equal(t, statusProgressiveRolloutWaitingOrRunningExperimentExists.Err(), err)
 }
 
 func TestGetProgressiveRolloutMySQL(t *testing.T) {
