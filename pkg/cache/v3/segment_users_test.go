@@ -133,6 +133,14 @@ func TestGetAllSegmentUser(t *testing.T) {
 			expectedErr: cache.ErrInvalidType,
 		},
 		{
+			desc: "success_no_keys",
+			setup: func(sc *segmentUsersCache) {
+				sc.cache.(*cachemock.MockMultiGetCache).EXPECT().ScanKeys(key, segmentUsersMaxSize).Return(
+					[]string{}, nil)
+			},
+			expectedErr: nil,
+		},
+		{
 			desc: "success",
 			setup: func(sc *segmentUsersCache) {
 				sc.cache.(*cachemock.MockMultiGetCache).EXPECT().ScanKeys(key, segmentUsersMaxSize).Return(
@@ -147,7 +155,7 @@ func TestGetAllSegmentUser(t *testing.T) {
 			sc := newSegmentUsersCache(t, mockController)
 			p.setup(sc)
 			allUsers, err := sc.GetAll(environmentId)
-			if err == nil {
+			if err == nil && len(allUsers) > 0 {
 				users := allUsers[0]
 				assert.Equal(t, segmentUsers.SegmentId, users.SegmentId)
 				for i := 0; i < len(segmentUsers.Users); i++ {

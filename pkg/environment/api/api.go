@@ -32,6 +32,7 @@ import (
 	"github.com/bucketeer-io/bucketeer/v2/pkg/api/api"
 	"github.com/bucketeer-io/bucketeer/v2/pkg/auth"
 	"github.com/bucketeer-io/bucketeer/v2/pkg/auth/google"
+	cachev3 "github.com/bucketeer-io/bucketeer/v2/pkg/cache/v3"
 	v2 "github.com/bucketeer-io/bucketeer/v2/pkg/environment/storage/v2"
 	ftstorage "github.com/bucketeer-io/bucketeer/v2/pkg/feature/storage/v2"
 	"github.com/bucketeer-io/bucketeer/v2/pkg/log"
@@ -49,6 +50,7 @@ import (
 type options struct {
 	emailFilter       *regexp.Regexp
 	isDemoSiteEnabled bool
+	sdkCaches         *sdkCaches
 	logger            *zap.Logger
 }
 
@@ -63,6 +65,21 @@ func WithEmailFilter(regexp *regexp.Regexp) Option {
 func WithLogger(logger *zap.Logger) Option {
 	return func(opts *options) {
 		opts.logger = logger
+	}
+}
+
+// WithSDKCaches sets the caches the API gateway reads, so deleting an environment can evict them.
+func WithSDKCaches(
+	features cachev3.FeaturesCache,
+	segmentUsers cachev3.SegmentUsersCache,
+	environmentAPIKey cachev3.EnvironmentAPIKeyCache,
+) Option {
+	return func(opts *options) {
+		opts.sdkCaches = &sdkCaches{
+			features:          features,
+			segmentUsers:      segmentUsers,
+			environmentAPIKey: environmentAPIKey,
+		}
 	}
 }
 
@@ -84,6 +101,7 @@ type EnvironmentService struct {
 	accountStorage      v2acc.AccountStorage
 	teamStorage         teamstorage.TeamStorage
 	fluiStorage         ftstorage.FeatureLastUsedInfoStorage
+	sdkCaches           *sdkCaches
 	publisher           publisher.Publisher
 	googleAuthenticator auth.Authenticator
 	verifier            token.Verifier
@@ -123,6 +141,7 @@ func NewEnvironmentService(
 		environmentStorage: environmentStorage,
 		accountStorage:     accountStorage,
 		teamStorage:        teamStorage,
+		sdkCaches:          dopts.sdkCaches,
 		fluiStorage:        fluiStorage,
 		publisher:          publisher,
 		googleAuthenticator: google.NewAuthenticator(

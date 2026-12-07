@@ -75,6 +75,9 @@ func (c *segmentUsersCache) GetAll(environmentId string) ([]*featureproto.Segmen
 	if err != nil {
 		return nil, err
 	}
+	if len(keys) == 0 {
+		return []*featureproto.SegmentUsers{}, nil
+	}
 	users, err := multiCache.GetMulti(keys, false)
 	if err != nil {
 		return nil, err
