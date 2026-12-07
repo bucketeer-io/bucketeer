@@ -21,6 +21,9 @@ import (
 	"testing"
 	"time"
 
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+
 	"google.golang.org/protobuf/types/known/wrapperspb"
 
 	accountclient "github.com/bucketeer-io/bucketeer/v2/pkg/account/client"
@@ -161,6 +164,14 @@ func TestCreateDeleteEnvironmentV2(t *testing.T) {
 	subc := newSubscriptionClient(t, *orgOwnerDefaultAccessTokenPath)
 	opsc := newAutoOpsClient(t, *orgOwnerDefaultAccessTokenPath)
 	accountc := newAccountClient(t, *orgOwnerDefaultAccessTokenPath)
+	// The organization owner cannot be authorized in the deleted environment, so the
+	// reads after the deletion use the system admin, who is not looked up per environment.
+	adminFtc := newFeatureClient(t, *sysAdminAccessTokenPath)
+	adminExpc := newExperimentClient(t, *sysAdminAccessTokenPath)
+	adminPushc := newPushClient(t, *sysAdminAccessTokenPath)
+	adminSubc := newSubscriptionClient(t, *sysAdminAccessTokenPath)
+	adminOpsc := newAutoOpsClient(t, *sysAdminAccessTokenPath)
+	adminAccountc := newAccountClient(t, *sysAdminAccessTokenPath)
 	defer envc.Close()
 	defer adminc.Close()
 	defer ftc.Close()
@@ -400,65 +411,60 @@ func TestCreateDeleteEnvironmentV2(t *testing.T) {
 
 	// 5.0 verify data is deleted
 	// 5.1 verify feature is deleted
-	_, err = ftc.GetFeature(ctx, &featureproto.GetFeatureRequest{
+	_, err = adminFtc.GetFeature(ctx, &featureproto.GetFeatureRequest{
 		EnvironmentId: envID,
 		Id:            createFfResp.Feature.Id,
 	})
-	if err == nil {
-		t.Fatal("expected error when getting feature from deleted environment, but got nil")
-	}
+	assertNotFound(t, err, "feature")
 	// 5.2 verify goal is deleted
-	_, err = expc.GetGoal(ctx, &experimentproto.GetGoalRequest{
+	_, err = adminExpc.GetGoal(ctx, &experimentproto.GetGoalRequest{
 		EnvironmentId: envID,
 		Id:            createGoalResp.Goal.Id,
 	})
-	if err == nil {
-		t.Fatal("expected error when getting goal from deleted organization, but got nil")
-	}
+	assertNotFound(t, err, "goal")
 
 	// 5.3 verify push is deleted
-	_, err = pushc.GetPush(ctx, &pushproto.GetPushRequest{
+	_, err = adminPushc.GetPush(ctx, &pushproto.GetPushRequest{
 		EnvironmentId: envID,
 		Id:            createPush.Push.Id,
 	})
-	if err == nil {
-		t.Fatal("expected error when getting push from deleted organization, but got nil")
-	}
+	assertNotFound(t, err, "push")
 
 	// 5.4 verify subscription is deleted
-	_, err = subc.GetSubscription(ctx, &subscriptionproto.GetSubscriptionRequest{
+	_, err = adminSubc.GetSubscription(ctx, &subscriptionproto.GetSubscriptionRequest{
 		EnvironmentId: envID,
 		Id:            createSubscription.Subscription.Id,
 	})
-	if err == nil {
-		t.Fatal("expected error when getting subscription from deleted organization, but got nil")
-	}
+	assertNotFound(t, err, "subscription")
 
 	// 5.5 verify auto ops rule is deleted
-	_, err = opsc.GetAutoOpsRule(ctx, &autoopsproto.GetAutoOpsRuleRequest{
+	_, err = adminOpsc.GetAutoOpsRule(ctx, &autoopsproto.GetAutoOpsRuleRequest{
 		EnvironmentId: envID,
 		Id:            createOpsResp.AutoOpsRule.Id,
 	})
-	if err == nil {
-		t.Fatal("expected error when getting auto ops rule from deleted organization, but got nil")
-	}
+	assertNotFound(t, err, "auto ops rule")
 
 	// 5.6 verify experiment is deleted
-	_, err = expc.GetExperiment(ctx, &experimentproto.GetExperimentRequest{
+	_, err = adminExpc.GetExperiment(ctx, &experimentproto.GetExperimentRequest{
 		EnvironmentId: envID,
 		Id:            createExpResp.Experiment.Id,
 	})
-	if err == nil {
-		t.Fatal("expected error when getting experiment from deleted organization, but got nil")
-	}
+	assertNotFound(t, err, "experiment")
 
 	// 5.7 verify API key is deleted
-	_, err = accountc.GetAPIKey(ctx, &accountproto.GetAPIKeyRequest{
+	_, err = adminAccountc.GetAPIKey(ctx, &accountproto.GetAPIKeyRequest{
 		EnvironmentId: envID,
 		Id:            createAPIKeyResp.ApiKey.Id,
 	})
-	if err == nil {
-		t.Fatal("expected error when getting API key from deleted organization, but got nil")
+	assertNotFound(t, err, "API key")
+}
+
+// assertNotFound fails unless err is the NotFound of the resource itself; an
+// authorization failure on the deleted scope would not prove the row is gone.
+func assertNotFound(t *testing.T, err error, resource string) {
+	t.Helper()
+	if status.Code(err) != codes.NotFound {
+		t.Fatalf("expected NotFound when getting %s after deletion, but got %v", resource, err)
 	}
 }
 

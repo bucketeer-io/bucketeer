@@ -338,72 +338,56 @@ func TestCreateDeleteOrganization(t *testing.T) {
 		EnvironmentId: envID,
 		Id:            createFfResp.Feature.Id,
 	})
-	if err == nil {
-		t.Fatal("expected error when getting feature from deleted organization, but got nil")
-	}
+	assertNotFound(t, err, "feature")
 
 	// 6.2 verify goal is deleted
 	_, err = expc.GetGoal(ctx, &experimentproto.GetGoalRequest{
 		EnvironmentId: envID,
 		Id:            createGoalResp.Goal.Id,
 	})
-	if err == nil {
-		t.Fatal("expected error when getting goal from deleted organization, but got nil")
-	}
+	assertNotFound(t, err, "goal")
 
 	// 6.3 verify push is deleted
 	_, err = pushc.GetPush(ctx, &pushproto.GetPushRequest{
 		EnvironmentId: envID,
 		Id:            createPush.Push.Id,
 	})
-	if err == nil {
-		t.Fatal("expected error when getting push from deleted organization, but got nil")
-	}
+	assertNotFound(t, err, "push")
 
 	// 6.4 verify subscription is deleted
 	_, err = subc.GetSubscription(ctx, &subscriptionproto.GetSubscriptionRequest{
 		EnvironmentId: envID,
 		Id:            createSubscription.Subscription.Id,
 	})
-	if err == nil {
-		t.Fatal("expected error when getting subscription from deleted organization, but got nil")
-	}
+	assertNotFound(t, err, "subscription")
 
 	// 6.5 verify auto ops rule is deleted
 	_, err = opsc.GetAutoOpsRule(ctx, &autoopsproto.GetAutoOpsRuleRequest{
 		EnvironmentId: envID,
 		Id:            createOpsResp.AutoOpsRule.Id,
 	})
-	if err == nil {
-		t.Fatal("expected error when getting auto ops rule from deleted organization, but got nil")
-	}
+	assertNotFound(t, err, "auto ops rule")
 
 	// 6.6 verify experiment is deleted
 	_, err = expc.GetExperiment(ctx, &experimentproto.GetExperimentRequest{
 		EnvironmentId: envID,
 		Id:            createExpResp.Experiment.Id,
 	})
-	if err == nil {
-		t.Fatal("expected error when getting experiment from deleted organization, but got nil")
-	}
+	assertNotFound(t, err, "experiment")
 
 	// 6.7 verify account is deleted
 	_, err = accountc.GetAccountV2(ctx, &accountproto.GetAccountV2Request{
 		OrganizationId: orgID,
 		Email:          createAccResp.Account.Email,
 	})
-	if err == nil {
-		t.Fatal("expected error when getting account from deleted organization, but got nil")
-	}
+	assertNotFound(t, err, "account")
 
 	// 6.8 verify API key is deleted
 	_, err = accountc.GetAPIKey(ctx, &accountproto.GetAPIKeyRequest{
 		EnvironmentId: envID,
 		Id:            createAPIKeyResp.ApiKey.Id,
 	})
-	if err == nil {
-		t.Fatal("expected error when getting API key from deleted organization, but got nil")
-	}
+	assertNotFound(t, err, "API key")
 }
 
 func TestGetOrganization(t *testing.T) {
