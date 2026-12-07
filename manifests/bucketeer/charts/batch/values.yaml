@@ -12,16 +12,46 @@ env:
   gcpEnabled: true
   enablePprof: false
   pprofAddr: 127.0.0.1:6060
-  mysqlUser:
-  mysqlPass:
-  mysqlHost:
-  mysqlPort:
-  mysqlDbName:
-  mysqlDbOpenConns: 50
+  # Database configuration
+  operationalDatabase:
+    type: "mysql"
+    mysql:
+      user:
+      # Rendered into a chart-managed Secret and injected through secretKeyRef.
+      pass:
+      # Existing Secret to read the password from instead of `pass`, and the
+      # user name when `user` is empty. Leave empty to inherit
+      # global.operationalDatabase.mysql.
+      existingSecret:
+      existingSecretKey:
+      existingSecretUserKey:
+      host:
+      port: 3306
+      name:
+      openConns: 50
+    postgres:
+      user:
+      # Rendered into a chart-managed Secret and injected through secretKeyRef.
+      pass:
+      # Existing Secret to read the password from instead of `pass`, and the
+      # user name when `user` is empty. Leave empty to inherit
+      # global.operationalDatabase.postgres.
+      existingSecret:
+      existingSecretKey:
+      existingSecretUserKey:
+      host:
+      port: 5432
+      name:
+      openConns: 50
+      # Leave empty to inherit global.operationalDatabase.postgres.
+      sslMode:
+      sslRootCert:
+      sslCert:
+      sslKey:
   bigqueryWriterEmulatorHost:
   pubsubEmulatorHost:
   accountService: localhost:9001
-  notificationService: localhost:9001
+  subscriptionService: localhost:9001
   environmentService: localhost:9001
   pushService: localhost:9001
   autoOpsService: localhost:9001
@@ -43,14 +73,32 @@ env:
     addr:
     poolMaxIdle: 25
     poolMaxActive: 25
+    mode: auto
+    db: 0
+    tlsEnabled: false
+    tlsCACert: ""
+    tlsCert: ""
+    tlsKey: ""
+    tlsInsecureSkipVerify: false
   nonPersistentRedis:
     serverName:
     addr:
     poolMaxIdle: 25
     poolMaxActive: 25
+    mode: auto
+    db: 0
+    tlsEnabled: false
+    tlsCACert: ""
+    tlsCert: ""
+    tlsKey: ""
+    tlsInsecureSkipVerify: false
   nonPersistentChildRedis:
     addresses:
   experimentLockTTL: 10m
+  prometheusURL:
+  httpReadTimeout: 30s
+  httpWriteTimeout: 1h
+  httpIdleTimeout: 60s
 
 affinity: {}
 
@@ -154,6 +202,9 @@ cronjob:
     - name: experiment-status-updater
       jobId: ExperimentStatusUpdater
       schedule: "*/30 * * * *"
+    - name: holdout-group-status-updater
+      jobId: HoldoutGroupStatusUpdater
+      schedule: "*/30 * * * *"
     - name: experiment-running-watcher
       jobId: ExperimentRunningWatcher
       schedule: "0 1 * * *"
@@ -187,6 +238,12 @@ cronjob:
     - name: experiment-cacher
       jobId: ExperimentCacher
       schedule: "* * * * *"
+    - name: holdout-group-cacher
+      jobId: HoldoutGroupCacher
+      schedule: "* * * * *"
+    - name: holdout-segment-snapshot-deleter
+      jobId: HoldoutSegmentSnapshotDeleter
+      schedule: "15 3 * * *"
     - name: auto-ops-rules-cacher
       jobId: AutoOpsRulesCacher
       schedule: "* * * * *"
@@ -199,4 +256,7 @@ cronjob:
     - name: scheduled-flag-change-executor
       jobId: ScheduledFlagChangeExecutor
       schedule: "* * * * *"
+    - name: monthly-summarizer
+      jobId: MonthlySummarizer
+      schedule: "2 0 * * *"
 terminationGracePeriodSeconds: 60

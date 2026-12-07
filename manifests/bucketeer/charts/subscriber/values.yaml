@@ -12,27 +12,45 @@ env:
   gcpEnabled: true
   enablePprof: false
   pprofAddr: 127.0.0.1:6060
-  mysqlUser:
-  mysqlPass:
-  mysqlHost:
-  mysqlPort:
-  mysqlDbName:
-  mysqlDbOpenConns: 50
-  # Migration settings for environment ID migration
-  # Set these when migrating an environment from an old ID (e.g., empty string) to a new UUID
-  # After 31 days of double-write, set enabled to false and run the MySQL migration
-  migration:
-    environmentId:
-      # Enable the migration double-write (must be explicitly set to "true")
-      enabled: "false"
-      # The old environment ID to migrate FROM (can be empty string "")
-      from: ""
-      # The new environment ID (UUID) to migrate TO
-      to: ""
+  # Database configuration
+  operationalDatabase:
+    type: "mysql"
+    mysql:
+      user:
+      # Rendered into a chart-managed Secret and injected through secretKeyRef.
+      pass:
+      # Existing Secret to read the password from instead of `pass`, and the
+      # user name when `user` is empty. Leave empty to inherit
+      # global.operationalDatabase.mysql.
+      existingSecret:
+      existingSecretKey:
+      existingSecretUserKey:
+      host:
+      port: 3306
+      name:
+      openConns: 50
+    postgres:
+      user:
+      # Rendered into a chart-managed Secret and injected through secretKeyRef.
+      pass:
+      # Existing Secret to read the password from instead of `pass`, and the
+      # user name when `user` is empty. Leave empty to inherit
+      # global.operationalDatabase.postgres.
+      existingSecret:
+      existingSecretKey:
+      existingSecretUserKey:
+      host:
+      port: 5432
+      name:
+      openConns: 50
+      sslMode:
+      sslRootCert:
+      sslCert:
+      sslKey:
   bigqueryQuerierEmulatorHost:
   bigqueryWriterEmulatorHost:
   pubsubEmulatorHost:
-  notificationService: localhost:9001
+  subscriptionService: localhost:9001
   environmentService: localhost:9001
   pushService: localhost:9001
   autoOpsService: localhost:9001
@@ -50,11 +68,25 @@ env:
     addr:
     poolMaxIdle: 25
     poolMaxActive: 25
+    mode: auto
+    db: 0
+    tlsEnabled: false
+    tlsCACert: ""
+    tlsCert: ""
+    tlsKey: ""
+    tlsInsecureSkipVerify: false
   nonPersistentRedis:
     serverName:
     addr:
     poolMaxIdle: 25
     poolMaxActive: 25
+    mode: auto
+    db: 0
+    tlsEnabled: false
+    tlsCACert: ""
+    tlsCert: ""
+    tlsKey: ""
+    tlsInsecureSkipVerify: false
 
 affinity: {}
 
@@ -151,6 +183,22 @@ subscribers:
     pullerMaxOutstandingBytes: 1000000000
     maxMps: 50
     workerNum: 1
+  cacheRefresher:
+    pubSubType: google
+    project:
+    topic:
+    subscription:
+    # Destination topic for the L1 cache-invalidation announcement that
+    # the cacheRefresher publishes after each L2 refresh. api pods
+    # subscribe to this topic to evict their in-memory cache entries.
+    # Both PubSub backends auto-create the topic on first publish. Leave
+    # empty to disable announcements (legacy evict-only behaviour).
+    cacheInvalidationTopic: cache-invalidation
+    pullerNumGoroutines: 5
+    pullerMaxOutstandingMessages: 1000
+    pullerMaxOutstandingBytes: 1000000000
+    maxMps: 50
+    workerNum: 1
   evaluationCountEventPersister:
     pubSubType: google
     project:
@@ -174,6 +222,10 @@ subscribers:
   pushSender:
     pubSubType: google
     project:
+    # Must be the cacheRefresher's cacheInvalidationTopic (not the
+    # domain-event topic). The cacheRefresher publishes there only after
+    # writing the environment's L2 snapshot, so a push is never sent before
+    # L2 holds the change. Use a dedicated subscription for this processor.
     topic:
     subscription:
     pullerNumGoroutines: 5
@@ -191,16 +243,6 @@ subscribers:
     pullerMaxOutstandingBytes: 1000000000
     maxMps: 50
     workerNum: 1
-  userEventPersister:
-    pubSubType: google
-    project:
-    topic:
-    subscription:
-    pullerNumGoroutines: 10
-    pullerMaxOutstandingMessages: 10000
-    pullerMaxOutstandingBytes: 100000000
-    maxMps: 1000
-    workerNum: 5
   demoOrganizationCreationNotifier:
     pubSubType: google
     project:
@@ -221,6 +263,20 @@ subscribers:
     pullerMaxOutstandingBytes: 1000000000
     maxMps: 50
     workerNum: 1
+  # Always-on persisters for the dedicated DWH/OPS topics. Opt-in: set the topic and
+  # subscription, and add the matching entry under `processors`.
+  # Names: evaluationEventDWHPersister, evaluationEventOPSPersister,
+  #        goalEventDWHPersister, goalEventOPSPersister
+  # evaluationEventDWHPersister:
+  #   pubSubType: google
+  #   project:
+  #   topic:
+  #   subscription:
+  #   pullerNumGoroutines: 5
+  #   pullerMaxOutstandingMessages: 1000
+  #   pullerMaxOutstandingBytes: 100000000
+  #   maxMps: 100
+  #   workerNum: 1
 
 onDemandSubscribers:
   evaluationCountEventDWHPersister:
@@ -280,6 +336,7 @@ processors:
     flushSize: 100
     flushInterval: 10
     writeCacheInterval: 10
+    writeDAUInterval: 10
     userAttributeKeyTtl: 604800 # 7 days
   segmentUserPersister:
     domainEventProject:
@@ -293,15 +350,41 @@ processors:
     redisPoolSize: 25
     redisMinIdle: 25
     redisPartitionCount: 16
+    redisMode: auto
     project: ""
-  userEventPersister:
-    flushSize: 200
-    flushInterval: 5
   demoOrganizationCreationNotifier:
     notifier:
       slack:
         webhookURL: ""
+        # Existing Secret to read the webhook URL from instead of `webhookURL`.
+        # It is injected through a secretKeyRef and takes precedence over
+        # `webhookURL`. `existingSecretKey` defaults to `slack-webhook-url`.
+        # Only used when env.demoSiteEnabled is true.
+        existingSecret:
+        existingSecretKey:
   emailSender: {}
+  # Processors for the dedicated DWH/OPS topic persisters (see `subscribers`).
+  # The DWH ones need an empty `dataWarehouse` map, filled from global settings.
+  # evaluationEventDWHPersister:
+  #   flushSize: 100
+  #   flushInterval: 10
+  #   flushTimeout: 10
+  #   dataWarehouse: {}
+  # evaluationEventOPSPersister:
+  #   flushSize: 100
+  #   flushInterval: 10
+  #   flushTimeout: 10
+  # goalEventDWHPersister:
+  #   flushSize: 100
+  #   flushInterval: 10
+  #   flushTimeout: 10
+  #   maxRetryGoalEventPeriod: 86400 # 24 hours
+  #   retryGoalEventInterval: 300 # 5 minutes
+  #   dataWarehouse: {}
+  # goalEventOPSPersister:
+  #   flushSize: 100
+  #   flushInterval: 10
+  #   flushTimeout: 10
 
 onDemandProcessors:
   evaluationCountEventDWHPersister:
@@ -326,6 +409,10 @@ onDemandProcessors:
         user: ""
         password: ""
         database: ""
+        sslMode: ""
+        sslRootCert: ""
+        sslCert: ""
+        sslKey: ""
       bigquery:
         project: ""
         dataset: ""
@@ -362,6 +449,10 @@ onDemandProcessors:
         user: ""
         password: ""
         database: ""
+        sslMode: ""
+        sslRootCert: ""
+        sslCert: ""
+        sslKey: ""
       bigquery:
         project: ""
         dataset: ""

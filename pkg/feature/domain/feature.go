@@ -90,12 +90,42 @@ var (
 		pkgErr.FeaturePackageName, "feature: target users required", "target_users")
 	errTargetUserRequired = pkgErr.NewErrorInvalidArgEmpty(
 		pkgErr.FeaturePackageName, "feature: target user required", "target_user")
-	ErrVariationInUse = pkgErr.NewErrorInvalidArgNotMatchFormat(
-		pkgErr.FeaturePackageName, "feature: variation in use", "variation")
+	// References inside the flag being updated. For another flag's references,
+	// see newErrVariationInUseByOtherFeature.
+	errVariationInUseByOffVariation = pkgErr.NewErrorVariationInUse(
+		pkgErr.FeaturePackageName,
+		pkgErr.ErrorTypeVariationInUseByOffVariation,
+		"feature: variation is set as the off variation",
+		nil,
+	)
+	errVariationInUseByDefaultStrategy = pkgErr.NewErrorVariationInUse(
+		pkgErr.FeaturePackageName,
+		pkgErr.ErrorTypeVariationInUseByDefaultStrategy,
+		"feature: variation is used in the default strategy",
+		nil,
+	)
+	errVariationInUseByTargetingRule = pkgErr.NewErrorVariationInUse(
+		pkgErr.FeaturePackageName,
+		pkgErr.ErrorTypeVariationInUseByTargetingRule,
+		"feature: variation is used in a targeting rule",
+		nil,
+	)
+	errVariationInUseByIndividualTarget = pkgErr.NewErrorVariationInUse(
+		pkgErr.FeaturePackageName,
+		pkgErr.ErrorTypeVariationInUseByIndividualTarget,
+		"feature: variation has users assigned in the individual targeting",
+		nil,
+	)
 	errVariationNotFound = pkgErr.NewErrorNotFound(
 		pkgErr.FeaturePackageName, "feature: variation not found", "variation")
 	errVariationTypeUnmatched = pkgErr.NewErrorInvalidArgNotMatchFormat(
 		pkgErr.FeaturePackageName, "feature: variation value and type are unmatched", "variation")
+	errVariationValueSchemaInvalid = pkgErr.NewErrorInvalidArgNotMatchFormat(
+		pkgErr.FeaturePackageName, "feature: variation value schema is invalid", "VariationValueSchema")
+	errVariationValueSchemaTypeUnmatched = pkgErr.NewErrorInvalidArgNotMatchFormat(
+		pkgErr.FeaturePackageName, "feature: variation value schema and type are unmatched", "VariationValueSchema")
+	errVariationValueSchemaViolation = pkgErr.NewErrorInvalidArgNotMatchFormat(
+		pkgErr.FeaturePackageName, "feature: variation value does not match schema", "VariationValueSchema")
 	errStrategyRequired = pkgErr.NewErrorInvalidArgEmpty(
 		pkgErr.FeaturePackageName, "feature: strategy required", "strategy")
 	errUnsupportedStrategy = pkgErr.NewErrorInvalidArgNotMatchFormat(
@@ -133,6 +163,22 @@ var (
 		pkgErr.FeaturePackageName, "feature: variation weights must sum to 100%", "variation")
 	errMaintainerCannotBeEmpty = pkgErr.NewErrorInvalidArgEmpty(
 		pkgErr.FeaturePackageName, "feature: maintainer cannot be empty", "maintainer")
+	errPrerequisiteRequired = pkgErr.NewErrorInvalidArgNil(
+		pkgErr.FeaturePackageName, "feature: prerequisite required", "prerequisite")
+
+	errTargetRequired = pkgErr.NewErrorInvalidArgNil(
+		pkgErr.FeaturePackageName, "feature: target required", "target")
+
+	errTagRequired = pkgErr.NewErrorInvalidArgEmpty(
+		pkgErr.FeaturePackageName, "feature: tag required", "tag")
+
+	errUnknownChangeType = pkgErr.NewErrorInvalidArgNotMatchFormat(
+		pkgErr.FeaturePackageName, "feature: unknown change type", "change_type")
+	errPrerequisiteFeatureIDRequired = pkgErr.NewErrorInvalidArgEmpty(
+		pkgErr.FeaturePackageName, "feature: prerequisite feature id required", "feature_id")
+
+	errTargetVariationRequired = pkgErr.NewErrorInvalidArgEmpty(
+		pkgErr.FeaturePackageName, "feature: target variation required", "variation")
 )
 
 const (
@@ -148,25 +194,31 @@ type Feature struct {
 func NewFeature(
 	id, name, description string,
 	variationType feature.Feature_VariationType,
+	variationValueSchema *feature.VariationValueSchema,
 	variations []*feature.Variation,
 	tags []string,
 	defaultOnVariationIndex, defaultOffVariationIndex int,
 	maintainer string,
 ) (*Feature, error) {
 	f := &Feature{Feature: &feature.Feature{
-		Id:            id,
-		Name:          name,
-		Description:   description,
-		Version:       1,
-		VariationType: variationType,
-		CreatedAt:     time.Now().Unix(),
-		Maintainer:    maintainer,
-		Prerequisites: []*feature.Prerequisite{},
-		Targets:       []*feature.Target{},
-		Rules:         []*feature.Rule{},
+		Id:                   id,
+		Name:                 name,
+		Description:          description,
+		Version:              1,
+		VariationType:        variationType,
+		VariationValueSchema: variationValueSchema,
+		CreatedAt:            time.Now().Unix(),
+		Maintainer:           maintainer,
+		Prerequisites:        []*feature.Prerequisite{},
+		Targets:              []*feature.Target{},
+		Rules:                []*feature.Rule{},
 	}}
 	if len(variations) < 2 {
 		return nil, errVariationsMustHaveAtLeastTwoVariations
+	}
+	validateValue, err := f.newVariationValueValidator()
+	if err != nil {
+		return nil, err
 	}
 	if defaultOnVariationIndex < 0 || defaultOnVariationIndex >= len(variations) {
 		return nil, errInvalidDefaultOnVariationIndex
@@ -179,7 +231,13 @@ func NewFeature(
 		if err != nil {
 			return nil, err
 		}
-		if err = f.AddVariation(id.String(), variation.Value, variation.Name, variation.Description); err != nil {
+		if err = f.addVariationWithValidator(
+			id.String(),
+			variation.Value,
+			variation.Name,
+			variation.Description,
+			validateValue,
+		); err != nil {
 			return nil, err
 		}
 	}
@@ -252,30 +310,6 @@ func (f *Feature) RemoveTag(tag string) error {
 	} else {
 		f.Tags = append(f.Tags[:idx], f.Tags[idx+1:]...)
 	}
-	f.UpdatedAt = time.Now().Unix()
-	return nil
-}
-
-func (f *Feature) Enable() error {
-	f.Enabled = true
-	f.UpdatedAt = time.Now().Unix()
-	return nil
-}
-
-func (f *Feature) Disable() error {
-	f.Enabled = false
-	f.UpdatedAt = time.Now().Unix()
-	return nil
-}
-
-func (f *Feature) Archive() error {
-	f.Archived = true
-	f.UpdatedAt = time.Now().Unix()
-	return nil
-}
-
-func (f *Feature) Unarchive() error {
-	f.Archived = false
 	f.UpdatedAt = time.Now().Unix()
 	return nil
 }
@@ -380,13 +414,13 @@ func (f *Feature) ChangeRulesOrder(ruleIDs []string) error {
 	if len(ruleIDs) != len(f.Rules) {
 		return errRulesOrderSizeNotEqual
 	}
+	seen := make(map[string]bool, len(ruleIDs))
 	rules := make([]*feature.Rule, 0, len(ruleIDs))
 	for _, ruleID := range ruleIDs {
-		for _, r := range rules {
-			if r.Id == ruleID {
-				return errRulesOrderDuplicateIDs
-			}
+		if seen[ruleID] {
+			return errRulesOrderDuplicateIDs
 		}
+		seen[ruleID] = true
 		rule, err := f.getRule(ruleID)
 		if err != nil {
 			return errRuleNotFound
@@ -645,7 +679,27 @@ func (f *Feature) AddVariation(id string, value string, name string, description
 	if name == "" {
 		return errVariationNameRequired
 	}
-	if err := f.validateVariationValue(id, value); err != nil {
+	validateValue, err := f.newVariationValueValidator()
+	if err != nil {
+		return err
+	}
+	return f.addVariationWithValidator(id, value, name, description, validateValue)
+}
+
+func (f *Feature) addVariationWithValidator(
+	id string,
+	value string,
+	name string,
+	description string,
+	validateValue func(string) error,
+) error {
+	if id == "" {
+		return errVariationIDRequired
+	}
+	if name == "" {
+		return errVariationNameRequired
+	}
+	if err := f.validateVariationValueWithValidator(id, value, validateValue); err != nil {
 		return err
 	}
 	variation := &feature.Variation{
@@ -663,6 +717,14 @@ func (f *Feature) AddVariation(id string, value string, name string, description
 }
 
 func (f *Feature) validateVariationValue(id, value string) error {
+	validateValue, err := f.newVariationValueValidator()
+	if err != nil {
+		return err
+	}
+	return f.validateVariationValueWithValidator(id, value, validateValue)
+}
+
+func (f *Feature) validateVariationValueWithValidator(id, value string, validateValue func(string) error) error {
 	if value == "" {
 		return errVariationValueRequired
 	}
@@ -742,7 +804,7 @@ func (f *Feature) validateVariationValue(id, value string) error {
 		}
 	}
 
-	return nil
+	return validateValue(value)
 }
 
 // normalizeJSON parses JSON and returns a canonical representation.
@@ -873,7 +935,7 @@ func (f *Feature) validateRemoveVariation(id string) error {
 		return errVariationsMustHaveAtLeastTwoVariations
 	}
 	if f.OffVariation == id {
-		return ErrVariationInUse
+		return errVariationInUseByOffVariation
 	}
 	// Check if the individual targeting has any users
 	idx, err := f.findTarget(id)
@@ -881,13 +943,13 @@ func (f *Feature) validateRemoveVariation(id string) error {
 		return err
 	}
 	if len(f.Targets[idx].Users) > 0 {
-		return ErrVariationInUse
+		return errVariationInUseByIndividualTarget
 	}
 	if strategyContainsVariation(id, f.DefaultStrategy) {
-		return ErrVariationInUse
+		return errVariationInUseByDefaultStrategy
 	}
 	if f.rulesContainsVariation(id) {
-		return ErrVariationInUse
+		return errVariationInUseByTargetingRule
 	}
 	return nil
 }
@@ -1227,24 +1289,25 @@ func (f *Feature) Clone(
 	// destination environment.
 	filteredRules := f.filterRulesWithEnvironmentReferences(f.Rules)
 	newFeature := &Feature{Feature: &feature.Feature{
-		Id:              f.Id,
-		Name:            f.Name,
-		Description:     f.Description,
-		Enabled:         false,
-		Deleted:         false,
-		Version:         1,
-		CreatedAt:       now,
-		UpdatedAt:       now,
-		Variations:      f.Variations,
-		Prerequisites:   []*feature.Prerequisite{},
-		Targets:         f.Targets,
-		Rules:           filteredRules,
-		DefaultStrategy: f.DefaultStrategy,
-		OffVariation:    f.OffVariation,
-		Tags:            f.Tags,
-		Maintainer:      maintainer,
-		VariationType:   f.VariationType,
-		Archived:        false,
+		Id:                   f.Id,
+		Name:                 f.Name,
+		Description:          f.Description,
+		Enabled:              false,
+		Deleted:              false,
+		Version:              1,
+		CreatedAt:            now,
+		UpdatedAt:            now,
+		Variations:           f.Variations,
+		Prerequisites:        []*feature.Prerequisite{},
+		Targets:              f.Targets,
+		Rules:                filteredRules,
+		DefaultStrategy:      f.DefaultStrategy,
+		OffVariation:         f.OffVariation,
+		Tags:                 f.Tags,
+		Maintainer:           maintainer,
+		VariationType:        f.VariationType,
+		VariationValueSchema: f.VariationValueSchema,
+		Archived:             false,
 	}}
 	for i := range newFeature.Variations {
 		id, err := uuid.NewUUID()
@@ -1386,7 +1449,10 @@ func validateRules(rules []*feature.Rule, variations []*feature.Variation) error
 	return nil
 }
 
-func (f *Feature) validateVariationChanges(variationChanges []*feature.VariationChange) error {
+func (f *Feature) validateVariationChangesWithValidator(
+	variationChanges []*feature.VariationChange,
+	validateValue func(string) error,
+) error {
 	for _, change := range variationChanges {
 		// For individual variation changes, only validate the variation value and type
 		if change.Variation == nil {
@@ -1401,7 +1467,11 @@ func (f *Feature) validateVariationChanges(variationChanges []*feature.Variation
 			if change.Variation.Name == "" {
 				return errVariationNameRequired
 			}
-			if err := f.validateVariationValue(change.Variation.Id, change.Variation.Value); err != nil {
+			if err := f.validateVariationValueWithValidator(
+				change.Variation.Id,
+				change.Variation.Value,
+				validateValue,
+			); err != nil {
 				return err
 			}
 		case feature.ChangeType_UPDATE:
@@ -1415,7 +1485,11 @@ func (f *Feature) validateVariationChanges(variationChanges []*feature.Variation
 			if change.Variation.Name == "" {
 				return errVariationNameRequired
 			}
-			if err := f.validateVariationValue(change.Variation.Id, change.Variation.Value); err != nil {
+			if err := f.validateVariationValueWithValidator(
+				change.Variation.Id,
+				change.Variation.Value,
+				validateValue,
+			); err != nil {
 				return err
 			}
 		case feature.ChangeType_DELETE:
@@ -1463,7 +1537,13 @@ func ValidateVariationUsage(
 		for _, prerequisite := range f.Prerequisites {
 			if prerequisite.FeatureId == targetFeatureID {
 				if _, found := deletedVariations[prerequisite.VariationId]; found {
-					return ErrVariationInUse
+					return newErrVariationInUseByOtherFeature(
+						pkgErr.ErrorTypeVariationInUseByPrerequisite,
+						"used as a prerequisite",
+						prerequisite.VariationId,
+						targetFeatureID,
+						f,
+					)
 				}
 			}
 		}
@@ -1476,7 +1556,13 @@ func ValidateVariationUsage(
 					// We should check if any clause values match deleted variation IDs
 					for _, clValue := range clause.Values {
 						if _, found := deletedVariations[clValue]; found {
-							return ErrVariationInUse
+							return newErrVariationInUseByOtherFeature(
+								pkgErr.ErrorTypeVariationInUseByFeatureFlagRule,
+								"used in a targeting rule",
+								clValue,
+								targetFeatureID,
+								f,
+							)
 						}
 					}
 				}
@@ -1484,6 +1570,30 @@ func ValidateVariationUsage(
 		}
 	}
 	return nil
+}
+
+// newErrVariationInUseByOtherFeature reports that referencedBy still points at
+// variationID. The message is for the logs, the key values for the console.
+func newErrVariationInUseByOtherFeature(
+	errorType pkgErr.ErrorType,
+	usage string,
+	variationID string,
+	ownerFeatureID string,
+	referencedBy *feature.Feature,
+) error {
+	return pkgErr.NewErrorVariationInUse(
+		pkgErr.FeaturePackageName,
+		errorType,
+		fmt.Sprintf(
+			"feature: variation %s of feature %s is %s by feature %s (%s)",
+			variationID, ownerFeatureID, usage, referencedBy.Id, referencedBy.Name,
+		),
+		map[string]string{
+			"variationId": variationID,
+			"featureId":   referencedBy.Id,
+			"featureName": referencedBy.Name,
+		},
+	)
 }
 
 // This logic is based on https://en.wikipedia.org/wiki/Topological_sorting.
@@ -1558,27 +1668,20 @@ func GetFeaturesDependedOnTargets(
 	return evals
 }
 
-// getFeaturesDependsOnTargets returns the features that depend on the target features.
-// targetFeatures are included in the result.
-// This function ensures complete transitive closure for incremental evaluation.
+// GetDependentsOfTargets returns the features that transitively depend on
+// the target features (downstream in the prerequisite / FEATURE_FLAG clause graph).
+// Target features are included in the result.
 //
 // Example scenario:
 //
 //	Feature Dependencies: A ← B ← C, A ← D, E ← D
 //	Target: [C] (recently updated)
 //
-// Step 1 - DFS finds direct/transitive dependents of targets:
-//   - A depends on B, B depends on C (target) → Add A, B
-//   - E depends on D, D doesn't depend on C → Skip E
-//     Result: {C, A, B}
-//
-// Step 2 - Find dependencies of discovered dependents:
-//   - A depends on D (new!) → Add D
-//     Result: {C, A, B, D}
-//
-// Without Step 2: Evaluating A would fail with "feature D not found"
-// With Step 2: Complete closure ensures all dependencies are available
-func GetFeaturesDependsOnTargets(
+//	DFS finds direct/transitive dependents of targets:
+//	  - A depends on B, B depends on C (target) → Add A, B
+//	  - E depends on D, D doesn't depend on C → Skip E
+//	    Result: {C, A, B}
+func GetDependentsOfTargets(
 	targets []*feature.Feature, all map[string]*feature.Feature,
 ) map[string]*feature.Feature {
 	evals := make(map[string]*feature.Feature)
@@ -1586,11 +1689,18 @@ func GetFeaturesDependsOnTargets(
 		evals[f.Id] = f
 	}
 
+	// Tracks nodes on the current DFS stack to prevent infinite loops on cyclic prerequisites.
+	visiting := make(map[string]struct{})
 	var dfs func(f *feature.Feature) bool
 	dfs = func(f *feature.Feature) bool {
 		if _, ok := evals[f.Id]; ok {
 			return true
 		}
+		if _, ok := visiting[f.Id]; ok {
+			return false
+		}
+		visiting[f.Id] = struct{}{}
+		defer delete(visiting, f.Id)
 		dmn := &Feature{Feature: f}
 		for _, fid := range dmn.FeatureIDsDependsOn() {
 			// Check if the dependency exists in the all map
@@ -1605,12 +1715,38 @@ func GetFeaturesDependsOnTargets(
 		return false
 	}
 	for _, f := range all {
-		// Skip if the f is target feature.
 		dfs(f)
 	}
+	return evals
+}
+
+// getFeaturesDependsOnTargets returns the features that depend on the target features
+// plus all of their transitive dependencies, forming a complete evaluation closure.
+// targetFeatures are included in the result.
+//
+// Example scenario:
+//
+//	Feature Dependencies: A ← B ← C, A ← D, E ← D
+//	Target: [C] (recently updated)
+//
+// Step 1 (GetDependentsOfTargets) - DFS finds direct/transitive dependents of targets:
+//   - A depends on B, B depends on C (target) → Add A, B
+//   - E depends on D, D doesn't depend on C → Skip E
+//     Result: {C, A, B}
+//
+// Step 2 - Find dependencies of discovered dependents:
+//   - A depends on D (new!) → Add D
+//     Result: {C, A, B, D}
+//
+// Without Step 2: Evaluating A would fail with "feature D not found"
+// With Step 2: Complete closure ensures all dependencies are available
+func GetFeaturesDependsOnTargets(
+	targets []*feature.Feature, all map[string]*feature.Feature,
+) map[string]*feature.Feature {
+	evals := GetDependentsOfTargets(targets, all)
 
 	// Step 2: Ensure complete transitive closure
-	// The DFS above finds dependents (who depends on targets), but misses dependencies of those dependents.
+	// GetDependentsOfTargets finds dependents (who depends on targets), but misses dependencies of those dependents.
 	// Example: If target C → dependent A → dependency D, we found A but missed D.
 	// Efficiently process only newly discovered features in each iteration.
 	processed := make(map[string]struct{})

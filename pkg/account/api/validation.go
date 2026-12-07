@@ -16,6 +16,7 @@ package api
 
 import (
 	"regexp"
+	"strconv"
 	"strings"
 
 	"github.com/bucketeer-io/bucketeer/v2/pkg/account/command"
@@ -30,6 +31,23 @@ var (
 
 func verifyEmailFormat(email string) bool {
 	return emailRegex.MatchString(email)
+}
+
+// validateListPagination checks the page_size and cursor of a list request.
+// Both become the LIMIT and OFFSET of the list query, which the database
+// rejects when negative, so a negative page size or a cursor that is not a
+// non-negative integer is reported as an invalid argument.
+func validateListPagination(pageSize int64, cursor string) error {
+	if pageSize < 0 {
+		return statusInvalidPageSize.Err()
+	}
+	if cursor == "" {
+		return nil
+	}
+	if offset, err := strconv.Atoi(cursor); err != nil || offset < 0 {
+		return statusInvalidCursor.Err()
+	}
+	return nil
 }
 
 func validateCreateAPIKeyRequest(req *accountproto.CreateAPIKeyRequest) error {
@@ -59,6 +77,12 @@ func validateCreateAccountV2Request(
 	}
 	if req.OrganizationRole == accountproto.AccountV2_Role_Organization_MEMBER {
 		if len(req.EnvironmentRoles) == 0 {
+			return statusInvalidEnvironmentRole.Err()
+		}
+	}
+	// An UNASSIGNED role grants nothing and is rejected on update already.
+	for _, r := range req.EnvironmentRoles {
+		if r.Role == accountproto.AccountV2_Role_Environment_UNASSIGNED {
 			return statusInvalidEnvironmentRole.Err()
 		}
 	}

@@ -21,6 +21,9 @@ spec:
         release: {{ template "subscriber.fullname" . }}
       annotations:
         checksum/config: {{ include (print $.Template.BasePath "/envoy-configmap.yaml") . | sha256sum }}
+        checksum/db-credentials: {{ include (print $.Template.BasePath "/db-credentials-secret.yaml") . | sha256sum }}
+        checksum/subscribers-config: {{ include (print $.Template.BasePath "/subscribers-configmap.yaml") . | sha256sum }}
+        checksum/processors-config: {{ include (print $.Template.BasePath "/processors-secret.yaml") . | sha256sum }}
     spec:
       terminationGracePeriodSeconds: {{ .Values.terminationGracePeriodSeconds | default 30 }}
       {{- with .Values.global.image.imagePullSecrets }}
@@ -38,17 +41,35 @@ spec:
           configMap:
             name: {{ template "subscriber.fullname" . }}-envoy-config
         - name: email-config
-          configMap:
-            name: {{ template "subscriber.fullname" . }}-email-config
+          secret:
+            secretName: {{ template "subscriber.email-config-secret" . }}
         - name: service-cert-secret
           secret:
             secretName: {{ template "service-cert-secret" . }}
         - name: service-token-secret
           secret:
             secretName: {{ template "service-token-secret" . }}
+        {{- if .Values.global.operationalDatabase.postgres.sslSecretName }}
+        - name: postgres-cert-secret
+          secret:
+            secretName: {{ .Values.global.operationalDatabase.postgres.sslSecretName }}
+        {{- end }}
+        {{- if .Values.global.pubsub.redis.tlsSecretName }}
+        - name: redis-cert-secret
+          secret:
+            secretName: {{ .Values.global.pubsub.redis.tlsSecretName }}
+        {{- end }}
+        {{- if include "subscriber.encryption-enabled" . }}
+        - name: encryption-key-secret
+          secret:
+            secretName: {{ .Values.global.encryption.secret }}
+        {{- end }}
         - name: subscriber-config
           configMap:
             name: {{ template "subscriber.fullname" . }}-subscribers-config
+        - name: processors-config
+          secret:
+            secretName: {{ template "subscriber.fullname" . }}-processors-config
       {{- if .Values.serviceAccount.annotations }}
       serviceAccountName: {{ template "subscriber.fullname" . }}
       {{- end }}
@@ -68,6 +89,14 @@ spec:
               value: "{{.Values.env.profile}}"
             - name: BUCKETEER_SUBSCRIBER_DEMO_SITE_ENABLED
               value: "{{.Values.env.demoSiteEnabled}}"
+            {{- $demoSlack := (((.Values.processors.demoOrganizationCreationNotifier).notifier).slack) | default dict }}
+            {{- if and .Values.env.demoSiteEnabled $demoSlack.existingSecret }}
+            - name: BUCKETEER_SUBSCRIBER_DEMO_ORGANIZATION_CREATION_NOTIFIER_SLACK_WEBHOOK_URL
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $demoSlack.existingSecret | quote }}
+                  key: {{ $demoSlack.existingSecretKey | default "slack-webhook-url" | quote }}
+            {{- end }}
             - name: BUCKETEER_SUBSCRIBER_GCP_TRACE_ENABLED
               value: "{{.Values.env.gcpEnabled}}"
             - name: PUBSUB_EMULATOR_HOST
@@ -82,8 +111,8 @@ spec:
               value: "{{ .Values.global.pubsub.redis.poolSize }}"
             - name: BUCKETEER_SUBSCRIBER_PUBSUB_REDIS_MIN_IDLE
               value: "{{ .Values.global.pubsub.redis.minIdle }}"
-            - name: BUCKETEER_SUBSCRIBER_NOTIFICATION_SERVICE
-              value: "{{ .Values.env.notificationService }}"
+            - name: BUCKETEER_SUBSCRIBER_SUBSCRIPTION_SERVICE
+              value: "{{ .Values.env.subscriptionService }}"
             - name: BUCKETEER_SUBSCRIBER_ENVIRONMENT_SERVICE
               value: "{{ .Values.env.environmentService }}"
             - name: BUCKETEER_SUBSCRIBER_PUSH_SERVICE
@@ -98,18 +127,44 @@ spec:
               value: "{{ .Values.env.batchService }}"
             - name: BUCKETEER_SUBSCRIBER_EVENT_REFRESH_INTERVAL
               value: "{{ .Values.env.refreshInterval }}"
+            - name: BUCKETEER_SUBSCRIBER_STORAGE_TYPE
+              value: "{{ .Values.env.operationalDatabase.type | default .Values.global.operationalDatabase.type }}"
             - name: BUCKETEER_SUBSCRIBER_MYSQL_USER
-              value: "{{ .Values.env.mysqlUser }}"
+              {{- include "subscriber.db-user-env-source" (dict "root" . "engine" "mysql") | nindent 14 }}
             - name: BUCKETEER_SUBSCRIBER_MYSQL_PASS
-              value: "{{ .Values.env.mysqlPass }}"
+              valueFrom:
+                secretKeyRef:
+                  {{- include "subscriber.db-password-secret-key-ref" (dict "root" . "engine" "mysql") | nindent 18 }}
             - name: BUCKETEER_SUBSCRIBER_MYSQL_HOST
-              value: "{{ .Values.env.mysqlHost }}"
+              value: "{{ .Values.env.operationalDatabase.mysql.host | default .Values.global.operationalDatabase.mysql.host }}"
             - name: BUCKETEER_SUBSCRIBER_MYSQL_PORT
-              value: "{{ .Values.env.mysqlPort }}"
+              value: "{{ .Values.env.operationalDatabase.mysql.port | default .Values.global.operationalDatabase.mysql.port }}"
             - name: BUCKETEER_SUBSCRIBER_MYSQL_DB_NAME
-              value: "{{ .Values.env.mysqlDbName }}"
+              value: "{{ .Values.env.operationalDatabase.mysql.name | default .Values.global.operationalDatabase.mysql.name }}"
             - name: BUCKETEER_SUBSCRIBER_MYSQL_DB_OPEN_CONNS
-              value: "{{ .Values.env.mysqlDbOpenConns }}"
+              value: "{{ .Values.env.operationalDatabase.mysql.openConns | default .Values.global.operationalDatabase.mysql.openConns }}"
+            - name: BUCKETEER_SUBSCRIBER_POSTGRES_USER
+              {{- include "subscriber.db-user-env-source" (dict "root" . "engine" "postgres") | nindent 14 }}
+            - name: BUCKETEER_SUBSCRIBER_POSTGRES_PASS
+              valueFrom:
+                secretKeyRef:
+                  {{- include "subscriber.db-password-secret-key-ref" (dict "root" . "engine" "postgres") | nindent 18 }}
+            - name: BUCKETEER_SUBSCRIBER_POSTGRES_HOST
+              value: "{{ .Values.env.operationalDatabase.postgres.host | default .Values.global.operationalDatabase.postgres.host }}"
+            - name: BUCKETEER_SUBSCRIBER_POSTGRES_PORT
+              value: "{{ .Values.env.operationalDatabase.postgres.port | default .Values.global.operationalDatabase.postgres.port }}"
+            - name: BUCKETEER_SUBSCRIBER_POSTGRES_DB_NAME
+              value: "{{ .Values.env.operationalDatabase.postgres.name | default .Values.global.operationalDatabase.postgres.name }}"
+            - name: BUCKETEER_SUBSCRIBER_POSTGRES_SSL_MODE
+              value: "{{ .Values.env.operationalDatabase.postgres.sslMode | default .Values.global.operationalDatabase.postgres.sslMode }}"
+            - name: BUCKETEER_SUBSCRIBER_POSTGRES_SSL_ROOT_CERT
+              value: "{{ .Values.env.operationalDatabase.postgres.sslRootCert | default .Values.global.operationalDatabase.postgres.sslRootCert }}"
+            - name: BUCKETEER_SUBSCRIBER_POSTGRES_SSL_CERT
+              value: "{{ .Values.env.operationalDatabase.postgres.sslCert | default .Values.global.operationalDatabase.postgres.sslCert }}"
+            - name: BUCKETEER_SUBSCRIBER_POSTGRES_SSL_KEY
+              value: "{{ .Values.env.operationalDatabase.postgres.sslKey | default .Values.global.operationalDatabase.postgres.sslKey }}"
+            - name: BUCKETEER_SUBSCRIBER_POSTGRES_DB_OPEN_CONNS
+              value: "{{ .Values.env.operationalDatabase.postgres.openConns | default .Values.global.operationalDatabase.postgres.openConns }}"
             - name: BUCKETEER_SUBSCRIBER_WEB_URL
               value: "{{ .Values.env.webURL }}"
             - name: BUCKETEER_SUBSCRIBER_LOG_LEVEL
@@ -133,13 +188,21 @@ spec:
             - name: BUCKETEER_SUBSCRIBER_ON_DEMAND_SUBSCRIBER_CONFIG
               value: /usr/local/conf/onDemandSubscribers.json
             - name: BUCKETEER_SUBSCRIBER_PROCESSORS_CONFIG
-              value: /usr/local/conf/processors.json
+              value: /usr/local/processors-config/processors.json
             - name: BUCKETEER_SUBSCRIBER_ON_DEMAND_PROCESSORS_CONFIG
-              value: /usr/local/conf/onDemandProcessors.json
+              value: /usr/local/processors-config/onDemandProcessors.json
             - name: BUCKETEER_SUBSCRIBER_KEY
               value: /usr/local/certs/service/tls.key
             - name: BUCKETEER_SUBSCRIBER_OAUTH_PUBLIC_KEY
               value: /usr/local/oauth-key/public.pem
+            - name: BUCKETEER_SUBSCRIBER_ENCRYPTION_TYPE
+              value: "{{ include "subscriber.encryption-type" . }}"
+            {{- if include "subscriber.encryption-enabled" . }}
+            - name: BUCKETEER_SUBSCRIBER_ENCRYPTION_KEY_ID
+              value: "{{ .Values.global.encryption.keyId }}"
+            - name: BUCKETEER_SUBSCRIBER_ENCRYPTION_KEY_PATH
+              value: /usr/local/encryption-key/key
+            {{- end }}
             - name: BUCKETEER_SUBSCRIBER_EMAIL_CONFIG_PATH
               value: /usr/local/email-config/email-config.json
             - name: BUCKETEER_SUBSCRIBER_PERSISTENT_REDIS_SERVER_NAME
@@ -150,6 +213,20 @@ spec:
               value: "{{ .Values.env.persistentRedis.poolMaxIdle }}"
             - name: BUCKETEER_SUBSCRIBER_PERSISTENT_REDIS_POOL_MAX_ACTIVE
               value: "{{ .Values.env.persistentRedis.poolMaxActive }}"
+            - name: BUCKETEER_SUBSCRIBER_PERSISTENT_REDIS_MODE
+              value: "{{ .Values.env.persistentRedis.mode }}"
+            - name: BUCKETEER_SUBSCRIBER_PERSISTENT_REDIS_DB
+              value: "{{ .Values.env.persistentRedis.db }}"
+            - name: BUCKETEER_SUBSCRIBER_PERSISTENT_REDIS_TLS_ENABLED
+              value: "{{ .Values.env.persistentRedis.tlsEnabled }}"
+            - name: BUCKETEER_SUBSCRIBER_PERSISTENT_REDIS_TLS_CA_CERT
+              value: "{{ .Values.env.persistentRedis.tlsCACert }}"
+            - name: BUCKETEER_SUBSCRIBER_PERSISTENT_REDIS_TLS_CERT
+              value: "{{ .Values.env.persistentRedis.tlsCert }}"
+            - name: BUCKETEER_SUBSCRIBER_PERSISTENT_REDIS_TLS_KEY
+              value: "{{ .Values.env.persistentRedis.tlsKey }}"
+            - name: BUCKETEER_SUBSCRIBER_PERSISTENT_REDIS_TLS_INSECURE_SKIP_VERIFY
+              value: "{{ .Values.env.persistentRedis.tlsInsecureSkipVerify }}"
             - name: BUCKETEER_SUBSCRIBER_NON_PERSISTENT_REDIS_SERVER_NAME
               value: "{{ .Values.env.nonPersistentRedis.serverName }}"
             - name: BUCKETEER_SUBSCRIBER_NON_PERSISTENT_REDIS_ADDR
@@ -158,14 +235,20 @@ spec:
               value: "{{ .Values.env.nonPersistentRedis.poolMaxIdle }}"
             - name: BUCKETEER_SUBSCRIBER_NON_PERSISTENT_REDIS_POOL_MAX_ACTIVE
               value: "{{ .Values.env.nonPersistentRedis.poolMaxActive }}"
-            # Migration environment variables for environment ID migration
-            # These enable double-write to both old and new key formats during migration
-            - name: BUCKETEER_SUBSCRIBER_MIGRATION_ENVIRONMENT_ID_ENABLED
-              value: "{{ .Values.env.migration.environmentId.enabled }}"
-            - name: BUCKETEER_SUBSCRIBER_MIGRATION_ENVIRONMENT_ID_FROM
-              value: "{{ .Values.env.migration.environmentId.from }}"
-            - name: BUCKETEER_SUBSCRIBER_MIGRATION_ENVIRONMENT_ID_TO
-              value: "{{ .Values.env.migration.environmentId.to }}"
+            - name: BUCKETEER_SUBSCRIBER_NON_PERSISTENT_REDIS_MODE
+              value: "{{ .Values.env.nonPersistentRedis.mode }}"
+            - name: BUCKETEER_SUBSCRIBER_NON_PERSISTENT_REDIS_DB
+              value: "{{ .Values.env.nonPersistentRedis.db }}"
+            - name: BUCKETEER_SUBSCRIBER_NON_PERSISTENT_REDIS_TLS_ENABLED
+              value: "{{ .Values.env.nonPersistentRedis.tlsEnabled }}"
+            - name: BUCKETEER_SUBSCRIBER_NON_PERSISTENT_REDIS_TLS_CA_CERT
+              value: "{{ .Values.env.nonPersistentRedis.tlsCACert }}"
+            - name: BUCKETEER_SUBSCRIBER_NON_PERSISTENT_REDIS_TLS_CERT
+              value: "{{ .Values.env.nonPersistentRedis.tlsCert }}"
+            - name: BUCKETEER_SUBSCRIBER_NON_PERSISTENT_REDIS_TLS_KEY
+              value: "{{ .Values.env.nonPersistentRedis.tlsKey }}"
+            - name: BUCKETEER_SUBSCRIBER_NON_PERSISTENT_REDIS_TLS_INSECURE_SKIP_VERIFY
+              value: "{{ .Values.env.nonPersistentRedis.tlsInsecureSkipVerify }}"
 
           volumeMounts:
             - name: service-cert-secret
@@ -174,11 +257,29 @@ spec:
             - name: service-token-secret
               mountPath: /usr/local/service-token
               readOnly: true
+            {{- if .Values.global.operationalDatabase.postgres.sslSecretName }}
+            - name: postgres-cert-secret
+              mountPath: /usr/local/certs/postgres
+              readOnly: true
+            {{- end }}
+            {{- if .Values.global.pubsub.redis.tlsSecretName }}
+            - name: redis-cert-secret
+              mountPath: /usr/local/certs/redis
+              readOnly: true
+            {{- end }}
+            {{- if include "subscriber.encryption-enabled" . }}
+            - name: encryption-key-secret
+              mountPath: /usr/local/encryption-key
+              readOnly: true
+            {{- end }}
             - name: email-config
               mountPath: /usr/local/email-config
               readOnly: true
             - name: subscriber-config
               mountPath: /usr/local/conf
+              readOnly: true
+            - name: processors-config
+              mountPath: /usr/local/processors-config
               readOnly: true
           ports:
             - name: service

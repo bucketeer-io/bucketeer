@@ -26,6 +26,7 @@ import (
 	"github.com/cenkalti/backoff/v4"
 	"go.uber.org/zap"
 
+	redisv3 "github.com/bucketeer-io/bucketeer/v2/pkg/redis/v3"
 	eventproto "github.com/bucketeer-io/bucketeer/v2/proto/event/client"
 	epproto "github.com/bucketeer-io/bucketeer/v2/proto/eventpersisterdwh"
 )
@@ -46,9 +47,22 @@ type retryMessage struct {
 	FailedEvents  []*epproto.GoalEvent  `json:"failedEvents"`
 	FirstRetryAt  int64                 `json:"firstRetryAt"`
 	RetryAt       int64                 `json:"retryAt"`
+	// PendingLinks are the links of the goal event that have no evaluation
+	// yet: the ID of the experiment of a flag, or the ID of a holdout group
+	// (goalLink.key). The retry links the event to these only, so a row that
+	// is already written for another link is not written again. When it is
+	// empty, the retry links the event to everything that has its goal.
+	PendingLinks []string `json:"pendingLinks,omitempty"`
 }
 
 func (m *retryMessage) GetID() string { return m.ID }
+
+// isHoldoutRow reports whether a row of the goal event of the message was
+// written for a holdout group: the row of the experiment of a flag has the
+// ID of the event.
+func (m *retryMessage) isHoldoutRow(row *epproto.GoalEvent) bool {
+	return row.Id != m.ID
+}
 
 // StartRetryProcessor kicks off a ticker to scan and process retry keys.
 func (w *goalEvtWriter) StartRetryProcessor(ctx context.Context) {
@@ -70,20 +84,16 @@ func (w *goalEvtWriter) StartRetryProcessor(ctx context.Context) {
 }
 
 func (w *goalEvtWriter) scanAndProcess(ctx context.Context) {
-	var cursor uint64
-	for {
-		nextCursor, keys, err := w.redisClient.Scan(cursor, fmt.Sprintf("*:%s:*", retryGoalEventKeyKind), scanBatchSize)
-		if err != nil {
-			w.logger.Error("Scan failed", zap.Error(err), zap.Uint64("cursor", cursor))
-			break
-		}
+	pattern := fmt.Sprintf("*:%s:*", retryGoalEventKeyKind)
+	err := w.redisClient.ScanAll(pattern, scanBatchSize, func(keys []string) error {
 		for _, key := range keys {
 			w.processRetryKey(ctx, key)
 		}
-		if nextCursor == 0 {
-			break
-		}
-		cursor = nextCursor
+		return nil
+	})
+	// The client is closed on shutdown
+	if err != nil && ctx.Err() == nil && !errors.Is(err, redisv3.ErrClosed) {
+		w.logger.Error("Scan failed", zap.Error(err))
 	}
 }
 
@@ -136,18 +146,22 @@ func (w *goalEvtWriter) handleMessage(ctx context.Context, msg *retryMessage, ke
 	}
 }
 
+// handleFailedBatch writes again the rows of a goal event that could not be
+// written. When they are written and the event still has pending links, the
+// message is kept for them.
 func (w *goalEvtWriter) handleFailedBatch(ctx context.Context, msg *retryMessage, key string, lg *zap.Logger) {
 	failures, err := w.writer.AppendRows(ctx, msg.FailedEvents)
 	if err != nil {
 		lg.Error("Append failed batch", zap.Error(err))
 		msg.RetryCount++
 		if err := w.storeRetryMessage(msg); err != nil {
-			subscriberHandledCounter.WithLabelValues(subscriberGoalEventDWH, codeFailedToStoreRetryMessage).Inc()
+			subscriberHandledCounter.WithLabelValues(w.subscriberType, codeFailedToStoreRetryMessage).Inc()
 			lg.Error("Failed to store retry message", zap.Error(err))
 		}
 		return
 	}
 
+	w.countWrittenHoldoutRows(msg.FailedEvents, failures, msg.isHoldoutRow)
 	// filter out successful ones
 	var still []*epproto.GoalEvent
 	for id, failed := range failures {
@@ -159,92 +173,102 @@ func (w *goalEvtWriter) handleFailedBatch(ctx context.Context, msg *retryMessage
 			}
 		}
 	}
-	if len(still) > 0 {
-		msg.RetryCount++
-		msg.FailedEvents = still
-		if err := w.storeRetryMessage(msg); err != nil {
-			subscriberHandledCounter.WithLabelValues(subscriberGoalEventDWH, codeFailedToStoreRetryMessage).Inc()
-			lg.Error("Failed to store retry message", zap.Error(err))
-		}
-	} else {
+	if len(still) == 0 && len(msg.PendingLinks) == 0 {
 		w.deleteKey(ctx, key)
+		return
+	}
+	msg.RetryCount++
+	msg.FailedEvents = still
+	if err := w.storeRetryMessage(msg); err != nil {
+		subscriberHandledCounter.WithLabelValues(w.subscriberType, codeFailedToStoreRetryMessage).Inc()
+		lg.Error("Failed to store retry message", zap.Error(err))
 	}
 }
 
+// handleNewRetry links a stored goal event again and writes the rows of the
+// links that have an evaluation now.
+//
+// The experiments and the holdout groups are read again, so the retry
+// follows what they are now. A pending link whose experiment has left the
+// experiments list, or whose window no longer contains the goal event, is
+// dropped. An experiment that got the goal after the event was stored is
+// linked only when the message names no pending link.
 func (w *goalEvtWriter) handleNewRetry(ctx context.Context, msg *retryMessage, key string, lg *zap.Logger) {
 	experiments, err := w.listExperiments(ctx, msg.EnvironmentID)
 	if err != nil {
 		lg.Error("List experiments failed", zap.Error(err))
 		msg.RetryCount++
 		if err := w.storeRetryMessage(msg); err != nil {
-			subscriberHandledCounter.WithLabelValues(subscriberGoalEventDWH, codeFailedToStoreRetryMessage).Inc()
+			subscriberHandledCounter.WithLabelValues(w.subscriberType, codeFailedToStoreRetryMessage).Inc()
 			lg.Error("Failed to store retry message", zap.Error(err))
 		}
 		return
 	}
 	if len(experiments) == 0 {
-		subscriberHandledCounter.WithLabelValues(subscriberGoalEventDWH, codeRetryMessageNoExperiments).Inc()
+		subscriberHandledCounter.WithLabelValues(w.subscriberType, codeRetryMessageNoExperiments).Inc()
 		w.deleteKey(ctx, key)
 		return
 	}
 
-	evals, _, err := w.linkGoalEventByExperiment(
+	result, err := w.linkGoalEventByExperiment(
 		ctx,
 		msg.GoalEvent,
-		msg.ID,
 		msg.EnvironmentID,
-		msg.GoalEvent.Tag,
 		experiments,
+		w.newGoalHoldoutGroups(msg.EnvironmentID, experiments),
+		msg.PendingLinks,
 	)
 	if err != nil {
 		if errors.Is(err, ErrExperimentNotFound) {
-			subscriberHandledCounter.WithLabelValues(subscriberGoalEventDWH, codeExperimentNotFound).Inc()
+			subscriberHandledCounter.WithLabelValues(w.subscriberType, codeExperimentNotFound).Inc()
 			lg.Error("Experiment not found, deleting retry message")
 			w.deleteKey(ctx, key)
 		} else {
-			lg.Error("Linking failed", zap.Error(err))
+			if !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded) {
+				lg.Error("Linking failed", zap.Error(err))
+			}
 			msg.RetryCount++
 			if err := w.storeRetryMessage(msg); err != nil {
-				subscriberHandledCounter.WithLabelValues(subscriberGoalEventDWH, codeFailedToStoreRetryMessage).Inc()
+				subscriberHandledCounter.WithLabelValues(w.subscriberType, codeFailedToStoreRetryMessage).Inc()
 				lg.Error("Failed to store retry message", zap.Error(err))
 			}
 		}
 		return
 	}
-	if len(evals) == 0 {
-		subscriberHandledCounter.WithLabelValues(subscriberGoalEventDWH, codeRetryMessageNoEvaluations).Inc()
-		msg.RetryCount++
-		if err := w.storeRetryMessage(msg); err != nil {
-			subscriberHandledCounter.WithLabelValues(subscriberGoalEventDWH, codeFailedToStoreRetryMessage).Inc()
-			lg.Error("Failed to store retry message", zap.Error(err))
-		}
+
+	events, err := w.convToGoalEvents(msg.GoalEvent, result.linked, msg.ID, msg.EnvironmentID)
+	if err != nil {
+		// The event cannot be converted, now or later.
+		lg.Error("Failed to convert to goal event, deleting retry message", zap.Error(err))
+		w.deleteKey(ctx, key)
 		return
 	}
-
-	var events []*epproto.GoalEvent
-	for _, ev := range evals {
-		ge, _, err := w.convToGoalEvent(msg.GoalEvent, ev, msg.ID, msg.GoalEvent.Tag, msg.EnvironmentID)
-		if err == nil {
-			events = append(events, ge)
-		}
-	}
 	if len(events) == 0 {
-		subscriberHandledCounter.WithLabelValues(subscriberGoalEventDWH, codeRetryMessageNoGoalEvents).Inc()
-		w.deleteKey(ctx, key)
+		if len(result.pending) == 0 {
+			// Nothing was linked and nothing is left to wait for: every link
+			// that was pending can never be made.
+			subscriberHandledCounter.WithLabelValues(w.subscriberType, codeRetryMessageNoGoalEvents).Inc()
+			w.deleteKey(ctx, key)
+			return
+		}
+		// A missing evaluation is the normal reason to retry
+		lg.Debug("Evaluation not found yet, retrying later")
+		msg.RetryCount++
+		msg.PendingLinks = result.pending
+		if err := w.storeRetryMessage(msg); err != nil {
+			subscriberHandledCounter.WithLabelValues(w.subscriberType, codeFailedToStoreRetryMessage).Inc()
+			lg.Error("Failed to store retry message", zap.Error(err))
+		}
 		return
 	}
 
 	fs, err := w.writer.AppendRows(ctx, events)
 	if err != nil {
 		lg.Error("AppendRows failed", zap.Error(err))
-		msg.RetryCount++
-		msg.FailedEvents = events
-		if err := w.storeRetryMessage(msg); err != nil {
-			subscriberHandledCounter.WithLabelValues(subscriberGoalEventDWH, codeFailedToStoreRetryMessage).Inc()
-			lg.Error("Failed to store retry message", zap.Error(err))
-		}
+		w.finishRetry(ctx, msg, key, events, result.pending, lg)
 		return
 	}
+	w.countWrittenHoldoutRows(events, fs, msg.isHoldoutRow)
 	var failed []*epproto.GoalEvent
 	for id, f := range fs {
 		if f {
@@ -255,16 +279,35 @@ func (w *goalEvtWriter) handleNewRetry(ctx context.Context, msg *retryMessage, k
 			}
 		}
 	}
-	if len(failed) > 0 {
-		msg.RetryCount++
-		msg.FailedEvents = failed
-		if err := w.storeRetryMessage(msg); err != nil {
-			subscriberHandledCounter.WithLabelValues(subscriberGoalEventDWH, codeFailedToStoreRetryMessage).Inc()
-			lg.Error("Failed to store retry message", zap.Error(err))
-		}
-	} else {
-		subscriberHandledCounter.WithLabelValues(subscriberGoalEventDWH, codeRetryMessageAppendSuccess).Inc()
+	w.finishRetry(ctx, msg, key, failed, result.pending, lg)
+}
+
+// finishRetry ends one attempt of the retry processor after it tried to
+// write rows. The message is stored again while it has something left to do:
+// failed are the rows to write again, and pending are the links that have no
+// evaluation yet. Otherwise the key is deleted.
+func (w *goalEvtWriter) finishRetry(
+	ctx context.Context,
+	msg *retryMessage,
+	key string,
+	failed []*epproto.GoalEvent,
+	pending []string,
+	lg *zap.Logger,
+) {
+	if len(failed) == 0 && len(pending) == 0 {
+		subscriberHandledCounter.WithLabelValues(w.subscriberType, codeRetryMessageAppendSuccess).Inc()
 		w.deleteKey(ctx, key)
+		return
+	}
+	if len(failed) == 0 {
+		subscriberHandledCounter.WithLabelValues(w.subscriberType, codeRetryMessageStillPending).Inc()
+	}
+	msg.RetryCount++
+	msg.FailedEvents = failed
+	msg.PendingLinks = pending
+	if err := w.storeRetryMessage(msg); err != nil {
+		subscriberHandledCounter.WithLabelValues(w.subscriberType, codeFailedToStoreRetryMessage).Inc()
+		lg.Error("Failed to store retry message", zap.Error(err))
 	}
 }
 

@@ -1,8 +1,9 @@
-import { useParams } from 'react-router-dom';
+import { useParams } from 'react-router';
 import { useQueryExperimentResultDetails } from '@queries/experiment-result';
 import { useQueryFeature } from '@queries/feature-details';
 import { getCurrentEnvironment, useAuth } from 'auth';
 import { Experiment } from '@types';
+import { HoldoutExperimentNotice } from 'elements/holdout-indicator/experiment-indicators';
 import { ExperimentDetailsTab } from '../page-content';
 import Results from './results';
 import ExperimentSettings from './settings';
@@ -52,6 +53,7 @@ const CollectionLoader = ({
         experiment={experiment}
         experimentResult={experimentResult}
       />
+      <HoldoutExperimentNotice experiment={experiment} />
       {currentTab === 'results' && (
         <Results
           isLoading={shouldShowLoading}

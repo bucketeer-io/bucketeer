@@ -3,6 +3,10 @@
   "validation": {
     "must-be-number": "This must be a number",
     "must-be-json": "This must be a JSON",
+    "value-schema-violation": "This value doesn't match the flag's value schema",
+    "value-schema-enum-not-number": "All allowed values must be numbers",
+    "value-schema-invalid-regex": "The pattern is not a valid RE2 regular expression",
+    "value-schema-invalid-json-schema": "The document is not a valid JSON Schema",
     "must-be-yaml": "This must be a YAML",
     "must-be-unique": "This must be unique",
     "max-length-number": "The maximum length for this field is {{count}} numbers.",
@@ -11,11 +15,15 @@
     "experiment-running-warning": "Changing variations may affect the accuracy of the experiment.",
     "experiment-running-warning-desc": "To maintain the integrity and accuracy of experiment results, you cannot add, delete, or modify variation values while the experiment is running.",
     "operation": {
+      "variation-not-equal": "Target and control variations must be different.",
       "later-than-current-time": "This must be later than the current time.",
       "weight-increasing-order": "The weight must be in increasing order.",
       "date-increasing-order": "The date must be in increasing order.",
       "schedule-interval": "The scheduled time interval must be at least 5 minutes apart.",
       "schedules-same-time": "You cannot have multiple schedules at the same date and time.",
+      "invalid-frequency": "Please select a valid frequency.",
+      "days-of-week-required": "Please select at least one day of the week.",
+      "end-date-on-after-start-date": "The end date must be on or after the start date.",
       "increments-greater-than": "Increments must be greater than or equal to 1",
       "increments-less-than": "Increments must be less than or equal to 100"
     },
@@ -27,6 +35,11 @@
     "name-at-least-characters": "The {{name}} you have provided must have at least {{count}} characters"
   },
   "copied": "Copied",
+  "api-key-created-title": "API key created",
+  "api-key-secret-warning": "Copy and store the API Key. Once you leave this page, the key will be hidden, and you will not be able to see it again.",
+  "api-key-secret-label": "Your API key",
+  "copy-api-key": "Copy API key",
+  "api-key-secret-close": "Close",
   "copy-trigger-url": "Copy and store this URL. Once you leave this page, the URL will be hidden.",
   "something-went-wrong": "Oops! Something went wrong.",
   "operation": {
@@ -60,5 +73,10 @@
   "demo-privacy-description": "We collect your name and email address to analyze demo usage, and we may contact you for feedback about Bucketeer.<br />We will not share your information with any third parties. For any questions or to delete your information, please contact us via <comp>Slack</comp>.",
   "required-agreement-terms": "The agreement to the Terms of Use and Privacy Policy is required to proceed.",
   "leave-page-unsaved-changes": "You have unsaved changes",
-  "leave-page-unsaved-changes-content": "If you leave this page, the changes will be lost."
+  "leave-page-unsaved-changes-content": "If you leave this page, the changes will be lost.",
+  "bulk-clone-already-exists": "Feature flag already exists in {{env}}.",
+  "bulk-clone-failed": "Failed to clone to {{env}}.",
+  "published-successfully": "Notification published successfully.",
+  "draft-saved": "Draft saved.",
+  "notification-load-failed": "Failed to load this notification. It may have been deleted."
 }

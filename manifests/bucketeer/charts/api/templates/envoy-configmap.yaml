@@ -19,7 +19,7 @@ data:
       address:
         socket_address:
           address: 0.0.0.0
-          port_value: 8001
+          port_value: {{ .Values.envoy.adminPort }}
     static_resources:
       clusters:
         - name: api
@@ -72,6 +72,44 @@ data:
                 max_connections: {{ .Values.envoy.circuitBreaker.maxConnections }}
           load_assignment:
             cluster_name: api-rest-v1
+            endpoints:
+              - lb_endpoints:
+                - endpoint:
+                    address:
+                      socket_address:
+                        address: localhost
+                        port_value: 8000
+          dns_lookup_family: V4_ONLY
+          lb_policy: {{ .Values.envoy.lbPolicy }}
+          typed_extension_protocol_options:
+            envoy.extensions.upstreams.http.v3.HttpProtocolOptions:
+              '@type': type.googleapis.com/envoy.extensions.upstreams.http.v3.HttpProtocolOptions
+              explicit_http_config:
+                http2_protocol_options: {}
+          transport_socket:
+            name: envoy.transport_sockets.tls
+            typed_config:
+              "@type": type.googleapis.com/envoy.extensions.transport_sockets.tls.v3.UpstreamTlsContext
+              common_tls_context:
+                alpn_protocols: ["h2"]
+                tls_certificates:
+                  - certificate_chain:
+                      filename: /usr/local/certs/service/tls.crt
+                    private_key:
+                      filename: /usr/local/certs/service/tls.key
+          type: strict_dns
+        - name: api-sse
+          connect_timeout: 5s
+          ignore_health_on_host_removal: true
+          circuit_breakers:
+            thresholds:
+              - priority: DEFAULT
+                max_connections: {{ .Values.envoy.sseCircuitBreaker.maxConnections }}
+                max_pending_requests: {{ .Values.envoy.sseCircuitBreaker.maxPendingRequests }}
+                max_requests: {{ .Values.envoy.sseCircuitBreaker.maxRequests }}
+                max_retries: 0
+          load_assignment:
+            cluster_name: api-sse
             endpoints:
               - lb_endpoints:
                 - endpoint:
@@ -179,7 +217,7 @@ data:
           address:
               socket_address:
                 address: 0.0.0.0
-                port_value: 9000
+                port_value: {{ .Values.envoy.port }}
           filter_chains:
             - filters:
               - name: envoy.filters.network.http_connection_manager
@@ -219,11 +257,15 @@ data:
                         typed_per_filter_config:
                           envoy.filters.http.cors:
                             "@type": type.googleapis.com/envoy.extensions.filters.http.cors.v3.CorsPolicy
+                            # SDKs run on any origin, so every origin is allowed.
+                            # Requests are authenticated with the authorization
+                            # header, never with cookies, so credentialed
+                            # cross-origin requests are not needed and must not
+                            # be allowed together with an arbitrary origin.
                             allow_origin_string_match:
                               - prefix: "*"
                             allow_headers: "content-type, x-grpc-web, authorization"
                             allow_methods: "GET,POST,PATCH,DELETE,OPTIONS"
-                            allow_credentials: true
                             max_age: "86400"
                         routes:
                           # Health check endpoints
@@ -237,6 +279,13 @@ data:
                             route:
                               cluster: api
                               timeout: 60s
+                          # SSE: long-lived stream, no retry, dedicated cluster for independent circuit breaking
+                          - match:
+                              prefix: /v1/gateway/stream_evaluations
+                            route:
+                              cluster: api-sse
+                              timeout: 0s # hard deadline disabled
+                              idle_timeout: 300s # dead connection cleanup; reset by heartbeat
                           # API REST v1 Gateway routes (Deprecated)
                           - match:
                               prefix: /v1/gateway
@@ -419,7 +468,7 @@ data:
                                 - name: content-type
                                   string_match:
                                     exact: application/grpc
-                              prefix: /bucketeer.notification.NotificationService
+                              prefix: /bucketeer.subscription.SubscriptionService
                             route:
                               cluster: web
                               timeout: 60s

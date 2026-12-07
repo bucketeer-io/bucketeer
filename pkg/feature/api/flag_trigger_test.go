@@ -17,6 +17,7 @@ package api
 
 import (
 	"context"
+	"encoding/json"
 	"testing"
 
 	"google.golang.org/protobuf/types/known/wrapperspb"
@@ -27,6 +28,7 @@ import (
 	"google.golang.org/grpc/metadata"
 
 	accountproto "github.com/bucketeer-io/bucketeer/v2/proto/account"
+	eventproto "github.com/bucketeer-io/bucketeer/v2/proto/event/domain"
 
 	"github.com/bucketeer-io/bucketeer/v2/pkg/api/api"
 	pkgErr "github.com/bucketeer-io/bucketeer/v2/pkg/error"
@@ -34,8 +36,7 @@ import (
 	v2fs "github.com/bucketeer-io/bucketeer/v2/pkg/feature/storage/v2"
 	"github.com/bucketeer-io/bucketeer/v2/pkg/feature/storage/v2/mock"
 	publishermock "github.com/bucketeer-io/bucketeer/v2/pkg/pubsub/publisher/mock"
-	"github.com/bucketeer-io/bucketeer/v2/pkg/storage/v2/mysql"
-	mysqlmock "github.com/bucketeer-io/bucketeer/v2/pkg/storage/v2/mysql/mock"
+	databasemock "github.com/bucketeer-io/bucketeer/v2/pkg/storage/v2/database/mock"
 	proto "github.com/bucketeer-io/bucketeer/v2/proto/feature"
 )
 
@@ -58,7 +59,7 @@ func TestCreateFlagTrigger(t *testing.T) {
 		{
 			desc: "Error Internal",
 			setup: func(s *FeatureService) {
-				s.mysqlClient.(*mysqlmock.MockClient).EXPECT().RunInTransactionV2(
+				s.dbClient.(*databasemock.MockClient).EXPECT().RunInTransactionV2(
 					gomock.Any(), gomock.Any(),
 				).Return(pkgErr.NewErrorInternal(pkgErr.FeaturePackageName, "error"))
 			},
@@ -73,10 +74,10 @@ func TestCreateFlagTrigger(t *testing.T) {
 		{
 			desc: "Success",
 			setup: func(s *FeatureService) {
-				s.mysqlClient.(*mysqlmock.MockClient).EXPECT().RunInTransactionV2(
+				s.dbClient.(*databasemock.MockClient).EXPECT().RunInTransactionV2(
 					gomock.Any(), gomock.Any(),
-				).Do(func(ctx context.Context, fn func(ctx context.Context, tx mysql.Transaction) error) {
-					err := fn(ctx, nil)
+				).Do(func(ctx context.Context, fn func(ctx context.Context) error) {
+					err := fn(ctx)
 					require.NoError(t, err)
 				}).Return(nil)
 				s.domainPublisher.(*publishermock.MockPublisher).EXPECT().Publish(
@@ -274,7 +275,7 @@ func TestUpdateFlagTrigger(t *testing.T) {
 		{
 			desc: "Error Internal",
 			setup: func(s *FeatureService) {
-				s.mysqlClient.(*mysqlmock.MockClient).EXPECT().RunInTransactionV2(
+				s.dbClient.(*databasemock.MockClient).EXPECT().RunInTransactionV2(
 					gomock.Any(), gomock.Any(),
 				).Return(pkgErr.NewErrorInternal(pkgErr.FeaturePackageName, "error"))
 			},
@@ -288,10 +289,10 @@ func TestUpdateFlagTrigger(t *testing.T) {
 		{
 			desc: "Success update description",
 			setup: func(s *FeatureService) {
-				s.mysqlClient.(*mysqlmock.MockClient).EXPECT().RunInTransactionV2(
+				s.dbClient.(*databasemock.MockClient).EXPECT().RunInTransactionV2(
 					gomock.Any(), gomock.Any(),
-				).Do(func(ctx context.Context, fn func(ctx context.Context, tx mysql.Transaction) error) {
-					err := fn(ctx, nil)
+				).Do(func(ctx context.Context, fn func(ctx context.Context) error) {
+					err := fn(ctx)
 					require.NoError(t, err)
 				}).Return(nil)
 				s.flagTriggerStorage.(*mock.MockFlagTriggerStorage).EXPECT().GetFlagTrigger(
@@ -318,10 +319,10 @@ func TestUpdateFlagTrigger(t *testing.T) {
 		{
 			desc: "Success reset flag trigger",
 			setup: func(s *FeatureService) {
-				s.mysqlClient.(*mysqlmock.MockClient).EXPECT().RunInTransactionV2(
+				s.dbClient.(*databasemock.MockClient).EXPECT().RunInTransactionV2(
 					gomock.Any(), gomock.Any(),
-				).Do(func(ctx context.Context, fn func(ctx context.Context, tx mysql.Transaction) error) {
-					err := fn(ctx, nil)
+				).Do(func(ctx context.Context, fn func(ctx context.Context) error) {
+					err := fn(ctx)
 					require.NoError(t, err)
 				}).Return(nil)
 				s.flagTriggerStorage.(*mock.MockFlagTriggerStorage).EXPECT().GetFlagTrigger(
@@ -380,7 +381,7 @@ func TestDeleteFlagTrigger(t *testing.T) {
 		{
 			desc: "Error Internal",
 			setup: func(s *FeatureService) {
-				s.mysqlClient.(*mysqlmock.MockClient).EXPECT().RunInTransactionV2(
+				s.dbClient.(*databasemock.MockClient).EXPECT().RunInTransactionV2(
 					gomock.Any(), gomock.Any(),
 				).Return(pkgErr.NewErrorInternal(pkgErr.FeaturePackageName, "error"))
 			},
@@ -393,10 +394,10 @@ func TestDeleteFlagTrigger(t *testing.T) {
 		{
 			desc: "Success",
 			setup: func(s *FeatureService) {
-				s.mysqlClient.(*mysqlmock.MockClient).EXPECT().RunInTransactionV2(
+				s.dbClient.(*databasemock.MockClient).EXPECT().RunInTransactionV2(
 					gomock.Any(), gomock.Any(),
-				).Do(func(ctx context.Context, fn func(ctx context.Context, tx mysql.Transaction) error) {
-					err := fn(ctx, nil)
+				).Do(func(ctx context.Context, fn func(ctx context.Context) error) {
+					err := fn(ctx)
 					require.NoError(t, err)
 				}).Return(nil)
 				s.flagTriggerStorage.(*mock.MockFlagTriggerStorage).EXPECT().GetFlagTrigger(
@@ -496,10 +497,10 @@ func TestFlagTriggerWebhook(t *testing.T) {
 					},
 				}, nil)
 
-				s.mysqlClient.(*mysqlmock.MockClient).EXPECT().RunInTransactionV2(
+				s.dbClient.(*databasemock.MockClient).EXPECT().RunInTransactionV2(
 					gomock.Any(), gomock.Any(),
-				).Do(func(ctx context.Context, fn func(ctx context.Context, tx mysql.Transaction) error) {
-					err := fn(ctx, nil)
+				).Do(func(ctx context.Context, fn func(ctx context.Context) error) {
+					err := fn(ctx)
 					require.NoError(t, err)
 				}).Return(nil)
 				s.domainPublisher.(*publishermock.MockPublisher).EXPECT().Publish(
@@ -525,6 +526,186 @@ func TestFlagTriggerWebhook(t *testing.T) {
 			if err == nil {
 				assert.NotNil(t, resp)
 			}
+		})
+	}
+}
+
+func TestUpdateEnableFeature(t *testing.T) {
+	t.Parallel()
+	mockController := gomock.NewController(t)
+	defer mockController.Finish()
+
+	ctx := metadata.NewIncomingContext(
+		createContextWithToken(),
+		metadata.MD{"accept-language": []string{"ja"}},
+	)
+	const (
+		featureID = "feature-id"
+		envID     = "env-id"
+	)
+	errStorage := pkgErr.NewErrorInternal(pkgErr.FeaturePackageName, "storage")
+	errPublish := pkgErr.NewErrorInternal(pkgErr.FeaturePackageName, "publish")
+	newFeature := func(enabled bool) *domain.Feature {
+		f := makeFeature(featureID)
+		f.Version = 3
+		f.Enabled = enabled
+		return f
+	}
+	runTx := func(s *FeatureService) {
+		s.dbClient.(*databasemock.MockClient).EXPECT().RunInTransactionV2(
+			gomock.Any(), gomock.Any(),
+		).DoAndReturn(func(ctx context.Context, fn func(ctx context.Context) error) error {
+			return fn(ctx)
+		})
+	}
+
+	patterns := []struct {
+		desc        string
+		setup       func(s *FeatureService, stored **domain.Feature, published **eventproto.Event)
+		enabled     bool
+		expectedErr error
+	}{
+		{
+			desc: "err: get feature fails, nothing is written or published",
+			setup: func(s *FeatureService, stored **domain.Feature, published **eventproto.Event) {
+				runTx(s)
+				s.featureStorage.(*mock.MockFeatureStorage).EXPECT().GetFeatureForUpdate(
+					gomock.Any(), featureID, envID,
+				).Return(nil, errStorage)
+				s.featureStorage.(*mock.MockFeatureStorage).EXPECT().UpdateFeature(
+					gomock.Any(), gomock.Any(), gomock.Any(),
+				).Times(0)
+				s.domainPublisher.(*publishermock.MockPublisher).EXPECT().Publish(
+					gomock.Any(), gomock.Any(),
+				).Times(0)
+			},
+			enabled:     true,
+			expectedErr: errStorage,
+		},
+		{
+			desc: "err: update feature fails, event is not published",
+			setup: func(s *FeatureService, stored **domain.Feature, published **eventproto.Event) {
+				runTx(s)
+				s.featureStorage.(*mock.MockFeatureStorage).EXPECT().GetFeatureForUpdate(
+					gomock.Any(), featureID, envID,
+				).Return(newFeature(false), nil)
+				s.featureStorage.(*mock.MockFeatureStorage).EXPECT().UpdateFeature(
+					gomock.Any(), gomock.Any(), envID,
+				).Return(errStorage)
+				s.domainPublisher.(*publishermock.MockPublisher).EXPECT().Publish(
+					gomock.Any(), gomock.Any(),
+				).Times(0)
+			},
+			enabled:     true,
+			expectedErr: errStorage,
+		},
+		{
+			desc: "err: publish fails after commit",
+			setup: func(s *FeatureService, stored **domain.Feature, published **eventproto.Event) {
+				runTx(s)
+				s.featureStorage.(*mock.MockFeatureStorage).EXPECT().GetFeatureForUpdate(
+					gomock.Any(), featureID, envID,
+				).Return(newFeature(false), nil)
+				s.featureStorage.(*mock.MockFeatureStorage).EXPECT().UpdateFeature(
+					gomock.Any(), gomock.Any(), envID,
+				).Return(nil)
+				s.domainPublisher.(*publishermock.MockPublisher).EXPECT().Publish(
+					gomock.Any(), gomock.Any(),
+				).Return(errPublish)
+			},
+			enabled:     true,
+			expectedErr: errPublish,
+		},
+		{
+			desc: "success: no change, nothing is written or published",
+			setup: func(s *FeatureService, stored **domain.Feature, published **eventproto.Event) {
+				runTx(s)
+				s.featureStorage.(*mock.MockFeatureStorage).EXPECT().GetFeatureForUpdate(
+					gomock.Any(), featureID, envID,
+				).Return(newFeature(true), nil)
+				s.featureStorage.(*mock.MockFeatureStorage).EXPECT().UpdateFeature(
+					gomock.Any(), gomock.Any(), gomock.Any(),
+				).Times(0)
+				s.domainPublisher.(*publishermock.MockPublisher).EXPECT().Publish(
+					gomock.Any(), gomock.Any(),
+				).Times(0)
+			},
+			enabled:     true,
+			expectedErr: nil,
+		},
+		{
+			desc: "success: enable increments the version and publishes the event",
+			setup: func(s *FeatureService, stored **domain.Feature, published **eventproto.Event) {
+				runTx(s)
+				s.featureStorage.(*mock.MockFeatureStorage).EXPECT().GetFeatureForUpdate(
+					gomock.Any(), featureID, envID,
+				).Return(newFeature(false), nil)
+				s.featureStorage.(*mock.MockFeatureStorage).EXPECT().UpdateFeature(
+					gomock.Any(), gomock.Any(), envID,
+				).DoAndReturn(func(ctx context.Context, f *domain.Feature, envID string) error {
+					*stored = f
+					return nil
+				})
+				s.domainPublisher.(*publishermock.MockPublisher).EXPECT().Publish(
+					gomock.Any(), gomock.Any(),
+				).DoAndReturn(func(ctx context.Context, e *eventproto.Event) error {
+					*published = e
+					return nil
+				})
+			},
+			enabled:     true,
+			expectedErr: nil,
+		},
+		{
+			desc: "success: disable increments the version and publishes the event",
+			setup: func(s *FeatureService, stored **domain.Feature, published **eventproto.Event) {
+				runTx(s)
+				s.featureStorage.(*mock.MockFeatureStorage).EXPECT().GetFeatureForUpdate(
+					gomock.Any(), featureID, envID,
+				).Return(newFeature(true), nil)
+				s.featureStorage.(*mock.MockFeatureStorage).EXPECT().UpdateFeature(
+					gomock.Any(), gomock.Any(), envID,
+				).DoAndReturn(func(ctx context.Context, f *domain.Feature, envID string) error {
+					*stored = f
+					return nil
+				})
+				s.domainPublisher.(*publishermock.MockPublisher).EXPECT().Publish(
+					gomock.Any(), gomock.Any(),
+				).DoAndReturn(func(ctx context.Context, e *eventproto.Event) error {
+					*published = e
+					return nil
+				})
+			},
+			enabled:     false,
+			expectedErr: nil,
+		},
+	}
+
+	for _, p := range patterns {
+		t.Run(p.desc, func(t *testing.T) {
+			s := createFeatureServiceNew(mockController)
+			var stored *domain.Feature
+			var published *eventproto.Event
+			p.setup(s, &stored, &published)
+			err := s.updateEnableFeature(ctx, featureID, envID, p.enabled)
+			assert.Equal(t, p.expectedErr, err)
+			if stored == nil {
+				return
+			}
+			// The written flag has the requested state and an incremented version.
+			assert.Equal(t, p.enabled, stored.Enabled)
+			assert.Equal(t, int32(4), stored.Version)
+			// The event carries the new version and a previous state that differs
+			// from the current one.
+			require.NotNil(t, published)
+			assert.Equal(t, int32(4), published.Options.NewVersion)
+			var entity, prevEntity proto.Feature
+			require.NoError(t, json.Unmarshal([]byte(published.EntityData), &entity))
+			require.NoError(t, json.Unmarshal([]byte(published.PreviousEntityData), &prevEntity))
+			assert.Equal(t, p.enabled, entity.Enabled)
+			assert.Equal(t, !p.enabled, prevEntity.Enabled)
+			assert.Equal(t, int32(4), entity.Version)
+			assert.Equal(t, int32(3), prevEntity.Version)
 		})
 	}
 }

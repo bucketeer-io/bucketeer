@@ -57,31 +57,52 @@ func TestExtractAuditLogs(t *testing.T) {
 		"{\"id\": \"prev\"}",
 	)
 	assert.NoError(t, err)
-	adninEvent0, err := domainevent.NewAdminEvent(
+	adminEvent0, err := domainevent.NewAdminEvent(
 		editor,
-		eventproto.Event_FEATURE,
-		"fId-2",
-		eventproto.Event_FEATURE_CREATED,
-		&eventproto.FeatureCreatedEvent{Id: "fId-2"},
+		eventproto.Event_ORGANIZATION,
+		"org-0",
+		eventproto.Event_ORGANIZATION_UPDATED,
+		&eventproto.OrganizationUpdatedEvent{Id: "org-0"},
+		"org-0",
 		"{\"id\": \"curr\"}",
 		"{\"id\": \"prev\"}",
 	)
 	assert.NoError(t, err)
-	chunk := createChunk(t, []*domain.Event{event0, event1, adninEvent0})
+	// A system-level event legitimately has no organization id.
+	systemAdminEvent0, err := domainevent.NewAdminEvent(
+		editor,
+		eventproto.Event_ADMIN_SUBSCRIPTION,
+		"sub-0",
+		eventproto.Event_ADMIN_SUBSCRIPTION_CREATED,
+		&eventproto.AdminSubscriptionCreatedEvent{},
+		"",
+		"{\"id\": \"curr\"}",
+		"{\"id\": \"prev\"}",
+	)
+	assert.NoError(t, err)
+	chunk := createChunk(t, []*domain.Event{event0, event1, adminEvent0, systemAdminEvent0})
 
 	p := newPersister(t, mockController)
-	auditLogs, adminAuditLogs, messages, adminMessages := p.extractAuditLogs(chunk)
+	auditLogs, messages := p.extractAuditLogs(chunk)
+	assert.Len(t, auditLogs, 4)
 	for i, al := range auditLogs {
 		msg, ok := chunk[al.Id]
 		assert.True(t, ok)
 		assert.Equal(t, msg.ID, al.Id)
 		assert.Equal(t, messages[i].ID, al.Id)
-	}
-	for i, al := range adminAuditLogs {
-		msg, ok := chunk[al.Id]
-		assert.True(t, ok)
-		assert.Equal(t, msg.ID, al.Id)
-		assert.Equal(t, adminMessages[i].ID, al.Id)
+		// Organization-level events are stored with an empty environment id,
+		// scoped by their organization id.
+		switch al.Id {
+		case adminEvent0.Id:
+			assert.Equal(t, "", al.EnvironmentId)
+			assert.Equal(t, "org-0", al.OrganizationId)
+		case systemAdminEvent0.Id:
+			assert.Equal(t, "", al.EnvironmentId)
+			assert.Equal(t, "", al.OrganizationId)
+		default:
+			assert.Equal(t, "ns0", al.EnvironmentId)
+			assert.Equal(t, "", al.OrganizationId)
+		}
 	}
 }
 

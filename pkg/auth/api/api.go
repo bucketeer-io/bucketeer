@@ -33,7 +33,8 @@ import (
 
 	accountclient "github.com/bucketeer-io/bucketeer/v2/pkg/account/client"
 	"github.com/bucketeer-io/bucketeer/v2/pkg/account/domain"
-	accountstotage "github.com/bucketeer-io/bucketeer/v2/pkg/account/storage/v2"
+	accstorage "github.com/bucketeer-io/bucketeer/v2/pkg/account/storage/v2"
+	"github.com/bucketeer-io/bucketeer/v2/pkg/aichat/ratelimit"
 	"github.com/bucketeer-io/bucketeer/v2/pkg/api/api"
 	"github.com/bucketeer-io/bucketeer/v2/pkg/auth"
 	"github.com/bucketeer-io/bucketeer/v2/pkg/auth/google"
@@ -41,7 +42,7 @@ import (
 	envstotage "github.com/bucketeer-io/bucketeer/v2/pkg/environment/storage/v2"
 	"github.com/bucketeer-io/bucketeer/v2/pkg/log"
 	"github.com/bucketeer-io/bucketeer/v2/pkg/rpc"
-	"github.com/bucketeer-io/bucketeer/v2/pkg/storage/v2/mysql"
+	"github.com/bucketeer-io/bucketeer/v2/pkg/storage/v2/database"
 	"github.com/bucketeer-io/bucketeer/v2/pkg/token"
 	acproto "github.com/bucketeer-io/bucketeer/v2/proto/account"
 	authproto "github.com/bucketeer-io/bucketeer/v2/proto/auth"
@@ -51,14 +52,21 @@ import (
 type options struct {
 	accessTokenTTL    time.Duration
 	refreshTokenTTL   time.Duration
+	maxSignInAge      time.Duration
 	emailFilter       *regexp.Regexp
 	logger            *zap.Logger
 	isDemoSiteEnabled bool
+	// signInRateLimiter throttles SignIn attempts per submitted email.
+	signInRateLimiter *ratelimit.Limiter
+	// tokenRateLimiter throttles ExchangeToken requests and rejected
+	// RefreshToken requests per client address.
+	tokenRateLimiter *ratelimit.Limiter
 }
 
 var defaultOptions = options{
 	accessTokenTTL:    10 * time.Minute,
 	refreshTokenTTL:   7 * 24 * time.Hour,
+	maxSignInAge:      30 * 24 * time.Hour,
 	logger:            zap.NewNop(),
 	isDemoSiteEnabled: false,
 }
@@ -74,6 +82,12 @@ func WithAccessTokenTTL(ttl time.Duration) Option {
 func WithRefreshTokenTTL(ttl time.Duration) Option {
 	return func(opts *options) {
 		opts.refreshTokenTTL = ttl
+	}
+}
+
+func WithMaxSignInAge(age time.Duration) Option {
+	return func(opts *options) {
+		opts.maxSignInAge = age
 	}
 }
 
@@ -95,15 +109,33 @@ func WithDemoSiteEnabled(isDemoSiteEnabled bool) Option {
 	}
 }
 
+// WithSignInRateLimiter throttles SignIn attempts. Attempts are counted per
+// submitted email. A nil limiter disables throttling.
+func WithSignInRateLimiter(limiter *ratelimit.Limiter) Option {
+	return func(opts *options) {
+		opts.signInRateLimiter = limiter
+	}
+}
+
+// WithTokenRateLimiter throttles ExchangeToken requests and RefreshToken
+// requests whose token is rejected. Requests are counted per client address.
+// A nil limiter disables throttling.
+func WithTokenRateLimiter(limiter *ratelimit.Limiter) Option {
+	return func(opts *options) {
+		opts.tokenRateLimiter = limiter
+	}
+}
+
 type authService struct {
 	issuer              string
 	audience            string
 	signer              token.Signer
 	config              *auth.OAuthConfig
-	mysqlClient         mysql.Client
+	dbClient            database.Client
 	organizationStorage envstotage.OrganizationStorage
 	projectStorage      envstotage.ProjectStorage
 	environmentStorage  envstotage.EnvironmentStorage
+	accountStorage      accstorage.AccountStorage
 	accountClient       accountclient.Client
 	verifier            token.Verifier
 	googleAuthenticator auth.Authenticator
@@ -116,8 +148,12 @@ func NewAuthService(
 	audience string,
 	signer token.Signer,
 	verifier token.Verifier,
-	mysqlClient mysql.Client,
+	dbClient database.Client,
 	accountClient accountclient.Client,
+	accountStorage accstorage.AccountStorage,
+	organizationStorage envstotage.OrganizationStorage,
+	projectStorage envstotage.ProjectStorage,
+	environmentStorage envstotage.EnvironmentStorage,
 	config *auth.OAuthConfig,
 	opts ...Option,
 ) rpc.Service {
@@ -131,10 +167,11 @@ func NewAuthService(
 		audience:            audience,
 		signer:              signer,
 		config:              config,
-		mysqlClient:         mysqlClient,
-		organizationStorage: envstotage.NewOrganizationStorage(mysqlClient),
-		environmentStorage:  envstotage.NewEnvironmentStorage(mysqlClient),
-		projectStorage:      envstotage.NewProjectStorage(mysqlClient),
+		dbClient:            dbClient,
+		organizationStorage: organizationStorage,
+		environmentStorage:  environmentStorage,
+		projectStorage:      projectStorage,
+		accountStorage:      accountStorage,
 		accountClient:       accountClient,
 		verifier:            verifier,
 		googleAuthenticator: google.NewAuthenticator(
@@ -174,7 +211,6 @@ func (s *authService) GetAuthenticationURL(
 		s.logger.Error("Failed to validate the get authentication url request",
 			zap.Error(err),
 			zap.Any("type", req.Type),
-			zap.String("state", req.State),
 			zap.String("redirect_url", req.RedirectUrl),
 		)
 		return nil, err
@@ -184,7 +220,6 @@ func (s *authService) GetAuthenticationURL(
 		s.logger.Error("Failed to get the authenticator",
 			zap.Error(err),
 			zap.Any("type", req.Type),
-			zap.String("state", req.State),
 			zap.String("redirect_url", req.RedirectUrl),
 		)
 		return nil, api.NewGRPCStatus(err).Err()
@@ -194,7 +229,6 @@ func (s *authService) GetAuthenticationURL(
 		s.logger.Error("Failed to get the login url",
 			zap.Error(err),
 			zap.Any("type", req.Type),
-			zap.String("state", req.State),
 			zap.String("redirect_url", req.RedirectUrl),
 		)
 		return nil, api.NewGRPCStatus(err).Err()
@@ -210,9 +244,11 @@ func (s *authService) ExchangeToken(
 		s.logger.Error("Failed to validate the exchange token request",
 			zap.Error(err),
 			zap.Any("type", req.Type),
-			zap.String("code", req.Code),
 			zap.String("redirect_url", req.RedirectUrl),
 		)
+		return nil, err
+	}
+	if err := s.throttle(ctx, s.opts.tokenRateLimiter, "exchange_token", clientAddressFromContext(ctx)); err != nil {
 		return nil, err
 	}
 	authenticator, err := s.getAuthenticator(req.Type)
@@ -220,7 +256,6 @@ func (s *authService) ExchangeToken(
 		s.logger.Error("Failed to get the authenticator",
 			zap.Error(err),
 			zap.Any("type", req.Type),
-			zap.String("code", req.Code),
 			zap.String("redirect_url", req.RedirectUrl),
 		)
 		return nil, api.NewGRPCStatus(err).Err()
@@ -230,7 +265,6 @@ func (s *authService) ExchangeToken(
 		s.logger.Error("Failed to exchange",
 			zap.Error(err),
 			zap.Any("type", req.Type),
-			zap.String("code", req.Code),
 			zap.String("redirect_url", req.RedirectUrl),
 		)
 		return nil, api.NewGRPCStatus(err).Err()
@@ -241,7 +275,6 @@ func (s *authService) ExchangeToken(
 		s.logger.Error("Failed to get organizations by email",
 			zap.Error(err),
 			zap.Any("type", req.Type),
-			zap.String("code", req.Code),
 			zap.String("redirect_url", req.RedirectUrl),
 		)
 		return nil, err
@@ -250,8 +283,7 @@ func (s *authService) ExchangeToken(
 	s.updateUserInfoForOrganizations(ctx, userInfo, organizations)
 
 	// Check if the user has at least one account enabled in any Organization
-	account, err := s.checkAccountStatus(ctx, userInfo.Email, organizations)
-	if err != nil {
+	if _, err := s.checkAccountStatus(ctx, userInfo.Email, organizations); err != nil {
 		s.logger.Error("Failed to check account",
 			zap.Error(err),
 			zap.String("email", userInfo.Email),
@@ -259,15 +291,13 @@ func (s *authService) ExchangeToken(
 		)
 		return nil, err
 	}
-	accountDomain := domain.AccountV2{AccountV2: account.Account}
 	isSystemAdmin := s.hasSystemAdminOrganization(organizations)
 
-	token, err := s.generateToken(ctx, userInfo.Email, accountDomain, isSystemAdmin)
+	token, err := s.generateToken(ctx, userInfo.Email, isSystemAdmin, time.Now())
 	if err != nil {
 		s.logger.Error("Failed to generate token",
 			zap.Error(err),
 			zap.Any("type", req.Type),
-			zap.String("code", req.Code),
 			zap.String("redirect_url", req.RedirectUrl),
 		)
 		return nil, err
@@ -283,28 +313,39 @@ func (s *authService) RefreshToken(
 	if err := validateRefreshTokenRequest(req); err != nil {
 		s.logger.Error("Failed to validate refresh token request",
 			zap.Error(err),
-			zap.String("refresh_token", req.RefreshToken),
+			zap.String("refresh_token", obfuscateString(req.RefreshToken, obfuscateTokenLength)),
 		)
 		return nil, err
 	}
 	refreshToken, err := s.verifier.VerifyRefreshToken(req.RefreshToken)
 	if err != nil {
-		s.logger.Error("Refresh token is invalid", zap.Any("refresh_token", refreshToken))
+		s.logger.Error("Refresh token is invalid",
+			zap.Error(err),
+			zap.String("refresh_token", obfuscateString(req.RefreshToken, obfuscateTokenLength)),
+		)
+		// Only rejected tokens count toward the limit, so a client holding a
+		// valid refresh token is never throttled and never signed out because
+		// of other traffic from the same address.
+		if err := s.throttle(ctx, s.opts.tokenRateLimiter, "refresh_token", clientAddressFromContext(ctx)); err != nil {
+			return nil, err
+		}
 		return nil, statusUnauthenticated.Err()
+	}
+	if err := s.checkSignInAge(ctx, refreshToken.SignedInAt(), refreshToken.Email); err != nil {
+		return nil, err
 	}
 	organizations, err := s.getOrganizationsByEmail(ctx, refreshToken.Email)
 	if err != nil {
 		s.logger.Error("Failed to get organizations by email",
 			zap.Error(err),
 			zap.String("email", refreshToken.Email),
-			zap.String("refresh_token", req.RefreshToken),
+			zap.String("refresh_token", obfuscateString(req.RefreshToken, obfuscateTokenLength)),
 		)
 		return nil, err
 	}
 
 	// Check if the user has at least one account enabled in any Organization
-	account, err := s.checkAccountStatus(ctx, refreshToken.Email, organizations)
-	if err != nil {
+	if _, err := s.checkAccountStatus(ctx, refreshToken.Email, organizations); err != nil {
 		s.logger.Error("Failed to check account",
 			zap.Error(err),
 			zap.String("email", refreshToken.Email),
@@ -312,17 +353,15 @@ func (s *authService) RefreshToken(
 		)
 		return nil, err
 	}
-	accountDomain := domain.AccountV2{AccountV2: account.Account}
 	isSystemAdmin := s.hasSystemAdminOrganization(organizations)
 
-	newToken, err := s.generateToken(ctx, refreshToken.Email, accountDomain, isSystemAdmin)
+	newToken, err := s.generateToken(ctx, refreshToken.Email, isSystemAdmin, refreshToken.SignedInAt())
 	if err != nil {
 		s.logger.Error(
 			"Failed to generate token",
 			zap.Error(err),
 			zap.String("email", refreshToken.Email),
 			zap.Any("organizations", organizations),
-			zap.Any("refresh_token", refreshToken),
 		)
 		return nil, api.NewGRPCStatus(err).Err()
 	}
@@ -345,6 +384,9 @@ func (s *authService) SwitchOrganization(
 		)
 		return nil, statusUnauthenticated.Err()
 	}
+	if err := s.checkSignInAge(ctx, accessToken.SignedInAt(), accessToken.Email); err != nil {
+		return nil, err
+	}
 
 	// Get the organizations that the user belongs to
 	organizations, err := s.getOrganizationsByEmail(ctx, accessToken.Email)
@@ -359,7 +401,6 @@ func (s *authService) SwitchOrganization(
 		if err != nil {
 			return nil, err
 		}
-		accountDomain := domain.AccountV2{AccountV2: account.Account}
 		if account.Account.Disabled {
 			s.logger.Error(
 				"The account is disabled",
@@ -367,13 +408,7 @@ func (s *authService) SwitchOrganization(
 				zap.String("organizationID", newOrganizationID),
 			)
 		}
-		accountDomain.OrganizationId = newOrganizationID
-		token, err := s.generateToken(
-			ctx,
-			accessToken.Email,
-			accountDomain,
-			isSystemAdmin,
-		)
+		token, err := s.generateToken(ctx, accessToken.Email, isSystemAdmin, accessToken.SignedInAt())
 		if err != nil {
 			return nil, err
 		}
@@ -394,7 +429,6 @@ func (s *authService) SwitchOrganization(
 		)
 		return nil, api.NewGRPCStatus(err).Err()
 	}
-	accountDomain := domain.AccountV2{AccountV2: account.Account}
 	if account.Account.Disabled {
 		s.logger.Error(
 			"The account is disabled",
@@ -404,13 +438,7 @@ func (s *authService) SwitchOrganization(
 		return nil, statusUnauthenticated.Err()
 	}
 
-	// Generate new tokens with the new organization ID
-	newToken, err := s.generateToken(
-		ctx,
-		accessToken.Email,
-		accountDomain,
-		isSystemAdmin,
-	)
+	newToken, err := s.generateToken(ctx, accessToken.Email, isSystemAdmin, accessToken.SignedInAt())
 	if err != nil {
 		return nil, err
 	}
@@ -423,17 +451,16 @@ func (s *authService) SwitchOrganization(
 func (s *authService) getAuthenticator(
 	authType authproto.AuthType,
 ) (auth.Authenticator, error) {
-	var authenticator auth.Authenticator
 	switch authType {
 	case authproto.AuthType_AUTH_TYPE_GOOGLE:
-		authenticator = s.googleAuthenticator
-	case authproto.AuthType_AUTH_TYPE_GITHUB:
-
+		return s.googleAuthenticator, nil
 	default:
+		// Any auth type without a configured authenticator (including the
+		// not yet supported GitHub type) is rejected here, so callers never
+		// receive a nil authenticator.
 		s.logger.Error("Unknown auth type", zap.String("authType", authType.String()))
 		return nil, statusUnknownAuthType.Err()
 	}
-	return authenticator, nil
 }
 
 func (s *authService) getOrganizationsByEmail(
@@ -602,8 +629,8 @@ func (s *authService) downloadAvatar(ctx context.Context, url string) ([]byte, e
 func (s *authService) generateToken(
 	ctx context.Context,
 	userEmail string,
-	accountDomain domain.AccountV2,
 	isSystemAdmin bool,
+	authTime time.Time,
 ) (*authproto.Token, error) {
 	if err := s.checkEmail(userEmail); err != nil {
 		s.logger.Error(
@@ -613,20 +640,17 @@ func (s *authService) generateToken(
 		return nil, err
 	}
 
-	// Use the account's organization ID
-	organizationID := accountDomain.OrganizationId
-
 	// Create access token
 	timeNow := time.Now()
 	accessToken := &token.AccessToken{
-		Issuer:         s.issuer,
-		Audience:       s.audience,
-		Expiry:         timeNow.Add(s.opts.accessTokenTTL),
-		IssuedAt:       timeNow,
-		Email:          userEmail,
-		OrganizationID: organizationID,
-		Name:           accountDomain.GetAccountFullName(),
-		IsSystemAdmin:  isSystemAdmin,
+		Issuer:        s.issuer,
+		Subject:       userEmail,
+		Audience:      s.audience,
+		Expiry:        timeNow.Add(s.opts.accessTokenTTL),
+		IssuedAt:      timeNow,
+		Email:         userEmail,
+		AuthTime:      authTime,
+		IsSystemAdmin: isSystemAdmin,
 	}
 
 	signedAccessToken, err := s.signer.SignAccessToken(accessToken)
@@ -640,10 +664,10 @@ func (s *authService) generateToken(
 
 	// Create refresh token
 	refreshToken := &token.RefreshToken{
-		Email:          userEmail,
-		OrganizationID: organizationID,
-		Expiry:         timeNow.Add(s.opts.refreshTokenTTL),
-		IssuedAt:       timeNow,
+		Email:    userEmail,
+		Expiry:   timeNow.Add(s.opts.refreshTokenTTL),
+		IssuedAt: timeNow,
+		AuthTime: authTime,
 	}
 
 	signedRefreshToken, err := s.signer.SignRefreshToken(refreshToken)
@@ -661,6 +685,19 @@ func (s *authService) generateToken(
 		TokenType:    "Bearer",
 		Expiry:       timeNow.Add(s.opts.accessTokenTTL).Unix(),
 	}, nil
+}
+
+func (s *authService) checkSignInAge(ctx context.Context, signedInAt time.Time, email string) error {
+	if time.Since(signedInAt) <= s.opts.maxSignInAge {
+		return nil
+	}
+	s.logger.Info("Sign-in is older than the maximum sign-in age",
+		log.FieldsFromIncomingContext(ctx).AddFields(
+			zap.String("email", email),
+			zap.Time("signedInAt", signedInAt),
+		)...,
+	)
+	return statusUnauthenticated.Err()
 }
 
 func (s *authService) checkEmail(email string) error {
@@ -730,7 +767,7 @@ func (s *authService) PrepareDemoUser() {
 
 	now := time.Now()
 	var err error
-	err = s.mysqlClient.RunInTransactionV2(ctx, func(contextWithTx context.Context, _ mysql.Transaction) error {
+	err = s.dbClient.RunInTransactionV2(ctx, func(contextWithTx context.Context) error {
 		// Create a demo organization if not exists
 		_, err = s.organizationStorage.GetOrganization(contextWithTx, config.OrganizationId)
 		if err != nil {
@@ -808,15 +845,14 @@ func (s *authService) PrepareDemoUser() {
 		return
 	}
 	// Create a demo account if not exists
-	accountStorage := accountstotage.NewAccountStorage(s.mysqlClient)
-	_, err = accountStorage.GetAccountV2(
+	_, err = s.accountStorage.GetAccountV2(
 		ctx,
 		config.Email,
 		config.OrganizationId,
 	)
 	if err != nil {
-		if errors.Is(err, accountstotage.ErrAccountNotFound) {
-			err = accountStorage.CreateAccountV2(ctx, &domain.AccountV2{
+		if errors.Is(err, accstorage.ErrAccountNotFound) {
+			err = s.accountStorage.CreateAccountV2(ctx, &domain.AccountV2{
 				AccountV2: &acproto.AccountV2{
 					OrganizationId:   config.OrganizationId,
 					Email:            config.Email,
@@ -834,10 +870,19 @@ func (s *authService) PrepareDemoUser() {
 					UpdatedAt: now.Unix(),
 				},
 			})
-			if err != nil && !errors.Is(err, accountstotage.ErrAccountAlreadyExists) {
+			if err != nil && !errors.Is(err, accstorage.ErrAccountAlreadyExists) {
 				s.logger.Error("Create account for demo user error", zap.Error(err))
 			}
 		}
 	}
 	s.logger.Info("Demo environment prepared successfully")
+}
+
+const obfuscateTokenLength = 4
+
+func obfuscateString(input string, showLength int) string {
+	if len(input) > showLength*2 {
+		return input[:showLength] + "...." + input[len(input)-showLength:]
+	}
+	return input
 }

@@ -1,4 +1,12 @@
-import { ReactNode, useMemo } from 'react';
+import {
+  ReactNode,
+  Ref,
+  useCallback,
+  useEffect,
+  useImperativeHandle,
+  useMemo,
+  useRef
+} from 'react';
 import {
   FixedSizeList,
   ListChildComponentProps,
@@ -22,7 +30,13 @@ interface RowWithDataProps {
   onSelectOption: (value: DropdownValue) => void;
 }
 
-const List = FixedSizeList as unknown as React.FC<FixedSizeListProps>;
+const List = FixedSizeList as unknown as React.ComponentType<
+  FixedSizeListProps & { ref?: Ref<FixedSizeList> }
+>;
+
+export interface DropdownListHandle {
+  focusFirstEnabled: () => void;
+}
 
 const RowWithData = ({
   index,
@@ -44,6 +58,7 @@ const RowWithData = ({
   return (
     <DropdownMenuItem
       key={index}
+      data-option-index={index}
       style={style}
       isSelectedItem={itemSelected === currentItem?.value}
       isSelected={selectedOptions?.includes(
@@ -59,21 +74,42 @@ const RowWithData = ({
       onSelectOption={() =>
         onSelectOption(currentItem[selectedFieldValue] as string)
       }
+      onPointerMove={event => {
+        if (
+          event.currentTarget
+            .closest('[role="menu"]')
+            ?.querySelector('input:focus')
+        )
+          event.preventDefault();
+      }}
+      onPointerLeave={event => {
+        if (
+          event.currentTarget
+            .closest('[role="menu"]')
+            ?.querySelector('input:focus')
+        )
+          event.preventDefault();
+      }}
       className={className}
     />
   );
 };
 
 interface DropdownListProps extends RowWithDataProps {
+  ref?: Ref<DropdownListHandle>;
   itemSelected?: string;
   height?: number;
   maxHeight?: number;
   width?: string | number;
   itemSize?: number;
   maxOptions?: number;
+  isHasMore?: boolean;
+  isLoadingMore?: boolean;
+  onHasMoreOptions?: () => void;
 }
 
 const DropdownList = ({
+  ref,
   height,
   maxHeight = 200,
   width = '100%',
@@ -86,18 +122,82 @@ const DropdownList = ({
   selectedFieldValue = 'value',
   className,
   additionalElement,
+  isHasMore,
+  isLoadingMore,
+  onHasMoreOptions,
   onSelectOption
 }: DropdownListProps) => {
+  const listRef = useRef<FixedSizeList>(null);
+  const outerRef = useRef<HTMLDivElement>(null);
+  const focusFrameRef = useRef<number | null>(null);
+
+  useEffect(
+    () => () => {
+      if (focusFrameRef.current !== null)
+        cancelAnimationFrame(focusFrameRef.current);
+    },
+    []
+  );
+
+  useImperativeHandle(ref, () => ({
+    focusFirstEnabled: () => {
+      const index = options.findIndex(option => !option.disabled);
+      if (index === -1) return;
+      if (focusFrameRef.current !== null)
+        cancelAnimationFrame(focusFrameRef.current);
+      listRef.current?.scrollToItem(index, 'start');
+      // Wait for react-window to mount the row after scrolling.
+      focusFrameRef.current = requestAnimationFrame(() => {
+        focusFrameRef.current = null;
+        outerRef.current
+          ?.querySelector<HTMLElement>(
+            `[data-option-index="${index}"]:not([data-disabled])`
+          )
+          ?.focus();
+      });
+    }
+  }));
+
+  const isLoadingMoreRef = useRef(isLoadingMore);
+  isLoadingMoreRef.current = isLoadingMore;
+  const isFetchingRef = useRef(false);
+  const prevOptionsLengthRef = useRef(options.length);
+
+  useEffect(() => {
+    if (options.length !== prevOptionsLengthRef.current) {
+      prevOptionsLengthRef.current = options.length;
+      isFetchingRef.current = false;
+    }
+  }, [options.length]);
+
   const maxHeightList = useMemo(
     () =>
-      height || options.length > maxOptions
+      height ??
+      (isHasMore || options.length >= maxOptions
         ? maxHeight
-        : options.length * itemSize,
-    [options, maxOptions, height, itemSize]
+        : options.length * itemSize),
+    [options, maxOptions, height, itemSize, isHasMore, maxHeight]
+  );
+
+  const handleScroll = useCallback(
+    ({ scrollOffset }: { scrollOffset: number }) => {
+      if (!isHasMore || isLoadingMoreRef.current || isFetchingRef.current)
+        return;
+      const totalHeight = options.length * itemSize;
+      const isNearBottom =
+        scrollOffset + maxHeightList >= totalHeight - itemSize;
+      if (isNearBottom) {
+        isFetchingRef.current = true;
+        onHasMoreOptions?.();
+      }
+    },
+    [isHasMore, options.length, itemSize, maxHeightList, onHasMoreOptions]
   );
 
   return (
     <List
+      ref={listRef}
+      outerRef={outerRef}
       height={maxHeightList}
       width={width}
       itemSize={itemSize}
@@ -116,8 +216,9 @@ const DropdownList = ({
         onSelectOption
       }}
       className={
-        options?.length < maxOptions ? 'hidden-scroll' : 'small-scroll'
+        options?.length <= maxOptions ? 'hidden-scroll' : 'small-scroll'
       }
+      onScroll={handleScroll}
     >
       {RowWithData}
     </List>

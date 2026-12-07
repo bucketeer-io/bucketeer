@@ -22,14 +22,16 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/golang/protobuf/ptypes/wrappers"
 	"go.uber.org/zap"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/types/known/wrapperspb"
 
 	evaluation "github.com/bucketeer-io/bucketeer/v2/evaluation/go"
 	"github.com/bucketeer-io/bucketeer/v2/pkg/api/api"
 	domainevent "github.com/bucketeer-io/bucketeer/v2/pkg/domainevent/domain"
+	pkgErr "github.com/bucketeer-io/bucketeer/v2/pkg/error"
 	experimentdomain "github.com/bucketeer-io/bucketeer/v2/pkg/experiment/domain"
 	"github.com/bucketeer-io/bucketeer/v2/pkg/feature/domain"
 	"github.com/bucketeer-io/bucketeer/v2/pkg/feature/scheduled"
@@ -37,9 +39,7 @@ import (
 	"github.com/bucketeer-io/bucketeer/v2/pkg/log"
 	"github.com/bucketeer-io/bucketeer/v2/pkg/pubsub/publisher"
 	"github.com/bucketeer-io/bucketeer/v2/pkg/storage"
-	"github.com/bucketeer-io/bucketeer/v2/pkg/storage/v2/mysql"
 	accountproto "github.com/bucketeer-io/bucketeer/v2/proto/account"
-	btproto "github.com/bucketeer-io/bucketeer/v2/proto/batch"
 	eventproto "github.com/bucketeer-io/bucketeer/v2/proto/event/domain"
 	experimentproto "github.com/bucketeer-io/bucketeer/v2/proto/experiment"
 	featureproto "github.com/bucketeer-io/bucketeer/v2/proto/feature"
@@ -49,8 +49,6 @@ import (
 const (
 	getMultiChunkSize = 1000
 	listRequestSize   = 500
-	// after 7 days without request, the feature is considered as no activity
-	activeDays = 7 * 24 * time.Hour
 )
 
 var errEvaluationNotFound = status.Error(codes.NotFound, "feature: evaluation not found")
@@ -68,17 +66,16 @@ func (s *FeatureService) GetFeature(
 	if err := validateGetFeatureRequest(req); err != nil {
 		return nil, err
 	}
-	featureStorage := v2fs.NewFeatureStorage(s.mysqlClient)
 	var feature *domain.Feature
 	if req.FeatureVersion != nil {
-		feature, err = featureStorage.GetFeatureByVersion(
+		feature, err = s.featureStorage.GetFeatureByVersion(
 			ctx,
 			req.Id,
 			req.FeatureVersion.Value,
 			req.EnvironmentId,
 		)
 	} else {
-		feature, err = featureStorage.GetFeature(ctx, req.Id, req.EnvironmentId)
+		feature, err = s.featureStorage.GetFeature(ctx, req.Id, req.EnvironmentId)
 	}
 	if err != nil {
 		if errors.Is(err, v2fs.ErrFeatureNotFound) {
@@ -130,14 +127,6 @@ func (s *FeatureService) GetFeature(
 			)...,
 		)
 	}
-
-	if err := s.setLastUsedInfosToFeatureByChunk(
-		ctx,
-		[]*featureproto.Feature{feature.Feature},
-		req.EnvironmentId,
-	); err != nil {
-		return nil, err
-	}
 	return &featureproto.GetFeatureResponse{Feature: feature.Feature}, nil
 }
 
@@ -154,36 +143,10 @@ func (s *FeatureService) GetFeatures(
 	if err := validateGetFeaturesRequest(req); err != nil {
 		return nil, err
 	}
-	filters := []*mysql.FilterV2{
-		{
-			Column:   "feature.environment_id",
-			Operator: mysql.OperatorEqual,
-			Value:    req.EnvironmentId,
-		},
-	}
-	ids := make([]interface{}, 0, len(req.Ids))
-	for _, id := range req.Ids {
-		ids = append(ids, id)
-	}
-	var inFilters []*mysql.InFilter
-	if len(ids) > 0 {
-		inFilters = append(inFilters, &mysql.InFilter{
-			Column: "feature.id",
-			Values: ids,
-		})
-	}
-	featureStorage := v2fs.NewFeatureStorage(s.mysqlClient)
-	options := &mysql.ListOptions{
-		Filters:     filters,
-		Orders:      nil,
-		JSONFilters: nil,
-		NullFilters: nil,
-		InFilters:   inFilters,
-		SearchQuery: nil,
-		Limit:       mysql.QueryNoLimit,
-		Offset:      mysql.QueryNoOffset,
-	}
-	features, _, _, err := featureStorage.ListFeatures(ctx, options)
+	features, _, _, err := s.featureStorage.ListFeatures(ctx, v2fs.ListFeaturesParams{
+		EnvironmentID: req.EnvironmentId,
+		IDs:           req.Ids,
+	})
 	if err != nil {
 		s.logger.Error(
 			"Failed to get feature",
@@ -247,6 +210,9 @@ func (s *FeatureService) ListFeatures(
 	if err != nil {
 		return nil, err
 	}
+	if err := validateListPagination(req.PageSize, req.Cursor); err != nil {
+		return nil, err
+	}
 	var features []*featureproto.Feature
 	var cursor string
 	var totalCount int64
@@ -261,6 +227,8 @@ func (s *FeatureService) ListFeatures(
 			req.Archived,
 			req.HasPrerequisites,
 			req.HasFeatureFlagAsRule,
+			req.HasActiveAutoOps,
+			req.HasFinishedAutoOps,
 			req.SearchKeyword,
 			req.Status,
 			req.OrderBy,
@@ -278,6 +246,8 @@ func (s *FeatureService) ListFeatures(
 			req.Archived,
 			req.HasPrerequisites,
 			req.HasFeatureFlagAsRule,
+			req.HasActiveAutoOps,
+			req.HasFinishedAutoOps,
 			req.SearchKeyword,
 			req.Status,
 			req.OrderBy,
@@ -353,151 +323,45 @@ func (s *FeatureService) listFeatures(
 	cursor string,
 	tags []string,
 	maintainer string,
-	enabled *wrappers.BoolValue,
-	archived *wrappers.BoolValue,
-	hasPrerequisites *wrappers.BoolValue,
-	hasFeatureFlagAsRule *wrappers.BoolValue,
+	enabled *wrapperspb.BoolValue,
+	archived *wrapperspb.BoolValue,
+	hasPrerequisites *wrapperspb.BoolValue,
+	hasFeatureFlagAsRule *wrapperspb.BoolValue,
+	hasActiveAutoOps *wrapperspb.BoolValue,
+	hasFinishedAutoOps *wrapperspb.BoolValue,
 	searchKeyword string,
 	status featureproto.FeatureLastUsedInfo_Status,
 	orderBy featureproto.ListFeaturesRequest_OrderBy,
 	orderDirection featureproto.ListFeaturesRequest_OrderDirection,
 	environmentId string,
 ) ([]*featureproto.Feature, string, int64, error) {
-	filters := []*mysql.FilterV2{
-		{
-			Column:   "feature.deleted",
-			Operator: mysql.OperatorEqual,
-			Value:    false,
-		},
-		{
-			Column:   "feature.environment_id",
-			Operator: mysql.OperatorEqual,
-			Value:    environmentId,
-		},
+	deleted := false
+	p := v2fs.ListFeaturesParams{
+		PageSize:             pageSize,
+		Cursor:               cursor,
+		EnvironmentID:        environmentId,
+		Tags:                 tags,
+		Maintainer:           maintainer,
+		Deleted:              &deleted,
+		HasPrerequisites:     boolValueToPtr(hasPrerequisites),
+		HasFeatureFlagAsRule: boolValueToPtr(hasFeatureFlagAsRule),
+		HasActiveAutoOps:     boolValueToPtr(hasActiveAutoOps),
+		HasFinishedAutoOps:   boolValueToPtr(hasFinishedAutoOps),
+		SearchKeyword:        searchKeyword,
+		Status:               status,
+		OrderBy:              orderBy,
+		OrderDirection:       orderDirection,
+		Enabled:              boolValueToPtr(enabled),
+		Archived:             boolValueToPtr(archived),
 	}
-	tagValues := make([]interface{}, 0, len(tags))
-	for _, tag := range tags {
-		tagValues = append(tagValues, tag)
-	}
-	var jsonFilters []*mysql.JSONFilter
-	if len(tagValues) > 0 {
-		jsonFilters = append(jsonFilters, &mysql.JSONFilter{
-			Column: "feature.tags",
-			Func:   mysql.JSONContainsString,
-			Values: tagValues,
-		})
-	}
-	if maintainer != "" {
-		filters = append(filters, &mysql.FilterV2{
-			Column:   "feature.maintainer",
-			Operator: mysql.OperatorEqual,
-			Value:    maintainer,
-		})
-	}
-	if enabled != nil {
-		filters = append(filters, &mysql.FilterV2{
-			Column:   "feature.enabled",
-			Operator: mysql.OperatorEqual,
-			Value:    enabled.Value,
-		})
-	}
-	if archived != nil {
-		filters = append(filters, &mysql.FilterV2{
-			Column:   "feature.archived",
-			Operator: mysql.OperatorEqual,
-			Value:    archived.Value,
-		})
-	}
-	if hasPrerequisites != nil {
-		if hasPrerequisites.Value {
-			jsonFilters = append(jsonFilters, &mysql.JSONFilter{
-				Column: "feature.prerequisites",
-				Func:   mysql.JSONLengthGreaterThan,
-				Values: []interface{}{"0"},
-			})
-		} else {
-			jsonFilters = append(jsonFilters, &mysql.JSONFilter{
-				Column: "feature.prerequisites",
-				Func:   mysql.JSONLengthSmallerThan,
-				Values: []interface{}{"1"},
-			})
-		}
-	}
-	if hasFeatureFlagAsRule != nil {
-		// 11 is feature flag rule operator
-		if hasFeatureFlagAsRule.Value {
-			filters = append(filters, &mysql.FilterV2{
-				Column:   "JSON_CONTAINS(JSON_EXTRACT(rules, '$[*].clauses[*].operator'), '11')",
-				Operator: mysql.OperatorEqual,
-				Value:    true,
-			})
-		} else {
-			filters = append(filters, &mysql.FilterV2{
-				Column:   "JSON_CONTAINS(JSON_EXTRACT(rules, '$[*].clauses[*].operator'), '11')",
-				Operator: mysql.OperatorEqual,
-				Value:    false,
-			})
-		}
-	}
-	var searchQuery *mysql.SearchQuery
-	if searchKeyword != "" {
-		searchQuery = &mysql.SearchQuery{
-			Columns: []string{"feature.id", "feature.name", "feature.description"},
-			Keyword: searchKeyword,
-		}
-	}
-	var nullFilters []*mysql.NullFilter
-	switch status {
-	case featureproto.FeatureLastUsedInfo_UNKNOWN:
-	case featureproto.FeatureLastUsedInfo_NEW:
-		nullFilters = append(nullFilters, &mysql.NullFilter{
-			Column: "feature_last_used_info.id",
-			IsNull: true,
-		})
-	case featureproto.FeatureLastUsedInfo_ACTIVE:
-		filters = append(filters, &mysql.FilterV2{
-			Column:   "feature_last_used_info.last_used_at",
-			Operator: mysql.OperatorGreaterThanOrEqual,
-			Value:    time.Now().Add(-activeDays).Unix(),
-		})
-	case featureproto.FeatureLastUsedInfo_NO_ACTIVITY:
-		filters = append(filters, &mysql.FilterV2{
-			Column:   "feature_last_used_info.last_used_at",
-			Operator: mysql.OperatorLessThan,
-			Value:    time.Now().Add(-activeDays).Unix(),
-		})
-	}
-	orders, err := s.newListFeaturesOrdersMySQL(orderBy, orderDirection)
+	features, nextCursor, totalCount, err := s.featureStorage.ListFeatures(ctx, p)
 	if err != nil {
-		s.logger.Error(
-			"Invalid argument",
-			log.FieldsFromIncomingContext(ctx).AddFields(
-				zap.Error(err),
-				zap.String("environmentId", environmentId),
-			)...,
-		)
-		return nil, "", 0, err
-	}
-	limit := int(pageSize)
-	if cursor == "" {
-		cursor = "0"
-	}
-	offset, err := strconv.Atoi(cursor)
-	if err != nil {
-		return nil, "", 0, statusInvalidCursor.Err()
-	}
-	options := &mysql.ListOptions{
-		Filters:     filters,
-		Orders:      orders,
-		JSONFilters: jsonFilters,
-		NullFilters: nullFilters,
-		InFilters:   nil,
-		SearchQuery: searchQuery,
-		Limit:       limit,
-		Offset:      offset,
-	}
-	features, nextCursor, totalCount, err := s.featureStorage.ListFeatures(ctx, options)
-	if err != nil {
+		if errors.Is(err, v2fs.ErrInvalidListFeaturesCursor) {
+			return nil, "", 0, statusInvalidCursor.Err()
+		}
+		if errors.Is(err, v2fs.ErrInvalidListFeaturesOrderBy) {
+			return nil, "", 0, statusInvalidOrderBy.Err()
+		}
 		s.logger.Error(
 			"Failed to list features",
 			log.FieldsFromIncomingContext(ctx).AddFields(
@@ -516,10 +380,12 @@ func (s *FeatureService) listFeaturesFilteredByExperiment(
 	cursor string,
 	tags []string,
 	maintainer string,
-	enabled *wrappers.BoolValue,
-	archived *wrappers.BoolValue,
-	hasPrerequisites *wrappers.BoolValue,
-	hasFeatureFlagAsRule *wrappers.BoolValue,
+	enabled *wrapperspb.BoolValue,
+	archived *wrapperspb.BoolValue,
+	hasPrerequisites *wrapperspb.BoolValue,
+	hasFeatureFlagAsRule *wrapperspb.BoolValue,
+	hasActiveAutoOps *wrapperspb.BoolValue,
+	hasFinishedAutoOps *wrapperspb.BoolValue,
 	searchKeyword string,
 	status featureproto.FeatureLastUsedInfo_Status,
 	orderBy featureproto.ListFeaturesRequest_OrderBy,
@@ -527,147 +393,36 @@ func (s *FeatureService) listFeaturesFilteredByExperiment(
 	hasExperiment bool,
 	environmentId string,
 ) ([]*featureproto.Feature, string, int64, error) {
-	filters := []*mysql.FilterV2{
-		{
-			Column:   "feature.deleted",
-			Operator: mysql.OperatorEqual,
-			Value:    false,
+	deleted := false
+	p := v2fs.ListFeaturesFilteredByExperimentParams{
+		ListFeaturesParams: v2fs.ListFeaturesParams{
+			PageSize:             pageSize,
+			Cursor:               cursor,
+			EnvironmentID:        environmentId,
+			Tags:                 tags,
+			Maintainer:           maintainer,
+			Deleted:              &deleted,
+			HasPrerequisites:     boolValueToPtr(hasPrerequisites),
+			HasFeatureFlagAsRule: boolValueToPtr(hasFeatureFlagAsRule),
+			HasActiveAutoOps:     boolValueToPtr(hasActiveAutoOps),
+			HasFinishedAutoOps:   boolValueToPtr(hasFinishedAutoOps),
+			SearchKeyword:        searchKeyword,
+			Status:               status,
+			OrderBy:              orderBy,
+			OrderDirection:       orderDirection,
+			Enabled:              boolValueToPtr(enabled),
+			Archived:             boolValueToPtr(archived),
 		},
-		{
-			Column:   "feature.environment_id",
-			Operator: mysql.OperatorEqual,
-			Value:    environmentId,
-		},
+		HasExperiment: hasExperiment,
 	}
-	nullFilters := []*mysql.NullFilter{
-		{
-			Column: "experiment.id",
-			IsNull: !hasExperiment,
-		},
-	}
-	tagValues := make([]interface{}, 0, len(tags))
-	for _, tag := range tags {
-		tagValues = append(tagValues, tag)
-	}
-	var jsonFilters []*mysql.JSONFilter
-	if len(tagValues) > 0 {
-		jsonFilters = append(jsonFilters, &mysql.JSONFilter{
-			Column: "feature.tags",
-			Func:   mysql.JSONContainsString,
-			Values: tagValues,
-		})
-	}
-	if maintainer != "" {
-		filters = append(filters, &mysql.FilterV2{
-			Column:   "feature.maintainer",
-			Operator: mysql.OperatorEqual,
-			Value:    maintainer,
-		})
-	}
-	if enabled != nil {
-		filters = append(filters, &mysql.FilterV2{
-			Column:   "feature.enabled",
-			Operator: mysql.OperatorEqual,
-			Value:    enabled.Value,
-		})
-	}
-	if archived != nil {
-		filters = append(filters, &mysql.FilterV2{
-			Column:   "feature.archived",
-			Operator: mysql.OperatorEqual,
-			Value:    archived.Value,
-		})
-	}
-	if hasPrerequisites != nil {
-		if hasPrerequisites.Value {
-			jsonFilters = append(jsonFilters, &mysql.JSONFilter{
-				Column: "feature.prerequisites",
-				Func:   mysql.JSONLengthGreaterThan,
-				Values: []interface{}{"0"},
-			})
-		} else {
-			jsonFilters = append(jsonFilters, &mysql.JSONFilter{
-				Column: "feature.prerequisites",
-				Func:   mysql.JSONLengthSmallerThan,
-				Values: []interface{}{"1"},
-			})
-		}
-	}
-	if hasFeatureFlagAsRule != nil {
-		// 11 is feature flag rule operator
-		if hasFeatureFlagAsRule.Value {
-			filters = append(filters, &mysql.FilterV2{
-				Column:   "JSON_CONTAINS(JSON_EXTRACT(rules, '$[*].clauses[*].operator'), '11')",
-				Operator: mysql.OperatorEqual,
-				Value:    true,
-			})
-		} else {
-			filters = append(filters, &mysql.FilterV2{
-				Column:   "JSON_CONTAINS(JSON_EXTRACT(rules, '$[*].clauses[*].operator'), '11')",
-				Operator: mysql.OperatorEqual,
-				Value:    false,
-			})
-		}
-	}
-	var searchQuery *mysql.SearchQuery
-	if searchKeyword != "" {
-		searchQuery = &mysql.SearchQuery{
-			Columns: []string{"feature.id", "feature.name", "feature.description"},
-			Keyword: searchKeyword,
-		}
-	}
-	switch status {
-	case featureproto.FeatureLastUsedInfo_UNKNOWN:
-	case featureproto.FeatureLastUsedInfo_NEW:
-		nullFilters = append(nullFilters, &mysql.NullFilter{
-			Column: "feature_last_used_info.id",
-			IsNull: true,
-		})
-	case featureproto.FeatureLastUsedInfo_ACTIVE:
-		filters = append(filters, &mysql.FilterV2{
-			Column:   "feature_last_used_info.last_used_at",
-			Operator: mysql.OperatorGreaterThanOrEqual,
-			Value:    time.Now().Add(-activeDays).Unix(),
-		})
-	case featureproto.FeatureLastUsedInfo_NO_ACTIVITY:
-		filters = append(filters, &mysql.FilterV2{
-			Column:   "feature_last_used_info.last_used_at",
-			Operator: mysql.OperatorLessThan,
-			Value:    time.Now().Add(-activeDays).Unix(),
-		})
-	}
-	orders, err := s.newListFeaturesOrdersMySQL(orderBy, orderDirection)
+	features, nextCursor, totalCount, err := s.featureStorage.ListFeaturesFilteredByExperiment(ctx, p)
 	if err != nil {
-		s.logger.Error(
-			"Invalid argument",
-			log.FieldsFromIncomingContext(ctx).AddFields(
-				zap.Error(err),
-				zap.String("environmentId", environmentId),
-			)...,
-		)
-		return nil, "", 0, err
-	}
-	limit := int(pageSize)
-	if cursor == "" {
-		cursor = "0"
-	}
-	offset, err := strconv.Atoi(cursor)
-	if err != nil {
-		return nil, "", 0, statusInvalidCursor.Err()
-	}
-	featureStorage := v2fs.NewFeatureStorage(s.mysqlClient)
-	options := &mysql.ListOptions{
-		Filters:     filters,
-		Orders:      orders,
-		JSONFilters: jsonFilters,
-		NullFilters: nullFilters,
-		InFilters:   nil,
-		SearchQuery: searchQuery,
-		Limit:       limit,
-		Offset:      offset,
-	}
-	features, nextCursor, totalCount, err := featureStorage.ListFeaturesFilteredByExperiment(ctx, options)
-	if err != nil {
+		if errors.Is(err, v2fs.ErrInvalidListFeaturesCursor) {
+			return nil, "", 0, statusInvalidCursor.Err()
+		}
+		if errors.Is(err, v2fs.ErrInvalidListFeaturesOrderBy) {
+			return nil, "", 0, statusInvalidOrderBy.Err()
+		}
 		s.logger.Error(
 			"Failed to list features filtered by experiment",
 			log.FieldsFromIncomingContext(ctx).AddFields(
@@ -680,35 +435,6 @@ func (s *FeatureService) listFeaturesFilteredByExperiment(
 	return features, strconv.Itoa(nextCursor), totalCount, nil
 }
 
-func (s *FeatureService) newListFeaturesOrdersMySQL(
-	orderBy featureproto.ListFeaturesRequest_OrderBy,
-	orderDirection featureproto.ListFeaturesRequest_OrderDirection,
-) ([]*mysql.Order, error) {
-	var column string
-	switch orderBy {
-	case featureproto.ListFeaturesRequest_DEFAULT,
-		featureproto.ListFeaturesRequest_NAME:
-		column = "feature.name"
-	case featureproto.ListFeaturesRequest_CREATED_AT:
-		column = "feature.created_at"
-	case featureproto.ListFeaturesRequest_UPDATED_AT:
-		column = "feature.updated_at"
-	case featureproto.ListFeaturesRequest_TAGS:
-		column = "feature.tags"
-	case featureproto.ListFeaturesRequest_ENABLED:
-		column = "feature.enabled"
-	case featureproto.ListFeaturesRequest_AUTO_OPS:
-		column = "(progressive_rollout_count + schedule_count + kill_switch_count)"
-	default:
-		return nil, statusInvalidOrderBy.Err()
-	}
-	direction := mysql.OrderDirectionAsc
-	if orderDirection == featureproto.ListFeaturesRequest_DESC {
-		direction = mysql.OrderDirectionDesc
-	}
-	return []*mysql.Order{mysql.NewOrder(column, direction)}, nil
-}
-
 func (s *FeatureService) ListEnabledFeatures(
 	ctx context.Context,
 	req *featureproto.ListEnabledFeaturesRequest,
@@ -719,63 +445,21 @@ func (s *FeatureService) ListEnabledFeatures(
 	if err != nil {
 		return nil, err
 	}
-	filters := []*mysql.FilterV2{
-		{
-			Column:   "archived",
-			Operator: mysql.OperatorEqual,
-			Value:    false,
-		},
-		{
-			Column:   "enabled",
-			Operator: mysql.OperatorEqual,
-			Value:    true,
-		},
-		{
-			Column:   "deleted",
-			Operator: mysql.OperatorEqual,
-			Value:    false,
-		},
-		{
-			Column:   "feature.environment_id",
-			Operator: mysql.OperatorEqual,
-			Value:    req.EnvironmentId,
-		},
+	if err := validateListPagination(req.PageSize, req.Cursor); err != nil {
+		return nil, err
 	}
-	tagValues := make([]interface{}, 0, len(req.Tags))
-	for _, tag := range req.Tags {
-		tagValues = append(tagValues, tag)
-	}
-	var jsonFilters []*mysql.JSONFilter
-	if len(tagValues) > 0 {
-		jsonFilters = append(
-			jsonFilters,
-			&mysql.JSONFilter{
-				Column: "tags",
-				Func:   mysql.JSONContainsString,
-				Values: tagValues,
-			})
-	}
-	limit := int(req.PageSize)
-	cursor := req.Cursor
-	if cursor == "" {
-		cursor = "0"
-	}
-	offset, err := strconv.Atoi(cursor)
-	if err != nil {
-		return nil, statusInvalidCursor.Err()
-	}
-	featureStorage := v2fs.NewFeatureStorage(s.mysqlClient)
-	options := &mysql.ListOptions{
-		Filters:     filters,
-		JSONFilters: jsonFilters,
-		Orders:      nil,
-		NullFilters: nil,
-		InFilters:   nil,
-		SearchQuery: nil,
-		Limit:       limit,
-		Offset:      offset,
-	}
-	features, nextCursor, _, err := featureStorage.ListFeatures(ctx, options)
+	archived := false
+	enabled := true
+	deleted := false
+	features, nextCursor, _, err := s.featureStorage.ListFeatures(ctx, v2fs.ListFeaturesParams{
+		PageSize:      req.PageSize,
+		Cursor:        req.Cursor,
+		EnvironmentID: req.EnvironmentId,
+		Tags:          req.Tags,
+		Archived:      &archived,
+		Enabled:       &enabled,
+		Deleted:       &deleted,
+	})
 	if err != nil {
 		s.logger.Error(
 			"Failed to list enabled features",
@@ -784,9 +468,6 @@ func (s *FeatureService) ListEnabledFeatures(
 				zap.String("environmentId", req.EnvironmentId),
 			)...,
 		)
-		return nil, err
-	}
-	if err = s.setLastUsedInfosToFeatureByChunk(ctx, features, req.EnvironmentId); err != nil {
 		return nil, err
 	}
 	return &featureproto.ListEnabledFeaturesResponse{
@@ -814,6 +495,7 @@ func (s *FeatureService) CreateFeature(
 		req.Name,
 		req.Description,
 		req.VariationType,
+		req.VariationValueSchema,
 		req.Variations,
 		req.Tags,
 		int(req.DefaultOnVariationIndex.Value),
@@ -831,7 +513,7 @@ func (s *FeatureService) CreateFeature(
 		return nil, err
 	}
 	var event *eventproto.Event
-	err = s.mysqlClient.RunInTransactionV2(ctx, func(ctxWithTx context.Context, _ mysql.Transaction) error {
+	err = s.dbClient.RunInTransactionV2(ctx, func(ctxWithTx context.Context) error {
 		event, err = domainevent.NewEvent(
 			editor,
 			eventproto.Event_FEATURE,
@@ -887,7 +569,6 @@ func (s *FeatureService) CreateFeature(
 		)
 		return nil, api.NewGRPCStatus(err).Err()
 	}
-	s.updateFeatureFlagCache(ctx)
 	return &featureproto.CreateFeatureResponse{Feature: feature.Feature}, nil
 }
 
@@ -912,13 +593,16 @@ func (s *FeatureService) UpdateFeature(
 	}
 	var event *eventproto.Event
 	var updatedpb *featureproto.Feature
-	err = s.mysqlClient.RunInTransactionV2(ctx, func(ctxWithTx context.Context, _ mysql.Transaction) error {
+	err = s.dbClient.RunInTransactionV2(ctx, func(ctxWithTx context.Context) error {
 		var err error
 		event, updatedpb, err = s.updateFeatureWithinTransaction(ctxWithTx, editor, req)
 		return err
 	})
 	if err != nil {
-		return nil, err
+		// Convert domain errors to gRPC statuses; otherwise validation errors
+		// (e.g. variation value schema violations) surface as codes.Unknown
+		// (HTTP 500) without the structured details the console relies on.
+		return nil, s.convUpdateFeatureError(err)
 	}
 	if errs := s.publishDomainEvents(ctx, []*eventproto.Event{event}); len(errs) > 0 {
 		s.logger.Error(
@@ -977,8 +661,6 @@ func (s *FeatureService) UpdateFeature(
 		conflictCount += int32(crossCount)
 	}
 
-	s.updateFeatureFlagCache(ctx)
-
 	return &featureproto.UpdateFeatureResponse{
 		Feature:                   updatedpb,
 		ScheduleConflictsDetected: conflictCount > 0,
@@ -994,53 +676,59 @@ func (s *FeatureService) updateFeatureWithinTransaction(
 	editor *eventproto.Editor,
 	req *featureproto.UpdateFeatureRequest,
 ) (*eventproto.Event, *featureproto.Feature, error) {
-	filters := []*mysql.FilterV2{
-		{
-			Column:   "feature.deleted",
-			Operator: mysql.OperatorEqual,
-			Value:    false,
-		},
-		{
-			Column:   "feature.environment_id",
-			Operator: mysql.OperatorEqual,
-			Value:    req.EnvironmentId,
-		},
-	}
-	options := &mysql.ListOptions{
-		Filters:     filters,
-		JSONFilters: nil,
-		Orders:      nil,
-		NullFilters: nil,
-		InFilters:   nil,
-		SearchQuery: nil,
-		Limit:       mysql.QueryNoLimit,
-		Offset:      mysql.QueryNoOffset,
-	}
-	features, _, _, err := s.featureStorage.ListFeatures(ctx, options)
+	// Lock the flag row before any other read in this transaction. Concurrent
+	// writers of the same flag, and holdout enrollment of it, serialize here,
+	// and the snapshot is taken after the lock so the guards below see the
+	// latest committed holdout targets.
+	feature, err := s.featureStorage.GetFeatureForUpdate(ctx, req.Id, req.EnvironmentId)
 	if err != nil {
+		if errors.Is(err, v2fs.ErrFeatureNotFound) {
+			err := statusFeatureNotFound.Err()
+			s.logger.Error(
+				"Failed to find feature",
+				log.FieldsFromIncomingContext(ctx).AddFields(
+					zap.Error(err),
+					zap.String("id", req.Id),
+					zap.String("environmentId", req.EnvironmentId),
+				)...,
+			)
+			return nil, nil, err
+		}
 		s.logger.Error(
-			"Failed to list features",
+			"Failed to get feature for update",
 			log.FieldsFromIncomingContext(ctx).AddFields(
 				zap.Error(err),
+				zap.String("id", req.Id),
 				zap.String("environmentId", req.EnvironmentId),
 			)...,
 		)
 		return nil, nil, err
 	}
-	var feature *domain.Feature
-	for _, f := range features {
-		if f.Id == req.Id {
-			feature = &domain.Feature{Feature: f}
-			break
-		}
-	}
-	if feature == nil {
+	// MySQL resolves the ID case-insensitively; keep the exact-match semantics
+	// of the previous list scan so downstream checks keyed on req.Id hold.
+	if feature.Deleted || feature.Id != req.Id {
 		err := statusFeatureNotFound.Err()
 		s.logger.Error(
 			"Failed to find feature",
 			log.FieldsFromIncomingContext(ctx).AddFields(
 				zap.Error(err),
 				zap.String("id", req.Id),
+				zap.String("environmentId", req.EnvironmentId),
+			)...,
+		)
+		return nil, nil, err
+	}
+	// The full list is only needed for prerequisite and dependency checks.
+	deleted := false
+	features, _, _, err := s.featureStorage.ListFeatures(ctx, v2fs.ListFeaturesParams{
+		EnvironmentID: req.EnvironmentId,
+		Deleted:       &deleted,
+	})
+	if err != nil {
+		s.logger.Error(
+			"Failed to list features",
+			log.FieldsFromIncomingContext(ctx).AddFields(
+				zap.Error(err),
 				zap.String("environmentId", req.EnvironmentId),
 			)...,
 		)
@@ -1084,6 +772,9 @@ func (s *FeatureService) updateFeatureWithinTransaction(
 	// Check if this is an archive request and if other features depend on this one.
 	// This check mirrors the validation in ArchiveFeature to ensure consistent behavior.
 	if req.Archived != nil && req.Archived.GetValue() && !feature.Archived {
+		if err := s.rejectHoldoutFeatureArchive(ctx, req.EnvironmentId, feature.Id); err != nil {
+			return nil, nil, err
+		}
 		if domain.HasFeaturesDependsOnTargets([]*featureproto.Feature{feature.Feature}, features) {
 			return nil, nil, statusInvalidArchive.Err()
 		}
@@ -1108,6 +799,12 @@ func (s *FeatureService) updateFeatureWithinTransaction(
 		}
 	}
 
+	if err := s.rejectHoldoutVariationRemoval(
+		ctx, req.EnvironmentId, req.Id, req.VariationChanges,
+	); err != nil {
+		return nil, nil, err
+	}
+
 	updated, err := feature.Update(
 		req.Name,
 		req.Description,
@@ -1123,8 +820,14 @@ func (s *FeatureService) updateFeatureWithinTransaction(
 		req.VariationChanges,
 		req.TagChanges,
 		req.Maintainer,
+		req.OrderedRuleIds,
+		&domain.VariationValueSchemaUpdate{
+			Schema: req.VariationValueSchema,
+			Clear:  req.ClearVariationValueSchema,
+		},
 	)
 	if err != nil {
+		s.logVariationInUseError(ctx, err, req)
 		return nil, nil, err
 	}
 	if err := s.upsertTags(ctx, updated.Tags, req.EnvironmentId); err != nil {
@@ -1147,6 +850,7 @@ func (s *FeatureService) updateFeatureWithinTransaction(
 	}
 	// Validate that variations being deleted are not used in other features
 	if err := validateVariationDeletion(req.VariationChanges, features, req.Id); err != nil {
+		s.logVariationInUseError(ctx, err, req)
 		return nil, nil, err
 	}
 	event, err := domainevent.NewEvent(
@@ -1227,8 +931,10 @@ func (s *FeatureService) DeleteFeature(
 		return nil, err
 	}
 	var eventPb *eventproto.Event
-	err = s.mysqlClient.RunInTransactionV2(ctx, func(contextWithTx context.Context, _ mysql.Transaction) error {
-		feature, err := s.featureStorage.GetFeature(contextWithTx, req.Id, req.EnvironmentId)
+	err = s.dbClient.RunInTransactionV2(ctx, func(contextWithTx context.Context) error {
+		// Lock the flag row first so the holdout target guard below sees the
+		// latest committed enrollment.
+		feature, err := s.featureStorage.GetFeatureForUpdate(contextWithTx, req.Id, req.EnvironmentId)
 		if err != nil {
 			s.logger.Error(
 				"Failed to get feature",
@@ -1275,6 +981,9 @@ func (s *FeatureService) DeleteFeature(
 			)
 		}
 
+		if err := s.rejectHoldoutFeatureArchive(contextWithTx, req.EnvironmentId, feature.Id); err != nil {
+			return err
+		}
 		err = feature.Delete()
 		if err != nil {
 			s.logger.Error(
@@ -1333,8 +1042,37 @@ func (s *FeatureService) DeleteFeature(
 		return nil, api.NewGRPCStatus(err).Err()
 	}
 
-	s.updateFeatureFlagCache(ctx)
 	return &featureproto.DeleteFeatureResponse{}, nil
+}
+
+// logVariationInUseError records which variation blocked the update and what
+// still references it. Validation failures are otherwise not logged at all.
+func (s *FeatureService) logVariationInUseError(
+	ctx context.Context,
+	err error,
+	req *featureproto.UpdateFeatureRequest,
+) {
+	bktErr, ok := pkgErr.AsVariationInUseError(err)
+	if !ok {
+		return
+	}
+	deleted := make([]string, 0, len(req.VariationChanges))
+	for _, change := range req.VariationChanges {
+		if change.ChangeType == featureproto.ChangeType_DELETE {
+			deleted = append(deleted, change.Variation.GetId())
+		}
+	}
+	s.logger.Error(
+		"Failed to update feature because a variation is still in use",
+		log.FieldsFromIncomingContext(ctx).AddFields(
+			zap.Error(err),
+			zap.String("environmentId", req.EnvironmentId),
+			zap.String("featureId", req.Id),
+			zap.Strings("deletedVariationIds", deleted),
+			// Empty when the reference is in the flag being updated.
+			zap.Any("reference", bktErr.EmbeddedKeyValues()),
+		)...,
+	)
 }
 
 func (s *FeatureService) convUpdateFeatureError(err error) error {
@@ -1373,13 +1111,19 @@ func (s *FeatureService) evaluateFeatures(
 	tag string,
 ) (*featureproto.UserEvaluations, error) {
 	evaluator := evaluation.NewEvaluator()
+	group := s.liveHoldoutGroup(EnvironmentId)
 	mapIDs := make(map[string]struct{})
 	for _, f := range features {
 		for _, id := range evaluator.ListSegmentIDs(f) {
 			mapIDs[id] = struct{}{}
 		}
 	}
-	mapSegmentUsers, err := s.listSegmentUsers(ctx, mapIDs, EnvironmentId)
+	if group != nil {
+		for _, id := range evaluation.HoldoutSegmentIDs([]*featureproto.HoldoutGroup{group}) {
+			mapIDs[id] = struct{}{}
+		}
+	}
+	mapSegmentUsers, mapSegments, err := s.listSegmentUsers(ctx, mapIDs, EnvironmentId)
 	if err != nil {
 		s.logger.Error(
 			"Failed to list segments",
@@ -1392,7 +1136,9 @@ func (s *FeatureService) evaluateFeatures(
 		)
 		return nil, err
 	}
-	userEvaluations, err := evaluator.EvaluateFeatures(features, user, mapSegmentUsers, tag)
+	userEvaluations, err := evaluator.EvaluateFeatures(
+		features, user, mapSegmentUsers, mapSegments, tag, holdoutGroups(group)...,
+	)
 	if err != nil {
 		s.logger.Error(
 			"Failed to evaluate",
@@ -1425,10 +1171,12 @@ func (s *FeatureService) getFeatures(
 	)
 	fs, _, _, err := s.listFeatures(
 		ctx,
-		mysql.QueryNoLimit,
+		0,
 		"",
 		nil,
 		"",
+		nil,
+		nil,
 		nil,
 		nil,
 		nil,
@@ -1456,25 +1204,31 @@ func (s *FeatureService) listSegmentUsers(
 	ctx context.Context,
 	mapSegmentIDs map[string]struct{},
 	EnvironmentId string,
-) (map[string][]*featureproto.SegmentUser, error) {
+) (map[string][]*featureproto.SegmentUser, map[string]*featureproto.Segment, error) {
 	if len(mapSegmentIDs) == 0 {
-		return nil, nil
+		return nil, nil, nil
 	}
 	users := make(map[string][]*featureproto.SegmentUser)
+	segments := make(map[string]*featureproto.Segment)
 	for segmentID := range mapSegmentIDs {
-		s, err, _ := s.flightgroup.Do(
+		res, err, _ := s.flightgroup.Do(
 			s.segmentFlightID(EnvironmentId, segmentID),
 			func() (interface{}, error) {
 				return s.getSegmentUsers(ctx, segmentID, EnvironmentId)
 			},
 		)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
-		listUsers := s.([]*featureproto.SegmentUser)
-		users[segmentID] = listUsers
+		segmentUsers := res.(*featureproto.SegmentUsers)
+		users[segmentID] = segmentUsers.Users
+		segments[segmentID] = &featureproto.Segment{
+			Id:        segmentID,
+			Rules:     segmentUsers.Rules,
+			UpdatedAt: segmentUsers.UpdatedAt,
+		}
 	}
-	return users, nil
+	return users, segments, nil
 }
 
 func (s *FeatureService) segmentFlightID(EnvironmentId, segmentID string) string {
@@ -1484,10 +1238,10 @@ func (s *FeatureService) segmentFlightID(EnvironmentId, segmentID string) string
 func (s *FeatureService) getSegmentUsers(
 	ctx context.Context,
 	segmentID, EnvironmentId string,
-) ([]*featureproto.SegmentUser, error) {
+) (*featureproto.SegmentUsers, error) {
 	segmentUsers, err := s.segmentUsersCache.Get(segmentID, EnvironmentId)
 	if err == nil {
-		return segmentUsers.Users, nil
+		return segmentUsers, nil
 	}
 	s.logger.Warn(
 		"No cached data for SegmentUsers",
@@ -1511,57 +1265,48 @@ func (s *FeatureService) getSegmentUsers(
 				zap.String("segmentId", segmentID),
 			)...,
 		)
-		return nil, err
+		return nil, storageErr
 	}
-	return res.Users, nil
-}
-
-func (s *FeatureService) setLastUsedInfosToFeatureByChunk(
-	ctx context.Context,
-	features []*featureproto.Feature,
-	EnvironmentId string,
-) error {
-	for i := 0; i < len(features); i += getMultiChunkSize {
-		end := i + getMultiChunkSize
-		if end > len(features) {
-			end = len(features)
+	segment, _, storageErr := s.segmentStorage.GetSegment(ctx, segmentID, EnvironmentId)
+	if storageErr != nil {
+		if errors.Is(storageErr, v2fs.ErrSegmentNotFound) {
+			// Stale reference: the segment was deleted while a flag still
+			// references it. Evaluate with the user list only (no rules),
+			// matching the behavior before rules were delivered.
+			s.logger.Warn(
+				"Segment not found, evaluating without rules",
+				log.FieldsFromIncomingContext(ctx).AddFields(
+					zap.Error(storageErr),
+					zap.String("environmentId", EnvironmentId),
+					zap.String("segmentId", segmentID),
+				)...,
+			)
+			// UpdatedAt is stamped with the current time so downstream
+			// consumers treat this users-only definition as fresh instead
+			// of stale (the batch cacher excludes deleted segments and
+			// never rewrites the entry).
+			return &featureproto.SegmentUsers{
+				SegmentId: segmentID,
+				Users:     res.Users,
+				UpdatedAt: time.Now().Unix(),
+			}, nil
 		}
-		if err := s.setLastUsedInfosToFeature(ctx, features[i:end], EnvironmentId); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-func (s *FeatureService) setLastUsedInfosToFeature(
-	ctx context.Context,
-	features []*featureproto.Feature,
-	EnvironmentId string,
-) error {
-	ids := make([]string, 0, len(features))
-	for _, f := range features {
-		ids = append(ids, domain.FeatureLastUsedInfoID(f.Id, f.Version))
-	}
-	fluiList, err := s.fluiStorage.GetFeatureLastUsedInfos(ctx, ids, EnvironmentId)
-	if err != nil {
 		s.logger.Error(
-			"Failed to get feature last used infos",
+			"Failed to retrieve segment from storage",
 			log.FieldsFromIncomingContext(ctx).AddFields(
-				zap.Error(err),
+				zap.Error(storageErr),
 				zap.String("environmentId", EnvironmentId),
+				zap.String("segmentId", segmentID),
 			)...,
 		)
-		return api.NewGRPCStatus(err).Err()
+		return nil, storageErr
 	}
-	for _, f := range fluiList {
-		for _, feature := range features {
-			if feature.Id == f.FeatureId {
-				feature.LastUsedInfo = f.FeatureLastUsedInfo
-				break
-			}
-		}
-	}
-	return nil
+	return &featureproto.SegmentUsers{
+		SegmentId: segmentID,
+		Users:     res.Users,
+		Rules:     segment.Rules,
+		UpdatedAt: segment.UpdatedAt,
+	}, nil
 }
 
 func (s *FeatureService) EvaluateFeatures(
@@ -1777,6 +1522,10 @@ func (s *FeatureService) listExperiments(
 			PageSize:      listRequestSize,
 			Cursor:        cursor,
 			EnvironmentId: EnvironmentId,
+			// Only an experiment on the feature flag counts as running on it.
+			Kinds: []experimentproto.Experiment_Kind{
+				experimentproto.Experiment_KIND_EXPERIMENT,
+			},
 		})
 		if err != nil {
 			return nil, err
@@ -1794,6 +1543,15 @@ func (s *FeatureService) CloneFeature(
 	ctx context.Context,
 	req *featureproto.CloneFeatureRequest,
 ) (*featureproto.CloneFeatureResponse, error) {
+	// The source feature is read from req.EnvironmentId, so the caller needs
+	// read access to the source environment in addition to write access to
+	// the target environment.
+	if _, err := s.checkEnvironmentRole(
+		ctx, accountproto.AccountV2_Role_Environment_VIEWER,
+		req.EnvironmentId,
+	); err != nil {
+		return nil, err
+	}
 	editor, err := s.checkEnvironmentRole(
 		ctx, accountproto.AccountV2_Role_Environment_EDITOR,
 		req.TargetEnvironmentId,
@@ -1805,8 +1563,7 @@ func (s *FeatureService) CloneFeature(
 	if err != nil {
 		return nil, err
 	}
-	featureStorage := v2fs.NewFeatureStorage(s.mysqlClient)
-	f, err := featureStorage.GetFeature(ctx, req.Id, req.EnvironmentId)
+	f, err := s.featureStorage.GetFeature(ctx, req.Id, req.EnvironmentId)
 	if err != nil {
 		if errors.Is(err, v2fs.ErrFeatureNotFound) {
 			return nil, statusFeatureNotFound.Err()
@@ -1839,7 +1596,7 @@ func (s *FeatureService) CloneFeature(
 		return nil, err
 	}
 	var event *eventproto.Event
-	err = s.mysqlClient.RunInTransactionV2(ctx, func(ctxWithTx context.Context, _ mysql.Transaction) error {
+	err = s.dbClient.RunInTransactionV2(ctx, func(ctxWithTx context.Context) error {
 		event, err = domainevent.NewEvent(
 			editor,
 			eventproto.Event_FEATURE,
@@ -1866,7 +1623,7 @@ func (s *FeatureService) CloneFeature(
 			feature,
 		)
 
-		if err := featureStorage.CreateFeature(ctxWithTx, feature, req.TargetEnvironmentId); err != nil {
+		if err := s.featureStorage.CreateFeature(ctxWithTx, feature, req.TargetEnvironmentId); err != nil {
 			s.logger.Error(
 				"Failed to store feature",
 				log.FieldsFromIncomingContext(ctxWithTx).AddFields(
@@ -1903,18 +1660,162 @@ func (s *FeatureService) CloneFeature(
 		)
 		return nil, api.NewGRPCStatus(err).Err()
 	}
-	s.updateFeatureFlagCache(ctx)
 	return &featureproto.CloneFeatureResponse{}, nil
 }
 
-// Even if the update request fails, the cronjob will keep trying
-// to update the cache every minute, so we don't need to retry.
-func (s *FeatureService) updateFeatureFlagCache(ctx context.Context) {
-	req := &btproto.BatchJobRequest{
-		Job: btproto.BatchJob_FeatureFlagCacher,
+func (s *FeatureService) BulkCloneFeature(
+	ctx context.Context,
+	req *featureproto.BulkCloneFeatureRequest,
+) (*featureproto.BulkCloneFeatureResponse, error) {
+	if err := validateBulkCloneFeatureRequest(req); err != nil {
+		return nil, err
 	}
-	_, err := s.batchClient.ExecuteBatchJob(ctx, req)
+	// The source feature is read from req.EnvironmentId, so the caller needs
+	// read access to the source environment in addition to write access to
+	// every target environment.
+	if _, err := s.checkEnvironmentRole(
+		ctx, accountproto.AccountV2_Role_Environment_VIEWER,
+		req.EnvironmentId,
+	); err != nil {
+		return nil, err
+	}
+	// Check EDITOR permission on ALL target environments upfront.
+	// We collect permission errors and abort before any cloning if any env fails.
+	editors := make(map[string]*eventproto.Editor, len(req.TargetEnvironmentIds))
+	for _, targetEnvID := range req.TargetEnvironmentIds {
+		editor, err := s.checkEnvironmentRole(
+			ctx, accountproto.AccountV2_Role_Environment_EDITOR,
+			targetEnvID,
+		)
+		if err != nil {
+			return nil, err
+		}
+		editors[targetEnvID] = editor
+	}
+	f, err := s.featureStorage.GetFeature(ctx, req.Id, req.EnvironmentId)
 	if err != nil {
-		s.logger.Error("Failed to update feature flag cache", zap.Error(err))
+		if errors.Is(err, v2fs.ErrFeatureNotFound) {
+			return nil, statusFeatureNotFound.Err()
+		}
+		s.logger.Error(
+			"Failed to get feature",
+			log.FieldsFromIncomingContext(ctx).AddFields(
+				zap.Error(err),
+				zap.String("id", req.Id),
+				zap.String("environmentId", req.EnvironmentId),
+			)...,
+		)
+		return nil, api.NewGRPCStatus(err).Err()
 	}
+	results := make([]*featureproto.BulkCloneFeatureResult, 0, len(req.TargetEnvironmentIds))
+	for _, targetEnvID := range req.TargetEnvironmentIds {
+		editor := editors[targetEnvID]
+		// Deep-copy the source feature per iteration to prevent Clone() from
+		// mutating the shared proto slices (Variations/Targets/strategies) and
+		// corrupting event payloads for earlier iterations.
+		domainFeature := &domain.Feature{Feature: proto.Clone(f.Feature).(*featureproto.Feature)}
+		cloned, err := domainFeature.Clone(editor.Email)
+		if err != nil {
+			s.logger.Error(
+				"Failed to clone domain feature",
+				log.FieldsFromIncomingContext(ctx).AddFields(
+					zap.Error(err),
+					zap.String("id", req.Id),
+					zap.String("targetEnvironmentId", targetEnvID),
+				)...,
+			)
+			results = append(results, &featureproto.BulkCloneFeatureResult{
+				EnvironmentId: targetEnvID,
+				Status:        featureproto.BulkCloneFeatureStatus_BULK_CLONE_FEATURE_STATUS_FAILED,
+				Error:         "failed to clone feature",
+			})
+			continue
+		}
+		var event *eventproto.Event
+		txErr := s.dbClient.RunInTransactionV2(ctx, func(ctxWithTx context.Context) error {
+			event, err = domainevent.NewEvent(
+				editor,
+				eventproto.Event_FEATURE,
+				cloned.Id,
+				eventproto.Event_FEATURE_CLONED,
+				&eventproto.FeatureClonedEvent{
+					Id:                cloned.Id,
+					Name:              cloned.Name,
+					Description:       cloned.Description,
+					Variations:        cloned.Variations,
+					Targets:           cloned.Targets,
+					Rules:             cloned.Rules,
+					DefaultStrategy:   cloned.DefaultStrategy,
+					OffVariation:      cloned.OffVariation,
+					Tags:              cloned.Tags,
+					Maintainer:        cloned.Maintainer,
+					VariationType:     cloned.VariationType,
+					Prerequisites:     cloned.Prerequisites,
+					SourceEnvironment: req.EnvironmentId,
+					TargetEnvironment: targetEnvID,
+				},
+				targetEnvID,
+				cloned,
+				cloned,
+			)
+			if err != nil {
+				return err
+			}
+			return s.featureStorage.CreateFeature(ctxWithTx, cloned, targetEnvID)
+		})
+		if txErr != nil {
+			if errors.Is(txErr, v2fs.ErrFeatureAlreadyExists) {
+				results = append(results, &featureproto.BulkCloneFeatureResult{
+					EnvironmentId: targetEnvID,
+					Status:        featureproto.BulkCloneFeatureStatus_BULK_CLONE_FEATURE_STATUS_ALREADY_EXISTS,
+				})
+				continue
+			}
+			s.logger.Error(
+				"Failed to clone feature",
+				log.FieldsFromIncomingContext(ctx).AddFields(
+					zap.Error(txErr),
+					zap.String("id", req.Id),
+					zap.String("targetEnvironmentId", targetEnvID),
+				)...,
+			)
+			results = append(results, &featureproto.BulkCloneFeatureResult{
+				EnvironmentId: targetEnvID,
+				Status:        featureproto.BulkCloneFeatureStatus_BULK_CLONE_FEATURE_STATUS_FAILED,
+				Error:         "failed to store feature",
+			})
+			continue
+		}
+		// Publish immediately after the successful transaction, consistent with
+		// CloneFeature, so audit events are never silently dropped.
+		if err := s.domainPublisher.Publish(ctx, event); err != nil {
+			s.logger.Error(
+				"Failed to publish bulk clone event",
+				log.FieldsFromIncomingContext(ctx).AddFields(
+					zap.Error(err),
+					zap.String("id", req.Id),
+					zap.String("targetEnvironmentId", targetEnvID),
+				)...,
+			)
+			results = append(results, &featureproto.BulkCloneFeatureResult{
+				EnvironmentId: targetEnvID,
+				Status:        featureproto.BulkCloneFeatureStatus_BULK_CLONE_FEATURE_STATUS_FAILED,
+				Error:         "failed to publish event",
+			})
+			continue
+		}
+		results = append(results, &featureproto.BulkCloneFeatureResult{
+			EnvironmentId: targetEnvID,
+			Status:        featureproto.BulkCloneFeatureStatus_BULK_CLONE_FEATURE_STATUS_SUCCESS,
+		})
+	}
+	return &featureproto.BulkCloneFeatureResponse{Results: results}, nil
+}
+
+func boolValueToPtr(v *wrapperspb.BoolValue) *bool {
+	if v == nil {
+		return nil
+	}
+	b := v.Value
+	return &b
 }

@@ -17,7 +17,9 @@ export const useFetchFlags = ({
   tags,
   tab,
   status,
-  hasFeatureFlagAsRule
+  hasFeatureFlagAsRule,
+  hasActiveAutoOps,
+  hasFinishedAutoOps
 }: {
   environmentId: string;
   pageSize?: number;
@@ -33,25 +35,28 @@ export const useFetchFlags = ({
   tab: CollectionStatusType;
   status?: StatusFilterType;
   hasFeatureFlagAsRule?: boolean;
+  hasActiveAutoOps?: boolean;
+  hasFinishedAutoOps?: boolean;
 }) => {
   const cursor = (page - 1) * LIST_PAGE_SIZE;
 
-  return useQueryFeatures({
-    params: {
-      pageSize: pageSize || LIST_PAGE_SIZE,
-      cursor: String(cursor),
-      orderBy,
-      orderDirection,
-      searchKeyword: searchQuery,
-      environmentId,
-      maintainer,
-      enabled,
-      archived: tab === 'ARCHIVED',
-      hasExperiment,
-      hasPrerequisites,
-      tags,
-      status,
-      hasFeatureFlagAsRule
-    }
-  });
+  const params = {
+    pageSize: pageSize || LIST_PAGE_SIZE,
+    cursor: String(cursor),
+    orderBy,
+    orderDirection,
+    searchKeyword: searchQuery,
+    environmentId,
+    maintainer,
+    enabled,
+    archived: tab === 'ARCHIVED',
+    hasExperiment,
+    hasPrerequisites,
+    tags,
+    status,
+    hasFeatureFlagAsRule,
+    hasActiveAutoOps,
+    hasFinishedAutoOps
+  };
+  return useQueryFeatures({ params });
 };

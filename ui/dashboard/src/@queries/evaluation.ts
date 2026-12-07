@@ -1,9 +1,12 @@
 import {
+  evaluationTimeRanges,
   evaluationTimeseriesCount,
   EvaluationTimeseriesCountParams
 } from '@api/evaluation';
 import { QueryClient, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { EvaluationCollection, QueryOptionsRespond } from '@types';
+
+export { evaluationTimeRanges };
 
 type QueryOptions = QueryOptionsRespond<EvaluationCollection> & {
   params?: EvaluationTimeseriesCountParams;
@@ -46,11 +49,5 @@ export const prefetchEvaluation = (
       return evaluationTimeseriesCount(params);
     },
     ...queryOptions
-  });
-};
-
-export const invalidateEvaluation = (queryClient: QueryClient) => {
-  queryClient.invalidateQueries({
-    queryKey: [EVALUATION_QUERY_KEY]
   });
 };

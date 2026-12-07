@@ -17,6 +17,7 @@ package processor
 import (
 	"errors"
 
+	cachev3 "github.com/bucketeer-io/bucketeer/v2/pkg/cache/v3"
 	"github.com/bucketeer-io/bucketeer/v2/pkg/metrics"
 	"github.com/bucketeer-io/bucketeer/v2/pkg/subscriber"
 )
@@ -28,13 +29,17 @@ const (
 	EvaluationCountEventDWHPersisterName = "evaluationCountEventDWHPersister"
 	EvaluationCountEventOPSPersisterName = "evaluationCountEventOPSPersister"
 	EvaluationCountEventPersisterName    = "evaluationCountEventPersister"
+	EvaluationEventDWHPersisterName      = "evaluationEventDWHPersister"
+	EvaluationEventOPSPersisterName      = "evaluationEventOPSPersister"
 	GoalCountEventDWHPersisterName       = "goalCountEventDWHPersister"
 	GoalCountEventOPSPersisterName       = "goalCountEventOPSPersister"
+	GoalEventDWHPersisterName            = "goalEventDWHPersister"
+	GoalEventOPSPersisterName            = "goalEventOPSPersister"
 	MetricsEventPersisterName            = "metricsEventPersister"
 	PushSenderName                       = "pushSender"
 	SegmentUserPersisterName             = "segmentUserPersister"
-	UserEventPersisterName               = "userEventPersister"
 	DemoOrganizationCreationNotifierName = "demoOrganizationCreationNotifier"
+	CacheRefresherName                   = "cacheRefresher"
 )
 
 var (
@@ -47,6 +52,7 @@ type PubSubProcessors struct {
 
 func NewPubSubProcessors(r metrics.Registerer) *PubSubProcessors {
 	registerMetrics(r)
+	cachev3.RegisterMetrics(r)
 	return &PubSubProcessors{
 		processorMap: make(map[string]subscriber.PubSubProcessor),
 	}

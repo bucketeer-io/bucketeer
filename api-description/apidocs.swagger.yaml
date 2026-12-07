@@ -423,7 +423,7 @@ paths:
         - Account
     post:
       summary: Create
-      description: Create a new Account. To call this API, you need a `WRITE` or `ADMIN` API Key role.
+      description: Create a new Account. To call this API, you need an `ADMIN` API Key role. The `Organization_OWNER` role cannot be assigned with an API key.
       operationId: api.gateway.v1.account.create
       responses:
         "200":
@@ -471,7 +471,7 @@ paths:
         - Account
     patch:
       summary: Update
-      description: Update an Account. To call this API, you need a `WRITE` or `ADMIN` API Key role.
+      description: Update an Account. To call this API, you need an `ADMIN` API Key role. Accounts with the `Organization_OWNER` role, and that role itself, cannot be changed with an API key.
       operationId: api.gateway.v1.account.update
       responses:
         "200":
@@ -1856,6 +1856,9 @@ paths:
             - SEVEN_DAYS
             - FOURTEEN_DAYS
             - THIRTY_DAYS
+            - ONE_HOUR
+            - SIXTY_DAYS
+            - NINETY_DAYS
           default: UNKNOWN
       tags:
         - Event Counter
@@ -4521,6 +4524,7 @@ paths:
               - DOMAIN_EVENT_TEAM
               - DOMAIN_EVENT_DEMO_ORGANIZATION
               - DOMAIN_EVENT_SCHEDULED_FLAG_CHANGE
+              - DOMAIN_EVENT_HOLDOUT_GROUP
               - FEATURE_STALE
               - EXPERIMENT_RUNNING
               - MAU_COUNT
@@ -4964,6 +4968,20 @@ definitions:
         type: string
       name:
         type: string
+  ExperimentKind:
+    type: string
+    enum:
+      - KIND_EXPERIMENT
+      - HOLDOUT
+    default: KIND_EXPERIMENT
+    description: |-
+      Kind tells an experiment created by a user from one that the holdout
+      service owns.
+
+       - KIND_EXPERIMENT: An experiment on a feature flag, created through the experiment API.
+       - HOLDOUT: An internal experiment that measures a holdout group. Its feature_id is
+      the holdout group ID, not a feature flag ID. Only the holdout service
+      writes it.
   FeatureVariationType:
     type: string
     enum:
@@ -4988,6 +5006,9 @@ definitions:
       - SEVEN_DAYS
       - FOURTEEN_DAYS
       - THIRTY_DAYS
+      - ONE_HOUR
+      - SIXTY_DAYS
+      - NINETY_DAYS
     default: UNKNOWN
   GetEvaluationsRequestUserEvaluationCondition:
     type: object
@@ -5028,6 +5049,47 @@ definitions:
         type: string
       status:
         $ref: '#/definitions/experimentExperimentStatus'
+  HoldoutGroupAssignmentType:
+    type: string
+    enum:
+      - HASH
+      - SEGMENT
+    default: HASH
+  HoldoutGroupScheduledTransitionFailureFailureReason:
+    type: string
+    enum:
+      - INTERNAL
+      - SEGMENT_NOT_FOUND
+      - SEGMENT_UPLOADING
+      - SEGMENT_TOO_LARGE
+      - SERVING_GROUP_EXISTS
+      - PERIOD_OVERLAP
+      - TIMED_OUT
+    default: INTERNAL
+    description: |2-
+       - INTERNAL: An error that is none of the reasons below. The error itself is in the
+      log of the service, not here.
+       - SEGMENT_NOT_FOUND: The segment of a SEGMENT group does not exist.
+       - SEGMENT_UPLOADING: Users are being uploaded to the segment of a SEGMENT group.
+       - SEGMENT_TOO_LARGE: The segment of a SEGMENT group includes more users than a holdout
+      group accepts.
+       - SERVING_GROUP_EXISTS: Another holdout group of the environment is serving.
+       - PERIOD_OVERLAP: The period of the group overlaps the period of another waiting or
+      serving group of the environment.
+       - TIMED_OUT: The request of the transition ended before the transition finished:
+      it timed out or was cancelled.
+  HoldoutGroupScheduledTransitionFailureTransition:
+    type: string
+    enum:
+      - TRANSITION_UNSPECIFIED
+      - START
+      - START_ANALYSIS
+      - STOP
+    default: TRANSITION_UNSPECIFIED
+    description: |2-
+       - START: WAITING to RUNNING at start_at.
+       - START_ANALYSIS: RUNNING to ANALYSIS at start_analysis_at.
+       - STOP: WAITING, RUNNING or ANALYSIS to STOPPED at stop_at.
   ListFlagTriggersResponseFlagTriggerWithUrl:
     type: object
     properties:
@@ -5057,6 +5119,15 @@ definitions:
       - ENGLISH
       - JAPANESE
     default: ENGLISH
+  RecurrenceRuleFrequency:
+    type: string
+    enum:
+      - FREQUENCY_UNSPECIFIED
+      - ONCE
+      - DAILY
+      - WEEKLY
+      - MONTHLY
+    default: FREQUENCY_UNSPECIFIED
   RegisterEventsResponseError:
     type: object
     properties:
@@ -5096,6 +5167,7 @@ definitions:
       - DOMAIN_EVENT_TEAM
       - DOMAIN_EVENT_DEMO_ORGANIZATION
       - DOMAIN_EVENT_SCHEDULED_FLAG_CHANGE
+      - DOMAIN_EVENT_HOLDOUT_GROUP
       - FEATURE_STALE
       - EXPERIMENT_RUNNING
       - MAU_COUNT
@@ -5105,6 +5177,7 @@ definitions:
     enum:
       - HOUR
       - DAY
+      - MINUTE
     default: HOUR
   UpdateAccountV2RequestAccountV2Avatar:
     type: object
@@ -5131,6 +5204,23 @@ definitions:
         type: object
         additionalProperties:
           type: string
+  VariationValueSchemaEnumValidator:
+    type: object
+    properties:
+      values:
+        type: array
+        items:
+          type: string
+  VariationValueSchemaJsonSchemaValidator:
+    type: object
+    properties:
+      schema:
+        type: string
+  VariationValueSchemaRegexValidator:
+    type: object
+    properties:
+      pattern:
+        type: string
   accountAccountV2:
     type: object
     properties:
@@ -5382,8 +5472,29 @@ definitions:
       time:
         type: string
         format: int64
+        description: |-
+          Semantics depend on recurrence:
+            - One-time (recurrence is null or ONCE): Unix timestamp (UTC) of when to
+            execute.
+            - Recurring (DAILY/WEEKLY/MONTHLY): Time of day in seconds since midnight
+            (0-86399).
+              For recurring schedules, the actual execution timestamps are determined
+              by `next_execution_at` (pre-calculated) and the `recurrence` rule.
+          IMPORTANT: Consumers MUST check `Clause.is_recurring` before interpreting
+          this field.
       actionType:
         $ref: '#/definitions/autoopsActionType'
+      recurrence:
+        $ref: '#/definitions/autoopsRecurrenceRule'
+      lastExecutedAt:
+        type: string
+        format: int64
+      nextExecutionAt:
+        type: string
+        format: int64
+      executionCount:
+        type: integer
+        format: int32
   autoopsDatetimeClauseChange:
     type: object
     properties:
@@ -5485,6 +5596,11 @@ definitions:
           $ref: '#/definitions/autoopsProgressiveRolloutSchedule'
       variationId:
         type: string
+        description: 'Deprecated: Use control_variation_id and target_variation_id instead.'
+      controlVariationId:
+        type: string
+      targetVariationId:
+        type: string
   autoopsProgressiveRolloutSchedule:
     type: object
     properties:
@@ -5525,12 +5641,47 @@ definitions:
         format: int64
       variationId:
         type: string
+        description: 'Deprecated: Use control_variation_id and target_variation_id instead.'
+      controlVariationId:
+        type: string
+      targetVariationId:
+        type: string
   autoopsProgressiveRolloutType:
     type: string
     enum:
       - MANUAL_SCHEDULE
       - TEMPLATE_SCHEDULE
     default: MANUAL_SCHEDULE
+  autoopsRecurrenceRule:
+    type: object
+    properties:
+      frequency:
+        $ref: '#/definitions/RecurrenceRuleFrequency'
+      daysOfWeek:
+        type: array
+        items:
+          type: integer
+          format: int32
+        title: 'For WEEKLY: 0=Sunday, 1=Monday, ..., 6=Saturday'
+      dayOfMonth:
+        type: integer
+        format: int32
+        title: 'For MONTHLY: day of month (1-31)'
+      startDate:
+        type: string
+        format: int64
+        title: When to start recurring (Unix timestamp in UTC)
+      endDate:
+        type: string
+        format: int64
+        title: When to stop recurring (Unix timestamp in UTC, 0 = no end)
+      maxOccurrences:
+        type: integer
+        format: int32
+        title: Max times to execute (0 = unlimited)
+      timezone:
+        type: string
+        title: IANA timezone name (e.g., "Asia/Tokyo", "America/New_York")
   bucketeerautoopsChangeType:
     type: string
     enum:
@@ -5551,6 +5702,12 @@ definitions:
       executedAt:
         type: string
         format: int64
+      isRecurring:
+        type: boolean
+        description: |-
+          Indicates if this is a recurring schedule.
+          Only applicable when clause contains DatetimeClause with RecurrenceRule.
+          This flag enables quick checks without deserializing the Any.
   bucketeerenvironmentOrganization:
     type: object
     properties:
@@ -5599,6 +5756,30 @@ definitions:
       goalUserCount:
         type: string
         format: int64
+      bestVariationsValue:
+        type: array
+        items:
+          type: object
+          $ref: '#/definitions/eventcounterSummaryVariation'
+        description: |-
+          Best variations derived from the value-per-user metric posterior, so the
+          confidence banner can stay metric-aware when the user is viewing a value
+          chart (Value/User or Value/Total). best_variations (field 1) remains the
+          conversion-rate list.
+      cvrSafeToStop:
+        type: boolean
+        description: |-
+          cvr_safe_to_stop is true when at least one treatment variation's
+          cvr_sequential_bayes_factor >= 20.0 (default threshold). When true the
+          sequential evidence criterion is met for CVR: the result is robust to
+          the optional-stopping / peeking pattern.
+          False does NOT mean the experiment is inconclusive — it means more data
+          are needed before a reliable CVR verdict can be made.
+      valueSafeToStop:
+        type: boolean
+        description: |-
+          value_safe_to_stop is the value-per-user analogue of cvr_safe_to_stop,
+          using value_sequential_bayes_factor >= 20.0 as the threshold.
   bucketeerfeatureChangeType:
     type: string
     enum:
@@ -5803,6 +5984,8 @@ definitions:
       offVariationIndex:
         type: integer
         format: int32
+      variationValueSchema:
+        $ref: '#/definitions/featureVariationValueSchema'
   bucketeergatewayCreateFeatureResponse:
     type: object
     properties:
@@ -5906,7 +6089,7 @@ definitions:
         items:
           $ref: '#/definitions/SubscriptionSourceType'
       recipient:
-        $ref: '#/definitions/notificationRecipient'
+        $ref: '#/definitions/subscriptionRecipient'
       featureFlagTags:
         type: array
         items:
@@ -5919,7 +6102,7 @@ definitions:
     type: object
     properties:
       subscription:
-        $ref: '#/definitions/notificationSubscription'
+        $ref: '#/definitions/subscriptionSubscription'
   bucketeergatewayCreateTagRequest:
     type: object
     properties:
@@ -6160,7 +6343,7 @@ definitions:
     type: object
     properties:
       subscription:
-        $ref: '#/definitions/notificationSubscription'
+        $ref: '#/definitions/subscriptionSubscription'
   bucketeergatewayListAccountsV2Response:
     type: object
     properties:
@@ -6351,7 +6534,7 @@ definitions:
         type: array
         items:
           type: object
-          $ref: '#/definitions/notificationSubscription'
+          $ref: '#/definitions/subscriptionSubscription'
       cursor:
         type: string
       totalCount:
@@ -6568,6 +6751,10 @@ definitions:
         items:
           type: object
           $ref: '#/definitions/bucketeerfeatureTagChange'
+      variationValueSchema:
+        $ref: '#/definitions/featureVariationValueSchema'
+      clearVariationValueSchema:
+        type: boolean
   bucketeergatewayUpdateFeatureResponse:
     type: object
     properties:
@@ -6842,6 +7029,7 @@ definitions:
       - CODEREF
       - TEAM
       - SCHEDULED_FLAG_CHANGE
+      - HOLDOUT_GROUP
     default: FEATURE
   domainEventType:
     type: string
@@ -7045,8 +7233,21 @@ definitions:
       - SCHEDULED_FLAG_CHANGE_FAILED
       - SCHEDULED_FLAG_CHANGE_SKIPPED
       - SCHEDULED_FLAG_CHANGE_APPLIED_NOW
+      - HOLDOUT_GROUP_CREATED
+      - HOLDOUT_GROUP_UPDATED
+      - HOLDOUT_GROUP_FEATURE_ADDED
+      - HOLDOUT_GROUP_FEATURE_REMOVED
+      - HOLDOUT_GROUP_STARTED
+      - HOLDOUT_GROUP_ANALYSIS_STARTED
+      - HOLDOUT_GROUP_STOPPED
+      - HOLDOUT_GROUP_ARCHIVED
+      - HOLDOUT_GROUP_DELETED
+      - HOLDOUT_GROUP_COVERAGE_ENTRY_DISMISSED
+      - HOLDOUT_GROUP_COVERAGE_ENTRY_RESTORED
     default: UNKNOWN
-    title: '- SCHEDULED_FLAG_CHANGE_CREATED: Scheduled Flag Changes (2000-2010)'
+    title: |-
+      - SCHEDULED_FLAG_CHANGE_CREATED: Scheduled Flag Changes (2000-2010)
+       - HOLDOUT_GROUP_CREATED: Holdout groups (2100-2110)
   domainLocalizedMessage:
     type: object
     properties:
@@ -7227,6 +7428,14 @@ definitions:
       totalEvaluationUserCount:
         type: string
         format: int64
+      srmResult:
+        $ref: '#/definitions/eventcounterSrmResult'
+        description: |-
+          Sample Ratio Mismatch (SRM) check over the experiment's evaluation
+          user counts vs the feature's intended rollout weights. Computed once
+          per calculation cycle; status SKIPPED with a reason when the inputs
+          are not usable. See proto/eventcounter/srm_result.proto for the
+          status semantics.
   eventcounterGoalResult:
     type: object
     properties:
@@ -7252,6 +7461,90 @@ definitions:
         items:
           type: number
           format: double
+  eventcounterSrmResult:
+    type: object
+    properties:
+      status:
+        $ref: '#/definitions/eventcounterSrmResultStatus'
+      pValue:
+        type: number
+        format: double
+        description: |-
+          Right-tail p-value of the chi-square goodness-of-fit statistic:
+          p = P(X >= chi_square) where X ~ ChiSquared(degrees_of_freedom).
+      chiSquare:
+        type: number
+        format: double
+        description: 'Chi-square test statistic: Σ (observed - expected)² / expected.'
+      degreesOfFreedom:
+        type: string
+        format: int64
+        description: |-
+          Degrees of freedom (K - 1 where K = number of variations with
+          expected_user_count > 0).
+      threshold:
+        type: number
+        format: double
+        description: p_value threshold below which the status flips to MISMATCH.
+      skipReason:
+        type: string
+        description: Human-readable reason this check was SKIPPED. Empty otherwise.
+      variations:
+        type: array
+        items:
+          type: object
+          $ref: '#/definitions/eventcounterSrmVariation'
+        description: Per-variation observed vs expected breakdown.
+    description: |-
+      SrmResult reports the outcome of a Sample Ratio Mismatch (SRM) check: a
+      chi-square goodness-of-fit test comparing each variation's observed user
+      count against the intended traffic split (the feature's default rollout
+      strategy weights). An SRM silently invalidates A/B test conclusions, so
+      the calculator computes this once per experiment-calculation cycle and
+      surfaces a warning when p_value < threshold. Status SKIPPED is returned
+      when the inputs are unusable (no rollout strategy, weights all zero,
+      total observed sample below the chi-square reliability floor, smallest
+      expected cell below the reliability floor, etc.); skip_reason explains
+      the specific cause.
+  eventcounterSrmResultStatus:
+    type: string
+    enum:
+      - UNKNOWN
+      - OK
+      - MISMATCH
+      - SKIPPED
+    default: UNKNOWN
+    description: |2-
+       - OK: p_value >= threshold; observed split matches intended split.
+       - MISMATCH: p_value < threshold; observed split differs from intended.
+       - SKIPPED: Check could not be computed; see skip_reason for the cause.
+  eventcounterSrmVariation:
+    type: object
+    properties:
+      variationId:
+        type: string
+      observedUserCount:
+        type: string
+        format: int64
+        description: |-
+          Number of unique users assigned to this variation during the experiment
+          window (VariationResult.evaluation_count.user_count).
+      expectedUserCount:
+        type: number
+        format: double
+        description: |-
+          Expected number of users under the intended split:
+          total_observed_users * expected_weight.
+      expectedWeight:
+        type: number
+        format: double
+        description: |-
+          Audience-aware expected fraction of total traffic for this variation,
+          in [0, 1]. Sums to 1 across the rollout's variations. Accounts for the
+          rollout strategy's Audience Traffic Allocation: when audience.percentage
+          is in 1-99 and audience.default_variation is set, the default variation
+          receives (1 - audience_fraction) extra share to credit the
+          out-of-audience users that the SDK routes to it.
   eventcounterSummaryVariation:
     type: object
     properties:
@@ -7363,6 +7656,25 @@ definitions:
         items:
           type: number
           format: double
+      cvrSequentialBayesFactor:
+        type: number
+        format: double
+        description: |-
+          Sequential Bayes Factor for CVR vs baseline at the current look.
+          Always 1.0 for the baseline variation. Reaches 20.0 (the default
+          stopping threshold) when there is strong evidence that the CVR of
+          this variation differs from the baseline. See Summary.cvr_safe_to_stop.
+      valueSequentialBayesFactor:
+        type: number
+        format: double
+        description: |-
+          Sequential Bayes Factor for value-per-user vs baseline at the current
+          look. Always 1.0 for the baseline variation, when value analysis is
+          skipped (e.g. zero mean/variance for any variation in the goal), or
+          until both arms have >= 30 goal users (users who fired the goal event;
+          the minimum sample size for a reliable approximation). Reaches 20.0 (the
+          default stopping threshold) when there is strong evidence of a
+          value-per-user difference. See Summary.value_safe_to_stop.
   eventcounterVariationTimeseries:
     type: object
     properties:
@@ -7427,6 +7739,8 @@ definitions:
         items:
           type: object
           $ref: '#/definitions/ExperimentGoalReference'
+      kind:
+        $ref: '#/definitions/ExperimentKind'
   experimentExperimentStatus:
     type: string
     enum:
@@ -7644,6 +7958,8 @@ definitions:
         type: string
       autoOpsSummary:
         $ref: '#/definitions/featureAutoOpsSummary'
+      variationValueSchema:
+        $ref: '#/definitions/featureVariationValueSchema'
   featureFeatureLastUsedInfo:
     type: object
     properties:
@@ -7704,6 +8020,156 @@ definitions:
       - Type_UNKNOWN
       - Type_WEBHOOK
     default: Type_UNKNOWN
+  featureHoldoutGroup:
+    type: object
+    properties:
+      id:
+        type: string
+      environmentId:
+        type: string
+      name:
+        type: string
+      description:
+        type: string
+      assignmentType:
+        $ref: '#/definitions/HoldoutGroupAssignmentType'
+      samplingSeed:
+        type: string
+        description: HASH only. Environment holdout hash key, assigned by the server.
+      bucketStart:
+        type: number
+        format: double
+        description: HASH only. Start of the bucket range on [0, 100), assigned by the server.
+      percentage:
+        type: number
+        format: double
+        description: HASH only. 0 < percentage <= 50.
+      segmentId:
+        type: string
+        description: SEGMENT only. Fixed at creation.
+      status:
+        $ref: '#/definitions/featureHoldoutGroupStatus'
+      startAt:
+        type: string
+        format: int64
+      stopAt:
+        type: string
+        format: int64
+      startAnalysisAt:
+        type: string
+        format: int64
+        description: Scheduled entry into ANALYSIS. 0 means no analysis period.
+      analysisStartedAt:
+        type: string
+        format: int64
+        description: When ANALYSIS actually began. 0 means not started.
+      stoppedAt:
+        type: string
+        format: int64
+        description: When the group was stopped. 0 means not stopped.
+      goalIds:
+        type: array
+        items:
+          type: string
+      experimentId:
+        type: string
+        description: Empty until measurement creates an internal experiment (Phase 4).
+      analysisExperimentId:
+        type: string
+        description: Empty until the group enters ANALYSIS (Phase 4).
+      createdBy:
+        type: string
+      updatedBy:
+        type: string
+      createdAt:
+        type: string
+        format: int64
+      updatedAt:
+        type: string
+        format: int64
+      archived:
+        type: boolean
+      deleted:
+        type: boolean
+      features:
+        type: array
+        items:
+          type: object
+          $ref: '#/definitions/featureHoldoutGroupFeature'
+        description: |-
+          The target flags. Populated on read; not a column. The API and the
+          serving snapshot carry the current targets (removed_at = 0). The list
+          of measured groups carries every target row, removed ones included.
+      lastScheduledTransitionFailure:
+        $ref: '#/definitions/featureHoldoutGroupScheduledTransitionFailure'
+        description: |-
+          The last failed scheduled transition of the group. It is set while the
+          group is still in a status that transition starts from and still has
+          the time the transition failed at, and on a STOPPED group that was
+          stopped without ever starting, where it is the failure of the start.
+          Populated on read by the holdout group RPCs of the web API; not a
+          column of the group. It is never set in the serving snapshot, in the
+          list of measured groups, in what the gateway sends to an SDK, or in the
+          group an audit log entry carries.
+    description: |-
+      HoldoutGroup is an environment-scoped control group. Membership is fixed at
+      creation. Phase 1 stores and manages the group; evaluation does not read it.
+  featureHoldoutGroupFeature:
+    type: object
+    properties:
+      id:
+        type: string
+      holdoutGroupId:
+        type: string
+      featureId:
+        type: string
+      environmentId:
+        type: string
+      holdoutVariationId:
+        type: string
+      addedAt:
+        type: string
+        format: int64
+      removedAt:
+        type: string
+        format: int64
+        description: 0 means the flag is still a current target.
+  featureHoldoutGroupScheduledTransitionFailure:
+    type: object
+    properties:
+      transition:
+        $ref: '#/definitions/HoldoutGroupScheduledTransitionFailureTransition'
+      reason:
+        $ref: '#/definitions/HoldoutGroupScheduledTransitionFailureFailureReason'
+        description: Why the last attempt failed.
+      firstFailedAt:
+        type: string
+        format: int64
+        description: |-
+          When the transition first failed for the time it is scheduled at.
+          Unix seconds.
+      lastFailedAt:
+        type: string
+        format: int64
+        description: When the transition last failed. Unix seconds.
+      count:
+        type: integer
+        format: int32
+        description: How many times the transition has failed since first_failed_at.
+    description: |-
+      HoldoutGroupScheduledTransitionFailure tells which scheduled transition of
+      a holdout group failed, when, and why. Only a transition requested in
+      SCHEDULED mode leaves one: the caller of a MANUAL transition gets the
+      error itself.
+  featureHoldoutGroupStatus:
+    type: string
+    enum:
+      - WAITING
+      - RUNNING
+      - STOPPED
+      - FORCE_STOPPED
+      - ANALYSIS
+    default: WAITING
   featureListFeaturesRequestOrderBy:
     type: string
     enum:
@@ -7771,6 +8237,9 @@ definitions:
         $ref: '#/definitions/featureReasonType'
       ruleId:
         type: string
+      holdoutGroupId:
+        type: string
+        description: Set when type is HOLDOUT. Identifies the serving group.
   featureReasonType:
     type: string
     enum:
@@ -7780,6 +8249,7 @@ definitions:
       - CLIENT
       - OFF_VARIATION
       - PREREQUISITE
+      - HOLDOUT
       - ERROR_NO_EVALUATIONS
       - ERROR_FLAG_NOT_FOUND
       - ERROR_WRONG_TYPE
@@ -7788,6 +8258,11 @@ definitions:
       - ERROR_EXCEPTION
       - ERROR_CACHE_NOT_FOUND
     default: TARGET
+    description: |2-
+       - HOLDOUT: HOLDOUT is assigned before any flag state is consulted. An SDK that
+      does not know this value does not always pass it through: depending on
+      the SDK and its version it reports HOLDOUT, replaces it with another
+      reason, or fails to decode the whole GetEvaluations response.
   featureRolloutStrategy:
     type: object
     properties:
@@ -7907,6 +8382,14 @@ definitions:
       updatedAt:
         type: string
         format: int64
+      rules:
+        type: array
+        items:
+          type: object
+          $ref: '#/definitions/featureRule'
+        description: |-
+          The segment's rule-based membership definition. Delivered to server SDKs
+          alongside the user list so local evaluation can match users by attribute.
   featureStrategy:
     type: object
     properties:
@@ -7971,6 +8454,27 @@ definitions:
         $ref: '#/definitions/bucketeerfeatureChangeType'
       variation:
         $ref: '#/definitions/bucketeerfeatureVariation'
+  featureVariationValueSchema:
+    type: object
+    properties:
+      type:
+        $ref: '#/definitions/featureVariationValueSchemaType'
+      enumValidator:
+        $ref: '#/definitions/VariationValueSchemaEnumValidator'
+      regexValidator:
+        $ref: '#/definitions/VariationValueSchemaRegexValidator'
+      jsonSchemaValidator:
+        $ref: '#/definitions/VariationValueSchemaJsonSchemaValidator'
+      description:
+        type: string
+  featureVariationValueSchemaType:
+    type: string
+    enum:
+      - TYPE_UNSPECIFIED
+      - ENUM
+      - REGEX
+      - JSON_SCHEMA
+    default: TYPE_UNSPECIFIED
   gatewayGetEvaluationRequest:
     type: object
     properties:
@@ -8049,6 +8553,17 @@ definitions:
         format: int64
       forceUpdate:
         type: boolean
+      holdoutGroups:
+        type: array
+        items:
+          type: object
+          $ref: '#/definitions/featureHoldoutGroup'
+        description: |-
+          The holdout groups that are serving in the environment. Unlike `features`,
+          this is never a diff: the full list is sent on every response, and an
+          empty list means no group is serving. Only the fields local evaluation
+          reads are set: the ID, the environment ID, the assignment, the status,
+          `updated_at` and the current target features.
   gatewayGetSegmentUsersRequest:
     type: object
     properties:
@@ -8120,70 +8635,6 @@ definitions:
         items:
           type: object
           $ref: '#/definitions/protobufAny'
-  notificationListSubscriptionsRequestOrderBy:
-    type: string
-    enum:
-      - DEFAULT
-      - NAME
-      - CREATED_AT
-      - UPDATED_AT
-      - ENVIRONMENT
-      - STATE
-    default: DEFAULT
-  notificationListSubscriptionsRequestOrderDirection:
-    type: string
-    enum:
-      - ASC
-      - DESC
-    default: ASC
-  notificationRecipient:
-    type: object
-    properties:
-      type:
-        $ref: '#/definitions/notificationRecipientType'
-      slackChannelRecipient:
-        $ref: '#/definitions/notificationSlackChannelRecipient'
-      language:
-        $ref: '#/definitions/RecipientLanguage'
-  notificationRecipientType:
-    type: string
-    enum:
-      - SlackChannel
-    default: SlackChannel
-  notificationSlackChannelRecipient:
-    type: object
-    properties:
-      webhookUrl:
-        type: string
-  notificationSubscription:
-    type: object
-    properties:
-      id:
-        type: string
-      createdAt:
-        type: string
-        format: int64
-      updatedAt:
-        type: string
-        format: int64
-      disabled:
-        type: boolean
-      sourceTypes:
-        type: array
-        items:
-          $ref: '#/definitions/SubscriptionSourceType'
-      recipient:
-        $ref: '#/definitions/notificationRecipient'
-      name:
-        type: string
-      environmentId:
-        type: string
-      environmentName:
-        type: string
-      featureFlagTags:
-        type: array
-        items:
-          type: string
   protobufAny:
     type: object
     properties:
@@ -8347,6 +8798,70 @@ definitions:
         type: string
       environmentName:
         type: string
+  subscriptionListSubscriptionsRequestOrderBy:
+    type: string
+    enum:
+      - DEFAULT
+      - NAME
+      - CREATED_AT
+      - UPDATED_AT
+      - ENVIRONMENT
+      - STATE
+    default: DEFAULT
+  subscriptionListSubscriptionsRequestOrderDirection:
+    type: string
+    enum:
+      - ASC
+      - DESC
+    default: ASC
+  subscriptionRecipient:
+    type: object
+    properties:
+      type:
+        $ref: '#/definitions/subscriptionRecipientType'
+      slackChannelRecipient:
+        $ref: '#/definitions/subscriptionSlackChannelRecipient'
+      language:
+        $ref: '#/definitions/RecipientLanguage'
+  subscriptionRecipientType:
+    type: string
+    enum:
+      - SlackChannel
+    default: SlackChannel
+  subscriptionSlackChannelRecipient:
+    type: object
+    properties:
+      webhookUrl:
+        type: string
+  subscriptionSubscription:
+    type: object
+    properties:
+      id:
+        type: string
+      createdAt:
+        type: string
+        format: int64
+      updatedAt:
+        type: string
+        format: int64
+      disabled:
+        type: boolean
+      sourceTypes:
+        type: array
+        items:
+          $ref: '#/definitions/SubscriptionSourceType'
+      recipient:
+        $ref: '#/definitions/subscriptionRecipient'
+      name:
+        type: string
+      environmentId:
+        type: string
+      environmentName:
+        type: string
+      featureFlagTags:
+        type: array
+        items:
+          type: string
   tagTagEntityType:
     type: string
     enum:

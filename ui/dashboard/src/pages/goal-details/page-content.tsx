@@ -1,10 +1,8 @@
 import { Trans } from 'react-i18next';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate } from 'react-router';
 import { goalDeleter } from '@api/goal';
 import { goalUpdater, GoalUpdaterPayload } from '@api/goal/goal-updater';
-import { invalidateGoalDetails } from '@queries/goal-details';
-import { invalidateGoals } from '@queries/goals';
-import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { useMutation } from '@tanstack/react-query';
 import { getCurrentEnvironment, hasEditable, useAuth } from 'auth';
 import { PAGE_PATH_GOALS } from 'constants/routing';
 import { useToast, useToggleOpen } from 'hooks';
@@ -12,10 +10,12 @@ import { useTranslation } from 'i18n';
 import { Goal } from '@types';
 import InfoMessage from 'components/info-message';
 import ConfirmModal from 'elements/confirm-modal';
+import { useGoalHoldoutGroups } from 'elements/holdout-indicator/goal-indicators';
 import PageLayout from 'elements/page-layout';
 import DeleteGoalModal from './elements/delete-goal-modal';
 import GoalActions from './elements/goal-actions';
 import GoalConnections from './elements/goal-connections';
+import GoalHoldoutGroups from './elements/goal-holdout-groups';
 import GoalUpdateForm from './elements/goal-update-form';
 
 const PageContent = ({ goal }: { goal: Goal }) => {
@@ -23,7 +23,6 @@ const PageContent = ({ goal }: { goal: Goal }) => {
   const { t } = useTranslation(['common', 'form', 'table']);
 
   const { notify, errorNotify } = useToast();
-  const queryClient = useQueryClient();
 
   const { consoleAccount } = useAuth();
   const currentEnvironment = getCurrentEnvironment(consoleAccount!);
@@ -43,7 +42,6 @@ const PageContent = ({ goal }: { goal: Goal }) => {
     },
     onSuccess: () => {
       onCloseDeleteModal();
-      invalidateGoals(queryClient);
       notify({
         message: t('message:collection-action-success', {
           collection: t('source-type.goal'),
@@ -60,11 +58,6 @@ const PageContent = ({ goal }: { goal: Goal }) => {
     },
     onSuccess: () => {
       onCloseConfirmModal();
-      invalidateGoalDetails(queryClient, {
-        id: goal.id,
-        environmentId: currentEnvironment.id
-      });
-      invalidateGoals(queryClient);
       notify({
         message: t('message:collection-action-success', {
           collection: t('source-type.goal'),
@@ -79,6 +72,8 @@ const PageContent = ({ goal }: { goal: Goal }) => {
   const onUpdateGoal = async (payload: GoalUpdaterPayload) =>
     mutationState.mutate(payload);
   const connections = goal.experiments?.length || goal.autoOpsRules?.length;
+  // The holdout groups that measure the goal. The goal does not list them.
+  const holdoutGroups = useGoalHoldoutGroups(goal.id);
 
   return (
     <PageLayout.Content className="p-6 gap-y-6 overflow-auto">
@@ -88,6 +83,7 @@ const PageContent = ({ goal }: { goal: Goal }) => {
         onSubmit={onUpdateGoal}
       />
       {connections > 0 && <GoalConnections goal={goal} />}
+      {holdoutGroups.length > 0 && <GoalHoldoutGroups groups={holdoutGroups} />}
       <GoalActions
         editable={editable}
         title={

@@ -29,6 +29,9 @@ var (
 	statusInvalidCursor = api.NewGRPCStatus(
 		pkgErr.NewErrorInvalidArgNotMatchFormat(pkgErr.AutoopsPackageName, "cursor is invalid", "Cursor"),
 	)
+	statusInvalidPageSize = api.NewGRPCStatus(
+		pkgErr.NewErrorInvalidArgNotMatchFormat(pkgErr.AutoopsPackageName, "page_size is invalid", "PageSize"),
+	)
 	statusAutoOpsRuleIDRequired = api.NewGRPCStatus(
 		pkgErr.NewErrorInvalidArgEmpty(pkgErr.AutoopsPackageName, "id must be specified", "ID"),
 	)
@@ -104,6 +107,63 @@ var (
 			"datetime clause time must be unique",
 			"Datetime",
 		))
+	statusDatetimeClauseInvalidTimeOfDay = api.NewGRPCStatus(
+		pkgErr.NewErrorInvalidArgNotMatchFormat(
+			pkgErr.AutoopsPackageName,
+			"time_of_day must be 0-86399 seconds for recurring schedules",
+			"Datetime",
+		))
+	statusInvalidRecurrenceFrequency = api.NewGRPCStatus(
+		pkgErr.NewErrorInvalidArgNotMatchFormat(
+			pkgErr.AutoopsPackageName,
+			"invalid recurrence frequency", "RecurrenceFrequency",
+		))
+	statusRecurrenceTimezoneRequired = api.NewGRPCStatus(
+		pkgErr.NewErrorInvalidArgEmpty(
+			pkgErr.AutoopsPackageName,
+			"timezone is required for recurring schedules", "Timezone",
+		))
+	statusInvalidRecurrenceTimezone = api.NewGRPCStatus(
+		pkgErr.NewErrorInvalidArgNotMatchFormat(
+			pkgErr.AutoopsPackageName,
+			"invalid timezone", "Timezone",
+		))
+	statusRecurrenceStartDateRequired = api.NewGRPCStatus(
+		pkgErr.NewErrorInvalidArgEmpty(
+			pkgErr.AutoopsPackageName,
+			"start_date is required for recurring schedules", "StartDate",
+		))
+	statusRecurrenceEndDateMustBeAfterStart = api.NewGRPCStatus(
+		pkgErr.NewErrorInvalidArgNotMatchFormat(
+			pkgErr.AutoopsPackageName,
+			"end_date must be after start_date", "EndDate",
+		))
+	statusRecurrenceMaxOccurrencesInvalid = api.NewGRPCStatus(
+		pkgErr.NewErrorInvalidArgNotMatchFormat(
+			pkgErr.AutoopsPackageName,
+			"max_occurrences cannot be negative", "MaxOccurrences",
+		))
+	statusRecurrenceDaysOfWeekRequired = api.NewGRPCStatus(
+		pkgErr.NewErrorInvalidArgEmpty(
+			pkgErr.AutoopsPackageName,
+			"days_of_week is required for weekly recurrence", "DaysOfWeek",
+		))
+	statusRecurrenceDaysOfWeekInvalid = api.NewGRPCStatus(
+		pkgErr.NewErrorInvalidArgNotMatchFormat(
+			pkgErr.AutoopsPackageName,
+			"days_of_week must be 0-6 (Sunday-Saturday)", "DaysOfWeek",
+		))
+	statusRecurrenceDayOfMonthInvalid = api.NewGRPCStatus(
+		pkgErr.NewErrorInvalidArgNotMatchFormat(
+			pkgErr.AutoopsPackageName,
+			"day_of_month must be 1-31", "DayOfMonth",
+		))
+	statusCannotMixRecurringAndOneTime = api.NewGRPCStatus(
+		pkgErr.NewErrorInvalidArgNotMatchFormat(
+			pkgErr.AutoopsPackageName,
+			"cannot mix recurring and one-time schedules in the same operation",
+			"Datetime",
+		))
 	statusAutoOpsRuleNotFound = api.NewGRPCStatus(
 		pkgErr.NewErrorNotFound(pkgErr.AutoopsPackageName, "auto ops rule not found", "AutoOperation"))
 	statusAutoOpsRuleAlreadyDeleted = api.NewGRPCStatus(
@@ -140,18 +200,7 @@ var (
 		))
 	statusProgressiveRolloutAlreadyStopped = api.NewGRPCStatus(
 		pkgErr.NewErrorUnavailable(pkgErr.AutoopsPackageName, "progressive rollout is already stopped"))
-	statusProgressiveRolloutClauseVariationIDRequired = api.NewGRPCStatus(
-		pkgErr.NewErrorInvalidArgEmpty(
-			pkgErr.AutoopsPackageName,
-			"clause variation id must be specified for a progressive rollout",
-			"VariationId",
-		))
-	statusProgressiveRolloutClauseInvalidVariationID = api.NewGRPCStatus(
-		pkgErr.NewErrorInvalidArgEmpty(
-			pkgErr.AutoopsPackageName,
-			"the clause variation id set in the progressive rollout is invalid for a progressive rollout",
-			"VariationId",
-		))
+
 	statusProgressiveRolloutClauseSchedulesRequired = api.NewGRPCStatus(
 		pkgErr.NewErrorInvalidArgEmpty(
 			pkgErr.AutoopsPackageName,
@@ -173,18 +222,47 @@ var (
 	statusProgressiveRolloutWaitingOrRunningExperimentExists = api.NewGRPCStatus(
 		pkgErr.NewErrorFailedPrecondition(
 			pkgErr.AutoopsPackageName,
-			"cannot create a progressive rollout when there is a scheduled or running experiment",
-		))
-	statusProgressiveRolloutInvalidVariationSize = api.NewGRPCStatus(
+			"cannot create a progressive rollout when there is a scheduled or running experiment").
+			WithMessageKey("AutoOpsWaitingOrRunningExperimentExists"))
+	statusProgressiveRolloutInsufficientVariations = api.NewGRPCStatus(
 		pkgErr.NewErrorFailedPrecondition(
 			pkgErr.AutoopsPackageName,
-			"the number of variations must be equal to 2 when creating a progressive rollout",
+			"the feature must have at least 2 variations when creating a progressive rollout").
+			WithMessageKey("AutoOpsInvalidVariationSize"))
+	statusProgressiveRolloutControlVariationRequired = api.NewGRPCStatus(
+		pkgErr.NewErrorInvalidArgEmpty(
+			pkgErr.AutoopsPackageName,
+			"control variation id must be specified for a progressive rollout",
+			"control_variation_id",
+		))
+	statusProgressiveRolloutTargetVariationRequired = api.NewGRPCStatus(
+		pkgErr.NewErrorInvalidArgEmpty(
+			pkgErr.AutoopsPackageName,
+			"target variation id must be specified for a progressive rollout",
+			"target_variation_id",
+		))
+	statusProgressiveRolloutVariationsMustBeDifferent = api.NewGRPCStatus(
+		pkgErr.NewErrorFailedPrecondition(
+			pkgErr.AutoopsPackageName,
+			"control and target variations must be different for a progressive rollout").
+			WithMessageKey("ProgressiveRolloutVariationsMustBeDifferent"))
+	statusProgressiveRolloutControlVariationNotFound = api.NewGRPCStatus(
+		pkgErr.NewErrorInvalidArgEmpty(
+			pkgErr.AutoopsPackageName,
+			"the control variation id set in the progressive rollout does not exist in the feature",
+			"control_variation_id",
+		))
+	statusProgressiveRolloutTargetVariationNotFound = api.NewGRPCStatus(
+		pkgErr.NewErrorInvalidArgEmpty(
+			pkgErr.AutoopsPackageName,
+			"the target variation id set in the progressive rollout does not exist in the feature",
+			"target_variation_id",
 		))
 	statusProgressiveRolloutInvalidScheduleSpans = api.NewGRPCStatus(
 		pkgErr.NewErrorFailedPrecondition(
 			pkgErr.AutoopsPackageName,
-			"the span of time for each scheduled time must be at least 5 minutes for a progressive rollout",
-		))
+			"the span of time for each scheduled time must be at least 5 minutes for a progressive rollout").
+			WithMessageKey("AutoOpsInvalidScheduleSpans"))
 	statusProgressiveRolloutScheduleExecutedAtRequired = api.NewGRPCStatus(
 		pkgErr.NewErrorInvalidArgEmpty(
 			pkgErr.AutoopsPackageName,

@@ -1,15 +1,18 @@
 import { useCallback, useMemo } from 'react';
 import { Trans } from 'react-i18next';
 import { featureUpdater } from '@api/features';
-import { invalidateFeature } from '@queries/feature-details';
-import { invalidateFeatures, useQueryFeatures } from '@queries/features';
-import { invalidateHistories } from '@queries/histories';
-import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { useQueryFeatures } from '@queries/features';
+import { useMutation } from '@tanstack/react-query';
 import { getCurrentEnvironment, useAuth } from 'auth';
 import { useToast, useToggleOpen } from 'hooks';
+import { useHoldoutIndicatorGroups } from 'hooks/use-holdout-indicator-groups';
 import { useTranslation } from 'i18n';
 import { Feature, FeatureUpdaterParams } from '@types';
 import { getDependentFlags } from 'utils/feature-dependencies';
+import {
+  findHoldoutFlagTarget,
+  isFlagArchiveBlockedByHoldout
+} from 'utils/holdout-group';
 import { DependentFlagWarning } from 'pages/feature-flag-details/targeting/prerequisite-rule';
 import { getFlagStatus } from 'pages/feature-flags/collection-layout/elements/utils';
 import ArchiveModal from 'pages/feature-flags/flags-modal/archive-modal';
@@ -17,6 +20,7 @@ import { FeatureActivityStatus } from 'pages/feature-flags/types';
 import Button from 'components/button';
 import Card from 'elements/card';
 import DisabledButtonTooltip from 'elements/disabled-button-tooltip';
+import { HoldoutFlagArchiveNotice } from 'elements/holdout-indicator/flag-indicators';
 
 const ArchiveFlag = ({
   feature,
@@ -27,7 +31,6 @@ const ArchiveFlag = ({
 }) => {
   const { t } = useTranslation(['common', 'form', 'table', 'message']);
   const { notify, errorNotify } = useToast();
-  const queryClient = useQueryClient();
   const { consoleAccount } = useAuth();
   const currentEnvironment = getCurrentEnvironment(consoleAccount!);
 
@@ -54,6 +57,16 @@ const ArchiveFlag = ({
   );
   const dependentFlags = getDependentFlags([feature], activeFeatures);
 
+  // The API rejects archiving a flag that is a current target of a waiting
+  // or serving holdout group, so the action is not offered for one.
+  const { groups: holdoutGroups } = useHoldoutIndicatorGroups('ACTIVE', {
+    enabled: !feature.archived
+  });
+  const holdoutTarget = feature.archived
+    ? undefined
+    : findHoldoutFlagTarget(holdoutGroups, feature.id);
+  const isBlockedByHoldout = isFlagArchiveBlockedByHoldout(holdoutTarget);
+
   const mutation = useMutation({
     mutationFn: async (params: Partial<FeatureUpdaterParams>) => {
       return featureUpdater(params);
@@ -66,9 +79,6 @@ const ArchiveFlag = ({
           action: t('updated')
         })
       });
-      invalidateFeature(queryClient);
-      invalidateFeatures(queryClient);
-      invalidateHistories(queryClient);
       mutation.reset();
     },
     onError: error => errorNotify(error)
@@ -101,12 +111,15 @@ const ArchiveFlag = ({
       {dependentFlags?.length > 0 && (
         <DependentFlagWarning dependentFlags={dependentFlags} />
       )}
+      {holdoutTarget && <HoldoutFlagArchiveNotice target={holdoutTarget} />}
       <DisabledButtonTooltip
         align="start"
         hidden={!disabled}
         trigger={
           <Button
-            disabled={disabled || !!dependentFlags?.length}
+            disabled={
+              disabled || !!dependentFlags?.length || isBlockedByHoldout
+            }
             className="w-fit"
             variant="secondary"
             onClick={onOpenArchiveFlagModal}
@@ -119,6 +132,7 @@ const ArchiveFlag = ({
         <ArchiveModal
           isOpen={isOpenArchiveFlagModal}
           isArchiving={!feature.archived}
+          feature={feature}
           isLoading={mutation.isPending}
           isShowWarning={
             !feature.archived &&

@@ -1,27 +1,26 @@
 import { useMemo } from 'react';
 import {
+  Control,
   ControllerRenderProps,
   FormProvider,
   SubmitHandler,
-  useForm
+  useForm,
+  useWatch
 } from 'react-hook-form';
 import { experimentUpdater, ExperimentUpdaterParams } from '@api/experiment';
 import { yupResolver } from '@hookform/resolvers/yup';
-import { invalidateExperimentDetails } from '@queries/experiment-details';
-import { invalidateExperiments } from '@queries/experiments';
 import { useQueryFeatures } from '@queries/features';
 import { useQueryGoals } from '@queries/goals';
-import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { useMutation } from '@tanstack/react-query';
 import { getCurrentEnvironment, hasEditable, useAuth } from 'auth';
 import { useToast } from 'hooks';
 import useFormSchema from 'hooks/use-form-schema';
 import { useUnsavedLeavePage } from 'hooks/use-unsaved-leave-page';
 import { useTranslation } from 'i18n';
-import { Experiment } from '@types';
+import { Experiment, FeatureVariation } from '@types';
 import { IconInfo } from '@icons';
 import { createExperimentFormSchema } from 'pages/experiments/form-schema';
 import Button from 'components/button';
-import { CreatableSelect } from 'components/creatable-select';
 import { ReactDatePicker } from 'components/date-time-picker';
 import Dropdown, { DropdownOption } from 'components/dropdown';
 import Form from 'components/form';
@@ -30,6 +29,8 @@ import Input from 'components/input';
 import TextArea from 'components/textarea';
 import { Tooltip } from 'components/tooltip';
 import DisabledButtonTooltip from 'elements/disabled-button-tooltip';
+import DropdownMenuWithSearch from 'elements/dropdown-with-search';
+import SelectedGoalsList from 'elements/selected-goals-list';
 import VariationLabel from 'elements/variation-label';
 
 export interface ExperimentSettingsForm {
@@ -39,6 +40,7 @@ export interface ExperimentSettingsForm {
   description?: string;
   startAt: string;
   stopAt: string;
+  startType: 'manual' | 'schedule';
   audience?: {
     rule: string;
     inExperiment: number;
@@ -55,6 +57,103 @@ export type DefineAudienceField = ControllerRenderProps<
   'audience'
 >;
 
+interface FeatureFlagOption {
+  value: string;
+  label: string;
+  enabled: boolean;
+  variations: FeatureVariation[];
+}
+
+const FeatureVariationFields = ({
+  control,
+  featureFlagOptions
+}: {
+  control: Control<ExperimentSettingsForm>;
+  featureFlagOptions: FeatureFlagOption[];
+}) => {
+  const { t } = useTranslation(['form', 'common']);
+  const featureId = useWatch({ control, name: 'featureId' });
+
+  const flagDropdownOptions: DropdownOption[] = useMemo(
+    () =>
+      featureFlagOptions.map(({ value, label }) => ({
+        value,
+        label
+      })),
+    [featureFlagOptions]
+  );
+
+  const variationOptions = useMemo(
+    () =>
+      featureFlagOptions
+        ?.find(item => item.value === featureId)
+        ?.variations.map((variation, index) => ({
+          label: (
+            <VariationLabel
+              label={variation.name || variation.value}
+              index={index}
+            />
+          ),
+          value: variation.id
+        })) || [],
+    [featureFlagOptions, featureId]
+  );
+
+  return (
+    <div className="flex flex-col w-full gap-y-5 p-5 shadow-card rounded-lg bg-white">
+      <p className="text-gray-800 typo-head-bold-small">{t('common:flag')}</p>
+      <Form.Field
+        control={control}
+        name={`featureId`}
+        render={({ field }) => (
+          <Form.Item className="flex flex-col flex-1 overflow-hidden py-0">
+            <Form.Label required className="relative w-fit">
+              {t('common:flag')}
+            </Form.Label>
+            <Form.Control>
+              <Dropdown
+                disabled
+                placeholder={t(`experiments.select-flag`)}
+                contentClassName="min-w-[502px]"
+                className="w-full"
+                options={flagDropdownOptions}
+                value={field.value}
+                onChange={field.onChange}
+              />
+            </Form.Control>
+            <Form.Message />
+          </Form.Item>
+        )}
+      />
+      {featureId && (
+        <Form.Field
+          control={control}
+          name={`baseVariationId`}
+          render={({ field }) => (
+            <Form.Item className="flex flex-col flex-1 overflow-hidden py-0">
+              <Form.Label required>
+                {t('experiments.base-variation')}
+              </Form.Label>
+              <Form.Control>
+                <Dropdown
+                  disabled
+                  placeholder={t(`experiments.select-flag`)}
+                  options={variationOptions}
+                  value={field.value}
+                  onChange={field.onChange}
+                  contentClassName="min-w-[502px]"
+                  className="w-full [&>div>p]:truncate [&>div]:max-w-[calc(100%-36px)]"
+                />
+              </Form.Control>
+              <Form.Message />
+            </Form.Item>
+          )}
+        />
+      )}
+    </div>
+  );
+};
+
 const ExperimentSettings = ({ experiment }: { experiment: Experiment }) => {
   const { t } = useTranslation(['form', 'common', 'table', 'message']);
   const { notify, errorNotify } = useToast();
@@ -62,8 +161,6 @@ const ExperimentSettings = ({ experiment }: { experiment: Experiment }) => {
   const { consoleAccount } = useAuth();
   const currentEnvironment = getCurrentEnvironment(consoleAccount!);
   const editable = hasEditable(consoleAccount!);
-
-  const queryClient = useQueryClient();
 
   const isEnabledEdit = useMemo(
     () => ['WAITING', 'NOT_STARTED'].includes(experiment?.status as string),
@@ -86,6 +183,16 @@ const ExperimentSettings = ({ experiment }: { experiment: Experiment }) => {
     );
   }, [goalCollection]);
 
+  // Resolve a goal id to its display name, falling back to the experiment's
+  // own goals (covers goals outside the first goals page) and finally the id.
+  const getGoalName = useMemo(
+    () => (id: string) =>
+      goalOptions.find(goal => goal.value === id)?.label ||
+      experiment?.goals?.find(goal => goal.id === id)?.name ||
+      id,
+    [goalOptions, experiment]
+  );
+
   const { data: featureCollection } = useQueryFeatures({
     params: {
       cursor: String(0),
@@ -93,18 +200,18 @@ const ExperimentSettings = ({ experiment }: { experiment: Experiment }) => {
     }
   });
 
-  const featureFlagOptions = (featureCollection?.features || []).map(
-    feature => {
-      return {
+  const featureFlagOptions = useMemo(
+    () =>
+      (featureCollection?.features || []).map(feature => ({
         value: feature.id,
         label: feature.name,
         enabled: feature.enabled,
         variations: feature.variations
-      };
-    }
+      })),
+    [featureCollection]
   );
 
-  const form = useForm({
+  const form = useForm<ExperimentSettingsForm>({
     resolver: yupResolver(useFormSchema(createExperimentFormSchema)),
     defaultValues: {
       id: experiment.id,
@@ -128,26 +235,11 @@ const ExperimentSettings = ({ experiment }: { experiment: Experiment }) => {
   });
 
   const {
-    watch,
     formState: { isDirty, isValid, isSubmitting }
   } = form;
   useUnsavedLeavePage({
     isShow: isDirty && !isSubmitting
   });
-  const featureId = watch('featureId');
-
-  const variationOptions =
-    featureFlagOptions
-      ?.find(item => item.value === featureId)
-      ?.variations.map((variation, index) => ({
-        label: (
-          <VariationLabel
-            label={variation.name || variation.value}
-            index={index}
-          />
-        ),
-        value: variation.id
-      })) || [];
 
   const onSubmit: SubmitHandler<ExperimentSettingsForm> = async values => {
     const { id, name, description, startAt, stopAt } = values;
@@ -166,11 +258,6 @@ const ExperimentSettings = ({ experiment }: { experiment: Experiment }) => {
       return experimentUpdater(params);
     },
     onSuccess: data => {
-      invalidateExperimentDetails(queryClient, {
-        id: data.experiment.id,
-        environmentId: currentEnvironment.id
-      });
-      invalidateExperiments(queryClient);
       notify({
         message: t('message:collection-action-success', {
           collection: t('common:source-type.experiment'),
@@ -369,59 +456,10 @@ const ExperimentSettings = ({ experiment }: { experiment: Experiment }) => {
                 />
               </div>
             </div>
-            <div className="flex flex-col w-full gap-y-5 p-5 shadow-card rounded-lg bg-white">
-              <p className="text-gray-800 typo-head-bold-small">
-                {t('common:flag')}
-              </p>
-              <Form.Field
-                control={form.control}
-                name={`featureId`}
-                render={({ field }) => (
-                  <Form.Item className="flex flex-col flex-1 overflow-hidden py-0">
-                    <Form.Label required className="relative w-fit">
-                      {t('common:flag')}
-                    </Form.Label>
-                    <Form.Control>
-                      <Dropdown
-                        disabled
-                        placeholder={t(`experiments.select-flag`)}
-                        contentClassName="min-w-[502px]"
-                        className="w-full"
-                        options={featureFlagOptions as DropdownOption[]}
-                        value={field.value}
-                        onChange={field.onChange}
-                      />
-                    </Form.Control>
-                    <Form.Message />
-                  </Form.Item>
-                )}
-              />
-              {featureId && (
-                <Form.Field
-                  control={form.control}
-                  name={`baseVariationId`}
-                  render={({ field }) => (
-                    <Form.Item className="flex flex-col flex-1 overflow-hidden py-0">
-                      <Form.Label required>
-                        {t('experiments.base-variation')}
-                      </Form.Label>
-                      <Form.Control>
-                        <Dropdown
-                          disabled
-                          placeholder={t(`experiments.select-flag`)}
-                          options={variationOptions as DropdownOption[]}
-                          value={field.value}
-                          onChange={field.onChange}
-                          contentClassName="min-w-[502px]"
-                          className="w-full [&>div>p]:truncate [&>div]:max-w-[calc(100%-36px)]"
-                        />
-                      </Form.Control>
-                      <Form.Message />
-                    </Form.Item>
-                  )}
-                />
-              )}
-            </div>
+            <FeatureVariationFields
+              control={form.control}
+              featureFlagOptions={featureFlagOptions}
+            />
             <div className="flex flex-col w-full gap-y-5 p-5 shadow-card rounded-lg bg-white">
               <p className="text-gray-800 typo-head-bold-small">
                 {t('common:goals')}
@@ -446,25 +484,36 @@ const ExperimentSettings = ({ experiment }: { experiment: Experiment }) => {
                       />
                     </Form.Label>
                     <Form.Control>
-                      <Form.Control>
-                        <CreatableSelect
-                          disabled
-                          loading={isLoadingGoals}
-                          value={goalOptions.filter(item =>
-                            field.value.includes(item.value)
-                          )}
-                          placeholder={t(`experiments.select-goal`)}
-                          options={goalOptions?.map(goal => ({
-                            label: goal.label,
-                            value: goal.value
-                          }))}
-                          onChange={value =>
-                            field.onChange(value.map(goal => goal.value))
-                          }
-                          onCreateOption={() => {}}
-                        />
-                      </Form.Control>
+                      <DropdownMenuWithSearch
+                        isMultiselect
+                        disabled
+                        isLoading={isLoadingGoals}
+                        placeholder={t(`experiments.select-goal`)}
+                        label={
+                          field.value?.length
+                            ? t('experiments.goals-selected', {
+                                count: field.value.length
+                              })
+                            : ''
+                        }
+                        options={goalOptions}
+                        selectedOptions={field.value as string[]}
+                        onSelectOption={value => {
+                          const isExisted = field.value?.find(
+                            item => item === value
+                          );
+                          field.onChange(
+                            isExisted
+                              ? field.value?.filter(item => item !== value)
+                              : [...field.value, value]
+                          );
+                        }}
+                      />
                     </Form.Control>
+                    <SelectedGoalsList
+                      goalIds={field.value as string[]}
+                      getGoalName={getGoalName}
+                    />
                     <Form.Message />
                   </Form.Item>
                 )}

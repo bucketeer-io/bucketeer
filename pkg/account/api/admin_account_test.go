@@ -245,6 +245,7 @@ func TestGetMeMySQL(t *testing.T) {
 						Disabled:  false,
 						CreatedAt: 0,
 						UpdatedAt: 0,
+						LastSeen:  456,
 						SearchFilters: []*accountproto.SearchFilter{
 							{
 								Id: "search-filter-id",
@@ -407,6 +408,10 @@ func TestGetMeMySQL(t *testing.T) {
 							return nil
 						},
 					),
+					// membership check: system admin has an account in the requested org
+					accountStorage.EXPECT().GetAccountV2(
+						gomock.Any(), email, org.Id,
+					).Return(orgAccount, nil),
 				)
 			},
 			input: &accountproto.GetMeRequest{
@@ -419,7 +424,7 @@ func TestGetMeMySQL(t *testing.T) {
 					AvatarUrl:        "avatar.png",
 					IsSystemAdmin:    true,
 					Organization:     &org,
-					OrganizationRole: accountproto.AccountV2_Role_Organization_ADMIN,
+					OrganizationRole: accountproto.AccountV2_Role_Organization_OWNER,
 					EnvironmentRoles: []*accountproto.ConsoleAccount_EnvironmentRole{
 						{
 							Environment: &environmentproto.EnvironmentV2{
@@ -540,6 +545,10 @@ func TestGetMeMySQL(t *testing.T) {
 							return nil
 						},
 					),
+					// membership check: system admin has no account in the requested org
+					accountStorage.EXPECT().GetAccountV2(
+						gomock.Any(), email, org.Id,
+					).Return(nil, v2as.ErrAccountNotFound),
 				)
 			},
 			input: &accountproto.GetMeRequest{
@@ -547,11 +556,12 @@ func TestGetMeMySQL(t *testing.T) {
 			},
 			expected: &accountproto.GetMeResponse{
 				Account: &accountproto.ConsoleAccount{
-					Email:            "bucketeer@example.com",
-					Name:             "System Admin",
-					IsSystemAdmin:    true,
-					Organization:     &org,
-					OrganizationRole: accountproto.AccountV2_Role_Organization_ADMIN,
+					Email:         "bucketeer@example.com",
+					Name:          "System Admin",
+					IsSystemAdmin: true,
+					Organization:  &org,
+					// not a member: viewer-only access
+					OrganizationRole: accountproto.AccountV2_Role_Organization_UNASSIGNED,
 					EnvironmentRoles: []*accountproto.ConsoleAccount_EnvironmentRole{
 						{
 							Environment: &environmentproto.EnvironmentV2{
@@ -562,7 +572,7 @@ func TestGetMeMySQL(t *testing.T) {
 							Project: &environmentproto.Project{
 								Id: "pj0",
 							},
-							Role: accountproto.AccountV2_Role_Environment_EDITOR,
+							Role: accountproto.AccountV2_Role_Environment_VIEWER,
 						},
 						{
 							Environment: &environmentproto.EnvironmentV2{
@@ -573,7 +583,7 @@ func TestGetMeMySQL(t *testing.T) {
 							Project: &environmentproto.Project{
 								Id: "pj0",
 							},
-							Role: accountproto.AccountV2_Role_Environment_EDITOR,
+							Role: accountproto.AccountV2_Role_Environment_VIEWER,
 						},
 					},
 					SearchFilters: []*accountproto.SearchFilter{
@@ -585,6 +595,201 @@ func TestGetMeMySQL(t *testing.T) {
 					LastName:  "Admin",
 					Language:  "en",
 					LastSeen:  456,
+				},
+			},
+			expectedErr: nil,
+		},
+		{
+			desc: "err: system admin org membership lookup fails with unexpected error",
+			ctx:  createContextWithDefaultToken(t, true),
+			setup: func(s *AccountService) {
+				envClient := s.environmentClient.(*ecmock.MockClient)
+				accountStorage := s.accountStorage.(*accstoragemock.MockAccountStorage)
+				email := "bucketeer@example.com"
+				sysAdminOrgID := "sys-org"
+				projects := getProjects(t)
+				environments := getEnvironments(t)
+				sysAdminAccount := &domain.AccountV2{
+					AccountV2: &accountproto.AccountV2{
+						Email:            email,
+						Name:             "System Admin",
+						OrganizationId:   sysAdminOrgID,
+						OrganizationRole: accountproto.AccountV2_Role_Organization_ADMIN,
+						LastSeen:         456,
+					},
+				}
+				sysAdminAccountForUpdate := &domain.AccountV2{
+					AccountV2: &accountproto.AccountV2{
+						Email:            email,
+						OrganizationId:   sysAdminOrgID,
+						OrganizationRole: accountproto.AccountV2_Role_Organization_ADMIN,
+						LastSeen:         456,
+						UpdatedAt:        456,
+					},
+				}
+				unexpectedErr := pkgErr.NewErrorInternal(pkgErr.AccountPackageName, "db is down")
+				gomock.InOrder(
+					envClient.EXPECT().ListProjects(
+						gomock.Any(),
+						gomock.Any(),
+					).Return(
+						&environmentproto.ListProjectsResponse{
+							Projects: projects,
+							Cursor:   "",
+						},
+						nil,
+					),
+					envClient.EXPECT().ListEnvironmentsV2(
+						gomock.Any(),
+						gomock.Any(),
+					).Return(
+						&environmentproto.ListEnvironmentsV2Response{
+							Environments: environments,
+							Cursor:       "",
+						},
+						nil,
+					),
+					envClient.EXPECT().GetOrganization(
+						gomock.Any(), gomock.Any(),
+					).Return(
+						&environmentproto.GetOrganizationResponse{
+							Organization: &org,
+						},
+						nil,
+					),
+					accountStorage.EXPECT().GetSystemAdminAccountV2(
+						gomock.Any(), email,
+					).Return(sysAdminAccount, nil),
+					accountStorage.EXPECT().GetAccountV2(
+						gomock.Any(), email, org.Id,
+					).Return(nil, v2as.ErrAccountNotFound),
+					accountStorage.EXPECT().GetAccountV2(
+						gomock.Any(), email, sysAdminOrgID,
+					).Return(sysAdminAccountForUpdate, nil),
+					accountStorage.EXPECT().UpdateAccountV2(
+						gomock.Any(), gomock.AssignableToTypeOf(&domain.AccountV2{}),
+					).Return(nil),
+					// membership check: unexpected storage error propagates to the client
+					accountStorage.EXPECT().GetAccountV2(
+						gomock.Any(), email, org.Id,
+					).Return(nil, unexpectedErr),
+				)
+			},
+			input: &accountproto.GetMeRequest{
+				OrganizationId: "org0",
+			},
+			expected: nil,
+			expectedErr: api.NewGRPCStatus(
+				pkgErr.NewErrorInternal(pkgErr.AccountPackageName, "db is down"),
+			).Err(),
+		},
+		{
+			// Regression: a system admin joined as a non-admin member with editor access
+			// on ns0 only must still see ns1 (as viewer), since system admins always have
+			// read access to every environment in the org.
+			desc: "success: system admin non-admin member sees all envs with member role applied",
+			ctx:  createContextWithDefaultToken(t, true),
+			setup: func(s *AccountService) {
+				envClient := s.environmentClient.(*ecmock.MockClient)
+				accountStorage := s.accountStorage.(*accstoragemock.MockAccountStorage)
+				email := "bucketeer@example.com"
+				sysAdminOrgID := "sys-org"
+				projects := getProjects(t)
+				environments := getEnvironments(t)
+				sysAdminAccount := &domain.AccountV2{
+					AccountV2: &accountproto.AccountV2{
+						Email:            email,
+						Name:             "System Admin",
+						OrganizationId:   sysAdminOrgID,
+						OrganizationRole: accountproto.AccountV2_Role_Organization_ADMIN,
+						LastSeen:         456,
+					},
+				}
+				sysAdminAccountForUpdate := &domain.AccountV2{
+					AccountV2: &accountproto.AccountV2{
+						Email:            email,
+						OrganizationId:   sysAdminOrgID,
+						OrganizationRole: accountproto.AccountV2_Role_Organization_ADMIN,
+						LastSeen:         456,
+						UpdatedAt:        456,
+					},
+				}
+				memberOrgAccount := &domain.AccountV2{
+					AccountV2: &accountproto.AccountV2{
+						Email:            email,
+						OrganizationId:   org.Id,
+						OrganizationRole: accountproto.AccountV2_Role_Organization_MEMBER,
+						EnvironmentRoles: []*accountproto.AccountV2_EnvironmentRole{
+							{
+								EnvironmentId: "ns0",
+								Role:          accountproto.AccountV2_Role_Environment_EDITOR,
+							},
+						},
+					},
+				}
+				gomock.InOrder(
+					envClient.EXPECT().ListProjects(
+						gomock.Any(), gomock.Any(),
+					).Return(
+						&environmentproto.ListProjectsResponse{Projects: projects, Cursor: ""},
+						nil,
+					),
+					envClient.EXPECT().ListEnvironmentsV2(
+						gomock.Any(), gomock.Any(),
+					).Return(
+						&environmentproto.ListEnvironmentsV2Response{Environments: environments, Cursor: ""},
+						nil,
+					),
+					envClient.EXPECT().GetOrganization(
+						gomock.Any(), gomock.Any(),
+					).Return(
+						&environmentproto.GetOrganizationResponse{Organization: &org},
+						nil,
+					),
+					accountStorage.EXPECT().GetSystemAdminAccountV2(
+						gomock.Any(), email,
+					).Return(sysAdminAccount, nil),
+					accountStorage.EXPECT().GetAccountV2(
+						gomock.Any(), email, org.Id,
+					).Return(memberOrgAccount, nil),
+					accountStorage.EXPECT().UpdateAccountV2(
+						gomock.Any(), gomock.AssignableToTypeOf(&domain.AccountV2{}),
+					).Return(nil),
+					accountStorage.EXPECT().GetAccountV2(
+						gomock.Any(), email, sysAdminOrgID,
+					).Return(sysAdminAccountForUpdate, nil),
+					accountStorage.EXPECT().UpdateAccountV2(
+						gomock.Any(), gomock.AssignableToTypeOf(&domain.AccountV2{}),
+					).Return(nil),
+					accountStorage.EXPECT().GetAccountV2(
+						gomock.Any(), email, org.Id,
+					).Return(memberOrgAccount, nil),
+				)
+			},
+			input: &accountproto.GetMeRequest{OrganizationId: "org0"},
+			expected: &accountproto.GetMeResponse{
+				Account: &accountproto.ConsoleAccount{
+					Email:            "bucketeer@example.com",
+					Name:             "System Admin",
+					IsSystemAdmin:    true,
+					Organization:     &org,
+					OrganizationRole: accountproto.AccountV2_Role_Organization_MEMBER,
+					EnvironmentRoles: []*accountproto.ConsoleAccount_EnvironmentRole{
+						{
+							Environment: &environmentproto.EnvironmentV2{
+								Id: "ns0", Name: "ns0", ProjectId: "pj0",
+							},
+							Project: &environmentproto.Project{Id: "pj0"},
+							Role:    accountproto.AccountV2_Role_Environment_EDITOR,
+						},
+						{
+							Environment: &environmentproto.EnvironmentV2{
+								Id: "ns1", Name: "ns1", ProjectId: "pj0",
+							},
+							Project: &environmentproto.Project{Id: "pj0"},
+							Role:    accountproto.AccountV2_Role_Environment_VIEWER,
+						},
+					},
 				},
 			},
 			expectedErr: nil,
@@ -677,6 +882,108 @@ func TestGetMyOrganizationsMySQL(t *testing.T) {
 			},
 			input:       &accountproto.GetMyOrganizationsRequest{},
 			expected:    &accountproto.GetMyOrganizationsResponse{Organizations: []*environmentproto.Organization{}},
+			expectedErr: nil,
+		},
+		{
+			desc: "success: a disabled account in the system admin organization lists only the enabled ones",
+			setup: func(s *AccountService) {
+				s.accountStorage.(*accstoragemock.MockAccountStorage).EXPECT().GetAccountsWithOrganization(
+					gomock.Any(), gomock.Any(),
+				).Return([]*domain.AccountWithOrganization{
+					{
+						Organization: &environmentproto.Organization{
+							Id:          "org0",
+							SystemAdmin: true,
+						},
+						AccountV2: &accountproto.AccountV2{
+							Email:    "bucketeer@example.com",
+							Disabled: true,
+						},
+					},
+					{
+						Organization: &environmentproto.Organization{
+							Id: "org1",
+						},
+						AccountV2: &accountproto.AccountV2{
+							Email: "bucketeer@example.com",
+						},
+					},
+				}, nil)
+			},
+			input: &accountproto.GetMyOrganizationsRequest{},
+			expected: &accountproto.GetMyOrganizationsResponse{Organizations: []*environmentproto.Organization{
+				{
+					Id: "org1",
+				},
+			}},
+			expectedErr: nil,
+		},
+		{
+			desc: "success: an enabled account in a disabled system admin organization lists only the enabled ones",
+			setup: func(s *AccountService) {
+				s.accountStorage.(*accstoragemock.MockAccountStorage).EXPECT().GetAccountsWithOrganization(
+					gomock.Any(), gomock.Any(),
+				).Return([]*domain.AccountWithOrganization{
+					{
+						Organization: &environmentproto.Organization{
+							Id:          "org0",
+							SystemAdmin: true,
+							Disabled:    true,
+						},
+						AccountV2: &accountproto.AccountV2{
+							Email: "bucketeer@example.com",
+						},
+					},
+					{
+						Organization: &environmentproto.Organization{
+							Id: "org1",
+						},
+						AccountV2: &accountproto.AccountV2{
+							Email: "bucketeer@example.com",
+						},
+					},
+				}, nil)
+			},
+			input: &accountproto.GetMyOrganizationsRequest{},
+			expected: &accountproto.GetMyOrganizationsResponse{Organizations: []*environmentproto.Organization{
+				{
+					Id: "org1",
+				},
+			}},
+			expectedErr: nil,
+		},
+		{
+			desc: "success: an enabled account in an archived system admin organization lists only the enabled ones",
+			setup: func(s *AccountService) {
+				s.accountStorage.(*accstoragemock.MockAccountStorage).EXPECT().GetAccountsWithOrganization(
+					gomock.Any(), gomock.Any(),
+				).Return([]*domain.AccountWithOrganization{
+					{
+						Organization: &environmentproto.Organization{
+							Id:          "org0",
+							SystemAdmin: true,
+							Archived:    true,
+						},
+						AccountV2: &accountproto.AccountV2{
+							Email: "bucketeer@example.com",
+						},
+					},
+					{
+						Organization: &environmentproto.Organization{
+							Id: "org1",
+						},
+						AccountV2: &accountproto.AccountV2{
+							Email: "bucketeer@example.com",
+						},
+					},
+				}, nil)
+			},
+			input: &accountproto.GetMyOrganizationsRequest{},
+			expected: &accountproto.GetMyOrganizationsResponse{Organizations: []*environmentproto.Organization{
+				{
+					Id: "org1",
+				},
+			}},
 			expectedErr: nil,
 		},
 		{

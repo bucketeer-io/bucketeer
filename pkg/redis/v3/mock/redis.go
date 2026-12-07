@@ -196,6 +196,21 @@ func (mr *MockClientMockRecorder) Incr(key any) *gomock.Call {
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Incr", reflect.TypeOf((*MockClient)(nil).Incr), key)
 }
 
+// IncrBy mocks base method.
+func (m *MockClient) IncrBy(key string, value int64) (int64, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "IncrBy", key, value)
+	ret0, _ := ret[0].(int64)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// IncrBy indicates an expected call of IncrBy.
+func (mr *MockClientMockRecorder) IncrBy(key, value any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "IncrBy", reflect.TypeOf((*MockClient)(nil).IncrBy), key, value)
+}
+
 // IncrByFloat mocks base method.
 func (m *MockClient) IncrByFloat(key string, value float64) (float64, error) {
 	m.ctrl.T.Helper()
@@ -348,6 +363,20 @@ func (mr *MockClientMockRecorder) Scan(cursor, key, count any) *gomock.Call {
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Scan", reflect.TypeOf((*MockClient)(nil).Scan), cursor, key, count)
 }
 
+// ScanAll mocks base method.
+func (m *MockClient) ScanAll(match string, count int64, fn func([]string) error) error {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "ScanAll", match, count, fn)
+	ret0, _ := ret[0].(error)
+	return ret0
+}
+
+// ScanAll indicates an expected call of ScanAll.
+func (mr *MockClientMockRecorder) ScanAll(match, count, fn any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ScanAll", reflect.TypeOf((*MockClient)(nil).ScanAll), match, count, fn)
+}
+
 // Set mocks base method.
 func (m *MockClient) Set(key string, val any, expiration time.Duration) error {
 	m.ctrl.T.Helper()
@@ -406,18 +435,18 @@ func (mr *MockClientMockRecorder) XAck(stream, group, id any) *gomock.Call {
 }
 
 // XAdd mocks base method.
-func (m *MockClient) XAdd(ctx context.Context, stream string, values map[string]any) (string, error) {
+func (m *MockClient) XAdd(ctx context.Context, stream string, values map[string]any, maxLen int64) (string, error) {
 	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "XAdd", ctx, stream, values)
+	ret := m.ctrl.Call(m, "XAdd", ctx, stream, values, maxLen)
 	ret0, _ := ret[0].(string)
 	ret1, _ := ret[1].(error)
 	return ret0, ret1
 }
 
 // XAdd indicates an expected call of XAdd.
-func (mr *MockClientMockRecorder) XAdd(ctx, stream, values any) *gomock.Call {
+func (mr *MockClientMockRecorder) XAdd(ctx, stream, values, maxLen any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "XAdd", reflect.TypeOf((*MockClient)(nil).XAdd), ctx, stream, values)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "XAdd", reflect.TypeOf((*MockClient)(nil).XAdd), ctx, stream, values, maxLen)
 }
 
 // XClaim mocks base method.
@@ -447,6 +476,20 @@ func (m *MockClient) XGroupCreateMkStream(stream, group, start string) error {
 func (mr *MockClientMockRecorder) XGroupCreateMkStream(stream, group, start any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "XGroupCreateMkStream", reflect.TypeOf((*MockClient)(nil).XGroupCreateMkStream), stream, group, start)
+}
+
+// XGroupDestroy mocks base method.
+func (m *MockClient) XGroupDestroy(ctx context.Context, stream, group string) error {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "XGroupDestroy", ctx, stream, group)
+	ret0, _ := ret[0].(error)
+	return ret0
+}
+
+// XGroupDestroy indicates an expected call of XGroupDestroy.
+func (mr *MockClientMockRecorder) XGroupDestroy(ctx, stream, group any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "XGroupDestroy", reflect.TypeOf((*MockClient)(nil).XGroupDestroy), ctx, stream, group)
 }
 
 // XInfoGroups mocks base method.
@@ -588,6 +631,20 @@ func (mr *MockPipeClientMockRecorder) Incr(key any) *gomock.Call {
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Incr", reflect.TypeOf((*MockPipeClient)(nil).Incr), key)
 }
 
+// IncrBy mocks base method.
+func (m *MockPipeClient) IncrBy(key string, value int64) *redis0.IntCmd {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "IncrBy", key, value)
+	ret0, _ := ret[0].(*redis0.IntCmd)
+	return ret0
+}
+
+// IncrBy indicates an expected call of IncrBy.
+func (mr *MockPipeClientMockRecorder) IncrBy(key, value any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "IncrBy", reflect.TypeOf((*MockPipeClient)(nil).IncrBy), key, value)
+}
+
 // PFAdd mocks base method.
 func (m *MockPipeClient) PFAdd(key string, els ...string) *redis0.IntCmd {
 	m.ctrl.T.Helper()
@@ -623,6 +680,25 @@ func (m *MockPipeClient) PFCount(keys ...string) *redis0.IntCmd {
 func (mr *MockPipeClientMockRecorder) PFCount(keys ...any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "PFCount", reflect.TypeOf((*MockPipeClient)(nil).PFCount), keys...)
+}
+
+// PFMerge mocks base method.
+func (m *MockPipeClient) PFMerge(dest string, keys ...string) *redis0.StatusCmd {
+	m.ctrl.T.Helper()
+	varargs := []any{dest}
+	for _, a := range keys {
+		varargs = append(varargs, a)
+	}
+	ret := m.ctrl.Call(m, "PFMerge", varargs...)
+	ret0, _ := ret[0].(*redis0.StatusCmd)
+	return ret0
+}
+
+// PFMerge indicates an expected call of PFMerge.
+func (mr *MockPipeClientMockRecorder) PFMerge(dest any, keys ...any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	varargs := append([]any{dest}, keys...)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "PFMerge", reflect.TypeOf((*MockPipeClient)(nil).PFMerge), varargs...)
 }
 
 // SAdd mocks base method.

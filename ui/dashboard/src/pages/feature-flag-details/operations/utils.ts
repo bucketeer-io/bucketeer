@@ -1,11 +1,12 @@
 import dayjs from 'dayjs';
 import { v4 as uuid } from 'uuid';
 import {
+  AutoOpsRuleClause,
   Feature,
   OpsEventRateClauseOperator,
   RuleStrategyVariation
 } from '@types';
-import { ActionTypeMap, ScheduleItem } from './types';
+import { ActionTypeMap, OperationActionType, ScheduleItem } from './types';
 
 export const createInitialDatetimeClause = (lastTime?: number) => ({
   time: dayjs(lastTime ? new Date(lastTime) : new Date())
@@ -36,11 +37,13 @@ export const createProgressiveRollout = (feature: Feature) => ({
     startDate: createInitialDatetimeClause().time,
     interval: 'HOURLY',
     increments: 10,
-    variationId: feature.variations[0].id,
+    targetVariationId: feature.variations[0].id,
+    controlVariationId: feature.variations[1].id,
     schedulesList: []
   },
   manual: {
-    variationId: feature.variations[0].id,
+    targetVariationId: feature.variations[0].id,
+    controlVariationId: feature.variations[1].id,
     schedulesList: [
       {
         scheduleId: uuid(),
@@ -202,4 +205,36 @@ export const getVariationIndex = (
   variationId: string
 ) => {
   return variations.findIndex(v => v.variation === variationId);
+};
+
+export const timeOfDayToSeconds = (date: Date): number => {
+  return date.getHours() * 3600 + date.getMinutes() * 60;
+};
+
+export const isRecurringOperation = (clauses: AutoOpsRuleClause[]): boolean => {
+  return clauses?.some(c => c.isRecurring) ?? false;
+};
+
+export const canViewRecurringOperation = (
+  isRecurring: boolean,
+  editable: boolean
+): boolean => isRecurring && !editable;
+
+export const getScheduleModalAccess = ({
+  actionType,
+  editable,
+  isFinishedTab,
+  hasSelectedData
+}: {
+  actionType: OperationActionType;
+  editable: boolean;
+  isFinishedTab: boolean;
+  hasSelectedData: boolean;
+}) => {
+  const isViewMode = actionType === 'DETAILS';
+  return {
+    isViewMode,
+    isDisabled: (isFinishedTab && hasSelectedData) || isViewMode || !editable,
+    canSubmit: !isViewMode && editable
+  };
 };

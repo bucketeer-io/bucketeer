@@ -60,20 +60,28 @@ func (c *command) Run(ctx context.Context, metrics metrics.Metrics, logger *zap.
 		return err
 	}
 	accessToken := &token.AccessToken{
-		Issuer:        *c.issuer,
-		Audience:      *c.audience,
-		Expiry:        time.Now().AddDate(100, 0, 0),
-		IssuedAt:      time.Now(),
-		Email:         *c.email,
-		IsSystemAdmin: true,
+		Issuer:         *c.issuer,
+		Audience:       *c.audience,
+		Expiry:         time.Now().AddDate(100, 0, 0),
+		IssuedAt:       time.Now(),
+		Email:          *c.email,
+		IsSystemAdmin:  true,
+		IsServiceToken: true,
 	}
 	signedAccessToken, err := signer.SignAccessToken(accessToken)
 	if err != nil {
 		logger.Error("Failed to sign token", zap.Error(err))
 		return err
 	}
-	if err := os.WriteFile(*c.output, []byte(signedAccessToken), 0644); err != nil {
+	if err := os.WriteFile(*c.output, []byte(signedAccessToken), 0600); err != nil {
 		logger.Error("Failed to write token to file", zap.Error(err), zap.String("output", *c.output))
+		return err
+	}
+	// os.WriteFile does not change the mode of an existing file, so enforce 0600
+	// explicitly: the token is a long-lived system-admin credential and must not be
+	// readable by other local users even when overwriting a previous token.
+	if err := os.Chmod(*c.output, 0600); err != nil {
+		logger.Error("Failed to set token file permissions", zap.Error(err), zap.String("output", *c.output))
 		return err
 	}
 	logger.Info("Token generated")

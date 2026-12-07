@@ -29,14 +29,13 @@ import (
 	accountclientmock "github.com/bucketeer-io/bucketeer/v2/pkg/account/client/mock"
 	aoclientmock "github.com/bucketeer-io/bucketeer/v2/pkg/autoops/client/mock"
 	autoopsclientmock "github.com/bucketeer-io/bucketeer/v2/pkg/autoops/client/mock"
-	btclientmock "github.com/bucketeer-io/bucketeer/v2/pkg/batch/client/mock"
 	cachev3mock "github.com/bucketeer-io/bucketeer/v2/pkg/cache/v3/mock"
 	envclientmock "github.com/bucketeer-io/bucketeer/v2/pkg/environment/client/mock"
 	experimentclientmock "github.com/bucketeer-io/bucketeer/v2/pkg/experiment/client/mock"
 	"github.com/bucketeer-io/bucketeer/v2/pkg/pubsub/publisher"
 	publishermock "github.com/bucketeer-io/bucketeer/v2/pkg/pubsub/publisher/mock"
 	"github.com/bucketeer-io/bucketeer/v2/pkg/rpc"
-	mysqlmock "github.com/bucketeer-io/bucketeer/v2/pkg/storage/v2/mysql/mock"
+	databasemock "github.com/bucketeer-io/bucketeer/v2/pkg/storage/v2/database/mock"
 	"github.com/bucketeer-io/bucketeer/v2/pkg/token"
 	accountproto "github.com/bucketeer-io/bucketeer/v2/proto/account"
 	autoopsproto "github.com/bucketeer-io/bucketeer/v2/proto/autoops"
@@ -113,23 +112,23 @@ func createFeatureService(c *gomock.Controller) *FeatureService {
 	e := experimentclientmock.NewMockClient(c)
 	e.EXPECT().ListExperiments(gomock.Any(), gomock.Any()).Return(&experimentproto.ListExperimentsResponse{}, nil).AnyTimes()
 	at := autoopsclientmock.NewMockClient(c)
-	bt := btclientmock.NewMockClient(c)
 	env := envclientmock.NewMockClient(c)
 	at.EXPECT().ListProgressiveRollouts(gomock.Any(), gomock.Any()).Return(&autoopsproto.ListProgressiveRolloutsResponse{}, nil).AnyTimes()
 	return &FeatureService{
-		mock.NewMockFeatureLastUsedInfoStorage(c),
 		mock.NewMockFlagTriggerStorage(c),
 		mock.NewMockFeatureStorage(c),
 		mock.NewMockSegmentStorage(c),
 		mock.NewMockSegmentUserStorage(c),
 		mock.NewMockScheduledFlagChangeStorage(c),
+		nil,
+		nil,
 		tagstoragemock.NewMockTagStorage(c),
-		mysqlmock.NewMockClient(c),
+		databasemock.NewMockClient(c),
 		a,
 		e,
 		cachev3mock.NewMockFeaturesCache(c),
+		nil,
 		at,
-		bt,
 		env,
 		cachev3mock.NewMockSegmentUsersCache(c),
 		cachev3mock.NewMockUserAttributesCache(c),
@@ -152,12 +151,23 @@ func createFeatureServiceNew(c *gomock.Controller) *FeatureService {
 		},
 	}
 	a.EXPECT().GetAccountV2(gomock.Any(), gomock.Any()).Return(ar, nil).AnyTimes()
+	arByEnv := &accountproto.GetAccountV2ByEnvironmentIDResponse{
+		Account: &accountproto.AccountV2{
+			Email:            "email",
+			OrganizationRole: accountproto.AccountV2_Role_Organization_ADMIN,
+			EnvironmentRoles: []*accountproto.AccountV2_EnvironmentRole{
+				{EnvironmentId: "namespace", Role: accountproto.AccountV2_Role_Environment_EDITOR},
+			},
+		},
+	}
+	a.EXPECT().GetAccountV2ByEnvironmentID(gomock.Any(), gomock.Any()).Return(arByEnv, nil).AnyTimes()
 	return &FeatureService{
-		fluiStorage:                mock.NewMockFeatureLastUsedInfoStorage(c),
 		flagTriggerStorage:         mock.NewMockFlagTriggerStorage(c),
 		featureStorage:             mock.NewMockFeatureStorage(c),
+		segmentStorage:             mock.NewMockSegmentStorage(c),
+		segmentUserStorage:         mock.NewMockSegmentUserStorage(c),
 		scheduledFlagChangeStorage: mock.NewMockScheduledFlagChangeStorage(c),
-		mysqlClient:                mysqlmock.NewMockClient(c),
+		dbClient:                   databasemock.NewMockClient(c),
 		tagStorage:                 tagstoragemock.NewMockTagStorage(c),
 		accountClient:              a,
 		autoOpsClient:              aoclientmock.NewMockClient(c),
@@ -167,7 +177,6 @@ func createFeatureServiceNew(c *gomock.Controller) *FeatureService {
 		segmentUsersPublisher:      segmentUsersPublisher,
 		userAttributesCache:        cachev3mock.NewMockUserAttributesCache(c),
 		domainPublisher:            domainPublisher,
-		batchClient:                btclientmock.NewMockClient(c),
 		triggerURL:                 "http://localhost",
 		opts:                       &defaultOptions,
 		logger:                     defaultOptions.logger,
@@ -192,16 +201,17 @@ func createFeatureServiceWithGetAccountByEnvironmentMock(c *gomock.Controller, r
 	}
 	a.EXPECT().GetAccountV2ByEnvironmentID(gomock.Any(), gomock.Any()).Return(ar, nil).AnyTimes()
 	return &FeatureService{
-		fluiStorage:                mock.NewMockFeatureLastUsedInfoStorage(c),
 		flagTriggerStorage:         mock.NewMockFlagTriggerStorage(c),
 		featureStorage:             mock.NewMockFeatureStorage(c),
 		scheduledFlagChangeStorage: mock.NewMockScheduledFlagChangeStorage(c),
 		segmentUsersCache:          cachev3mock.NewMockSegmentUsersCache(c),
 		segmentStorage:             mock.NewMockSegmentStorage(c),
-		mysqlClient:                mysqlmock.NewMockClient(c),
+		segmentUserStorage:         mock.NewMockSegmentUserStorage(c),
+		dbClient:                   databasemock.NewMockClient(c),
 		accountClient:              a,
 		autoOpsClient:              aoclientmock.NewMockClient(c),
 		experimentClient:           experimentclientmock.NewMockClient(c),
+		environmentClient:          envclientmock.NewMockClient(c),
 		featuresCache:              cachev3mock.NewMockFeaturesCache(c),
 		segmentUsersPublisher:      segmentUsersPublisher,
 		userAttributesCache:        cachev3mock.NewMockUserAttributesCache(c),

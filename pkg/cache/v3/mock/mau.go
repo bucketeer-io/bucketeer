@@ -39,16 +39,17 @@ func (m *MockMAUCache) EXPECT() *MockMAUCacheMockRecorder {
 	return m.recorder
 }
 
-// RecordDAU mocks base method.
-func (m *MockMAUCache) RecordDAU(envID, sourceID, userID string, date time.Time) error {
+// MergeIntoMAUBatch mocks base method.
+func (m *MockMAUCache) MergeIntoMAUBatch(envID string, sourceIDs []string, date time.Time) (map[string]int64, error) {
 	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "RecordDAU", envID, sourceID, userID, date)
-	ret0, _ := ret[0].(error)
-	return ret0
+	ret := m.ctrl.Call(m, "MergeIntoMAUBatch", envID, sourceIDs, date)
+	ret0, _ := ret[0].(map[string]int64)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
 }
 
-// RecordDAU indicates an expected call of RecordDAU.
-func (mr *MockMAUCacheMockRecorder) RecordDAU(envID, sourceID, userID, date any) *gomock.Call {
+// MergeIntoMAUBatch indicates an expected call of MergeIntoMAUBatch.
+func (mr *MockMAUCacheMockRecorder) MergeIntoMAUBatch(envID, sourceIDs, date any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "RecordDAU", reflect.TypeOf((*MockMAUCache)(nil).RecordDAU), envID, sourceID, userID, date)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "MergeIntoMAUBatch", reflect.TypeOf((*MockMAUCache)(nil).MergeIntoMAUBatch), envID, sourceIDs, date)
 }

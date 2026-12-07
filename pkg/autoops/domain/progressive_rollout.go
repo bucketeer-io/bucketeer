@@ -17,19 +17,37 @@ package domain
 import (
 	"time"
 
-	"github.com/golang/protobuf/ptypes"
-	"google.golang.org/protobuf/runtime/protoiface"
+	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/anypb"
 
 	err "github.com/bucketeer-io/bucketeer/v2/pkg/error"
-
+	ftdomain "github.com/bucketeer-io/bucketeer/v2/pkg/feature/domain"
 	"github.com/bucketeer-io/bucketeer/v2/pkg/uuid"
 	autoopsproto "github.com/bucketeer-io/bucketeer/v2/proto/autoops"
+	featureproto "github.com/bucketeer-io/bucketeer/v2/proto/feature"
 )
 
 var (
-	ErrProgressiveRolloutScheduleNotFound  = err.NewErrorNotFound(err.AutoopsPackageName, "schedule not found", "schedule")
-	ErrProgressiveRolloutInvalidType       = err.NewErrorInvalidArgUnknown(err.AutoopsPackageName, "invalid type", "type")
+	ErrProgressiveRolloutScheduleNotFound = err.NewErrorNotFound(
+		err.AutoopsPackageName,
+		"schedule not found",
+		"schedule",
+	)
+	ErrProgressiveRolloutInvalidType = err.NewErrorInvalidArgUnknown(
+		err.AutoopsPackageName,
+		"invalid type",
+		"type",
+	)
+	ErrProgressiveRolloutControlVariationNotFound = err.NewErrorNotFound(
+		err.AutoopsPackageName,
+		"control variation not found",
+		"control_variation",
+	)
+	ErrProgressiveRolloutInvalidVariationCount = err.NewErrorInvalidArgUnknown(
+		err.AutoopsPackageName,
+		"feature must have exactly 2 variations",
+		"variations",
+	)
 	ErrProgressiveRolloutStoopedByRequired = err.NewErrorInvalidArgEmpty(
 		err.AutoopsPackageName,
 		"stopped by is required",
@@ -83,6 +101,9 @@ func (p *ProgressiveRollout) addManualScheduleClause(
 			return err
 		}
 		s.ScheduleId = id.String()
+		// The schedule has not run yet. A client-supplied value would make the
+		// scheduler skip it, see AlreadyTriggered.
+		s.TriggeredAt = 0
 	}
 	return p.setClause(c)
 }
@@ -97,12 +118,13 @@ func (p *ProgressiveRollout) addTemplatelScheduleClause(
 			return err
 		}
 		s.ScheduleId = id.String()
+		s.TriggeredAt = 0
 	}
 	return p.setClause(c)
 }
 
-func (p *ProgressiveRollout) setClause(c protoiface.MessageV1) error {
-	ac, err := ptypes.MarshalAny(c)
+func (p *ProgressiveRollout) setClause(c proto.Message) error {
+	ac, err := anypb.New(c)
 	if err != nil {
 		return err
 	}
@@ -171,11 +193,81 @@ func (p *ProgressiveRollout) ExtractSchedules() ([]*autoopsproto.ProgressiveRoll
 	return nil, ErrProgressiveRolloutInvalidType
 }
 
+// inferControlVariationID infers the control variation for backward compatibility.
+// For old progressive rollouts with only variation_id (target), we need to find
+// the other variation (control) from the feature's variations.
+// Old rollouts only supported features with exactly 2 variations.
+func inferControlVariationID(variations []*featureproto.Variation, targetVariationID string) (string, error) {
+	if len(variations) != 2 {
+		return "", ErrProgressiveRolloutInvalidVariationCount
+	}
+	// Find the variation that is NOT the target
+	for _, v := range variations {
+		if v.Id != targetVariationID {
+			return v.Id, nil
+		}
+	}
+	return "", ErrProgressiveRolloutControlVariationNotFound
+}
+
+func (p *ProgressiveRollout) GetControlVariationID(feature *ftdomain.Feature) (string, error) {
+	switch p.Type {
+	case autoopsproto.ProgressiveRollout_MANUAL_SCHEDULE:
+		c, err := unmarshalProgressiveRolloutManualClause(p.Clause)
+		if err != nil {
+			return "", err
+		}
+		// Try new field first
+		if c.ControlVariationId != "" {
+			return c.ControlVariationId, nil
+		}
+		// Backward compatibility: infer control from feature variations
+		// For old rollouts with only variation_id (target), the control is the other variation
+		return inferControlVariationID(feature.Variations, c.VariationId)
+	case autoopsproto.ProgressiveRollout_TEMPLATE_SCHEDULE:
+		c, err := unmarshalProgressiveRolloutTemplateClause(p.Clause)
+		if err != nil {
+			return "", err
+		}
+		if c.ControlVariationId != "" {
+			return c.ControlVariationId, nil
+		}
+		// Backward compatibility: infer control from feature variations
+		return inferControlVariationID(feature.Variations, c.VariationId)
+	}
+	return "", ErrProgressiveRolloutInvalidType
+}
+
+func (p *ProgressiveRollout) GetTargetVariationID() (string, error) {
+	switch p.Type {
+	case autoopsproto.ProgressiveRollout_MANUAL_SCHEDULE:
+		c, err := unmarshalProgressiveRolloutManualClause(p.Clause)
+		if err != nil {
+			return "", err
+		}
+		// Try new field first, fallback to old field for backward compatibility
+		if c.TargetVariationId != "" {
+			return c.TargetVariationId, nil
+		}
+		return c.VariationId, nil
+	case autoopsproto.ProgressiveRollout_TEMPLATE_SCHEDULE:
+		c, err := unmarshalProgressiveRolloutTemplateClause(p.Clause)
+		if err != nil {
+			return "", err
+		}
+		if c.TargetVariationId != "" {
+			return c.TargetVariationId, nil
+		}
+		return c.VariationId, nil
+	}
+	return "", ErrProgressiveRolloutInvalidType
+}
+
 func unmarshalProgressiveRolloutManualClause(
 	clause *anypb.Any,
 ) (*autoopsproto.ProgressiveRolloutManualScheduleClause, error) {
 	c := &autoopsproto.ProgressiveRolloutManualScheduleClause{}
-	if err := ptypes.UnmarshalAny(clause, c); err != nil {
+	if err := clause.UnmarshalTo(c); err != nil {
 		return nil, err
 	}
 	return c, nil
@@ -185,7 +277,7 @@ func unmarshalProgressiveRolloutTemplateClause(
 	clause *anypb.Any,
 ) (*autoopsproto.ProgressiveRolloutTemplateScheduleClause, error) {
 	c := &autoopsproto.ProgressiveRolloutTemplateScheduleClause{}
-	if err := ptypes.UnmarshalAny(clause, c); err != nil {
+	if err := clause.UnmarshalTo(c); err != nil {
 		return nil, err
 	}
 	return c, nil

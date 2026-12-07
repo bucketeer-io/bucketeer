@@ -2,9 +2,8 @@ import { useCallback, useMemo } from 'react';
 import { FormProvider, SubmitHandler, useForm } from 'react-hook-form';
 import { apiKeyCreator, APIKeyResponse, apiKeyUpdater } from '@api/api-key';
 import { yupResolver } from '@hookform/resolvers/yup';
-import { invalidateAPIKeys } from '@queries/api-keys';
-import { useQueryClient } from '@tanstack/react-query';
 import { useAuthAccess } from 'auth';
+import { WALKTHROUGH_TARGETS } from 'constants/walkthrough';
 import { useToast } from 'hooks';
 import useFormSchema, { FormSchemaProps } from 'hooks/use-form-schema';
 import useOptions from 'hooks/use-options';
@@ -33,6 +32,8 @@ interface APIKeyCreateUpdateModalProps {
   apiKey?: APIKey;
   resetApiKey: () => void;
   onClose: () => void;
+  /** Called with the full secret after create; only returned once by the API. */
+  onCreatedWithSecret?: (secret: string) => void;
 }
 
 export interface APIKeyCreateUpdateForm {
@@ -57,9 +58,9 @@ const APIKeyCreateUpdateModal = ({
   apiKey,
   environments,
   resetApiKey,
-  onClose
+  onClose,
+  onCreatedWithSecret
 }: APIKeyCreateUpdateModalProps) => {
-  const queryClient = useQueryClient();
   const { t } = useTranslation(['common', 'form', 'message']);
   const { notify } = useToast();
   const { apiKeyOptions } = useOptions();
@@ -119,17 +120,20 @@ const APIKeyCreateUpdateModal = ({
         });
       }
       if (resp) {
+        const isCreate = !isEditApiKey;
+        if (isCreate && resp.apiKey?.apiKey) {
+          onCreatedWithSecret?.(resp.apiKey.apiKey);
+        }
         notify({
           message: t('message:collection-action-success', {
             collection: t('source-type.api-key'),
             action: t(apiKey ? 'updated' : 'created')
           })
         });
-        invalidateAPIKeys(queryClient);
         handleClose(true);
       }
     },
-    [apiKey, isEditApiKey]
+    [apiKey, isEditApiKey, onCreatedWithSecret, t, notify]
   );
 
   useUnsavedLeavePage({
@@ -146,7 +150,10 @@ const APIKeyCreateUpdateModal = ({
       {isLoadingApiKey ? (
         <FormLoading />
       ) : (
-        <div className="w-full p-5 pb-28">
+        <div
+          className="w-full p-5 pb-28"
+          data-tour={WALKTHROUGH_TARGETS.APIKEY_FORM}
+        >
           <p className="text-gray-800 typo-head-bold-small">
             {t('form:general-info')}
           </p>
@@ -278,6 +285,7 @@ const APIKeyCreateUpdateModal = ({
                           type="submit"
                           disabled={!isValid || !isDirty || disabled}
                           loading={isSubmitting}
+                          data-tour={WALKTHROUGH_TARGETS.SUBMIT_APIKEY_BUTTON}
                         >
                           {t(`submit`)}
                         </Button>

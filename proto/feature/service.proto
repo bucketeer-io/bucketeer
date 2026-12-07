@@ -24,6 +24,8 @@ import "protoc-gen-openapiv2/options/annotations.proto";
 
 import "proto/common/string.proto";
 import "proto/feature/feature.proto";
+import "proto/feature/holdout.proto";
+import "proto/feature/rule.proto";
 import "proto/feature/scheduled_feature_change.proto";
 import "proto/feature/evaluation.proto";
 import "proto/feature/feature_last_used_info.proto";
@@ -86,6 +88,14 @@ message ListFeaturesRequest {
   string environment_id = 13 [(google.api.field_behavior) = REQUIRED];
   FeatureLastUsedInfo.Status status = 14;
   google.protobuf.BoolValue has_feature_flag_as_rule = 15;
+  reserved 16;  // has_auto_ops
+  reserved "has_auto_ops";
+  // Matches flags that have at least one auto ops rule or progressive rollout
+  // with status WAITING or RUNNING.
+  google.protobuf.BoolValue has_active_auto_ops = 17;
+  // Matches flags that have at least one auto ops rule or progressive rollout
+  // with status FINISHED or STOPPED.
+  google.protobuf.BoolValue has_finished_auto_ops = 18;
 }
 
 message FeatureSummary {
@@ -126,6 +136,7 @@ message CreateFeatureRequest {
   google.protobuf.Int32Value default_on_variation_index = 9;
   google.protobuf.Int32Value default_off_variation_index = 10;
   Feature.VariationType variation_type = 11;
+  VariationValueSchema variation_value_schema = 12;
 }
 
 message CreateFeatureResponse {
@@ -161,6 +172,9 @@ message UpdateFeatureRequest {
   repeated TargetChange target_changes = 16;
   repeated TagChange tag_changes = 17;
   google.protobuf.StringValue maintainer = 18;
+  repeated string ordered_rule_ids = 19;
+  VariationValueSchema variation_value_schema = 20;
+  google.protobuf.BoolValue clear_variation_value_schema = 21;
 }
 
 message UpdateFeatureResponse {
@@ -290,12 +304,38 @@ message CloneFeatureRequest {
 
 message CloneFeatureResponse {}
 
+message BulkCloneFeatureRequest {
+  string id = 1;
+  string environment_id = 2;
+  repeated string target_environment_ids = 3;
+}
+
+enum BulkCloneFeatureStatus {
+  BULK_CLONE_FEATURE_STATUS_UNSPECIFIED = 0;
+  BULK_CLONE_FEATURE_STATUS_SUCCESS = 1;
+  BULK_CLONE_FEATURE_STATUS_ALREADY_EXISTS = 2;
+  BULK_CLONE_FEATURE_STATUS_FAILED = 3;
+}
+
+message BulkCloneFeatureResult {
+  string environment_id = 1;
+  BulkCloneFeatureStatus status = 2;
+  string error = 3;
+}
+
+message BulkCloneFeatureResponse {
+  repeated BulkCloneFeatureResult results = 1;
+}
+
 message CreateSegmentRequest {
   reserved 1;  // CreateSegmentCommand
   reserved 2;
   string name = 3 [(google.api.field_behavior) = REQUIRED];
   string environment_id = 4 [(google.api.field_behavior) = REQUIRED];
   string description = 5;
+  // Rule-based membership definition. A user belongs to the segment when it
+  // is in the included-user list OR matches any of the rules.
+  repeated Rule rules = 6;
 }
 
 message CreateSegmentResponse {
@@ -358,6 +398,9 @@ message UpdateSegmentRequest {
   string environment_id = 4 [(google.api.field_behavior) = REQUIRED];
   google.protobuf.StringValue name = 5;
   google.protobuf.StringValue description = 6;
+  // Rule-based membership definition.
+  // Absent = unchanged, present = full replacement of the rules list.
+  RuleListValue rules = 7;
 }
 
 message UpdateSegmentResponse {
@@ -1081,6 +1124,52 @@ service FeatureService {
       }
     };
   }
+  rpc BulkCloneFeature(BulkCloneFeatureRequest)
+      returns (BulkCloneFeatureResponse) {
+    option (google.api.http) = {
+      post: "/v1/feature/bulk_clone"
+      body: "*"
+    };
+    option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
+      summary: "Bulk Clone Feature Flag",
+      description: "Clone a feature flag to multiple target environments in a single operation. To call this API, you need an EDITOR role in all specified target environments.",
+      tags: "Feature",
+      operation_id: "web.v1.feature.bulk_clone",
+      responses: {
+        key: "400"
+        value: {
+          description: "Returned for bad requests that may have failed validation."
+          schema: { json_schema: { ref: ".google.rpc.Status" } }
+          examples: {
+            key: "application/json"
+            value: '{ "code": 3, "message": "invalid arguments error", "details": [] }'
+          }
+        }
+      }
+      responses: {
+        key: "401"
+        value: {
+          description: "Request could not be authenticated (authentication required)."
+          schema: { json_schema: { ref: ".google.rpc.Status" } }
+          examples: {
+            key: "application/json"
+            value: '{ "code": 16, "message": "not authenticated", "details": [] }'
+          }
+        }
+      }
+      responses: {
+        key: "404"
+        value: {
+          description: "Returned when the resource is not found."
+          schema: { json_schema: { ref: ".google.rpc.Status" } }
+          examples: {
+            key: "application/json"
+            value: '{ "code": 5, "message": "not found", "details": [] }'
+          }
+        }
+      }
+    };
+  }
 
   rpc CreateSegment(CreateSegmentRequest) returns (CreateSegmentResponse) {
     option (google.api.http) = {
@@ -1644,6 +1733,184 @@ service FeatureService {
       returns (FlagTriggerWebhookResponse) {
     option (google.api.http) = {
       post: "/webhook/triggers/{token}"
+    };
+  }
+  rpc CreateHoldoutGroup(CreateHoldoutGroupRequest)
+      returns (CreateHoldoutGroupResponse) {
+    option (google.api.http) = {
+      post: "/v1/holdout_group"
+      body: "*"
+    };
+    option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
+      summary: "Create Holdout Group"
+      description: "Create a holdout group. Requires Organization Admin."
+      tags: "Holdout Group"
+      operation_id: "web.v1.holdout_group.create"
+    };
+  }
+  rpc GetHoldoutGroup(GetHoldoutGroupRequest)
+      returns (GetHoldoutGroupResponse) {
+    option (google.api.http) = {
+      get: "/v1/holdout_group"
+    };
+    option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
+      summary: "Get Holdout Group"
+      description: "Get a holdout group. Requires Environment Viewer."
+      tags: "Holdout Group"
+      operation_id: "web.v1.holdout_group.get"
+    };
+  }
+  rpc ListHoldoutGroups(ListHoldoutGroupsRequest)
+      returns (ListHoldoutGroupsResponse) {
+    option (google.api.http) = {
+      get: "/v1/holdout_groups"
+    };
+    option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
+      summary: "List Holdout Groups"
+      description: "List holdout groups. Requires Environment Viewer."
+      tags: "Holdout Group"
+      operation_id: "web.v1.holdout_group.list"
+    };
+  }
+  rpc UpdateHoldoutGroup(UpdateHoldoutGroupRequest)
+      returns (UpdateHoldoutGroupResponse) {
+    option (google.api.http) = {
+      patch: "/v1/holdout_group"
+      body: "*"
+    };
+    option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
+      summary: "Update Holdout Group"
+      description: "Update a holdout group. Requires Organization Admin. Assignment fields are immutable."
+      tags: "Holdout Group"
+      operation_id: "web.v1.holdout_group.update"
+    };
+  }
+  rpc StartHoldoutGroup(StartHoldoutGroupRequest)
+      returns (StartHoldoutGroupResponse) {
+    option (google.api.http) = {
+      post: "/v1/holdout_group/start"
+      body: "*"
+    };
+    option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
+      summary: "Start Holdout Group"
+      description: "Start a waiting holdout group. Requires Organization Admin."
+      tags: "Holdout Group"
+      operation_id: "web.v1.holdout_group.start"
+    };
+  }
+  rpc StartHoldoutGroupAnalysis(StartHoldoutGroupAnalysisRequest)
+      returns (StartHoldoutGroupAnalysisResponse) {
+    option (google.api.http) = {
+      post: "/v1/holdout_group/start_analysis"
+      body: "*"
+    };
+    option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
+      summary: "Start Holdout Group Analysis"
+      description: "Move a running holdout group into the analysis period. Requires Organization Admin."
+      tags: "Holdout Group"
+      operation_id: "web.v1.holdout_group.start_analysis"
+    };
+  }
+  rpc StopHoldoutGroup(StopHoldoutGroupRequest)
+      returns (StopHoldoutGroupResponse) {
+    option (google.api.http) = {
+      post: "/v1/holdout_group/stop"
+      body: "*"
+    };
+    option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
+      summary: "Stop Holdout Group"
+      description: "Stop a serving holdout group. Requires Organization Admin."
+      tags: "Holdout Group"
+      operation_id: "web.v1.holdout_group.stop"
+    };
+  }
+  rpc ArchiveHoldoutGroup(ArchiveHoldoutGroupRequest)
+      returns (ArchiveHoldoutGroupResponse) {
+    option (google.api.http) = {
+      post: "/v1/holdout_group/archive"
+      body: "*"
+    };
+    option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
+      summary: "Archive Holdout Group"
+      description: "Archive a stopped holdout group. Requires Organization Admin."
+      tags: "Holdout Group"
+      operation_id: "web.v1.holdout_group.archive"
+    };
+  }
+  rpc DeleteHoldoutGroup(DeleteHoldoutGroupRequest)
+      returns (DeleteHoldoutGroupResponse) {
+    option (google.api.http) = {
+      delete: "/v1/holdout_group"
+    };
+    option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
+      summary: "Delete Holdout Group"
+      description: "Delete a holdout group that has never served. Requires Organization Admin."
+      tags: "Holdout Group"
+      operation_id: "web.v1.holdout_group.delete"
+    };
+  }
+  rpc AddHoldoutGroupFeatures(AddHoldoutGroupFeaturesRequest)
+      returns (AddHoldoutGroupFeaturesResponse) {
+    option (google.api.http) = {
+      post: "/v1/holdout_group/features"
+      body: "*"
+    };
+    option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
+      summary: "Add Holdout Group Features"
+      description: "Add target flags to a waiting or running holdout group. Requires Organization Admin."
+      tags: "Holdout Group"
+      operation_id: "web.v1.holdout_group.add_features"
+    };
+  }
+  rpc RemoveHoldoutGroupFeatures(RemoveHoldoutGroupFeaturesRequest)
+      returns (RemoveHoldoutGroupFeaturesResponse) {
+    option (google.api.http) = {
+      post: "/v1/holdout_group/remove_features"
+      body: "*"
+    };
+    option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
+      summary: "Remove Holdout Group Features"
+      description: "Remove target flags from a holdout group. Requires Organization Admin."
+      tags: "Holdout Group"
+      operation_id: "web.v1.holdout_group.remove_features"
+    };
+  }
+  rpc GetHoldoutGroupCoverageReport(GetHoldoutGroupCoverageReportRequest)
+      returns (GetHoldoutGroupCoverageReportResponse) {
+    option (google.api.http) = {
+      get: "/v1/holdout_group/coverage_report"
+    };
+    option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
+      summary: "Get Holdout Group Coverage Report"
+      description: "List the flags created during the period of a holdout group that are not targets of the group. Requires Environment Viewer."
+      tags: "Holdout Group"
+      operation_id: "web.v1.holdout_group.coverage_report.get"
+    };
+  }
+  rpc DismissHoldoutGroupCoverageEntry(DismissHoldoutGroupCoverageEntryRequest)
+      returns (DismissHoldoutGroupCoverageEntryResponse) {
+    option (google.api.http) = {
+      post: "/v1/holdout_group/coverage_report/dismiss"
+      body: "*"
+    };
+    option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
+      summary: "Dismiss Holdout Group Coverage Entry"
+      description: "Dismiss an entry of the coverage report of a holdout group with a note. Requires Organization Admin."
+      tags: "Holdout Group"
+      operation_id: "web.v1.holdout_group.coverage_report.dismiss"
+    };
+  }
+  rpc RestoreHoldoutGroupCoverageEntry(RestoreHoldoutGroupCoverageEntryRequest)
+      returns (RestoreHoldoutGroupCoverageEntryResponse) {
+    option (google.api.http) = {
+      post: "/v1/holdout_group/coverage_report/restore"
+      body: "*"
+    };
+    option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
+      summary: "Restore Holdout Group Coverage Entry"
+      description: "Undo the dismissal of an entry of the coverage report of a holdout group. Requires Organization Admin."
+      tags: "Holdout Group"
+      operation_id: "web.v1.holdout_group.coverage_report.restore"
     };
   }
 }

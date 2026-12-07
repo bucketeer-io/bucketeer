@@ -128,6 +128,7 @@
         "UserId": "ユーザーID",
         "Variation": "バリエーション",
         "VariationId": "バリエーションID",
+        "VariationValueSchema": "バリエーション値スキーマ",
         "VariationWeight": "バリエーションの重み",
         "Webhook": "Webhook",
         "WebhookURL": "Webhook URL",
@@ -140,7 +141,8 @@
         "CodeReferenceContentHash": "コードリファレンスのコンテンツハッシュ",
         "CodeReferenceRepositoryInfo": "コードリファレンスのリポジトリ情報",
         "CodeReferenceRepositoryType": "コードリファレンスのリポジトリタイプ",
-        "Team": "チーム"
+        "Team": "チーム",
+        "DataSource": "データソース"
     },
     "errors": {
         "RequiredField": "{{field_1}}は必須です",
@@ -152,7 +154,7 @@
         "InvalidArgumentNilError": "{{field}}はnullであってはなりません",
         "InvalidArgumentNotMatchFormatError": "{{field}}の形式が無効です",
         "InvalidArgumentUnknownError": "{{field}}が不明です",
-        "NotFoundError": "リクエストされた{{field_1}}が見つかりません",
+        "NotFoundError": "リクエストされた{{field}}が見つかりません",
         "InvalidArgumentError": "不正な{{field_1}}です",
         "UnauthenticatedError": "認証されていません",
         "PermissionDeniedError": "権限がありません",
@@ -178,9 +180,23 @@
         "AutoOpsInvalidVariationSize": "フィーチャーフラグのバリエーションの数が不正です",
         "AutoOpsWaitingOrRunningExperimentExists": "開始予定、もしくは実行中のエクスペリメントが存在します。作成する場合はエクスペリメントを停止してください",
         "AutoOpsProgressiveRolloutInProgress": "実行中のプログレッシブロールアウトがあります。更新する場合はプログレッシブロールアウトを停止もしくは、削除してください",
+        "VariationInUseByOffVariationError": "このバリエーションはオフバリエーションに設定されているため削除できません。先にオフバリエーションを変更してください。",
+        "VariationInUseByDefaultStrategyError": "このバリエーションはデフォルトルールで使用されているため削除できません。先にデフォルトルールを変更してください。",
+        "VariationInUseByTargetingRuleError": "このバリエーションはターゲティングルールで使用されているため削除できません。先にルールから削除してください。",
+        "VariationInUseByIndividualTargetingError": "このバリエーションは個別ターゲティングにユーザーが割り当てられているため削除できません。先に割り当てを解除してください。",
+        "VariationInUseByPrerequisiteError": "このバリエーションはフラグ「{{featureName}}」の前提条件として使用されているため削除できません。先に該当フラグの前提条件を削除してください。",
+        "VariationInUseByFeatureFlagRuleError": "このバリエーションはフラグ「{{featureName}}」のターゲティングルールで使用されているため削除できません。先に該当フラグのルールを削除してください。",
+        "VariationInUseByHoldoutError": "このバリエーションは、ホールドアウトグループ「{{holdoutGroupName}}」がホールドアウトするユーザーに返しているため削除できません。先にオーガニゼーションの管理者がフラグをグループから外す必要があります。",
         "StartAtIsAfterEndAt": "開始時間は終了時間以前を指定してください",
         "PeriodOutOfRange": "期間は過去30日以内を選択してください",
-        "ProjectDisabled": "プロジェクトが無効化されています"
+        "ProjectDisabled": "プロジェクトが無効化されています",
+        "DemoSiteNotEnabled": "デモサイトが有効化されていません",
+        "UserAlreadyInOrganization": "ユーザーは既にこのオーガニゼーションのメンバーです",
+        "TriggerAlreadyDisabled": "トリガーは既に無効化されています",
+        "ScheduledFlagChangeNotPending": "スケジュールされたフラグ変更は保留中ではありません",
+        "NotificationAlreadyPublished": "通知は既に公開されています",
+        "TagInUse": "タグが使用されているため削除できません",
+        "ProgressiveRolloutVariationsMustBeDifferent": "プログレッシブロールアウトのコントロールバリエーションとターゲットバリエーションは異なる必要があります"
     },
     "domainEvents": {
         "UnknownOperation": "不明な操作が実行されました",

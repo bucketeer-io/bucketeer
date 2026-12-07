@@ -19,15 +19,13 @@ import (
 
 	"go.uber.org/zap"
 	"google.golang.org/grpc"
-	"google.golang.org/grpc/codes"
-	"google.golang.org/grpc/status"
 
 	accountclient "github.com/bucketeer-io/bucketeer/v2/pkg/account/client"
 	"github.com/bucketeer-io/bucketeer/v2/pkg/api/api"
-	"github.com/bucketeer-io/bucketeer/v2/pkg/log"
+	"github.com/bucketeer-io/bucketeer/v2/pkg/coderef/storage"
 	"github.com/bucketeer-io/bucketeer/v2/pkg/pubsub/publisher"
 	"github.com/bucketeer-io/bucketeer/v2/pkg/role"
-	mysql "github.com/bucketeer-io/bucketeer/v2/pkg/storage/v2/mysql"
+	"github.com/bucketeer-io/bucketeer/v2/pkg/storage/v2/database"
 	accountproto "github.com/bucketeer-io/bucketeer/v2/proto/account"
 	proto "github.com/bucketeer-io/bucketeer/v2/proto/coderef"
 	eventproto "github.com/bucketeer-io/bucketeer/v2/proto/event/domain"
@@ -46,16 +44,18 @@ func WithLogger(logger *zap.Logger) Option {
 }
 
 type CodeReferenceService struct {
-	accountClient accountclient.Client
-	mysqlClient   mysql.Client
-	publisher     publisher.Publisher
-	opts          *options
-	logger        *zap.Logger
+	accountClient  accountclient.Client
+	dbClient       database.Client
+	codeRefStorage storage.CodeReferenceStorage
+	publisher      publisher.Publisher
+	opts           *options
+	logger         *zap.Logger
 }
 
 func NewCodeReferenceService(
 	ac accountclient.Client,
-	mysqlClient mysql.Client,
+	dbClient database.Client,
+	codeRefStorage storage.CodeReferenceStorage,
 	p publisher.Publisher,
 	opts ...Option,
 ) *CodeReferenceService {
@@ -66,11 +66,12 @@ func NewCodeReferenceService(
 		opt(dopts)
 	}
 	return &CodeReferenceService{
-		accountClient: ac,
-		mysqlClient:   mysqlClient,
-		publisher:     p,
-		opts:          dopts,
-		logger:        dopts.logger.Named("api"),
+		accountClient:  ac,
+		dbClient:       dbClient,
+		codeRefStorage: codeRefStorage,
+		publisher:      p,
+		opts:           dopts,
+		logger:         dopts.logger.Named("api"),
 	}
 }
 
@@ -83,7 +84,7 @@ func (s *CodeReferenceService) checkEnvironmentRole(
 	requiredRole accountproto.AccountV2_Role_Environment,
 	environmentID string,
 ) (*eventproto.Editor, error) {
-	editor, err := role.CheckEnvironmentRole(
+	return role.CheckEnvironmentRoleWithLog(
 		ctx,
 		requiredRole,
 		environmentID,
@@ -97,30 +98,9 @@ func (s *CodeReferenceService) checkEnvironmentRole(
 			}
 			return resp.Account, nil
 		},
+		s.logger,
+		statusUnauthenticated.Err(),
+		statusPermissionDenied.Err(),
+		func(err error) error { return api.NewGRPCStatus(err).Err() },
 	)
-	if err != nil {
-		switch status.Code(err) {
-		case codes.Unauthenticated:
-			s.logger.Info(
-				"Unauthenticated",
-				log.FieldsFromIncomingContext(ctx).AddFields(
-					zap.Error(err),
-					zap.String("environmentId", environmentID),
-				)...,
-			)
-			return nil, statusUnauthenticated.Err()
-		case codes.PermissionDenied:
-			s.logger.Info(
-				"Permission denied",
-				log.FieldsFromIncomingContext(ctx).AddFields(
-					zap.Error(err),
-					zap.String("environmentId", environmentID),
-				)...,
-			)
-			return nil, statusPermissionDenied.Err()
-		default:
-			return nil, api.NewGRPCStatus(err).Err()
-		}
-	}
-	return editor, nil
 }

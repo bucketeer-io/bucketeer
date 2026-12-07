@@ -18,28 +18,71 @@ env:
   pubSubRedisAddr:
   pubSubRedisPoolSize:
   pubSubRedisMinIdle:
-  mysqlUser:
-  mysqlPass:
-  mysqlHost:
-  mysqlPort: 3306
-  mysqlDbName:
+  pubSubRedisMode: auto
+  # Database configuration
+  operationalDatabase:
+    type: "mysql"
+    mysql:
+      user:
+      # Rendered into a chart-managed Secret and injected through secretKeyRef.
+      pass:
+      # Existing Secret to read the password from instead of `pass`, and the
+      # user name when `user` is empty. Leave empty to inherit
+      # global.operationalDatabase.mysql.
+      existingSecret:
+      existingSecretKey:
+      existingSecretUserKey:
+      host:
+      port: 3306
+      name:
+    postgres:
+      user:
+      # Rendered into a chart-managed Secret and injected through secretKeyRef.
+      pass:
+      # Existing Secret to read the password from instead of `pass`, and the
+      # user name when `user` is empty. Leave empty to inherit
+      # global.operationalDatabase.postgres.
+      existingSecret:
+      existingSecretKey:
+      existingSecretUserKey:
+      host:
+      port: 5432
+      name:
+      # Leave empty to inherit global.operationalDatabase.postgres.
+      sslMode:
+      sslRootCert:
+      sslCert:
+      sslKey:
   persistentRedis:
     serverName:
     addr:
     poolMaxIdle: 25
     poolMaxActive: 25
+    mode: auto
+    db: 0
+    tlsEnabled: false
+    tlsCACert: ""
+    tlsCert: ""
+    tlsKey: ""
+    tlsInsecureSkipVerify: false
   nonPersistentRedis:
     serverName:
     addr:
     poolMaxIdle: 25
     poolMaxActive: 25
+    mode: auto
+    db: 0
+    tlsEnabled: false
+    tlsCACert: ""
+    tlsCert: ""
+    tlsKey: ""
+    tlsInsecureSkipVerify: false
   bigQueryDataSet:
   bigQueryDataLocation:
   domainTopic:
   bulkSegmentUsersReceivedTopic:
   accountService: localhost:9001
   authService: localhost:9001
-  batchService: localhost:9001
   environmentService: localhost:9001
   experimentService: localhost:9001
   featureService: localhost:9001
@@ -54,21 +97,37 @@ env:
   eventCounterServicePort: 9096
   experimentServicePort: 9097
   featureServicePort: 9098
-  notificationServicePort: 9100
+  subscriptionServicePort: 9100
   pushServicePort: 9101
   webConsoleServicePort: 9102
   dashboardServicePort: 9103
   tagServicePort: 9104
   coderefServicePort: 9105
+  teamServicePort: 9107
+  insightsServicePort: 9108
+  notificationServicePort: 9110
   unifiedGatewayPort: 9106
   metricsPort: 9002
   timezone: UTC
   emailFilter:
+  prometheusURL: http://prometheus.observability.svc.cluster.local:80
   logLevel: info
+  # AI Chat configuration (optional — leave openaiApiKey empty to disable)
+  aichat:
+    openaiApiKeySecret:
+      name: ""
+      key: ""
+    openaiBaseUrl: ""
+    model: ""
+    maxTokens: 1000
+    servicePort: 9109
   googleTagManagerId:
   apiEndpoint:
+  # Show the "Get started" onboarding walkthrough entry in the dashboard navigation.
+  walkthroughEnabled: true
   accessTokenTTL: 10m
   refreshTokenTTL: 168h
+  maxSignInAge: 720h
 affinity: {}
 nodeSelector: {}
 priorityClassName: ""
@@ -94,7 +153,13 @@ tls:
     secrets:
 serviceToken:
   secret:
+# Rendered as oauth-config.json into a Secret.
 oauth:
+  # Existing Secret holding the complete OAuth configuration under the
+  # `oauth-config.json` key (same JSON shape as this block). When set, the
+  # chart mounts it instead of rendering this block. The demoSignIn values
+  # below are still published to the browser through env.js.
+  existingSecret:
   key:
     secret:
   issuer:
@@ -104,6 +169,12 @@ oauth:
     clientId:
     clientSecret:
     redirectUrls:
+    # Optional list of Google Workspace domains allowed to sign in, matched
+    # against the hosted domain ("hd") Google reports for the account, e.g.
+    # ["example.com"]. Accounts outside these domains, including consumer
+    # Google accounts, are rejected. Leave empty to accept any verified
+    # Google account.
+    allowedDomains:
   demoSignIn:
     enabled:
     email:
@@ -115,7 +186,6 @@ oauth:
     isSystemAdmin:
 webhook:
   baseURL:
-  kmsResourceName:
 envoy:
   image:
     repository: envoyproxy/envoy

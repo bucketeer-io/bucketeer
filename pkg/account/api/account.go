@@ -16,7 +16,6 @@ package api
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"strconv"
 	"strings"
@@ -32,7 +31,6 @@ import (
 	domainevent "github.com/bucketeer-io/bucketeer/v2/pkg/domainevent/domain"
 	"github.com/bucketeer-io/bucketeer/v2/pkg/log"
 	"github.com/bucketeer-io/bucketeer/v2/pkg/storage"
-	"github.com/bucketeer-io/bucketeer/v2/pkg/storage/v2/mysql"
 	tagdomain "github.com/bucketeer-io/bucketeer/v2/pkg/tag/domain"
 	teamdomain "github.com/bucketeer-io/bucketeer/v2/pkg/team/domain"
 	accountproto "github.com/bucketeer-io/bucketeer/v2/proto/account"
@@ -64,6 +62,18 @@ func (s *AccountService) CreateAccountV2(
 		)
 		return nil, err
 	}
+	if err := s.checkOrganizationRoleWithinEditorAuthority(
+		ctx,
+		editor,
+		req.OrganizationId,
+		req.Email,
+		req.OrganizationRole,
+	); err != nil {
+		return nil, err
+	}
+	if err := s.checkEnvironmentRolesInOrganization(ctx, req.OrganizationId, req.EnvironmentRoles); err != nil {
+		return nil, err
+	}
 	account := domain.NewAccountV2(
 		req.Email,
 		req.Name,
@@ -78,7 +88,7 @@ func (s *AccountService) CreateAccountV2(
 		req.EnvironmentRoles,
 	)
 	var createAccountEvent *eventproto.Event
-	err = s.mysqlClient.RunInTransactionV2(ctx, func(contextWithTx context.Context, _ mysql.Transaction) error {
+	err = s.dbClient.RunInTransactionV2(ctx, func(contextWithTx context.Context) error {
 		createAccountEvent, err = domainevent.NewAdminEvent(
 			editor,
 			eventproto.Event_ACCOUNT,
@@ -97,6 +107,7 @@ func (s *AccountService) CreateAccountV2(
 				CreatedAt:        account.CreatedAt,
 				UpdatedAt:        account.UpdatedAt,
 			},
+			account.OrganizationId,
 			account,
 			nil,
 		)
@@ -107,7 +118,7 @@ func (s *AccountService) CreateAccountV2(
 		if err != nil {
 			return err
 		}
-		return s.adminAuditLogStorage.CreateAdminAuditLog(
+		return s.auditLogStorage.CreateAuditLog(
 			contextWithTx,
 			domainauditlog.NewAuditLog(createAccountEvent, storage.AdminEnvironmentID),
 		)
@@ -237,6 +248,12 @@ func (s *AccountService) UpdateAccountV2(
 		accountproto.AccountV2_Role_Organization_ADMIN,
 		req.OrganizationId,
 	)
+	// selfServiceUpdate is true when the caller is not an organization admin and is
+	// only permitted to edit their own account. Such callers may change profile
+	// fields but must never change privilege fields (organization role, environment
+	// roles, disabled state); otherwise any member could promote themselves to
+	// owner.
+	selfServiceUpdate := false
 	if err != nil {
 		// If not admin, check if user is updating their own account
 		editor, err = s.checkOrganizationRole(
@@ -250,11 +267,70 @@ func (s *AccountService) UpdateAccountV2(
 		if editor.Email != req.Email {
 			return nil, statusPermissionDenied.Err()
 		}
+		selfServiceUpdate = true
 	}
 
 	err = validateUpdateAccountV2Request(req)
 	if err != nil {
 		return nil, err
+	}
+
+	existing, err := s.getAccountV2(ctx, req.Email, req.OrganizationId)
+	if err != nil {
+		return nil, err
+	}
+	organizationRole := req.OrganizationRole
+	environmentRoles := req.EnvironmentRoles
+	disabled := req.Disabled
+	if selfServiceUpdate {
+		if selfServicePrivilegeChangeAttempted(existing, req) {
+			s.logger.Warn(
+				"Rejected self-service account update attempting to change privilege fields",
+				log.FieldsFromIncomingContext(ctx).AddFields(
+					zap.String("organizationID", req.OrganizationId),
+					zap.String("email", req.Email),
+				)...,
+			)
+			return nil, statusPermissionDenied.Err()
+		}
+		organizationRole = nil
+		environmentRoles = nil
+		disabled = nil
+	} else {
+		// Admins may only manage accounts up to their own organization role, both
+		// the account's current role and the role being assigned. Disabling the
+		// organization owner's account or changing its organization role is
+		// rejected regardless of the caller.
+		if err := s.checkOrganizationRoleWithinEditorAuthority(
+			ctx,
+			editor,
+			req.OrganizationId,
+			req.Email,
+			existing.OrganizationRole,
+		); err != nil {
+			return nil, err
+		}
+		if req.OrganizationRole != nil {
+			if err := s.checkOrganizationRoleWithinEditorAuthority(
+				ctx,
+				editor,
+				req.OrganizationId,
+				req.Email,
+				req.OrganizationRole.Role,
+			); err != nil {
+				return nil, err
+			}
+		}
+		disabling := req.Disabled != nil && req.Disabled.Value
+		changingRole := req.OrganizationRole != nil && req.OrganizationRole.Role != existing.OrganizationRole
+		if disabling || changingRole {
+			if err := s.checkNotOrganizationOwner(ctx, req.OrganizationId, existing); err != nil {
+				return nil, err
+			}
+		}
+		if err := s.checkEnvironmentRolesInOrganization(ctx, req.OrganizationId, environmentRoles); err != nil {
+			return nil, err
+		}
 	}
 	updatedAccountPb, err := s.updateAccountV2NoCommandMysql(
 		ctx,
@@ -269,9 +345,9 @@ func (s *AccountService) UpdateAccountV2(
 		req.Avatar,
 		req.Tags,
 		req.TeamChanges,
-		req.OrganizationRole,
-		req.EnvironmentRoles,
-		req.Disabled,
+		organizationRole,
+		environmentRoles,
+		disabled,
 	)
 	if err != nil {
 		if errors.Is(err, v2as.ErrAccountNotFound) || errors.Is(err, v2as.ErrAccountUnexpectedAffectedRows) {
@@ -409,6 +485,22 @@ func (s *AccountService) DisableAccountV2(
 		)
 		return nil, err
 	}
+	target, err := s.getAccountV2(ctx, req.Email, req.OrganizationId)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.checkOrganizationRoleWithinEditorAuthority(
+		ctx,
+		editor,
+		req.OrganizationId,
+		req.Email,
+		target.OrganizationRole,
+	); err != nil {
+		return nil, err
+	}
+	if err := s.checkNotOrganizationOwner(ctx, req.OrganizationId, target); err != nil {
+		return nil, err
+	}
 	accountV2Pb, err := s.updateAccountV2NoCommandMysql(
 		ctx,
 		editor,
@@ -445,19 +537,23 @@ func (s *AccountService) DisableAccountV2(
 	}, nil
 }
 
+// updateAccountV2MySQL applies commands to the editor's own account. The account
+// is loaded through the environment the editor was authorized against, so the
+// write stays in the organization that owns that environment instead of an
+// organization named by the request.
 func (s *AccountService) updateAccountV2MySQL(
 	ctx context.Context,
 	editor *eventproto.Editor,
 	commands []command.Command,
-	email, organizationID string,
+	environmentID string,
 ) (*accountproto.AccountV2, error) {
 	var updatedAccountPb *accountproto.AccountV2
-	err := s.mysqlClient.RunInTransactionV2(ctx, func(contextWithTx context.Context, _ mysql.Transaction) error {
-		account, err := s.accountStorage.GetAccountV2(contextWithTx, email, organizationID)
+	err := s.dbClient.RunInTransactionV2(ctx, func(contextWithTx context.Context) error {
+		account, err := s.getEditorAccountV2(contextWithTx, editor.Email, environmentID)
 		if err != nil {
 			return err
 		}
-		handler, err := command.NewAccountV2CommandHandler(editor, account, s.publisher, organizationID)
+		handler, err := command.NewAccountV2CommandHandler(editor, account, s.publisher, account.OrganizationId)
 		if err != nil {
 			return err
 		}
@@ -470,6 +566,25 @@ func (s *AccountService) updateAccountV2MySQL(
 		return s.accountStorage.UpdateAccountV2(contextWithTx, account)
 	})
 	return updatedAccountPb, err
+}
+
+// getEditorAccountV2 returns the editor's account for the given environment.
+// System admin accounts belong to the system admin organization and have no
+// row in the organizations they view, so they are loaded from there first.
+// Any other account is loaded through the environment, which resolves to the
+// editor's account in the organization that owns it.
+func (s *AccountService) getEditorAccountV2(
+	ctx context.Context,
+	email, environmentID string,
+) (*domain.AccountV2, error) {
+	account, err := s.accountStorage.GetSystemAdminAccountV2(ctx, email)
+	if err == nil {
+		return account, nil
+	}
+	if !errors.Is(err, v2as.ErrSystemAdminAccountNotFound) {
+		return nil, err
+	}
+	return s.accountStorage.GetAccountV2ByEnvironmentID(ctx, email, environmentID)
 }
 
 // updateAccountV2NoCommandMysql updates account properties, if the value is nil, it will not be updated.
@@ -487,7 +602,7 @@ func (s *AccountService) updateAccountV2NoCommandMysql(
 ) (*accountproto.AccountV2, error) {
 	var updatedAccountPb *accountproto.AccountV2
 	var updateAccountV2Event *eventproto.Event
-	err := s.mysqlClient.RunInTransactionV2(ctx, func(contextWithTx context.Context, _ mysql.Transaction) error {
+	err := s.dbClient.RunInTransactionV2(ctx, func(contextWithTx context.Context) error {
 		account, err := s.accountStorage.GetAccountV2(contextWithTx, email, organizationID)
 		if err != nil {
 			return err
@@ -517,6 +632,7 @@ func (s *AccountService) updateAccountV2NoCommandMysql(
 				Email:          updated.Email,
 				OrganizationId: updated.OrganizationId,
 			},
+			updated.OrganizationId,
 			updated,
 			account,
 		)
@@ -528,7 +644,7 @@ func (s *AccountService) updateAccountV2NoCommandMysql(
 		if err != nil {
 			return err
 		}
-		return s.adminAuditLogStorage.CreateAdminAuditLog(
+		return s.auditLogStorage.CreateAuditLog(
 			contextWithTx,
 			domainauditlog.NewAuditLog(updateAccountV2Event, storage.AdminEnvironmentID),
 		)
@@ -573,12 +689,29 @@ func (s *AccountService) DeleteAccountV2(
 		)
 		return nil, err
 	}
-	err = s.mysqlClient.RunInTransactionV2(ctx, func(contextWithTx context.Context, _ mysql.Transaction) error {
+	target, err := s.getAccountV2(ctx, req.Email, req.OrganizationId)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.checkOrganizationRoleWithinEditorAuthority(
+		ctx,
+		editor,
+		req.OrganizationId,
+		req.Email,
+		target.OrganizationRole,
+	); err != nil {
+		return nil, err
+	}
+	if err := s.checkNotOrganizationOwner(ctx, req.OrganizationId, target); err != nil {
+		return nil, err
+	}
+	var deleteAccountV2Event *eventproto.Event
+	err = s.dbClient.RunInTransactionV2(ctx, func(contextWithTx context.Context) error {
 		account, err := s.accountStorage.GetAccountV2(contextWithTx, req.Email, req.OrganizationId)
 		if err != nil {
 			return err
 		}
-		deleteAccountV2Event, err := domainevent.NewAdminEvent(
+		deleteAccountV2Event, err = domainevent.NewAdminEvent(
 			editor,
 			eventproto.Event_ACCOUNT,
 			account.Email,
@@ -587,13 +720,11 @@ func (s *AccountService) DeleteAccountV2(
 				Email:          account.Email,
 				OrganizationId: account.OrganizationId,
 			},
+			account.OrganizationId,
 			nil,     // Current state: entity no longer exists
 			account, // Previous state: what was deleted
 		)
 		if err != nil {
-			return err
-		}
-		if err = s.publisher.Publish(ctx, deleteAccountV2Event); err != nil {
 			return err
 		}
 		return s.accountStorage.DeleteAccountV2(contextWithTx, account)
@@ -612,6 +743,17 @@ func (s *AccountService) DeleteAccountV2(
 		)
 		return nil, api.NewGRPCStatus(err).Err()
 	}
+	if err = s.publisher.Publish(ctx, deleteAccountV2Event); err != nil {
+		s.logger.Error(
+			"Failed to publish delete account event",
+			log.FieldsFromIncomingContext(ctx).AddFields(
+				zap.Error(err),
+				zap.String("organizationID", req.OrganizationId),
+				zap.String("email", req.Email),
+			)...,
+		)
+		return nil, statusInternal.Err()
+	}
 	return &accountproto.DeleteAccountV2Response{}, nil
 }
 
@@ -619,7 +761,7 @@ func (s *AccountService) GetAccountV2(
 	ctx context.Context,
 	req *accountproto.GetAccountV2Request,
 ) (*accountproto.GetAccountV2Response, error) {
-	_, err := s.checkOrganizationRole(
+	editor, err := s.checkOrganizationRole(
 		ctx,
 		accountproto.AccountV2_Role_Organization_MEMBER,
 		req.OrganizationId,
@@ -641,6 +783,12 @@ func (s *AccountService) GetAccountV2(
 	account, err := s.getAccountV2(ctx, req.Email, req.OrganizationId)
 	if err != nil {
 		return nil, err
+	}
+	if !canReadAccount(editor, account.AccountV2) &&
+		!s.isOwnAccount(ctx, account.AccountV2, func() (*domain.AccountV2, error) {
+			return s.accountStorage.GetAccountV2(ctx, editor.Email, req.OrganizationId)
+		}) {
+		return nil, s.accountNotVisible(ctx, editor, req.OrganizationId, req.Email)
 	}
 	return &accountproto.GetAccountV2Response{Account: account.AccountV2}, nil
 }
@@ -671,7 +819,7 @@ func (s *AccountService) GetAccountV2ByEnvironmentID(
 	ctx context.Context,
 	req *accountproto.GetAccountV2ByEnvironmentIDRequest,
 ) (*accountproto.GetAccountV2ByEnvironmentIDResponse, error) {
-	_, err := s.checkOrganizationRoleByEnvironmentID(
+	editor, err := s.checkOrganizationRoleByEnvironmentID(
 		ctx,
 		accountproto.AccountV2_Role_Organization_MEMBER,
 		req.EnvironmentId,
@@ -690,11 +838,114 @@ func (s *AccountService) GetAccountV2ByEnvironmentID(
 		)
 		return nil, err
 	}
+	// A member may only look accounts up through an environment they have
+	// access to.
+	if !canReadAccountsInEnvironment(editor, req.EnvironmentId) {
+		return nil, s.accountNotVisible(ctx, editor, req.EnvironmentId, req.Email)
+	}
 	account, err := s.getAccountV2ByEnvironmentID(ctx, req.Email, req.EnvironmentId)
 	if err != nil {
 		return nil, err
 	}
+	if !canReadAccount(editor, account.AccountV2) &&
+		!s.isOwnAccount(ctx, account.AccountV2, func() (*domain.AccountV2, error) {
+			return s.accountStorage.GetAccountV2ByEnvironmentID(ctx, editor.Email, req.EnvironmentId)
+		}) {
+		return nil, s.accountNotVisible(ctx, editor, req.EnvironmentId, req.Email)
+	}
 	return &accountproto.GetAccountV2ByEnvironmentIDResponse{Account: account.AccountV2}, nil
+}
+
+// isOwnAccount reports whether the account is the caller's own. The caller's
+// stored account is resolved with the given lookup and the stored emails are
+// compared exactly: the token's spelling does not matter on a case-insensitive
+// store, and two accounts differing only by case stay apart on a
+// case-sensitive one.
+func (s *AccountService) isOwnAccount(
+	ctx context.Context,
+	account *accountproto.AccountV2,
+	lookupSelf func() (*domain.AccountV2, error),
+) bool {
+	self, err := lookupSelf()
+	if err != nil {
+		if !errors.Is(err, v2as.ErrAccountNotFound) {
+			s.logger.Error(
+				"Failed to get the caller's account",
+				log.FieldsFromIncomingContext(ctx).AddFields(zap.Error(err))...,
+			)
+		}
+		return false
+	}
+	return self.Email == account.Email
+}
+
+// accountNotVisible logs a read of an account the editor may not see and
+// returns the not-found error used for unknown accounts, so the read does not
+// reveal whether the account exists.
+func (s *AccountService) accountNotVisible(
+	ctx context.Context,
+	editor *eventproto.Editor,
+	scope, email string,
+) error {
+	s.logger.Warn(
+		"Rejected a read of an account outside the member's environments",
+		log.FieldsFromIncomingContext(ctx).AddFields(
+			zap.String("editor", editor.Email),
+			zap.String("scope", scope),
+			zap.String("email", email),
+		)...,
+	)
+	return statusAccountNotFound.Err()
+}
+
+// canReadAllAccounts reports whether the editor reads the organization's
+// accounts without restriction: system admins, organization admins and owners.
+func canReadAllAccounts(editor *eventproto.Editor) bool {
+	return editor.IsAdmin || editor.OrganizationRole >= accountproto.AccountV2_Role_Organization_ADMIN
+}
+
+// hasEnvironmentAccess reports whether the editor holds a role granting
+// access to the environment. An UNASSIGNED entry grants none.
+func hasEnvironmentAccess(editor *eventproto.Editor, environmentID string) bool {
+	for _, role := range editor.EnvironmentRoles {
+		if role.EnvironmentId == environmentID &&
+			role.Role != accountproto.AccountV2_Role_Environment_UNASSIGNED {
+			return true
+		}
+	}
+	return false
+}
+
+// canReadAccountsInEnvironment reports whether the editor may read accounts
+// through the given environment. Members need access to it.
+func canReadAccountsInEnvironment(editor *eventproto.Editor, environmentID string) bool {
+	return canReadAllAccounts(editor) || hasEnvironmentAccess(editor, environmentID)
+}
+
+// canReadAccount reports whether the editor may read a single account other
+// than their own, which isOwnAccount covers. This is the read policy for
+// organization members: they may read the organization's admins and owners,
+// and any account holding a role in an environment they have access to,
+// whatever that role is. Admins, owners and system admins may read every
+// account.
+func canReadAccount(editor *eventproto.Editor, account *accountproto.AccountV2) bool {
+	if canReadAllAccounts(editor) {
+		return true
+	}
+	if account.OrganizationRole >= accountproto.AccountV2_Role_Organization_ADMIN {
+		return true
+	}
+	for _, accountRole := range account.EnvironmentRoles {
+		// The account must hold access to the shared environment as well; an
+		// UNASSIGNED entry on it grants none.
+		if accountRole.Role == accountproto.AccountV2_Role_Environment_UNASSIGNED {
+			continue
+		}
+		if hasEnvironmentAccess(editor, accountRole.EnvironmentId) {
+			return true
+		}
+	}
+	return false
 }
 
 func (s *AccountService) getAccountV2ByEnvironmentID(
@@ -741,133 +992,7 @@ func (s *AccountService) ListAccountsV2(
 		}
 	}
 
-	var filters = []*mysql.FilterV2{
-		{
-			Column:   "organization_id",
-			Operator: mysql.OperatorEqual,
-			Value:    req.OrganizationId,
-		},
-	}
-	if req.Disabled != nil {
-		filters = append(filters, &mysql.FilterV2{
-			Column:   "disabled",
-			Operator: mysql.OperatorEqual,
-			Value:    req.Disabled.Value,
-		})
-	}
-	tagValues := make([]interface{}, 0, len(req.Tags))
-	for _, tag := range req.Tags {
-		tagValues = append(tagValues, tag)
-	}
-	teamValues := make([]interface{}, 0, len(req.Teams))
-	for _, team := range req.Teams {
-		teamValues = append(teamValues, team)
-	}
-	var jsonFilters []*mysql.JSONFilter
-	if len(tagValues) > 0 {
-		jsonFilters = append(
-			jsonFilters,
-			&mysql.JSONFilter{
-				Column: "tags",
-				Func:   mysql.JSONContainsString,
-				Values: tagValues,
-			})
-	}
-	if len(teamValues) > 0 {
-		jsonFilters = append(
-			jsonFilters,
-			&mysql.JSONFilter{
-				Column: "teams",
-				Func:   mysql.JSONContainsString,
-				Values: teamValues,
-			})
-	}
-
-	if req.OrganizationRole != nil {
-		filters = append(filters, &mysql.FilterV2{
-			Column:   "organization_role",
-			Operator: mysql.OperatorEqual,
-			Value:    req.OrganizationRole.Value,
-		})
-	}
-
-	type EnvironmentRole struct {
-		EnvironmentID *string `json:"environment_id"`
-		Role          *int32  `json:"role"`
-	}
-
-	orFilters := make([]*mysql.OrFilter, 0)
-	if len(requestEnvironmentRoles) == 0 {
-		values := make([]interface{}, 1)
-		envRole := &EnvironmentRole{}
-		if req.EnvironmentId != nil {
-			envRole.EnvironmentID = &req.EnvironmentId.Value
-		}
-		if req.EnvironmentRole != nil {
-			envRole.Role = &req.EnvironmentRole.Value
-		}
-		jsonValues, err := json.Marshal(envRole)
-		if err != nil {
-			s.logger.Error(
-				"Failed to marshal environment role",
-				log.FieldsFromIncomingContext(ctx).AddFields(zap.Error(err))...,
-			)
-			return nil, api.NewGRPCStatus(err).Err()
-		}
-		values = append(values, string(jsonValues))
-
-		if values[0] != nil && values[0] != "" {
-			jsonFilters = append(
-				jsonFilters,
-				&mysql.JSONFilter{
-					Column: "environment_roles",
-					Func:   mysql.JSONContainsJSON,
-					Values: values,
-				})
-		}
-	} else {
-		orWhereParts := make([]mysql.WherePart, 0)
-		for _, r := range requestEnvironmentRoles {
-			envRole := &EnvironmentRole{
-				EnvironmentID: &r.EnvironmentId,
-				Role:          (*int32)(&r.Role),
-			}
-			jsonValues, err := json.Marshal(envRole)
-			if err != nil {
-				s.logger.Error(
-					"Failed to marshal environment role",
-					log.FieldsFromIncomingContext(ctx).AddFields(zap.Error(err))...,
-				)
-				return nil, api.NewGRPCStatus(err).Err()
-			}
-			orWhereParts = append(orWhereParts, &mysql.JSONFilter{
-				Column: "environment_roles",
-				Func:   mysql.JSONContainsJSON,
-				Values: []interface{}{string(jsonValues)},
-			})
-		}
-		orWhereParts = append(
-			orWhereParts,
-			mysql.NewFilter("organization_role", ">=", accountproto.AccountV2_Role_Organization_ADMIN),
-		)
-		orFilters = append(orFilters, &mysql.OrFilter{
-			Queries: orWhereParts,
-		})
-	}
-
-	var searchQuery *mysql.SearchQuery
-	if req.SearchKeyword != "" {
-		searchQuery = &mysql.SearchQuery{
-			Columns: []string{"email", "first_name", "last_name"},
-			Keyword: req.SearchKeyword,
-		}
-	}
-	orders, err := s.newAccountV2ListOrders(req.OrderBy, req.OrderDirection)
-	if err != nil {
-		s.logger.Error(
-			"Invalid argument",
-			log.FieldsFromIncomingContext(ctx).AddFields(zap.Error(err))...,
-		)
+	if err := validateListPagination(req.PageSize, req.Cursor); err != nil {
 		return nil, err
 	}
 	limit := int(req.PageSize)
@@ -875,23 +1000,58 @@ func (s *AccountService) ListAccountsV2(
 	if cursor == "" {
 		cursor = "0"
 	}
-	offset, err := strconv.Atoi(cursor)
-	if err != nil {
-		return nil, statusInvalidCursor.Err()
+	if editor.OrganizationRole == accountproto.AccountV2_Role_Organization_MEMBER &&
+		len(requestEnvironmentRoles) == 0 {
+		// The member has no role matching the requested environment, so there
+		// is nothing to list. The storage treats an empty environment role
+		// filter as the unrestricted admin filter, which would return every
+		// account in the organization.
+		// The storage is not queried, so apply the order validation it would
+		// have performed to keep rejecting invalid requests.
+		if _, ok := accountproto.ListAccountsV2Request_OrderBy_name[int32(req.OrderBy)]; !ok {
+			return nil, statusInvalidOrderBy.Err()
+		}
+		return &accountproto.ListAccountsV2Response{Accounts: []*accountproto.AccountV2{}, Cursor: cursor}, nil
 	}
-	options := &mysql.ListOptions{
-		Limit:       limit,
-		Filters:     filters,
-		Offset:      offset,
-		JSONFilters: jsonFilters,
-		SearchQuery: searchQuery,
-		OrFilters:   orFilters,
-		Orders:      orders,
-		NullFilters: nil,
-		InFilters:   nil,
+
+	params := v2as.ListAccountsV2Params{
+		OrganizationID:   req.OrganizationId,
+		SearchKeyword:    req.SearchKeyword,
+		OrderBy:          req.OrderBy,
+		OrderDirection:   req.OrderDirection,
+		PageSize:         limit,
+		Cursor:           cursor,
+		EnvironmentRoles: requestEnvironmentRoles,
 	}
-	accounts, nextCursor, totalCount, err := s.accountStorage.ListAccountsV2(ctx, options)
+	if req.Disabled != nil {
+		disabled := req.Disabled.Value
+		params.Disabled = &disabled
+	}
+	if len(req.Tags) > 0 {
+		params.Tags = req.Tags
+	}
+	if len(req.Teams) > 0 {
+		params.Teams = req.Teams
+	}
+	if req.OrganizationRole != nil {
+		orgRole := req.OrganizationRole.Value
+		params.OrganizationRole = &orgRole
+	}
+	// Only set EnvironmentID/EnvironmentRole when user is not a member with restricted roles
+	if len(requestEnvironmentRoles) == 0 {
+		if req.EnvironmentId != nil {
+			params.EnvironmentID = &req.EnvironmentId.Value
+		}
+		if req.EnvironmentRole != nil {
+			params.EnvironmentRole = &req.EnvironmentRole.Value
+		}
+	}
+
+	accounts, nextCursor, totalCount, err := s.accountStorage.ListAccountsV2(ctx, params)
 	if err != nil {
+		if errors.Is(err, v2as.ErrInvalidOrderBy) {
+			return nil, statusInvalidOrderBy.Err()
+		}
 		s.logger.Error(
 			"Failed to list accounts",
 			log.FieldsFromIncomingContext(ctx).AddFields(
@@ -908,6 +1068,12 @@ func (s *AccountService) ListAccountsV2(
 	}, nil
 }
 
+// constructEnvironmentRoles returns the environment filter a member's list is
+// scoped to: one entry per environment the member has a role in, narrowed to
+// the requested environment when one is given. The entry's role is the
+// requested role filter, or UNASSIGNED to match any role, so a member sees
+// every account of their environments and not only the ones holding the
+// member's own role. An empty result means the member has nothing to list.
 func (s *AccountService) constructEnvironmentRoles(
 	req *accountproto.ListAccountsV2Request,
 	editor *eventproto.Editor,
@@ -917,59 +1083,202 @@ func (s *AccountService) constructEnvironmentRoles(
 	if len(editor.EnvironmentRoles) == 0 {
 		return nil, nil
 	}
-
-	if req.EnvironmentId != nil && req.EnvironmentRole != nil {
-		for _, role := range editor.EnvironmentRoles {
-			if role.EnvironmentId == req.EnvironmentId.Value &&
-				role.Role == accountproto.AccountV2_Role_Environment(req.EnvironmentRole.Value) {
-				requestEnvironmentRoles = append(requestEnvironmentRoles, role)
-				break
-			}
+	roleFilter := accountproto.AccountV2_Role_Environment_UNASSIGNED
+	if req.EnvironmentRole != nil {
+		roleFilter = accountproto.AccountV2_Role_Environment(req.EnvironmentRole.Value)
+	}
+	for _, role := range editor.EnvironmentRoles {
+		// An UNASSIGNED entry grants no access to its environment.
+		if role.Role == accountproto.AccountV2_Role_Environment_UNASSIGNED {
+			continue
 		}
-	} else if req.EnvironmentId != nil && req.EnvironmentRole == nil {
-		for _, role := range editor.EnvironmentRoles {
-			if role.EnvironmentId == req.EnvironmentId.Value {
-				requestEnvironmentRoles = append(requestEnvironmentRoles, role)
-				break
-			}
+		if req.EnvironmentId != nil && role.EnvironmentId != req.EnvironmentId.Value {
+			continue
 		}
-	} else {
-		requestEnvironmentRoles = append(requestEnvironmentRoles, editor.EnvironmentRoles...)
+		requestEnvironmentRoles = append(requestEnvironmentRoles, &accountproto.AccountV2_EnvironmentRole{
+			EnvironmentId: role.EnvironmentId,
+			Role:          roleFilter,
+		})
 	}
 	return requestEnvironmentRoles, nil
 }
 
-func (s *AccountService) newAccountV2ListOrders(
-	orderBy accountproto.ListAccountsV2Request_OrderBy,
-	orderDirection accountproto.ListAccountsV2Request_OrderDirection,
-) ([]*mysql.Order, error) {
-	var column string
-	switch orderBy {
-	case accountproto.ListAccountsV2Request_DEFAULT,
-		accountproto.ListAccountsV2Request_EMAIL:
-		column = "email"
-	case accountproto.ListAccountsV2Request_CREATED_AT:
-		column = "created_at"
-	case accountproto.ListAccountsV2Request_UPDATED_AT:
-		column = "updated_at"
-	case accountproto.ListAccountsV2Request_ORGANIZATION_ROLE:
-		column = "organization_role"
-	case accountproto.ListAccountsV2Request_ENVIRONMENT_COUNT:
-		column = "environment_count"
-	case accountproto.ListAccountsV2Request_LAST_SEEN:
-		column = "last_seen"
-	case accountproto.ListAccountsV2Request_STATE:
-		column = "disabled"
-	case accountproto.ListAccountsV2Request_TAGS:
-		column = "tags"
-	case accountproto.ListAccountsV2Request_TEAMS:
-		column = "teams"
-	default:
-		return nil, statusInvalidOrderBy.Err()
+// canManageOrganizationRole reports whether the editor may assign the given
+// organization role or act on an account that holds it. Organization roles are
+// ordered MEMBER < ADMIN < OWNER and an editor may only manage roles up to
+// their own, so an admin cannot create, promote, disable or delete an owner.
+// System admins are not bound by the hierarchy.
+// A public API key acts as its maintainer but does not inherit the
+// maintainer's ownership: the owner role can neither be granted nor acted on
+// with an API key, whatever the maintainer's role is.
+func canManageOrganizationRole(
+	editor *eventproto.Editor,
+	role accountproto.AccountV2_Role_Organization,
+) bool {
+	if editor.PublicApiEditor != nil && role == accountproto.AccountV2_Role_Organization_OWNER {
+		return false
 	}
-	direction := mysql.OrderDirectionAsc
-	if orderDirection == accountproto.ListAccountsV2Request_DESC {
-		direction = mysql.OrderDirectionDesc
+	if editor.IsAdmin {
+		return true
 	}
-	return []*mysql.Order{mysql.NewOrder(column, direction)}, nil
+	return role <= editor.OrganizationRole
+}
+
+// checkOrganizationRoleWithinEditorAuthority rejects a request that assigns, or
+// acts on an account holding, an organization role above the editor's own.
+func (s *AccountService) checkOrganizationRoleWithinEditorAuthority(
+	ctx context.Context,
+	editor *eventproto.Editor,
+	organizationID, email string,
+	role accountproto.AccountV2_Role_Organization,
+) error {
+	if canManageOrganizationRole(editor, role) {
+		return nil
+	}
+	s.logger.Warn(
+		"Rejected account change involving an organization role above the editor's",
+		log.FieldsFromIncomingContext(ctx).AddFields(
+			zap.String("organizationID", organizationID),
+			zap.String("email", email),
+			zap.String("role", role.String()),
+			zap.String("editorRole", editor.OrganizationRole.String()),
+		)...,
+	)
+	return statusPermissionDenied.Err()
+}
+
+// checkNotOrganizationOwner rejects disabling, deleting or changing the
+// organization role of the account referenced by the organization's owner email.
+// Ownership has to be transferred through the organization update first so the
+// organization always keeps an active owner with the OWNER role.
+// The owner email is stored as it was typed when ownership was set, and account
+// lookups follow the database's matching rules (e.g. case-insensitive collation),
+// so instead of comparing raw strings the owner email is resolved to its account
+// and the stored emails of the two accounts are compared.
+func (s *AccountService) checkNotOrganizationOwner(
+	ctx context.Context,
+	organizationID string,
+	target *domain.AccountV2,
+) error {
+	organization, err := s.getOrganization(ctx, organizationID)
+	if err != nil {
+		s.logger.Error(
+			"Failed to get organization",
+			log.FieldsFromIncomingContext(ctx).AddFields(
+				zap.Error(err),
+				zap.String("organizationID", organizationID),
+				zap.String("email", target.Email),
+			)...,
+		)
+		return api.NewGRPCStatus(err).Err()
+	}
+	owner, err := s.accountStorage.GetAccountV2(ctx, organization.OwnerEmail, organizationID)
+	if err != nil {
+		if errors.Is(err, v2as.ErrAccountNotFound) {
+			// The owner email does not reference an account in this organization,
+			// so there is no owner account to protect.
+			return nil
+		}
+		s.logger.Error(
+			"Failed to get organization owner account",
+			log.FieldsFromIncomingContext(ctx).AddFields(
+				zap.Error(err),
+				zap.String("organizationID", organizationID),
+				zap.String("email", target.Email),
+			)...,
+		)
+		return api.NewGRPCStatus(err).Err()
+	}
+	if owner.Email != target.Email {
+		return nil
+	}
+	s.logger.Warn(
+		"Rejected disabling, deleting or changing the role of the organization owner account",
+		log.FieldsFromIncomingContext(ctx).AddFields(
+			zap.String("organizationID", organizationID),
+			zap.String("email", target.Email),
+		)...,
+	)
+	return statusPermissionDenied.Err()
+}
+
+func selfServicePrivilegeChangeAttempted(
+	existing *domain.AccountV2,
+	req *accountproto.UpdateAccountV2Request,
+) bool {
+	if req.OrganizationRole != nil &&
+		req.OrganizationRole.Role != existing.OrganizationRole {
+		return true
+	}
+	if req.Disabled != nil && req.Disabled.Value != existing.Disabled {
+		return true
+	}
+	if len(req.EnvironmentRoles) > 0 &&
+		!environmentRolesEqual(req.EnvironmentRoles, existing.EnvironmentRoles) {
+		return true
+	}
+	return false
+}
+
+func environmentRolesEqual(
+	requested, existing []*accountproto.AccountV2_EnvironmentRole,
+) bool {
+	if len(requested) != len(existing) {
+		return false
+	}
+	existingByEnv := make(map[string]accountproto.AccountV2_Role_Environment, len(existing))
+	for _, r := range existing {
+		existingByEnv[r.EnvironmentId] = r.Role
+	}
+	for _, r := range requested {
+		role, ok := existingByEnv[r.EnvironmentId]
+		if !ok || role != r.Role {
+			return false
+		}
+	}
+	return true
+}
+
+// checkEnvironmentRolesInOrganization rejects environment roles that refer to
+// environments outside the organization. Such a role never grants access,
+// because environment access is resolved through the environment's own
+// organization, but it would be stored and shown as if it did. Archived
+// environments are accepted so existing roles can be kept on update.
+func (s *AccountService) checkEnvironmentRolesInOrganization(
+	ctx context.Context,
+	organizationID string,
+	environmentRoles []*accountproto.AccountV2_EnvironmentRole,
+) error {
+	if len(environmentRoles) == 0 {
+		return nil
+	}
+	environments, err := s.listEnvironmentsByOrganizationIDWithArchived(ctx, organizationID, nil)
+	if err != nil {
+		s.logger.Error(
+			"Failed to list the organization's environments",
+			log.FieldsFromIncomingContext(ctx).AddFields(
+				zap.Error(err),
+				zap.String("organizationID", organizationID),
+			)...,
+		)
+		return api.NewGRPCStatus(err).Err()
+	}
+	environmentIDs := make(map[string]struct{}, len(environments))
+	for _, environment := range environments {
+		environmentIDs[environment.Id] = struct{}{}
+	}
+	for _, environmentRole := range environmentRoles {
+		if _, ok := environmentIDs[environmentRole.EnvironmentId]; ok {
+			continue
+		}
+		s.logger.Warn(
+			"Rejected an environment role for an environment outside the organization",
+			log.FieldsFromIncomingContext(ctx).AddFields(
+				zap.String("organizationID", organizationID),
+				zap.String("environmentID", environmentRole.EnvironmentId),
+			)...,
+		)
+		return statusEnvRoleOutsideOrganization.Err()
+	}
+	return nil
 }

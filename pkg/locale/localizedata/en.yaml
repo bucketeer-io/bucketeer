@@ -75,6 +75,9 @@ WebhookRule: "Webhook rule"
 FlagTrigger: "Flag Trigger"
 CodeReference: "Code reference"
 ScheduledFlagChange: "Scheduled flag change"
+HoldoutGroup: "Holdout group"
+HoldoutGroupAnalysis: "Holdout group analysis"
+HoldoutGroupCoverageEntry: "Holdout group coverage report entry"
 
 # Error sentences
 RequiredField: "{{ .Field_1 }} is required"
@@ -102,9 +105,10 @@ WaitingOrRunningProgressiveRolloutExists: "There is a progressive rollout schedu
 
 # Auto Ops errors
 AutoOpsInvalidScheduleSpans: "Scheduled time intervals must be at least 5 minutes apart"
-AutoOpsInvalidVariationSize: "Invalid number of variations for feature"
+AutoOpsInsufficientVariations: "The feature flag must have at least 2 variations"
 AutoOpsWaitingOrRunningExperimentExists: "There is a scheduled or running experiment. Please stop the experiment before creating it"
 AutoOpsProgressiveRolloutInProgress: "There is a Proressive Rollout in progress. Please stop or delete it before making changes"
+AutoOpsProgressiveRolloutVariationsMustBeDifferent: "Control and target variations must be different"
 
 # Event Counter errors
 StartAtIsAfterEndAt: "Start at must be before end at"
@@ -149,3 +153,14 @@ Cancelled: "{{ .Field_1 }} has been cancelled"
 Failed: "{{ .Field_1 }} has failed"
 Skipped: "{{ .Field_1 }} has been skipped"
 AppliedNow: "{{ .Field_1 }} has been applied immediately"
+Dismissed: "{{ .Field_1 }} has been dismissed"
+Restored: "{{ .Field_1 }} has been restored"
+
+#############################
+# Subscription Notifications
+#############################
+
+NotificationFeatureStale: "There are feature flags that have not been used for more than {{ .Field_1 }} days."
+NotificationExperimentRunning: "There are running experiments."
+NotificationExperimentDaysLeft: "Days left: {{ .Field_1 }}"
+NotificationMAUCount: "This is the MAU for month {{ .Field_1 }}."

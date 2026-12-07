@@ -21,11 +21,12 @@ import (
 
 type AuditLog struct {
 	*proto.AuditLog
-	EnvironmentId string
+	EnvironmentId  string
+	OrganizationId string
 }
 
 func NewAuditLog(event *domainevent.Event, environmentId string) *AuditLog {
-	return &AuditLog{
+	auditlog := &AuditLog{
 		AuditLog: &proto.AuditLog{
 			Id:                 event.Id,
 			Timestamp:          event.Timestamp,
@@ -38,6 +39,12 @@ func NewAuditLog(event *domainevent.Event, environmentId string) *AuditLog {
 			PreviousEntityData: event.PreviousEntityData,
 			Options:            event.Options,
 		},
-		EnvironmentId: environmentId,
+		EnvironmentId:  environmentId,
+		OrganizationId: event.OrganizationId,
 	}
+	// On failure the affected field is left empty rather than persisting a raw secret.
+	_ = ObfuscateAPIKey(auditlog.AuditLog)
+	_ = RedactSecretFields(auditlog.AuditLog)
+	_ = MaskWebhookURL(auditlog.AuditLog)
+	return auditlog
 }

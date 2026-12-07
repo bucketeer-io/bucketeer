@@ -24,12 +24,13 @@ import (
 	"testing"
 	"time"
 
-	"github.com/golang/protobuf/proto"
 	"github.com/golang/protobuf/ptypes/wrappers"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/genproto/googleapis/rpc/errdetails"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/wrapperspb"
 
 	aoclient "github.com/bucketeer-io/bucketeer/v2/pkg/autoops/client"
@@ -41,28 +42,34 @@ import (
 	btproto "github.com/bucketeer-io/bucketeer/v2/proto/batch"
 	"github.com/bucketeer-io/bucketeer/v2/proto/feature"
 	userproto "github.com/bucketeer-io/bucketeer/v2/proto/user"
+	e2eutil "github.com/bucketeer-io/bucketeer/v2/test/e2e/util"
 	"github.com/bucketeer-io/bucketeer/v2/test/util"
 )
 
 const (
-	prefixID = "e2e-test"
-	timeout  = 60 * time.Second
+	prefixID              = "e2e-test"
+	timeout               = 60 * time.Second
+	deadlockRetryAttempts = 3
 )
 
 var (
 	// FIXME: To avoid compiling the test many times, webGatewayAddr, webGatewayPort & apiKey has been also added here to prevent from getting: "flag provided but not defined" error during the test. These 3 are being use  in the Gateway test
-	webGatewayAddr   = flag.String("web-gateway-addr", "", "Web gateway endpoint address")
-	webGatewayPort   = flag.Int("web-gateway-port", 443, "Web gateway endpoint port")
-	webGatewayCert   = flag.String("web-gateway-cert", "", "Web gateway crt file")
-	apiKeyPath       = flag.String("api-key", "", "Client SDK API key for api-gateway")
-	apiKeyServerPath = flag.String("api-key-server", "", "Server SDK API key for api-gateway")
-	gatewayAddr      = flag.String("gateway-addr", "", "Gateway endpoint address")
-	gatewayPort      = flag.Int("gateway-port", 443, "Gateway endpoint port")
-	gatewayCert      = flag.String("gateway-cert", "", "Gateway crt file")
-	serviceTokenPath = flag.String("service-token", "", "Service token path")
-	environmentID    = flag.String("environment-id", "", "Environment id")
-	testID           = flag.String("test-id", "", "test ID")
-	organizationID   = flag.String("organization-id", "", "Organization ID")
+	webGatewayAddr                 = flag.String("web-gateway-addr", "", "Web gateway endpoint address")
+	webGatewayPort                 = flag.Int("web-gateway-port", 443, "Web gateway endpoint port")
+	webGatewayCert                 = flag.String("web-gateway-cert", "", "Web gateway crt file")
+	apiKeyPath                     = flag.String("api-key", "", "Client SDK API key for api-gateway")
+	apiKeyServerPath               = flag.String("api-key-server", "", "Server SDK API key for api-gateway")
+	gatewayAddr                    = flag.String("gateway-addr", "", "Gateway endpoint address")
+	gatewayPort                    = flag.Int("gateway-port", 443, "Gateway endpoint port")
+	gatewayCert                    = flag.String("gateway-cert", "", "Gateway crt file")
+	sysAdminAccessTokenPath        = flag.String("sys-admin-access-token", "", "System admin access token path")
+	orgOwnerDefaultAccessTokenPath = flag.String("org-owner-default-access-token", "", "Organization admin access token path")
+	orgOwnerE2EAccessTokenPath     = flag.String("org-owner-e2e-access-token", "", "Organization admin (e2e org) access token path")
+	envEditorAccessTokenPath       = flag.String("env-editor-access-token", "", "Environment editor access token path")
+	envViewerAccessTokenPath       = flag.String("env-viewer-access-token", "", "Environment viewer access token path")
+	environmentID                  = flag.String("environment-id", "", "Environment id")
+	testID                         = flag.String("test-id", "", "test ID")
+	organizationID                 = flag.String("organization-id", "", "Organization ID")
 
 	tags = []string{"e2e-test-tag-1", "e2e-test-tag-2", "e2e-test-tag-3"}
 )
@@ -243,8 +250,9 @@ func TestEnableFeature(t *testing.T) {
 		aoCLient,
 		req.Id,
 		&aoproto.ProgressiveRolloutManualScheduleClause{
-			Schedules:   schedules,
-			VariationId: f.Variations[0].Id,
+			Schedules:          schedules,
+			ControlVariationId: f.Variations[0].Id,
+			TargetVariationId:  f.Variations[1].Id,
 		},
 		nil,
 	)
@@ -306,7 +314,7 @@ func TestListArchivedFeatures(t *testing.T) {
 	}
 	listReq := &feature.ListFeaturesRequest{
 		PageSize:      size,
-		Archived:      &wrappers.BoolValue{Value: true},
+		Archived:      &wrapperspb.BoolValue{Value: true},
 		EnvironmentId: *environmentID,
 	}
 	response, err := client.ListFeatures(ctx, listReq)
@@ -346,7 +354,7 @@ func TestListFeaturesCursor(t *testing.T) {
 	// Create a unique prefix for this test to filter features
 	testPrefix := fmt.Sprintf("cursor-test-%s", newUUID(t))
 	// Create 3 features with the unique prefix
-	for i := 0; i < 3; i++ {
+	for i := 0; i < deadlockRetryAttempts; i++ {
 		featureID := fmt.Sprintf("%s-%d", testPrefix, i)
 		createFeature(t, client, newCreateFeatureReq(featureID))
 	}
@@ -562,14 +570,14 @@ func TestListFeaturesFilterHasFeatureFlagAsRule(t *testing.T) {
 	t.Parallel()
 	client := newFeatureClient(t)
 	featureIDs := make([]string, 0)
-	for i := 0; i < 3; i++ {
+	for i := 0; i < deadlockRetryAttempts; i++ {
 		featureIDs = append(featureIDs, newFeatureID(t))
 		createFeature(t, client, newCreateFeatureReq(featureIDs[i]))
 	}
 
 	listReq := &feature.ListFeaturesRequest{
 		EnvironmentId:        *environmentID,
-		HasFeatureFlagAsRule: &wrappers.BoolValue{Value: true},
+		HasFeatureFlagAsRule: &wrapperspb.BoolValue{Value: true},
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
@@ -628,6 +636,219 @@ func TestListFeaturesFilterHasFeatureFlagAsRule(t *testing.T) {
 	}
 	if count < 1 {
 		t.Errorf("Expected at least one feature with feature flag clause, got %d", count)
+	}
+}
+
+func TestListFeaturesFilterAutoOps(t *testing.T) {
+	t.Parallel()
+	client := newFeatureClient(t)
+	aoClient := newAutoOpsClient(t)
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+
+	// Create features
+	featureWithScheduleAutoOps := newFeatureID(t)
+	featureWithProgressiveRollout := newFeatureID(t)
+	featureWithoutAutoOps := newFeatureID(t)
+	createFeature(t, client, newCreateFeatureReq(featureWithScheduleAutoOps))
+	// Progressive rollouts require features with exactly 2 variations.
+	createFeature(t, client, newCreateFeatureWithTwoVariationsRequest(featureWithProgressiveRollout))
+	createFeature(t, client, newCreateFeatureReq(featureWithoutAutoOps))
+
+	// Attach a schedule auto ops rule to one feature. Newly created auto ops
+	// rules and progressive rollouts start in WAITING status, so both features
+	// should match has_active_auto_ops=true and has_finished_auto_ops=false.
+	createAutoOpsRule(
+		ctx,
+		t,
+		aoClient,
+		featureWithScheduleAutoOps,
+		aoproto.OpsType_SCHEDULE,
+		nil,
+		[]*aoproto.DatetimeClause{
+			{
+				Time:       time.Now().Add(24 * time.Hour).Unix(),
+				ActionType: aoproto.ActionType_DISABLE,
+			},
+		},
+	)
+	progressiveRolloutFeature := getFeature(t, featureWithProgressiveRollout, client)
+	createProgressiveRollout(
+		ctx,
+		t,
+		aoClient,
+		featureWithProgressiveRollout,
+		&aoproto.ProgressiveRolloutManualScheduleClause{
+			Schedules: []*aoproto.ProgressiveRolloutSchedule{
+				{
+					Weight:    50000,
+					ExecuteAt: time.Now().Add(10 * time.Minute).Unix(),
+				},
+			},
+			ControlVariationId: progressiveRolloutFeature.Variations[0].Id,
+			TargetVariationId:  progressiveRolloutFeature.Variations[1].Id,
+		},
+		nil,
+	)
+
+	// Filter: has_active_auto_ops = true
+	trueResp, err := client.ListFeatures(ctx, &feature.ListFeaturesRequest{
+		EnvironmentId:    *environmentID,
+		HasActiveAutoOps: &wrappers.BoolValue{Value: true},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	foundWithScheduleAutoOps := false
+	foundWithProgressiveRollout := false
+	for _, f := range trueResp.Features {
+		if f.Id == featureWithScheduleAutoOps {
+			foundWithScheduleAutoOps = true
+		}
+		if f.Id == featureWithProgressiveRollout {
+			foundWithProgressiveRollout = true
+		}
+		if f.Id == featureWithoutAutoOps {
+			t.Errorf("Feature %s should not appear when filtering has_active_auto_ops=true", featureWithoutAutoOps)
+		}
+	}
+	if !foundWithScheduleAutoOps {
+		t.Errorf("Feature %s should appear when filtering has_active_auto_ops=true", featureWithScheduleAutoOps)
+	}
+	if !foundWithProgressiveRollout {
+		t.Errorf("Feature %s should appear when filtering has_active_auto_ops=true", featureWithProgressiveRollout)
+	}
+
+	// Filter: has_active_auto_ops = false
+	falseResp, err := client.ListFeatures(ctx, &feature.ListFeaturesRequest{
+		EnvironmentId:    *environmentID,
+		HasActiveAutoOps: &wrappers.BoolValue{Value: false},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	foundWithoutAutoOps := false
+	for _, f := range falseResp.Features {
+		if f.Id == featureWithScheduleAutoOps {
+			t.Errorf("Feature %s should not appear when filtering has_active_auto_ops=false", featureWithScheduleAutoOps)
+		}
+		if f.Id == featureWithProgressiveRollout {
+			t.Errorf("Feature %s should not appear when filtering has_active_auto_ops=false", featureWithProgressiveRollout)
+		}
+		if f.Id == featureWithoutAutoOps {
+			foundWithoutAutoOps = true
+		}
+	}
+	if !foundWithoutAutoOps {
+		t.Errorf("Feature %s should appear when filtering has_active_auto_ops=false", featureWithoutAutoOps)
+	}
+
+	// Filter: has_finished_auto_ops = true should not return the newly created
+	// features because their operations are still WAITING.
+	finishedResp, err := client.ListFeatures(ctx, &feature.ListFeaturesRequest{
+		EnvironmentId:      *environmentID,
+		HasFinishedAutoOps: &wrappers.BoolValue{Value: true},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range finishedResp.Features {
+		if f.Id == featureWithScheduleAutoOps {
+			t.Errorf("Feature %s should not appear when filtering has_finished_auto_ops=true (op is WAITING)", featureWithScheduleAutoOps)
+		}
+		if f.Id == featureWithProgressiveRollout {
+			t.Errorf("Feature %s should not appear when filtering has_finished_auto_ops=true (op is WAITING)", featureWithProgressiveRollout)
+		}
+	}
+
+	// Filter: has_active_auto_ops = true combined with has_experiment (exercises listFeaturesFilteredByExperiment path)
+	experimentResp, err := client.ListFeatures(ctx, &feature.ListFeaturesRequest{
+		EnvironmentId:    *environmentID,
+		HasActiveAutoOps: &wrappers.BoolValue{Value: true},
+		HasExperiment:    &wrappers.BoolValue{Value: false},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	foundWithScheduleAutoOpsInExpPath := false
+	foundWithProgressiveRolloutInExpPath := false
+	for _, f := range experimentResp.Features {
+		if f.Id == featureWithScheduleAutoOps {
+			foundWithScheduleAutoOpsInExpPath = true
+		}
+		if f.Id == featureWithProgressiveRollout {
+			foundWithProgressiveRolloutInExpPath = true
+		}
+		if f.Id == featureWithoutAutoOps {
+			t.Errorf("Feature %s should not appear when filtering has_active_auto_ops=true with has_experiment=false", featureWithoutAutoOps)
+		}
+	}
+	if !foundWithScheduleAutoOpsInExpPath {
+		t.Errorf("Feature %s should appear when filtering has_active_auto_ops=true with has_experiment=false", featureWithScheduleAutoOps)
+	}
+	if !foundWithProgressiveRolloutInExpPath {
+		t.Errorf("Feature %s should appear when filtering has_active_auto_ops=true with has_experiment=false", featureWithProgressiveRollout)
+	}
+
+	// Stop the progressive rollout to move it into STOPPED status (one of the
+	// "finished" statuses), and verify the has_finished_auto_ops filter picks
+	// it up positively.
+	progressiveRollouts := listProgressiveRollouts(t, aoClient, featureWithProgressiveRollout)
+	if len(progressiveRollouts) != 1 {
+		t.Fatalf("expected 1 progressive rollout for %s, got %d", featureWithProgressiveRollout, len(progressiveRollouts))
+	}
+	if _, err = aoClient.StopProgressiveRollout(ctx, &aoproto.StopProgressiveRolloutRequest{
+		EnvironmentId: *environmentID,
+		Id:            progressiveRollouts[0].Id,
+		StoppedBy:     aoproto.ProgressiveRollout_USER,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Filter: has_finished_auto_ops = true should now return the feature whose
+	// progressive rollout we just stopped, while the feature with the still-
+	// WAITING auto ops rule should remain excluded.
+	finishedAfterStopResp, err := client.ListFeatures(ctx, &feature.ListFeaturesRequest{
+		EnvironmentId:      *environmentID,
+		HasFinishedAutoOps: &wrappers.BoolValue{Value: true},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	foundFinishedProgressiveRollout := false
+	for _, f := range finishedAfterStopResp.Features {
+		if f.Id == featureWithProgressiveRollout {
+			foundFinishedProgressiveRollout = true
+		}
+		if f.Id == featureWithScheduleAutoOps {
+			t.Errorf("Feature %s should not appear when filtering has_finished_auto_ops=true (its auto ops rule is still WAITING)", featureWithScheduleAutoOps)
+		}
+	}
+	if !foundFinishedProgressiveRollout {
+		t.Errorf("Feature %s should appear when filtering has_finished_auto_ops=true after stopping its progressive rollout", featureWithProgressiveRollout)
+	}
+
+	// Filter: has_active_auto_ops = true should no longer return the stopped
+	// progressive rollout's feature, but should still return the feature with
+	// the WAITING auto ops rule.
+	activeAfterStopResp, err := client.ListFeatures(ctx, &feature.ListFeaturesRequest{
+		EnvironmentId:    *environmentID,
+		HasActiveAutoOps: &wrappers.BoolValue{Value: true},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	foundActiveScheduleAutoOps := false
+	for _, f := range activeAfterStopResp.Features {
+		if f.Id == featureWithScheduleAutoOps {
+			foundActiveScheduleAutoOps = true
+		}
+		if f.Id == featureWithProgressiveRollout {
+			t.Errorf("Feature %s should not appear when filtering has_active_auto_ops=true after stopping its progressive rollout", featureWithProgressiveRollout)
+		}
+	}
+	if !foundActiveScheduleAutoOps {
+		t.Errorf("Feature %s should still appear when filtering has_active_auto_ops=true (its auto ops rule is still WAITING)", featureWithScheduleAutoOps)
 	}
 }
 
@@ -939,6 +1160,118 @@ func TestRemoveVariation(t *testing.T) {
 	if findVariation(targetVariationID, feature.Variations) != nil {
 		t.Fatalf("The wrong variation might has been deleted. Expected: %s actual: %v", targetVariationID, feature.Variations)
 	}
+}
+
+func TestRemoveVariationUsedByPrerequisiteOfOtherFeature(t *testing.T) {
+	t.Parallel()
+	client := newFeatureClient(t)
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+
+	flagAID := newFeatureID(t)
+	createFeature(t, client, newCreateFeatureReq(flagAID))
+	flagA := getFeature(t, flagAID, client)
+	targetVariationID := flagA.Variations[2].Id
+
+	flagBID := newFeatureID(t)
+	createFeature(t, client, newCreateFeatureReq(flagBID))
+
+	// Flag B requires Flag A to serve the variation we are about to delete.
+	_, err := client.UpdateFeature(ctx, &feature.UpdateFeatureRequest{
+		Id:            flagBID,
+		EnvironmentId: *environmentID,
+		PrerequisiteChanges: []*feature.PrerequisiteChange{
+			{
+				ChangeType: feature.ChangeType_CREATE,
+				Prerequisite: &feature.Prerequisite{
+					FeatureId:   flagAID,
+					VariationId: targetVariationID,
+				},
+			},
+		},
+		Comment: "e2e - flag B depends on flag A",
+	})
+	require.NoError(t, err)
+
+	_, err = client.UpdateFeature(ctx, &feature.UpdateFeatureRequest{
+		Id:            flagAID,
+		EnvironmentId: *environmentID,
+		VariationChanges: []*feature.VariationChange{
+			{
+				ChangeType: feature.ChangeType_DELETE,
+				Variation:  &feature.Variation{Id: targetVariationID},
+			},
+		},
+		Comment: "e2e - should fail because flag B still references the variation",
+	})
+	require.Error(t, err)
+
+	st, ok := status.FromError(err)
+	require.True(t, ok, "expected a gRPC status, got %v", err)
+	assert.Equal(t, codes.FailedPrecondition, st.Code())
+
+	errorInfo := findErrorInfo(t, st)
+	assert.Equal(t, "VARIATION_IN_USE_BY_PREREQUISITE", errorInfo.Reason)
+	assert.Equal(t, "VariationInUseByPrerequisiteError", errorInfo.Metadata["messageKey"])
+	assert.Equal(t, targetVariationID, errorInfo.Metadata["variationId"])
+	assert.Equal(t, flagBID, errorInfo.Metadata["featureId"])
+	assert.NotEmpty(t, errorInfo.Metadata["featureName"])
+
+	// The variation must still be there.
+	assert.NotNil(t, findVariation(targetVariationID, getFeature(t, flagAID, client).Variations))
+}
+
+func TestRemoveVariationUsedByOffVariation(t *testing.T) {
+	t.Parallel()
+	client := newFeatureClient(t)
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+
+	featureID := newFeatureID(t)
+	createFeature(t, client, newCreateFeatureReq(featureID))
+	targetVariationID := getFeature(t, featureID, client).Variations[2].Id
+
+	_, err := client.UpdateFeature(ctx, &feature.UpdateFeatureRequest{
+		Id:            featureID,
+		EnvironmentId: *environmentID,
+		OffVariation:  wrapperspb.String(targetVariationID),
+		Comment:       "e2e - set the off variation",
+	})
+	require.NoError(t, err)
+
+	_, err = client.UpdateFeature(ctx, &feature.UpdateFeatureRequest{
+		Id:            featureID,
+		EnvironmentId: *environmentID,
+		VariationChanges: []*feature.VariationChange{
+			{
+				ChangeType: feature.ChangeType_DELETE,
+				Variation:  &feature.Variation{Id: targetVariationID},
+			},
+		},
+		Comment: "e2e - should fail because it is the off variation",
+	})
+	require.Error(t, err)
+
+	st, ok := status.FromError(err)
+	require.True(t, ok, "expected a gRPC status, got %v", err)
+	assert.Equal(t, codes.FailedPrecondition, st.Code())
+
+	errorInfo := findErrorInfo(t, st)
+	assert.Equal(t, "VARIATION_IN_USE_BY_OFF_VARIATION", errorInfo.Reason)
+	assert.Equal(t, "VariationInUseByOffVariationError", errorInfo.Metadata["messageKey"])
+
+	assert.NotNil(t, findVariation(targetVariationID, getFeature(t, featureID, client).Variations))
+}
+
+func findErrorInfo(t *testing.T, st *status.Status) *errdetails.ErrorInfo {
+	t.Helper()
+	for _, detail := range st.Details() {
+		if errorInfo, ok := detail.(*errdetails.ErrorInfo); ok {
+			return errorInfo
+		}
+	}
+	t.Fatalf("ErrorInfo not found in %v", st.Details())
+	return nil
 }
 
 func TestRemoveVariations(t *testing.T) {
@@ -1839,18 +2172,28 @@ func TestEvaluateFeaturesWithEmptyTag(t *testing.T) {
 }
 
 func addRule(t *testing.T, featureID string, rule *feature.Rule, client feature.FeatureServiceClient) {
-	ctx, cancel := context.WithTimeout(context.Background(), timeout)
-	defer cancel()
-	if _, err := client.UpdateFeature(ctx, &feature.UpdateFeatureRequest{
-		Id:            featureID,
-		EnvironmentId: *environmentID,
-		RuleChanges: []*feature.RuleChange{
-			{
-				ChangeType: feature.ChangeType_CREATE,
-				Rule:       rule,
+	t.Helper()
+	for i := 0; i < deadlockRetryAttempts; i++ {
+		ctx, cancel := context.WithTimeout(context.Background(), timeout)
+		_, err := client.UpdateFeature(ctx, &feature.UpdateFeatureRequest{
+			Id:            featureID,
+			EnvironmentId: *environmentID,
+			RuleChanges: []*feature.RuleChange{
+				{
+					ChangeType: feature.ChangeType_CREATE,
+					Rule:       rule,
+				},
 			},
-		},
-	}); err != nil {
+		})
+		cancel()
+		if err == nil {
+			return
+		}
+		if i < deadlockRetryAttempts-1 && e2eutil.IsDeadlockError(err) {
+			t.Logf("Retrying addRule (attempt %d/%d) for %s: %v", i+1, deadlockRetryAttempts, featureID, err)
+			time.Sleep(time.Duration(i+1) * time.Second)
+			continue
+		}
 		t.Fatal(err)
 	}
 }
@@ -2019,7 +2362,7 @@ func newUUID(t *testing.T) string {
 
 func newFeatureClient(t *testing.T) featureclient.Client {
 	t.Helper()
-	creds, err := client.NewPerRPCCredentials(*serviceTokenPath)
+	creds, err := client.NewPerRPCCredentials(*orgOwnerDefaultAccessTokenPath)
 	if err != nil {
 		t.Fatal("Failed to create RPC credentials:", err)
 	}
@@ -2069,8 +2412,8 @@ func newCreateFeatureReq(featureID string) *feature.CreateFeatureRequest {
 			"e2e-test-tag-2",
 			"e2e-test-tag-3",
 		},
-		DefaultOnVariationIndex:  &wrappers.Int32Value{Value: int32(0)},
-		DefaultOffVariationIndex: &wrappers.Int32Value{Value: int32(1)},
+		DefaultOnVariationIndex:  &wrapperspb.Int32Value{Value: int32(0)},
+		DefaultOffVariationIndex: &wrapperspb.Int32Value{Value: int32(1)},
 	}
 }
 
@@ -2096,8 +2439,8 @@ func newCreateFeatureWithTwoVariationsRequest(featureID string) *feature.CreateF
 			"e2e-test-tag-2",
 			"e2e-test-tag-3",
 		},
-		DefaultOnVariationIndex:  &wrappers.Int32Value{Value: int32(0)},
-		DefaultOffVariationIndex: &wrappers.Int32Value{Value: int32(1)},
+		DefaultOnVariationIndex:  &wrapperspb.Int32Value{Value: int32(0)},
+		DefaultOffVariationIndex: &wrapperspb.Int32Value{Value: int32(1)},
 		EnvironmentId:            *environmentID,
 	}
 }
@@ -2132,9 +2475,18 @@ func createFeatures(t *testing.T, featureIDS []string, client featureclient.Clie
 
 func createFeature(t *testing.T, client featureclient.Client, req *feature.CreateFeatureRequest) {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), timeout)
-	defer cancel()
-	if _, err := client.CreateFeature(ctx, req); err != nil {
+	for i := 0; i < deadlockRetryAttempts; i++ {
+		ctx, cancel := context.WithTimeout(context.Background(), timeout)
+		_, err := client.CreateFeature(ctx, req)
+		cancel()
+		if err == nil {
+			return
+		}
+		if i < deadlockRetryAttempts-1 && e2eutil.IsDeadlockError(err) {
+			t.Logf("Retrying createFeature (attempt %d/%d) for %s: %v", i+1, deadlockRetryAttempts, req.Id, err)
+			time.Sleep(time.Duration(i+1) * time.Second)
+			continue
+		}
 		t.Fatal(err)
 	}
 }
@@ -2185,9 +2537,18 @@ func enableFeature(t *testing.T, featureID string, client featureclient.Client) 
 		Enabled:       wrapperspb.Bool(true),
 		EnvironmentId: *environmentID,
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), timeout)
-	defer cancel()
-	if _, err := client.UpdateFeature(ctx, enableReq); err != nil {
+	for i := 0; i < deadlockRetryAttempts; i++ {
+		ctx, cancel := context.WithTimeout(context.Background(), timeout)
+		_, err := client.UpdateFeature(ctx, enableReq)
+		cancel()
+		if err == nil {
+			return
+		}
+		if i < deadlockRetryAttempts-1 && e2eutil.IsDeadlockError(err) {
+			t.Logf("Retrying enableFeature (attempt %d/%d) for %s: %v", i+1, deadlockRetryAttempts, featureID, err)
+			time.Sleep(time.Duration(i+1) * time.Second)
+			continue
+		}
 		t.Fatalf("Failed to enable feature id: %s. Error: %v", featureID, err)
 	}
 }
@@ -2199,10 +2560,19 @@ func disableFeature(t *testing.T, featureID string, client featureclient.Client)
 		Enabled:       wrapperspb.Bool(false),
 		EnvironmentId: *environmentID,
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), timeout)
-	defer cancel()
-	if _, err := client.UpdateFeature(ctx, disableReq); err != nil {
-		t.Fatalf("Failed to enable feature id: %s. Error: %v", featureID, err)
+	for i := 0; i < deadlockRetryAttempts; i++ {
+		ctx, cancel := context.WithTimeout(context.Background(), timeout)
+		_, err := client.UpdateFeature(ctx, disableReq)
+		cancel()
+		if err == nil {
+			return
+		}
+		if i < deadlockRetryAttempts-1 && e2eutil.IsDeadlockError(err) {
+			t.Logf("Retrying disableFeature (attempt %d/%d) for %s: %v", i+1, deadlockRetryAttempts, featureID, err)
+			time.Sleep(time.Duration(i+1) * time.Second)
+			continue
+		}
+		t.Fatalf("Failed to disable feature id: %s. Error: %v", featureID, err)
 	}
 }
 
@@ -2476,7 +2846,7 @@ func getProgressiveRollout(t *testing.T, client aoclient.Client, id string) *aop
 
 func newAutoOpsClient(t *testing.T) aoclient.Client {
 	t.Helper()
-	creds, err := rpcclient.NewPerRPCCredentials(*serviceTokenPath)
+	creds, err := rpcclient.NewPerRPCCredentials(*orgOwnerDefaultAccessTokenPath)
 	if err != nil {
 		t.Fatal("Failed to create RPC credentials:", err)
 	}

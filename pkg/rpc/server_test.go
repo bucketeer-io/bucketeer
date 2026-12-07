@@ -16,9 +16,18 @@ package rpc
 
 import (
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
 	"crypto/tls"
+	"crypto/x509"
+	"crypto/x509/pkix"
+	"encoding/pem"
+	"fmt"
+	"math/big"
 	"net/http"
 	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -35,8 +44,15 @@ import (
 	proto "github.com/bucketeer-io/bucketeer/v2/proto/test"
 )
 
-const certPath = "testdata/server.crt"
-const keyPath = "testdata/server.key"
+// certPath and keyPath are the certificate of the test server and its private
+// key. testMain generates them for every run of the test binary.
+var (
+	certPath string
+	keyPath  string
+)
+
+// panicMessage makes the test handler panic so the server's recovery can be exercised.
+const panicMessage = "panic"
 
 type testService struct {
 }
@@ -46,6 +62,9 @@ func (s *testService) Register(server *grpc.Server) {
 }
 
 func (s *testService) Test(ctx context.Context, req *proto.TestRequest) (*proto.TestResponse, error) {
+	if req.Message == panicMessage {
+		panic("test handler panic")
+	}
 	return &proto.TestResponse{Message: "test"}, nil
 }
 
@@ -226,6 +245,33 @@ func TestRPCHandlerUnauthenticated(t *testing.T) {
 	}
 }
 
+func TestRPCHandlerRecoversFromPanic(t *testing.T) {
+	client := newRPCClient(t, &dummyPerRPCCredentials{
+		Metadata: map[string]string{
+			"authorization": "bearer dummy-token",
+		},
+	})
+	_, err := client.Test(context.TODO(), &proto.TestRequest{Message: panicMessage})
+	if err == nil {
+		t.Fatal("expected an error")
+	}
+	st, ok := status.FromError(err)
+	if !ok {
+		t.FailNow()
+	}
+	if st.Code() != codes.Internal {
+		t.Fatalf("code should be Internal, got %s", st.Code())
+	}
+	// The server must keep serving requests after a handler panicked.
+	resp, err := client.Test(context.TODO(), &proto.TestRequest{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resp.Message != "test" {
+		t.Fatal(resp)
+	}
+}
+
 func TestMain(m *testing.M) {
 	// Because os.Exit doesn't return, we need to call defer in separated function.
 	code := testMain(m)
@@ -233,6 +279,19 @@ func TestMain(m *testing.M) {
 }
 
 func testMain(m *testing.M) int {
+	// The server is shared by every test, so its certificate cannot live in
+	// the t.TempDir() of one of them, and testing.M has no TempDir.
+	dir, err := os.MkdirTemp("", "rpc-server-test-")
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "failed to create the certificate directory:", err)
+		return 1
+	}
+	defer os.RemoveAll(dir)
+	certPath, keyPath, err = writeSelfSignedCert(dir)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "failed to generate the server certificate:", err)
+		return 1
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	server := newServer(ctx)
@@ -254,4 +313,45 @@ func waitForServer() {
 			return
 		}
 	}
+}
+
+// writeSelfSignedCert generates a private key and a self-signed certificate
+// for localhost that is valid for one hour, writes them as PEM files into
+// dir, and returns their paths. Do not commit a server key to the repository
+// instead, not even one that is only used by tests.
+func writeSelfSignedCert(dir string) (certFile, keyFile string, err error) {
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		return "", "", err
+	}
+	now := time.Now()
+	template := &x509.Certificate{
+		SerialNumber:          big.NewInt(1),
+		Subject:               pkix.Name{CommonName: "localhost"},
+		NotBefore:             now.Add(-time.Minute),
+		NotAfter:              now.Add(time.Hour),
+		KeyUsage:              x509.KeyUsageDigitalSignature,
+		ExtKeyUsage:           []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+		BasicConstraintsValid: true,
+		DNSNames:              []string{"localhost"},
+	}
+	certDER, err := x509.CreateCertificate(rand.Reader, template, template, &key.PublicKey, key)
+	if err != nil {
+		return "", "", err
+	}
+	keyDER, err := x509.MarshalPKCS8PrivateKey(key)
+	if err != nil {
+		return "", "", err
+	}
+	certFile = filepath.Join(dir, "server.crt")
+	keyFile = filepath.Join(dir, "server.key")
+	certPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: certDER})
+	if err := os.WriteFile(certFile, certPEM, 0o644); err != nil {
+		return "", "", err
+	}
+	keyPEM := pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: keyDER})
+	if err := os.WriteFile(keyFile, keyPEM, 0o600); err != nil {
+		return "", "", err
+	}
+	return certFile, keyFile, nil
 }

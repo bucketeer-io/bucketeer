@@ -19,8 +19,6 @@ import (
 
 	"go.uber.org/zap"
 	"google.golang.org/grpc"
-	"google.golang.org/grpc/codes"
-	"google.golang.org/grpc/status"
 
 	accountclient "github.com/bucketeer-io/bucketeer/v2/pkg/account/client"
 	"github.com/bucketeer-io/bucketeer/v2/pkg/api/api"
@@ -31,7 +29,7 @@ import (
 	"github.com/bucketeer-io/bucketeer/v2/pkg/pubsub/publisher"
 	"github.com/bucketeer-io/bucketeer/v2/pkg/role"
 	"github.com/bucketeer-io/bucketeer/v2/pkg/rpc"
-	"github.com/bucketeer-io/bucketeer/v2/pkg/storage/v2/mysql"
+	"github.com/bucketeer-io/bucketeer/v2/pkg/storage/v2/database"
 	accountproto "github.com/bucketeer-io/bucketeer/v2/proto/account"
 	eventproto "github.com/bucketeer-io/bucketeer/v2/proto/event/domain"
 	proto "github.com/bucketeer-io/bucketeer/v2/proto/experiment"
@@ -53,7 +51,7 @@ type experimentService struct {
 	featureClient     featureclient.Client
 	accountClient     accountclient.Client
 	autoOpsClient     autoopsclient.Client
-	mysqlClient       mysql.Client
+	dbClient          database.Client
 	experimentStorage storage.ExperimentStorage
 	goalStorage       storage.GoalStorage
 	publisher         publisher.Publisher
@@ -65,7 +63,9 @@ func NewExperimentService(
 	featureClient featureclient.Client,
 	accountClient accountclient.Client,
 	autoOpsClient autoopsclient.Client,
-	mysqlClient mysql.Client,
+	dbClient database.Client,
+	experimentStorage storage.ExperimentStorage,
+	goalStorage storage.GoalStorage,
 	publisher publisher.Publisher,
 	opts ...Option,
 ) rpc.Service {
@@ -79,9 +79,9 @@ func NewExperimentService(
 		featureClient:     featureClient,
 		accountClient:     accountClient,
 		autoOpsClient:     autoOpsClient,
-		mysqlClient:       mysqlClient,
-		experimentStorage: storage.NewExperimentStorage(mysqlClient),
-		goalStorage:       storage.NewGoalStorage(mysqlClient),
+		dbClient:          dbClient,
+		experimentStorage: experimentStorage,
+		goalStorage:       goalStorage,
 		publisher:         publisher,
 		opts:              dopts,
 		logger:            dopts.logger.Named("api"),
@@ -97,7 +97,7 @@ func (s *experimentService) checkEnvironmentRole(
 	requiredRole accountproto.AccountV2_Role_Environment,
 	environmentId string,
 ) (*eventproto.Editor, error) {
-	editor, err := role.CheckEnvironmentRole(
+	return role.CheckEnvironmentRoleWithLog(
 		ctx,
 		requiredRole,
 		environmentId,
@@ -110,37 +110,34 @@ func (s *experimentService) checkEnvironmentRole(
 				return nil, err
 			}
 			return resp.Account, nil
-		})
-	if err != nil {
-		switch status.Code(err) {
-		case codes.Unauthenticated:
-			s.logger.Error(
-				"Unauthenticated",
-				log.FieldsFromIncomingContext(ctx).AddFields(
-					zap.Error(err),
-					zap.String("environmentId", environmentId),
-				)...,
-			)
-			return nil, statusUnauthenticated.Err()
-		case codes.PermissionDenied:
-			s.logger.Error(
-				"Permission denied",
-				log.FieldsFromIncomingContext(ctx).AddFields(
-					zap.Error(err),
-					zap.String("environmentId", environmentId),
-				)...,
-			)
-			return nil, statusPermissionDenied.Err()
-		default:
-			s.logger.Error(
-				"Failed to check role",
-				log.FieldsFromIncomingContext(ctx).AddFields(
-					zap.Error(err),
-					zap.String("environmentId", environmentId),
-				)...,
-			)
-			return nil, api.NewGRPCStatus(err).Err()
-		}
+		},
+		s.logger,
+		statusUnauthenticated.Err(),
+		statusPermissionDenied.Err(),
+		func(err error) error { return api.NewGRPCStatus(err).Err() },
+	)
+}
+
+// publishDomainEvent publishes a domain event after the transaction that
+// produced it has committed. Publishing inside the transaction would emit the
+// event even when the transaction is rolled back afterwards.
+// On failure it logs the publisher error and returns statusInternal, so the
+// caller does not receive a success response for a committed change whose
+// event was never published, and the publisher's error text does not leak
+// into the response.
+func (s *experimentService) publishDomainEvent(
+	ctx context.Context,
+	event *eventproto.Event,
+) error {
+	if err := s.publisher.Publish(ctx, event); err != nil {
+		s.logger.Error(
+			"Failed to publish domain event",
+			log.FieldsFromIncomingContext(ctx).AddFields(
+				zap.Error(err),
+				zap.String("environmentId", event.EnvironmentId),
+			)...,
+		)
+		return statusInternal.Err()
 	}
-	return editor, nil
+	return nil
 }

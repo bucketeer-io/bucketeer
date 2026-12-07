@@ -28,16 +28,16 @@ import (
 	environmentclient "github.com/bucketeer-io/bucketeer/v2/pkg/environment/client"
 	experimentclient "github.com/bucketeer-io/bucketeer/v2/pkg/experiment/client"
 	featureclient "github.com/bucketeer-io/bucketeer/v2/pkg/feature/client"
-	notificationclient "github.com/bucketeer-io/bucketeer/v2/pkg/notification/client"
 	pushclient "github.com/bucketeer-io/bucketeer/v2/pkg/push/client"
 	rpcclient "github.com/bucketeer-io/bucketeer/v2/pkg/rpc/client"
+	subscriptionclient "github.com/bucketeer-io/bucketeer/v2/pkg/subscription/client"
 	accountproto "github.com/bucketeer-io/bucketeer/v2/proto/account"
 	autoopsproto "github.com/bucketeer-io/bucketeer/v2/proto/autoops"
 	environmentproto "github.com/bucketeer-io/bucketeer/v2/proto/environment"
 	experimentproto "github.com/bucketeer-io/bucketeer/v2/proto/experiment"
 	featureproto "github.com/bucketeer-io/bucketeer/v2/proto/feature"
-	notificationproto "github.com/bucketeer-io/bucketeer/v2/proto/notification"
 	pushproto "github.com/bucketeer-io/bucketeer/v2/proto/push"
+	subscriptionproto "github.com/bucketeer-io/bucketeer/v2/proto/subscription"
 )
 
 const (
@@ -46,18 +46,22 @@ const (
 
 var (
 	// FIXME: To avoid compiling the test many times, webGatewayAddr, webGatewayPort & apiKey has been also added here to prevent from getting: "flag provided but not defined" error during the test. These 3 are being use in the Gateway test
-	webGatewayAddr   = flag.String("web-gateway-addr", "", "Web gateway endpoint address")
-	webGatewayPort   = flag.Int("web-gateway-port", 443, "Web gateway endpoint port")
-	webGatewayCert   = flag.String("web-gateway-cert", "", "Web gateway crt file")
-	apiKeyPath       = flag.String("api-key", "", "Client SDK API key for api-gateway")
-	apiKeyServerPath = flag.String("api-key-server", "", "Server SDK API key for api-gateway")
-	gatewayAddr      = flag.String("gateway-addr", "", "Gateway endpoint address")
-	gatewayPort      = flag.Int("gateway-port", 443, "Gateway endpoint port")
-	gatewayCert      = flag.String("gateway-cert", "", "Gateway crt file")
-	serviceTokenPath = flag.String("service-token", "", "Service token path")
-	environmentID    = flag.String("environment-id", "", "Environment id")
-	organizationID   = flag.String("organization-id", "", "Organization ID")
-	testID           = flag.String("test-id", "", "test ID")
+	webGatewayAddr                 = flag.String("web-gateway-addr", "", "Web gateway endpoint address")
+	webGatewayPort                 = flag.Int("web-gateway-port", 443, "Web gateway endpoint port")
+	webGatewayCert                 = flag.String("web-gateway-cert", "", "Web gateway crt file")
+	apiKeyPath                     = flag.String("api-key", "", "Client SDK API key for api-gateway")
+	apiKeyServerPath               = flag.String("api-key-server", "", "Server SDK API key for api-gateway")
+	gatewayAddr                    = flag.String("gateway-addr", "", "Gateway endpoint address")
+	gatewayPort                    = flag.Int("gateway-port", 443, "Gateway endpoint port")
+	gatewayCert                    = flag.String("gateway-cert", "", "Gateway crt file")
+	sysAdminAccessTokenPath        = flag.String("sys-admin-access-token", "", "System admin access token path")
+	orgOwnerDefaultAccessTokenPath = flag.String("org-owner-default-access-token", "", "Organization admin access token path")
+	orgOwnerE2EAccessTokenPath     = flag.String("org-owner-e2e-access-token", "", "Organization admin (e2e org) access token path")
+	envEditorAccessTokenPath       = flag.String("env-editor-access-token", "", "Environment editor access token path")
+	envViewerAccessTokenPath       = flag.String("env-viewer-access-token", "", "Environment viewer access token path")
+	environmentID                  = flag.String("environment-id", "", "Environment id")
+	organizationID                 = flag.String("organization-id", "", "Organization ID")
+	testID                         = flag.String("test-id", "", "test ID")
 )
 
 const (
@@ -67,7 +71,7 @@ const (
 func TestGetEnvironmentV2(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
-	c := newEnvironmentClient(t)
+	c := newEnvironmentClient(t, *orgOwnerDefaultAccessTokenPath)
 	defer c.Close()
 	id := getEnvironmentID(t)
 	resp, err := c.GetEnvironmentV2(ctx, &environmentproto.GetEnvironmentV2Request{Id: id})
@@ -85,7 +89,7 @@ func TestGetEnvironmentV2(t *testing.T) {
 func TestListEnvironmentsV2ByProject(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
-	c := newEnvironmentClient(t)
+	c := newEnvironmentClient(t, *sysAdminAccessTokenPath)
 	defer c.Close()
 	resp, err := c.ListEnvironmentsV2(ctx, &environmentproto.ListEnvironmentsV2Request{ProjectId: defaultProjectID})
 	if err != nil {
@@ -104,7 +108,7 @@ func TestListEnvironmentsV2ByProject(t *testing.T) {
 func TestListEnvironmentsV2(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
-	c := newEnvironmentClient(t)
+	c := newEnvironmentClient(t, *sysAdminAccessTokenPath)
 	defer c.Close()
 	pageSize := int64(1)
 	resp, err := c.ListEnvironmentsV2(ctx, &environmentproto.ListEnvironmentsV2Request{PageSize: pageSize})
@@ -120,7 +124,7 @@ func TestListEnvironmentsV2(t *testing.T) {
 func TestUpdateEnvironmentV2(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
-	c := newEnvironmentClient(t)
+	c := newEnvironmentClient(t, *orgOwnerDefaultAccessTokenPath)
 	defer c.Close()
 	id := getEnvironmentID(t)
 	newDesc := fmt.Sprintf("This environment is for local development (Updated at %d)", time.Now().Unix())
@@ -149,18 +153,20 @@ func TestUpdateEnvironmentV2(t *testing.T) {
 func TestCreateDeleteEnvironmentV2(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
-	envc := newEnvironmentClient(t)
-	ftc := newFeatureClient(t)
-	expc := newExperimentClient(t)
-	pushc := newPushClient(t)
-	notic := newNotificationClient(t)
-	opsc := newAutoOpsClient(t)
-	accountc := newAccountClient(t)
+	envc := newEnvironmentClient(t, *orgOwnerDefaultAccessTokenPath)
+	adminc := newEnvironmentClient(t, *sysAdminAccessTokenPath)
+	ftc := newFeatureClient(t, *orgOwnerDefaultAccessTokenPath)
+	expc := newExperimentClient(t, *orgOwnerDefaultAccessTokenPath)
+	pushc := newPushClient(t, *orgOwnerDefaultAccessTokenPath)
+	subc := newSubscriptionClient(t, *orgOwnerDefaultAccessTokenPath)
+	opsc := newAutoOpsClient(t, *orgOwnerDefaultAccessTokenPath)
+	accountc := newAccountClient(t, *orgOwnerDefaultAccessTokenPath)
 	defer envc.Close()
+	defer adminc.Close()
 	defer ftc.Close()
 	defer expc.Close()
 	defer pushc.Close()
-	defer notic.Close()
+	defer subc.Close()
 	defer opsc.Close()
 	defer accountc.Close()
 
@@ -221,17 +227,17 @@ func TestCreateDeleteEnvironmentV2(t *testing.T) {
 	}
 
 	// 2.4 create subscription
-	createSubscription, err := notic.CreateSubscription(ctx, &notificationproto.CreateSubscriptionRequest{
+	createSubscription, err := subc.CreateSubscription(ctx, &subscriptionproto.CreateSubscriptionRequest{
 		EnvironmentId: envID,
 		Name:          fmt.Sprintf("subscription-name-e2e-%d", time.Now().UnixNano()),
-		SourceTypes: []notificationproto.Subscription_SourceType{
-			notificationproto.Subscription_DOMAIN_EVENT_FEATURE,
-			notificationproto.Subscription_DOMAIN_EVENT_APIKEY,
+		SourceTypes: []subscriptionproto.Subscription_SourceType{
+			subscriptionproto.Subscription_DOMAIN_EVENT_FEATURE,
+			subscriptionproto.Subscription_DOMAIN_EVENT_APIKEY,
 		},
-		Recipient: &notificationproto.Recipient{
-			Type: notificationproto.Recipient_SlackChannel,
-			SlackChannelRecipient: &notificationproto.SlackChannelRecipient{
-				WebhookUrl: "https://hooks.slack",
+		Recipient: &subscriptionproto.Recipient{
+			Type: subscriptionproto.Recipient_SlackChannel,
+			SlackChannelRecipient: &subscriptionproto.SlackChannelRecipient{
+				WebhookUrl: "https://hooks.slack.com/services/T000/B000/token",
 			},
 		},
 	})
@@ -293,7 +299,7 @@ func TestCreateDeleteEnvironmentV2(t *testing.T) {
 	}
 
 	// 3.0 dry-run delete env
-	_, err = envc.DeleteEnvironmentData(ctx, &environmentproto.DeleteEnvironmentDataRequest{
+	_, err = adminc.DeleteEnvironmentData(ctx, &environmentproto.DeleteEnvironmentDataRequest{
 		EnvironmentIds: []string{envID},
 		DryRun:         true,
 	})
@@ -337,7 +343,7 @@ func TestCreateDeleteEnvironmentV2(t *testing.T) {
 	}
 
 	// 3.4 verify subscription still exists
-	getSubscriptionResp, err := notic.GetSubscription(ctx, &notificationproto.GetSubscriptionRequest{
+	getSubscriptionResp, err := subc.GetSubscription(ctx, &subscriptionproto.GetSubscriptionRequest{
 		EnvironmentId: envID,
 		Id:            createSubscription.Subscription.Id,
 	})
@@ -385,7 +391,7 @@ func TestCreateDeleteEnvironmentV2(t *testing.T) {
 	}
 
 	// 4. delete env
-	_, err = envc.DeleteEnvironmentData(ctx, &environmentproto.DeleteEnvironmentDataRequest{
+	_, err = adminc.DeleteEnvironmentData(ctx, &environmentproto.DeleteEnvironmentDataRequest{
 		EnvironmentIds: []string{envID},
 	})
 	if err != nil {
@@ -420,7 +426,7 @@ func TestCreateDeleteEnvironmentV2(t *testing.T) {
 	}
 
 	// 5.4 verify subscription is deleted
-	_, err = notic.GetSubscription(ctx, &notificationproto.GetSubscriptionRequest{
+	_, err = subc.GetSubscription(ctx, &subscriptionproto.GetSubscriptionRequest{
 		EnvironmentId: envID,
 		Id:            createSubscription.Subscription.Id,
 	})
@@ -464,9 +470,9 @@ func getEnvironmentID(t *testing.T) string {
 	return *environmentID
 }
 
-func newEnvironmentClient(t *testing.T) environmentclient.Client {
+func newEnvironmentClient(t *testing.T, tokenPath string) environmentclient.Client {
 	t.Helper()
-	creds, err := rpcclient.NewPerRPCCredentials(*serviceTokenPath)
+	creds, err := rpcclient.NewPerRPCCredentials(tokenPath)
 	if err != nil {
 		t.Fatal("Failed to create RPC credentials:", err)
 	}
@@ -483,9 +489,9 @@ func newEnvironmentClient(t *testing.T) environmentclient.Client {
 	return client
 }
 
-func newFeatureClient(t *testing.T) featureclient.Client {
+func newFeatureClient(t *testing.T, tokenPath string) featureclient.Client {
 	t.Helper()
-	creds, err := rpcclient.NewPerRPCCredentials(*serviceTokenPath)
+	creds, err := rpcclient.NewPerRPCCredentials(tokenPath)
 	if err != nil {
 		t.Fatal("Failed to create RPC credentials:", err)
 	}
@@ -502,9 +508,9 @@ func newFeatureClient(t *testing.T) featureclient.Client {
 	return client
 }
 
-func newExperimentClient(t *testing.T) experimentclient.Client {
+func newExperimentClient(t *testing.T, tokenPath string) experimentclient.Client {
 	t.Helper()
-	creds, err := rpcclient.NewPerRPCCredentials(*serviceTokenPath)
+	creds, err := rpcclient.NewPerRPCCredentials(tokenPath)
 	if err != nil {
 		t.Fatal("Failed to create RPC credentials:", err)
 	}
@@ -521,9 +527,9 @@ func newExperimentClient(t *testing.T) experimentclient.Client {
 	return client
 }
 
-func newPushClient(t *testing.T) pushclient.Client {
+func newPushClient(t *testing.T, tokenPath string) pushclient.Client {
 	t.Helper()
-	creds, err := rpcclient.NewPerRPCCredentials(*serviceTokenPath)
+	creds, err := rpcclient.NewPerRPCCredentials(tokenPath)
 	if err != nil {
 		t.Fatal("Failed to create RPC credentials:", err)
 	}
@@ -540,13 +546,13 @@ func newPushClient(t *testing.T) pushclient.Client {
 	return client
 }
 
-func newNotificationClient(t *testing.T) notificationclient.Client {
+func newSubscriptionClient(t *testing.T, tokenPath string) subscriptionclient.Client {
 	t.Helper()
-	creds, err := rpcclient.NewPerRPCCredentials(*serviceTokenPath)
+	creds, err := rpcclient.NewPerRPCCredentials(tokenPath)
 	if err != nil {
 		t.Fatal("Failed to create RPC credentials:", err)
 	}
-	client, err := notificationclient.NewClient(
+	client, err := subscriptionclient.NewClient(
 		fmt.Sprintf("%s:%d", *webGatewayAddr, *webGatewayPort),
 		*webGatewayCert,
 		rpcclient.WithPerRPCCredentials(creds),
@@ -559,9 +565,9 @@ func newNotificationClient(t *testing.T) notificationclient.Client {
 	return client
 }
 
-func newAutoOpsClient(t *testing.T) autoopsclient.Client {
+func newAutoOpsClient(t *testing.T, tokenPath string) autoopsclient.Client {
 	t.Helper()
-	creds, err := rpcclient.NewPerRPCCredentials(*serviceTokenPath)
+	creds, err := rpcclient.NewPerRPCCredentials(tokenPath)
 	if err != nil {
 		t.Fatal("Failed to create RPC credentials:", err)
 	}
@@ -578,9 +584,9 @@ func newAutoOpsClient(t *testing.T) autoopsclient.Client {
 	return client
 }
 
-func newAccountClient(t *testing.T) accountclient.Client {
+func newAccountClient(t *testing.T, tokenPath string) accountclient.Client {
 	t.Helper()
-	creds, err := rpcclient.NewPerRPCCredentials(*serviceTokenPath)
+	creds, err := rpcclient.NewPerRPCCredentials(tokenPath)
 	if err != nil {
 		t.Fatal("Failed to create RPC credentials:", err)
 	}

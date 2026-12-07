@@ -31,13 +31,18 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/mock/gomock"
+	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/encoding/protojson"
 
 	accountclientmock "github.com/bucketeer-io/bucketeer/v2/pkg/account/client/mock"
+	accountdomain "github.com/bucketeer-io/bucketeer/v2/pkg/account/domain"
+	accstorage "github.com/bucketeer-io/bucketeer/v2/pkg/account/storage/v2"
+	accountstoragemock "github.com/bucketeer-io/bucketeer/v2/pkg/account/storage/v2/mock"
 	"github.com/bucketeer-io/bucketeer/v2/pkg/cache"
 	cachev3mock "github.com/bucketeer-io/bucketeer/v2/pkg/cache/v3/mock"
+	featureclient "github.com/bucketeer-io/bucketeer/v2/pkg/feature/client"
 	featureclientmock "github.com/bucketeer-io/bucketeer/v2/pkg/feature/client/mock"
 	"github.com/bucketeer-io/bucketeer/v2/pkg/log"
 	publishermock "github.com/bucketeer-io/bucketeer/v2/pkg/pubsub/publisher/mock"
@@ -49,9 +54,13 @@ import (
 
 const dummyURL = "http://example.com"
 
+// maxSegmentUsersResponse matches the call option with which ListSegmentUsers
+// accepts a response over the default gRPC limit.
+var maxSegmentUsersResponse = gomock.Eq(grpc.MaxCallRecvMsgSize(featureclient.MaxSegmentUsersResponseBytes))
+
 func TestNewGatewayService(t *testing.T) {
 	t.Parallel()
-	g := NewGatewayService(nil, nil, nil, nil, nil, nil, nil, nil)
+	g := NewGatewayService(nil, nil, nil, nil, nil, nil, nil, nil, nil, 0)
 	assert.IsType(t, &gatewayService{}, g)
 }
 
@@ -84,12 +93,33 @@ func TestGetEnvironmentAPIKey(t *testing.T) {
 			expectedErr: nil,
 		},
 		{
+			desc: "exists in Redis cache",
+			setup: func(gs *gatewayService) {
+				gs.environmentAPIKeyCache.(*cachev3mock.MockEnvironmentAPIKeyCache).EXPECT().Get(gomock.Any()).Return(
+					nil, cache.ErrNotFound)
+				gs.environmentAPIKeyRedisCache.(*cachev3mock.MockEnvironmentAPIKeyCache).EXPECT().Get(gomock.Any()).Return(
+					&accountproto.EnvironmentAPIKey{
+						Environment: &environmentproto.EnvironmentV2{Id: "ns0"},
+						ApiKey:      &accountproto.APIKey{Id: "id-0"},
+					}, nil)
+				gs.environmentAPIKeyCache.(*cachev3mock.MockEnvironmentAPIKeyCache).EXPECT().Put("test-key", gomock.Any()).Return(nil)
+			},
+			auth: "test-key",
+			expected: &accountproto.EnvironmentAPIKey{
+				Environment: &environmentproto.EnvironmentV2{Id: "ns0"},
+				ApiKey:      &accountproto.APIKey{Id: "id-0"},
+			},
+			expectedErr: nil,
+		},
+		{
 			desc: "ErrInvalidAPIKey",
 			setup: func(gs *gatewayService) {
 				gs.environmentAPIKeyCache.(*cachev3mock.MockEnvironmentAPIKeyCache).EXPECT().Get(gomock.Any()).Return(
 					nil, cache.ErrNotFound)
-				gs.accountClient.(*accountclientmock.MockClient).EXPECT().GetEnvironmentAPIKey(gomock.Any(), gomock.Any()).Return(
-					nil, status.Errorf(codes.NotFound, "test"))
+				gs.environmentAPIKeyRedisCache.(*cachev3mock.MockEnvironmentAPIKeyCache).EXPECT().Get(gomock.Any()).Return(
+					nil, cache.ErrNotFound)
+				gs.accountStorage.(*accountstoragemock.MockAccountStorage).EXPECT().GetEnvironmentAPIKey(gomock.Any(), gomock.Any()).Return(
+					nil, accstorage.ErrAPIKeyNotFound)
 			},
 			auth:        "test-key",
 			expected:    nil,
@@ -100,23 +130,28 @@ func TestGetEnvironmentAPIKey(t *testing.T) {
 			setup: func(gs *gatewayService) {
 				gs.environmentAPIKeyCache.(*cachev3mock.MockEnvironmentAPIKeyCache).EXPECT().Get(gomock.Any()).Return(
 					nil, cache.ErrNotFound)
-				gs.accountClient.(*accountclientmock.MockClient).EXPECT().GetEnvironmentAPIKey(gomock.Any(), gomock.Any()).Return(
-					nil, status.Errorf(codes.Unknown, "test"))
+				gs.environmentAPIKeyRedisCache.(*cachev3mock.MockEnvironmentAPIKeyCache).EXPECT().Get(gomock.Any()).Return(
+					nil, cache.ErrNotFound)
+				gs.accountStorage.(*accountstoragemock.MockAccountStorage).EXPECT().GetEnvironmentAPIKey(gomock.Any(), gomock.Any()).Return(
+					nil, errors.New("db error"))
 			},
 			auth:        "test-key",
 			expected:    nil,
 			expectedErr: errInternal,
 		},
 		{
-			desc: "success",
+			desc: "success from DB",
 			setup: func(gs *gatewayService) {
 				gs.environmentAPIKeyCache.(*cachev3mock.MockEnvironmentAPIKeyCache).EXPECT().Get(gomock.Any()).Return(
 					nil, cache.ErrNotFound)
-				gs.accountClient.(*accountclientmock.MockClient).EXPECT().GetEnvironmentAPIKey(gomock.Any(), gomock.Any()).Return(
-					&accountproto.GetEnvironmentAPIKeyResponse{EnvironmentApiKey: &accountproto.EnvironmentAPIKey{
+				gs.environmentAPIKeyRedisCache.(*cachev3mock.MockEnvironmentAPIKeyCache).EXPECT().Get(gomock.Any()).Return(
+					nil, cache.ErrNotFound)
+				gs.accountStorage.(*accountstoragemock.MockAccountStorage).EXPECT().GetEnvironmentAPIKey(gomock.Any(), gomock.Any()).Return(
+					&accountdomain.EnvironmentAPIKey{EnvironmentAPIKey: &accountproto.EnvironmentAPIKey{
 						Environment: &environmentproto.EnvironmentV2{Id: "ns0"},
 						ApiKey:      &accountproto.APIKey{Id: "id-0"},
 					}}, nil)
+				gs.environmentAPIKeyCache.(*cachev3mock.MockEnvironmentAPIKeyCache).EXPECT().Put("test-key", gomock.Any()).Return(nil)
 			},
 			auth: "test-key",
 			expected: &accountproto.EnvironmentAPIKey{
@@ -128,6 +163,8 @@ func TestGetEnvironmentAPIKey(t *testing.T) {
 	}
 	for _, p := range patterns {
 		gs := newGatewayServiceWithMock(t, mockController)
+		redisMock := cachev3mock.NewMockEnvironmentAPIKeyCache(mockController)
+		gs.environmentAPIKeyRedisCache = redisMock
 		p.setup(gs)
 		req := httptest.NewRequest(
 			"POST",
@@ -172,7 +209,7 @@ func TestGetEnvironmentAPIKeyFromCache(t *testing.T) {
 	for _, p := range patterns {
 		mock := cachev3mock.NewMockEnvironmentAPIKeyCache(mockController)
 		p.setup(mock)
-		actual, err := getEnvironmentAPIKeyFromCache(context.Background(), "id", mock, "caller", "layer")
+		actual, err := getEnvironmentAPIKeyFromCache("id", mock, "caller", "layer")
 		assert.Equal(t, p.expected, actual, "%s", p.desc)
 		assert.Equal(t, p.expectedErr, err, "%s", p.desc)
 	}
@@ -328,47 +365,6 @@ func TestValidateGetEvaluationRequest(t *testing.T) {
 	}
 }
 
-func TestGetFeaturesFromCache(t *testing.T) {
-	t.Parallel()
-	mockController := gomock.NewController(t)
-	defer mockController.Finish()
-
-	patterns := []struct {
-		desc          string
-		setup         func(*cachev3mock.MockFeaturesCache)
-		environmentId string
-		expected      *featureproto.Features
-		expectedErr   error
-	}{
-		{
-			desc: "no error",
-			setup: func(mtf *cachev3mock.MockFeaturesCache) {
-				mtf.EXPECT().Get(gomock.Any()).Return(&featureproto.Features{}, nil)
-			},
-			environmentId: "ns0",
-			expected:      &featureproto.Features{},
-			expectedErr:   nil,
-		},
-		{
-			desc: "error",
-			setup: func(mtf *cachev3mock.MockFeaturesCache) {
-				mtf.EXPECT().Get(gomock.Any()).Return(nil, cache.ErrNotFound)
-			},
-			environmentId: "ns0",
-			expected:      nil,
-			expectedErr:   cache.ErrNotFound,
-		},
-	}
-	for _, p := range patterns {
-		mtfc := cachev3mock.NewMockFeaturesCache(mockController)
-		p.setup(mtfc)
-		gs := gatewayService{featuresCache: mtfc}
-		actual, err := gs.getFeaturesFromCache(context.Background(), p.environmentId)
-		assert.Equal(t, p.expected, actual, "%s", p.desc)
-		assert.Equal(t, p.expectedErr, err, "%s", p.desc)
-	}
-}
-
 func TestGetFeatures(t *testing.T) {
 	t.Parallel()
 	mockController := gomock.NewController(t)
@@ -386,7 +382,7 @@ func TestGetFeatures(t *testing.T) {
 		expectedErr   error
 	}{
 		{
-			desc: "exists in redis",
+			desc: "exists in in-memory cache",
 			setup: func(gs *gatewayService) {
 				gs.featuresCache.(*cachev3mock.MockFeaturesCache).EXPECT().Get(gomock.Any()).Return(
 					&featureproto.Features{
@@ -398,9 +394,26 @@ func TestGetFeatures(t *testing.T) {
 			expected:      []*featureproto.Feature{{}},
 		},
 		{
+			desc: "exists in Redis cache",
+			setup: func(gs *gatewayService) {
+				gs.featuresCache.(*cachev3mock.MockFeaturesCache).EXPECT().Get(gomock.Any()).Return(
+					nil, cache.ErrNotFound)
+				gs.featuresRedisCache.(*cachev3mock.MockFeaturesCache).EXPECT().Get(gomock.Any()).Return(
+					&featureproto.Features{
+						Features: []*featureproto.Feature{{Id: "id-0"}},
+					}, nil)
+				gs.featuresCache.(*cachev3mock.MockFeaturesCache).EXPECT().Put(gomock.Any(), gomock.Any()).Return(nil)
+			},
+			environmentId: "ns0",
+			expectedErr:   nil,
+			expected:      []*featureproto.Feature{{Id: "id-0"}},
+		},
+		{
 			desc: "listFeatures fails",
 			setup: func(gs *gatewayService) {
 				gs.featuresCache.(*cachev3mock.MockFeaturesCache).EXPECT().Get(gomock.Any()).Return(
+					nil, cache.ErrNotFound)
+				gs.featuresRedisCache.(*cachev3mock.MockFeaturesCache).EXPECT().Get(gomock.Any()).Return(
 					nil, cache.ErrNotFound)
 				gs.featureClient.(*featureclientmock.MockClient).EXPECT().ListFeatures(gomock.Any(), gomock.Any()).Return(
 					nil, errors.New("test"))
@@ -410,9 +423,11 @@ func TestGetFeatures(t *testing.T) {
 			expectedErr:   errInternal,
 		},
 		{
-			desc: "success",
+			desc: "success from service",
 			setup: func(gs *gatewayService) {
 				gs.featuresCache.(*cachev3mock.MockFeaturesCache).EXPECT().Get(gomock.Any()).Return(
+					nil, cache.ErrNotFound)
+				gs.featuresRedisCache.(*cachev3mock.MockFeaturesCache).EXPECT().Get(gomock.Any()).Return(
 					nil, cache.ErrNotFound)
 				gs.featureClient.(*featureclientmock.MockClient).EXPECT().ListFeatures(gomock.Any(), gomock.Any()).Return(
 					&featureproto.ListFeaturesResponse{Features: []*featureproto.Feature{
@@ -435,6 +450,8 @@ func TestGetFeatures(t *testing.T) {
 			desc: "success: including off-variation features",
 			setup: func(gs *gatewayService) {
 				gs.featuresCache.(*cachev3mock.MockFeaturesCache).EXPECT().Get(gomock.Any()).Return(
+					nil, cache.ErrNotFound)
+				gs.featuresRedisCache.(*cachev3mock.MockFeaturesCache).EXPECT().Get(gomock.Any()).Return(
 					nil, cache.ErrNotFound)
 				gs.featureClient.(*featureclientmock.MockClient).EXPECT().ListFeatures(gomock.Any(), gomock.Any()).Return(
 					&featureproto.ListFeaturesResponse{Features: []*featureproto.Feature{
@@ -483,6 +500,8 @@ func TestGetFeatures(t *testing.T) {
 			setup: func(gs *gatewayService) {
 				gs.featuresCache.(*cachev3mock.MockFeaturesCache).EXPECT().Get(gomock.Any()).Return(
 					nil, cache.ErrNotFound)
+				gs.featuresRedisCache.(*cachev3mock.MockFeaturesCache).EXPECT().Get(gomock.Any()).Return(
+					nil, cache.ErrNotFound)
 				gs.featureClient.(*featureclientmock.MockClient).EXPECT().ListFeatures(gomock.Any(), gomock.Any()).Return(
 					&featureproto.ListFeaturesResponse{Features: []*featureproto.Feature{
 						{
@@ -524,6 +543,8 @@ func TestGetFeatures(t *testing.T) {
 	for _, p := range patterns {
 		t.Run(p.desc, func(t *testing.T) {
 			gs := newGatewayServiceWithMock(t, mockController)
+			redisFeaturesCache := cachev3mock.NewMockFeaturesCache(mockController)
+			gs.featuresRedisCache = redisFeaturesCache
 			p.setup(gs)
 			actual, err := gs.getFeatures(context.Background(), p.environmentId)
 			assert.Equal(t, p.expected, actual, "%s", p.desc)
@@ -668,8 +689,6 @@ func TestGetEvaluationsValidation(t *testing.T) {
 					&featureproto.Features{
 						Features: []*featureproto.Feature{},
 					}, nil)
-				gs.userPublisher.(*publishermock.MockPublisher).EXPECT().Publish(gomock.Any(), gomock.Any()).Return(
-					nil).MaxTimes(1)
 			},
 			input: httptest.NewRequest(
 				"POST",
@@ -703,7 +722,7 @@ func TestGetEvaluationsValidation(t *testing.T) {
 		decoded := decodeSuccessResponse(t, actual.Body)
 		err := json.Unmarshal(decoded, &respBody)
 		assert.NoError(t, err)
-		// FIXME: This is a flaky test. CreateAt may not be equal ocasionally.
+		normalizeUserEvaluationsCreatedAt(t, p.expected.Evaluations, respBody.Evaluations)
 		assert.Equal(t, p.expected, &respBody, "%s", p.desc)
 	}
 }
@@ -736,8 +755,6 @@ func TestGetEvaluationsZeroFeature(t *testing.T) {
 					&featureproto.Features{
 						Features: []*featureproto.Feature{},
 					}, nil)
-				gs.userPublisher.(*publishermock.MockPublisher).EXPECT().Publish(gomock.Any(), gomock.Any()).Return(
-					nil).MaxTimes(1)
 			},
 			input: httptest.NewRequest(
 				"POST",
@@ -768,6 +785,7 @@ func TestGetEvaluationsZeroFeature(t *testing.T) {
 		decoded := decodeSuccessResponse(t, actual.Body)
 		err := json.Unmarshal(decoded, &respBody)
 		assert.NoError(t, err)
+		normalizeUserEvaluationsCreatedAt(t, p.expected.Evaluations, respBody.Evaluations)
 		assert.Equal(t, p.expected, &respBody, "%s", p.desc)
 	}
 }
@@ -943,7 +961,6 @@ func TestGetEvaluationsUserEvaluationsID(t *testing.T) {
 					&featureproto.Features{
 						Features: features,
 					}, nil)
-				gs.userPublisher.(*publishermock.MockPublisher).EXPECT().Publish(gomock.Any(), gomock.Any()).Return(nil).MaxTimes(1)
 			},
 			input: httptest.NewRequest(
 				"POST",
@@ -981,7 +998,6 @@ func TestGetEvaluationsUserEvaluationsID(t *testing.T) {
 					&featureproto.Features{
 						Features: multiFeatures,
 					}, nil)
-				gs.userPublisher.(*publishermock.MockPublisher).EXPECT().Publish(gomock.Any(), gomock.Any()).Return(nil).MaxTimes(1)
 			},
 			input: httptest.NewRequest(
 				"POST",
@@ -1021,7 +1037,6 @@ func TestGetEvaluationsUserEvaluationsID(t *testing.T) {
 					&featureproto.Features{
 						Features: features,
 					}, nil)
-				gs.userPublisher.(*publishermock.MockPublisher).EXPECT().Publish(gomock.Any(), gomock.Any()).Return(nil).MaxTimes(1)
 			},
 			input: httptest.NewRequest(
 				"POST",
@@ -1060,7 +1075,6 @@ func TestGetEvaluationsUserEvaluationsID(t *testing.T) {
 					&featureproto.Features{
 						Features: features,
 					}, nil)
-				gs.userPublisher.(*publishermock.MockPublisher).EXPECT().Publish(gomock.Any(), gomock.Any()).Return(nil).MaxTimes(1)
 			},
 			input: httptest.NewRequest(
 				"POST",
@@ -1098,7 +1112,6 @@ func TestGetEvaluationsUserEvaluationsID(t *testing.T) {
 					&featureproto.Features{
 						Features: features,
 					}, nil)
-				gs.userPublisher.(*publishermock.MockPublisher).EXPECT().Publish(gomock.Any(), gomock.Any()).Return(nil).MaxTimes(1)
 			},
 			input: httptest.NewRequest(
 				"POST",
@@ -1253,7 +1266,6 @@ func testGetEvaluationsNoSegmentList(t *testing.T) {
 							},
 						},
 					}, nil)
-				gs.userPublisher.(*publishermock.MockPublisher).EXPECT().Publish(gomock.Any(), gomock.Any()).Return(nil).MaxTimes(1)
 			},
 			input: httptest.NewRequest(
 				"POST",
@@ -1375,11 +1387,9 @@ func TestGetEvaluationsEvaluateFeatures(t *testing.T) {
 							},
 						},
 					}, nil)
-				gs.userPublisher.(*publishermock.MockPublisher).EXPECT().Publish(gomock.Any(), gomock.Any()).Return(
-					nil).MaxTimes(1)
 				gs.segmentUsersCache.(*cachev3mock.MockSegmentUsersCache).EXPECT().Get(gomock.Any(), gomock.Any()).Return(
 					nil, errors.New("random error"))
-				gs.featureClient.(*featureclientmock.MockClient).EXPECT().ListSegmentUsers(gomock.Any(), gomock.Any()).Return(
+				gs.featureClient.(*featureclientmock.MockClient).EXPECT().ListSegmentUsers(gomock.Any(), gomock.Any(), maxSegmentUsersResponse).Return(
 					nil, ErrInternal)
 			},
 			input: httptest.NewRequest(
@@ -1472,8 +1482,6 @@ func TestGetEvaluationsEvaluateFeatures(t *testing.T) {
 							},
 						},
 					}, nil)
-				gs.userPublisher.(*publishermock.MockPublisher).EXPECT().Publish(gomock.Any(), gomock.Any()).Return(
-					nil).MaxTimes(1)
 			},
 			input: httptest.NewRequest(
 				"POST",
@@ -1559,10 +1567,11 @@ func TestGetEvaluationsEvaluateFeatures(t *testing.T) {
 					}, nil)
 				gs.segmentUsersCache.(*cachev3mock.MockSegmentUsersCache).EXPECT().Get(gomock.Any(), gomock.Any()).Return(
 					nil, errors.New("random error"))
-				gs.userPublisher.(*publishermock.MockPublisher).EXPECT().Publish(gomock.Any(), gomock.Any()).Return(
-					nil).MaxTimes(1)
-				gs.featureClient.(*featureclientmock.MockClient).EXPECT().ListSegmentUsers(gomock.Any(), gomock.Any()).Return(
+				gs.segmentUsersCache.(*cachev3mock.MockSegmentUsersCache).EXPECT().Put(gomock.Any(), gomock.Any()).Return(nil)
+				gs.featureClient.(*featureclientmock.MockClient).EXPECT().ListSegmentUsers(gomock.Any(), gomock.Any(), maxSegmentUsersResponse).Return(
 					&featureproto.ListSegmentUsersResponse{}, nil)
+				gs.featureClient.(*featureclientmock.MockClient).EXPECT().GetSegment(gomock.Any(), gomock.Any()).Return(
+					&featureproto.GetSegmentResponse{Segment: &featureproto.Segment{Id: "id-0"}}, nil)
 			},
 			input: httptest.NewRequest(
 				"POST",
@@ -1625,8 +1634,6 @@ func TestGetEvaluationsEvaluateFeatures(t *testing.T) {
 							},
 						},
 					}, nil)
-				gs.userPublisher.(*publishermock.MockPublisher).EXPECT().Publish(gomock.Any(), gomock.Any()).Return(
-					nil).MaxTimes(1)
 			},
 			input: httptest.NewRequest(
 				"POST",
@@ -1711,8 +1718,6 @@ func TestGetEvaluationsEvaluateFeatures(t *testing.T) {
 							},
 						},
 					}, nil)
-				gs.userPublisher.(*publishermock.MockPublisher).EXPECT().Publish(gomock.Any(), gomock.Any()).Return(
-					nil).MaxTimes(1)
 			},
 			input: httptest.NewRequest(
 				"POST",
@@ -1834,8 +1839,6 @@ func TestGetEvaluation(t *testing.T) {
 							},
 						},
 					}, nil)
-				gs.userPublisher.(*publishermock.MockPublisher).EXPECT().Publish(gomock.Any(), gomock.Any()).Return(
-					nil).MaxTimes(1)
 			},
 			input: httptest.NewRequest(
 				"POST",
@@ -1930,11 +1933,9 @@ func TestGetEvaluation(t *testing.T) {
 							},
 						},
 					}, nil)
-				gs.userPublisher.(*publishermock.MockPublisher).EXPECT().Publish(gomock.Any(), gomock.Any()).Return(
-					nil).MaxTimes(1)
 				gs.segmentUsersCache.(*cachev3mock.MockSegmentUsersCache).EXPECT().Get(gomock.Any(), gomock.Any()).Return(
 					nil, errors.New("random error"))
-				gs.featureClient.(*featureclientmock.MockClient).EXPECT().ListSegmentUsers(gomock.Any(), gomock.Any()).Return(
+				gs.featureClient.(*featureclientmock.MockClient).EXPECT().ListSegmentUsers(gomock.Any(), gomock.Any(), maxSegmentUsersResponse).Return(
 					nil, ErrInternal)
 			},
 			input: httptest.NewRequest(
@@ -2009,7 +2010,6 @@ func TestGetEvaluation(t *testing.T) {
 							},
 						},
 					}, nil)
-				gs.userPublisher.(*publishermock.MockPublisher).EXPECT().Publish(gomock.Any(), gomock.Any()).Return(nil).MaxTimes(1)
 			},
 			input: httptest.NewRequest(
 				"POST",
@@ -2494,22 +2494,681 @@ func renderBody(t *testing.T, res interface{}) io.Reader {
 	return bytes.NewReader(encoded)
 }
 
+func TestGetSegmentUsersSegmentNotFound(t *testing.T) {
+	t.Parallel()
+	mockController := gomock.NewController(t)
+	defer mockController.Finish()
+
+	gs := newGatewayServiceWithMock(t, mockController)
+	gs.segmentUsersCache.(*cachev3mock.MockSegmentUsersCache).EXPECT().Get(gomock.Any(), gomock.Any()).Return(
+		nil, cache.ErrNotFound)
+	gs.featureClient.(*featureclientmock.MockClient).EXPECT().ListSegmentUsers(gomock.Any(), gomock.Any(), maxSegmentUsersResponse).Return(
+		&featureproto.ListSegmentUsersResponse{Users: []*featureproto.SegmentUser{{UserId: "user-0"}}}, nil)
+	// Stale reference: the segment was deleted while a flag still references
+	// it. Evaluation must continue with the user list only instead of failing.
+	gs.featureClient.(*featureclientmock.MockClient).EXPECT().GetSegment(gomock.Any(), gomock.Any()).Return(
+		nil, status.Error(codes.NotFound, "segment not found"))
+	gs.segmentUsersCache.(*cachev3mock.MockSegmentUsersCache).EXPECT().Put(gomock.Any(), gomock.Any()).Return(nil)
+
+	actual, err := gs.getSegmentUsers(context.Background(), "seg-0", "ns0")
+	assert.NoError(t, err)
+	// The fallback stamps UpdatedAt with the current time so server SDKs
+	// converge to the users-only definition through the diff sync.
+	assert.InDelta(t, time.Now().Unix(), actual.UpdatedAt, 5)
+	assert.Equal(t, &featureproto.SegmentUsers{
+		SegmentId: "seg-0",
+		Users:     []*featureproto.SegmentUser{{UserId: "user-0"}},
+		UpdatedAt: actual.UpdatedAt,
+	}, actual)
+}
+
 func newGatewayServiceWithMock(t *testing.T, mockController *gomock.Controller) *gatewayService {
 	t.Helper()
 	logger, err := log.NewLogger()
 	require.NoError(t, err)
+	redisAPIKeyCache := cachev3mock.NewMockEnvironmentAPIKeyCache(mockController)
+	redisAPIKeyCache.EXPECT().Get(gomock.Any()).Return(nil, cache.ErrNotFound).AnyTimes()
+	redisFeaturesCache := cachev3mock.NewMockFeaturesCache(mockController)
+	redisFeaturesCache.EXPECT().Get(gomock.Any()).Return(nil, cache.ErrNotFound).AnyTimes()
+	redisSegmentUsersCache := cachev3mock.NewMockSegmentUsersCache(mockController)
+	redisSegmentUsersCache.EXPECT().Get(gomock.Any(), gomock.Any()).Return(nil, cache.ErrNotFound).AnyTimes()
 	return &gatewayService{
-		featureClient:          featureclientmock.NewMockClient(mockController),
-		accountClient:          accountclientmock.NewMockClient(mockController),
-		goalPublisher:          publishermock.NewMockPublisher(mockController),
-		userPublisher:          publishermock.NewMockPublisher(mockController),
-		metricsPublisher:       publishermock.NewMockPublisher(mockController),
-		evaluationPublisher:    publishermock.NewMockPublisher(mockController),
-		featuresCache:          cachev3mock.NewMockFeaturesCache(mockController),
-		segmentUsersCache:      cachev3mock.NewMockSegmentUsersCache(mockController),
-		environmentAPIKeyCache: cachev3mock.NewMockEnvironmentAPIKeyCache(mockController),
-		opts:                   &defaultOptions,
-		logger:                 logger,
+		featureClient:               featureclientmock.NewMockClient(mockController),
+		accountClient:               accountclientmock.NewMockClient(mockController),
+		accountStorage:              accountstoragemock.NewMockAccountStorage(mockController),
+		goalPublisher:               publishermock.NewMockPublisher(mockController),
+		metricsPublisher:            publishermock.NewMockPublisher(mockController),
+		evaluationPublisher:         publishermock.NewMockPublisher(mockController),
+		featuresCache:               cachev3mock.NewMockFeaturesCache(mockController),
+		featuresRedisCache:          redisFeaturesCache,
+		segmentUsersCache:           cachev3mock.NewMockSegmentUsersCache(mockController),
+		segmentUsersRedisCache:      redisSegmentUsersCache,
+		environmentAPIKeyCache:      cachev3mock.NewMockEnvironmentAPIKeyCache(mockController),
+		environmentAPIKeyRedisCache: redisAPIKeyCache,
+		opts:                        &defaultOptions,
+		logger:                      logger,
+	}
+}
+
+func TestEvaluateFeaturesForStream(t *testing.T) {
+	t.Parallel()
+	now := time.Now()
+
+	user := &userproto.User{Id: "user-id-1"}
+	envID := "env1"
+	tag := "test"
+
+	patterns := []struct {
+		desc                string
+		setup               func(*gatewayService)
+		user                *userproto.User
+		prevUEID            string
+		evaluatedAt         int64
+		checkUserAttributes bool
+		snapshot            []*featureproto.Feature
+		expectedErr         bool
+		expected            *featureproto.UserEvaluations
+	}{
+		{
+			desc:  "success: dispatched snapshot is evaluated without reading the cache",
+			setup: func(gs *gatewayService) {},
+			snapshot: []*featureproto.Feature{
+				{
+					Id:      "feature-id-1",
+					Version: int32(3),
+					Variations: []*featureproto.Variation{
+						{Id: "variation-a", Name: "variation name true", Value: "true"},
+						{Id: "variation-b", Name: "variation name false", Value: "false"},
+					},
+					DefaultStrategy: &featureproto.Strategy{
+						Type:          featureproto.Strategy_FIXED,
+						FixedStrategy: &featureproto.FixedStrategy{Variation: "variation-a"},
+					},
+					Tags: []string{"test"},
+				},
+			},
+			expected: &featureproto.UserEvaluations{
+				Evaluations: []*featureproto.Evaluation{
+					{
+						Id:             evaluation.EvaluationID("feature-id-1", int32(3), "user-id-1"),
+						UserId:         "user-id-1",
+						FeatureId:      "feature-id-1",
+						FeatureVersion: int32(3),
+						VariationId:    "variation-a",
+						VariationName:  "variation name true",
+						VariationValue: "true",
+						Variation: &featureproto.Variation{
+							Id:    "variation-a",
+							Name:  "variation name true",
+							Value: "true",
+						},
+						Reason: &featureproto.Reason{Type: featureproto.Reason_DEFAULT},
+					},
+				},
+				ForceUpdate: true,
+			},
+		},
+		{
+			desc: "success: full evaluation with segment from cache",
+			setup: func(gs *gatewayService) {
+				gs.featuresCache.(*cachev3mock.MockFeaturesCache).EXPECT().Get(gomock.Any()).Return(
+					&featureproto.Features{
+						Features: []*featureproto.Feature{
+							{
+								Id:      "feature-id-1",
+								Version: int32(2),
+								Variations: []*featureproto.Variation{
+									{Id: "variation-a", Name: "variation name true", Value: "true"},
+									{Id: "variation-b", Name: "variation name false", Value: "false"},
+								},
+								Rules: []*featureproto.Rule{
+									{
+										Id: "rule-1",
+										Strategy: &featureproto.Strategy{
+											Type:          featureproto.Strategy_FIXED,
+											FixedStrategy: &featureproto.FixedStrategy{Variation: "variation-b"},
+										},
+										Clauses: []*featureproto.Clause{
+											{
+												Id:        "clause-1",
+												Attribute: "name",
+												Operator:  featureproto.Clause_SEGMENT,
+												Values:    []string{"seg-1"},
+											},
+										},
+									},
+								},
+								DefaultStrategy: &featureproto.Strategy{
+									Type:          featureproto.Strategy_FIXED,
+									FixedStrategy: &featureproto.FixedStrategy{Variation: "variation-a"},
+								},
+								Tags: []string{"test"},
+							},
+						},
+					}, nil)
+				gs.segmentUsersCache.(*cachev3mock.MockSegmentUsersCache).EXPECT().Get(gomock.Any(), gomock.Any()).Return(
+					&featureproto.SegmentUsers{
+						SegmentId: "seg-1",
+						Users: []*featureproto.SegmentUser{
+							{
+								SegmentId: "seg-1",
+								UserId:    "user-id-1",
+								State:     featureproto.SegmentUser_INCLUDED,
+								Deleted:   false,
+							},
+							{
+								SegmentId: "seg-1",
+								UserId:    "user-id-2",
+								State:     featureproto.SegmentUser_INCLUDED,
+								Deleted:   false,
+							},
+						},
+					}, nil)
+			},
+
+			expected: &featureproto.UserEvaluations{
+				Evaluations: []*featureproto.Evaluation{
+					{
+						Id:             evaluation.EvaluationID("feature-id-1", int32(2), "user-id-1"),
+						UserId:         "user-id-1",
+						FeatureId:      "feature-id-1",
+						FeatureVersion: int32(2),
+						VariationId:    "variation-b",
+						VariationName:  "variation name false",
+						VariationValue: "false",
+						Variation: &featureproto.Variation{
+							Id:    "variation-b",
+							Name:  "variation name false",
+							Value: "false",
+						},
+						Reason: &featureproto.Reason{
+							Type:   featureproto.Reason_RULE,
+							RuleId: "rule-1",
+						},
+					},
+				},
+				ForceUpdate: true,
+			},
+		},
+		{
+			desc: "success: full evaluation with segment from storage",
+			setup: func(gs *gatewayService) {
+				gs.featuresCache.(*cachev3mock.MockFeaturesCache).EXPECT().Get(gomock.Any()).Return(
+					&featureproto.Features{
+						Features: []*featureproto.Feature{
+							{
+								Id:      "feature-id-1",
+								Version: int32(2),
+								Variations: []*featureproto.Variation{
+									{Id: "variation-a", Name: "variation name true", Value: "true"},
+									{Id: "variation-b", Name: "variation name false", Value: "false"},
+								},
+								Rules: []*featureproto.Rule{
+									{
+										Id: "rule-1",
+										Strategy: &featureproto.Strategy{
+											Type:          featureproto.Strategy_FIXED,
+											FixedStrategy: &featureproto.FixedStrategy{Variation: "variation-b"},
+										},
+										Clauses: []*featureproto.Clause{
+											{
+												Id:        "clause-1",
+												Attribute: "name",
+												Operator:  featureproto.Clause_SEGMENT,
+												Values:    []string{"seg-1"},
+											},
+										},
+									},
+								},
+								DefaultStrategy: &featureproto.Strategy{
+									Type:          featureproto.Strategy_FIXED,
+									FixedStrategy: &featureproto.FixedStrategy{Variation: "variation-b"},
+								},
+								Tags: []string{"test"},
+							},
+						},
+					}, nil)
+				gs.segmentUsersCache.(*cachev3mock.MockSegmentUsersCache).EXPECT().Get(gomock.Any(), gomock.Any()).Return(
+					nil, errors.New("cache miss"))
+				gs.featureClient.(*featureclientmock.MockClient).EXPECT().ListSegmentUsers(gomock.Any(), gomock.Any(), maxSegmentUsersResponse).Return(
+					&featureproto.ListSegmentUsersResponse{}, nil)
+				gs.featureClient.(*featureclientmock.MockClient).EXPECT().GetSegment(gomock.Any(), gomock.Any()).Return(
+					&featureproto.GetSegmentResponse{Segment: &featureproto.Segment{Id: "segment-id"}}, nil)
+				gs.segmentUsersCache.(*cachev3mock.MockSegmentUsersCache).EXPECT().Put(gomock.Any(), gomock.Any()).Return(nil)
+			},
+
+			expected: &featureproto.UserEvaluations{
+				Evaluations: []*featureproto.Evaluation{
+					{
+						Id:             evaluation.EvaluationID("feature-id-1", int32(2), "user-id-1"),
+						UserId:         "user-id-1",
+						FeatureId:      "feature-id-1",
+						FeatureVersion: int32(2),
+						VariationId:    "variation-b",
+						VariationName:  "variation name false",
+						VariationValue: "false",
+						Variation: &featureproto.Variation{
+							Id:    "variation-b",
+							Name:  "variation name false",
+							Value: "false",
+						},
+						Reason: &featureproto.Reason{Type: featureproto.Reason_DEFAULT},
+					},
+				},
+				ForceUpdate: true,
+			},
+		},
+		{
+			desc: "success: full evaluation (no segments)",
+			setup: func(gs *gatewayService) {
+				gs.featuresCache.(*cachev3mock.MockFeaturesCache).EXPECT().Get(gomock.Any()).Return(
+					&featureproto.Features{
+						Features: []*featureproto.Feature{
+							{
+								Id:      "feature-id-1",
+								Version: int32(2),
+								Variations: []*featureproto.Variation{
+									{Id: "variation-a", Name: "variation name true", Value: "true"},
+									{Id: "variation-b", Name: "variation name false", Value: "false"},
+								},
+								DefaultStrategy: &featureproto.Strategy{
+									Type:          featureproto.Strategy_FIXED,
+									FixedStrategy: &featureproto.FixedStrategy{Variation: "variation-b"},
+								},
+								Tags: []string{"test"},
+							},
+						},
+					}, nil)
+			},
+
+			expected: &featureproto.UserEvaluations{
+				Evaluations: []*featureproto.Evaluation{
+					{
+						Id:             evaluation.EvaluationID("feature-id-1", int32(2), "user-id-1"),
+						UserId:         "user-id-1",
+						FeatureId:      "feature-id-1",
+						FeatureVersion: int32(2),
+						VariationId:    "variation-b",
+						VariationName:  "variation name false",
+						VariationValue: "false",
+						Variation: &featureproto.Variation{
+							Id:    "variation-b",
+							Name:  "variation name false",
+							Value: "false",
+						},
+						Reason: &featureproto.Reason{Type: featureproto.Reason_DEFAULT},
+					},
+				},
+				ForceUpdate: true,
+			},
+		},
+		{
+			desc: "success: empty features",
+			setup: func(gs *gatewayService) {
+				gs.featuresCache.(*cachev3mock.MockFeaturesCache).EXPECT().Get(gomock.Any()).Return(
+					&featureproto.Features{
+						Features: []*featureproto.Feature{},
+					}, nil)
+			},
+
+			expected: &featureproto.UserEvaluations{
+				Evaluations: []*featureproto.Evaluation{},
+			},
+		},
+		{
+			desc:     "success: diff evaluation returns only updated features",
+			prevUEID: "prev-ueid",
+			setup: func(gs *gatewayService) {
+				gs.featuresCache.(*cachev3mock.MockFeaturesCache).EXPECT().Get(gomock.Any()).Return(
+					&featureproto.Features{
+						Features: []*featureproto.Feature{
+							{
+								Id:      "feature-id-1",
+								Version: int32(2),
+								Variations: []*featureproto.Variation{
+									{Id: "variation-a", Name: "variation name true", Value: "true"},
+									{Id: "variation-b", Name: "variation name false", Value: "false"},
+								},
+								DefaultStrategy: &featureproto.Strategy{
+									Type:          featureproto.Strategy_FIXED,
+									FixedStrategy: &featureproto.FixedStrategy{Variation: "variation-b"},
+								},
+								Tags:      []string{"test"},
+								UpdatedAt: now.Add(-3 * time.Minute).Unix(),
+							},
+							{
+								Id:      "feature-id-2",
+								Version: int32(3),
+								Variations: []*featureproto.Variation{
+									{Id: "variation-c", Name: "variation name c", Value: "c-val"},
+									{Id: "variation-d", Name: "variation name d", Value: "d-val"},
+								},
+								DefaultStrategy: &featureproto.Strategy{
+									Type:          featureproto.Strategy_FIXED,
+									FixedStrategy: &featureproto.FixedStrategy{Variation: "variation-d"},
+								},
+								Tags:      []string{"test"},
+								UpdatedAt: now.Add(-99 * time.Minute).Unix(),
+							},
+						},
+					}, nil)
+			},
+			evaluatedAt: now.Add(-5 * time.Minute).Unix(),
+			expected: &featureproto.UserEvaluations{
+				Evaluations: []*featureproto.Evaluation{
+					{
+						Id:             evaluation.EvaluationID("feature-id-1", int32(2), "user-id-1"),
+						UserId:         "user-id-1",
+						FeatureId:      "feature-id-1",
+						FeatureVersion: int32(2),
+						VariationId:    "variation-b",
+						VariationName:  "variation name false",
+						VariationValue: "false",
+						Variation: &featureproto.Variation{
+							Id:    "variation-b",
+							Name:  "variation name false",
+							Value: "false",
+						},
+						Reason: &featureproto.Reason{Type: featureproto.Reason_DEFAULT},
+					},
+				},
+			},
+		},
+		{
+			desc:     "success: evaluatedAt older than 30 days triggers full re-evaluation",
+			prevUEID: "prev-ueid",
+			setup: func(gs *gatewayService) {
+				gs.featuresCache.(*cachev3mock.MockFeaturesCache).EXPECT().Get(gomock.Any()).Return(
+					&featureproto.Features{
+						Features: []*featureproto.Feature{
+							{
+								Id:      "feature-id-1",
+								Version: int32(2),
+								Variations: []*featureproto.Variation{
+									{Id: "variation-a", Name: "variation name true", Value: "true"},
+									{Id: "variation-b", Name: "variation name false", Value: "false"},
+								},
+								DefaultStrategy: &featureproto.Strategy{
+									Type:          featureproto.Strategy_FIXED,
+									FixedStrategy: &featureproto.FixedStrategy{Variation: "variation-b"},
+								},
+								Tags:      []string{"test"},
+								UpdatedAt: now.Add(-40 * 24 * time.Hour).Unix(),
+							},
+							{
+								Id:       "feature-id-2",
+								Version:  int32(3),
+								Archived: true,
+								Variations: []*featureproto.Variation{
+									{Id: "variation-c", Name: "variation name c", Value: "c-val"},
+									{Id: "variation-d", Name: "variation name d", Value: "d-val"},
+								},
+								DefaultStrategy: &featureproto.Strategy{
+									Type:          featureproto.Strategy_FIXED,
+									FixedStrategy: &featureproto.FixedStrategy{Variation: "variation-d"},
+								},
+								Tags:      []string{"test"},
+								UpdatedAt: now.Add(-5 * time.Minute).Unix(),
+							},
+						},
+					}, nil)
+			},
+			evaluatedAt: now.Add(-31 * 24 * time.Hour).Unix(),
+			expected: &featureproto.UserEvaluations{
+				Evaluations: []*featureproto.Evaluation{
+					{
+						Id:             evaluation.EvaluationID("feature-id-1", int32(2), "user-id-1"),
+						UserId:         "user-id-1",
+						FeatureId:      "feature-id-1",
+						FeatureVersion: int32(2),
+						VariationId:    "variation-b",
+						VariationName:  "variation name false",
+						VariationValue: "false",
+						Variation: &featureproto.Variation{
+							Id:    "variation-b",
+							Name:  "variation name false",
+							Value: "false",
+						},
+						Reason: &featureproto.Reason{Type: featureproto.Reason_DEFAULT},
+					},
+				},
+				ArchivedFeatureIds: []string{"feature-id-2"},
+				ForceUpdate:        true,
+			},
+		},
+		{
+			desc:                "success: reconnect with changed user attributes re-evaluates rule-based flags",
+			user:                &userproto.User{Id: "user-id-1", Data: map[string]string{"app_version": "0.0.1"}},
+			prevUEID:            "prev-ueid",
+			evaluatedAt:         now.Add(-5 * time.Minute).Unix(),
+			checkUserAttributes: true,
+			setup: func(gs *gatewayService) {
+				gs.featuresCache.(*cachev3mock.MockFeaturesCache).EXPECT().Get(gomock.Any()).Return(
+					&featureproto.Features{
+						Features: []*featureproto.Feature{
+							{
+								Id:      "feature-id-1",
+								Version: int32(2),
+								Variations: []*featureproto.Variation{
+									{Id: "variation-a", Name: "variation name a", Value: "value-1"},
+									{Id: "variation-b", Name: "variation name b", Value: "value-2"},
+								},
+								Rules: []*featureproto.Rule{
+									{
+										Id: "rule-1",
+										Strategy: &featureproto.Strategy{
+											Type:          featureproto.Strategy_FIXED,
+											FixedStrategy: &featureproto.FixedStrategy{Variation: "variation-b"},
+										},
+										Clauses: []*featureproto.Clause{
+											{
+												Id:        "clause-1",
+												Attribute: "app_version",
+												Operator:  featureproto.Clause_EQUALS,
+												Values:    []string{"0.0.1"},
+											},
+										},
+									},
+								},
+								DefaultStrategy: &featureproto.Strategy{
+									Type:          featureproto.Strategy_FIXED,
+									FixedStrategy: &featureproto.FixedStrategy{Variation: "variation-a"},
+								},
+								Tags:      []string{"test"},
+								UpdatedAt: now.Add(-99 * time.Minute).Unix(),
+							},
+							{
+								// Updated recently on another tag: keeps the diff branch active.
+								Id:      "feature-id-2",
+								Version: int32(3),
+								Variations: []*featureproto.Variation{
+									{Id: "variation-c", Name: "variation name c", Value: "c-val"},
+									{Id: "variation-d", Name: "variation name d", Value: "d-val"},
+								},
+								DefaultStrategy: &featureproto.Strategy{
+									Type:          featureproto.Strategy_FIXED,
+									FixedStrategy: &featureproto.FixedStrategy{Variation: "variation-d"},
+								},
+								Tags:      []string{"other"},
+								UpdatedAt: now.Add(-1 * time.Minute).Unix(),
+							},
+						},
+					}, nil)
+			},
+			expected: &featureproto.UserEvaluations{
+				Evaluations: []*featureproto.Evaluation{
+					{
+						Id:             evaluation.EvaluationID("feature-id-1", int32(2), "user-id-1"),
+						UserId:         "user-id-1",
+						FeatureId:      "feature-id-1",
+						FeatureVersion: int32(2),
+						VariationId:    "variation-b",
+						VariationName:  "variation name b",
+						VariationValue: "value-2",
+						Variation: &featureproto.Variation{
+							Id:    "variation-b",
+							Name:  "variation name b",
+							Value: "value-2",
+						},
+						Reason: &featureproto.Reason{
+							Type:   featureproto.Reason_RULE,
+							RuleId: "rule-1",
+						},
+					},
+				},
+				ForceUpdate: false,
+			},
+		},
+		{
+			desc:                "success: patch path (checkUserAttributes=false) does not re-evaluate rule-based flags",
+			user:                &userproto.User{Id: "user-id-1", Data: map[string]string{"app_version": "0.0.1"}},
+			prevUEID:            "prev-ueid",
+			evaluatedAt:         now.Add(-5 * time.Minute).Unix(),
+			checkUserAttributes: false,
+			setup: func(gs *gatewayService) {
+				gs.featuresCache.(*cachev3mock.MockFeaturesCache).EXPECT().Get(gomock.Any()).Return(
+					&featureproto.Features{
+						Features: []*featureproto.Feature{
+							{
+								Id:      "feature-id-1",
+								Version: int32(2),
+								Variations: []*featureproto.Variation{
+									{Id: "variation-a", Name: "variation name a", Value: "value-1"},
+									{Id: "variation-b", Name: "variation name b", Value: "value-2"},
+								},
+								Rules: []*featureproto.Rule{
+									{
+										Id: "rule-1",
+										Strategy: &featureproto.Strategy{
+											Type:          featureproto.Strategy_FIXED,
+											FixedStrategy: &featureproto.FixedStrategy{Variation: "variation-b"},
+										},
+										Clauses: []*featureproto.Clause{
+											{
+												Id:        "clause-1",
+												Attribute: "app_version",
+												Operator:  featureproto.Clause_EQUALS,
+												Values:    []string{"0.0.1"},
+											},
+										},
+									},
+								},
+								DefaultStrategy: &featureproto.Strategy{
+									Type:          featureproto.Strategy_FIXED,
+									FixedStrategy: &featureproto.FixedStrategy{Variation: "variation-a"},
+								},
+								Tags:      []string{"test"},
+								UpdatedAt: now.Add(-99 * time.Minute).Unix(),
+							},
+							{
+								Id:      "feature-id-2",
+								Version: int32(3),
+								Variations: []*featureproto.Variation{
+									{Id: "variation-c", Name: "variation name c", Value: "c-val"},
+									{Id: "variation-d", Name: "variation name d", Value: "d-val"},
+								},
+								DefaultStrategy: &featureproto.Strategy{
+									Type:          featureproto.Strategy_FIXED,
+									FixedStrategy: &featureproto.FixedStrategy{Variation: "variation-d"},
+								},
+								Tags:      []string{"other"},
+								UpdatedAt: now.Add(-1 * time.Minute).Unix(),
+							},
+						},
+					}, nil)
+			},
+			expected: &featureproto.UserEvaluations{
+				Evaluations: []*featureproto.Evaluation{},
+				ForceUpdate: false,
+			},
+		},
+		{
+			desc: "error: segment users error",
+			setup: func(gs *gatewayService) {
+				gs.featuresCache.(*cachev3mock.MockFeaturesCache).EXPECT().Get(gomock.Any()).Return(
+					&featureproto.Features{
+						Features: []*featureproto.Feature{
+							{
+								Id:      "feature-id-1",
+								Version: int32(2),
+								Variations: []*featureproto.Variation{
+									{Id: "variation-a", Name: "variation name true", Value: "true"},
+									{Id: "variation-b", Name: "variation name false", Value: "false"},
+								},
+								Rules: []*featureproto.Rule{
+									{
+										Id: "rule-1",
+										Strategy: &featureproto.Strategy{
+											Type:          featureproto.Strategy_FIXED,
+											FixedStrategy: &featureproto.FixedStrategy{Variation: "variation-b"},
+										},
+										Clauses: []*featureproto.Clause{
+											{
+												Id:        "clause-1",
+												Attribute: "name",
+												Operator:  featureproto.Clause_SEGMENT,
+												Values:    []string{"seg-1"},
+											},
+										},
+									},
+								},
+								DefaultStrategy: &featureproto.Strategy{
+									Type:          featureproto.Strategy_FIXED,
+									FixedStrategy: &featureproto.FixedStrategy{Variation: "variation-b"},
+								},
+								Tags: []string{"test"},
+							},
+						},
+					}, nil)
+				gs.segmentUsersCache.(*cachev3mock.MockSegmentUsersCache).EXPECT().Get(gomock.Any(), gomock.Any()).Return(
+					nil, errors.New("cache error"))
+				gs.featureClient.(*featureclientmock.MockClient).EXPECT().ListSegmentUsers(gomock.Any(), gomock.Any(), maxSegmentUsersResponse).Return(
+					nil, errors.New("db error"))
+			},
+
+			expectedErr: true,
+		},
+		{
+			desc: "error: feature cache error",
+			setup: func(gs *gatewayService) {
+				gs.featuresCache.(*cachev3mock.MockFeaturesCache).EXPECT().Get(gomock.Any()).Return(
+					nil, cache.ErrNotFound)
+				gs.featureClient.(*featureclientmock.MockClient).EXPECT().ListFeatures(gomock.Any(), gomock.Any()).Return(
+					nil, errors.New("db error"))
+			},
+
+			expectedErr: true,
+		},
+	}
+	for _, p := range patterns {
+		t.Run(p.desc, func(t *testing.T) {
+			mc := gomock.NewController(t)
+			defer mc.Finish()
+			gs := newGatewayServiceWithMock(t, mc)
+			p.setup(gs)
+			reqUser := user
+			if p.user != nil {
+				reqUser = p.user
+			}
+			_, got, err := gs.evaluateFeaturesForStream(
+				context.Background(),
+				reqUser,
+				envID,
+				tag,
+				p.prevUEID,
+				p.evaluatedAt,
+				p.checkUserAttributes,
+				p.snapshot,
+			)
+			if p.expectedErr {
+				assert.Error(t, err)
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, p.expected.Evaluations, got.Evaluations)
+			assert.ElementsMatch(t, p.expected.ArchivedFeatureIds, got.ArchivedFeatureIds)
+			assert.Equal(t, p.expected.ForceUpdate, got.ForceUpdate)
+		})
 	}
 }
 

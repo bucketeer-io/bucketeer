@@ -14,7 +14,6 @@ concurrency:
 
 env:
   NODE_VERSION: 20
-  NPM_TOKEN: ${{ secrets.NPM_TOKEN || '' }}
   EVALUATION_DIRECTORY: "evaluation/typescript"
 
 jobs:
@@ -27,25 +26,25 @@ jobs:
     outputs:
       YARN_CACHE_DIR: ${{ steps.yarn-cache-dir-path.outputs.dir }}
     steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
-      - uses: actions/setup-node@6044e13b5dc448c55e2357c09f80417699197238 # v6.2.0
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
           node-version: ${{ env.NODE_VERSION }}
       - name: Set yarn cache directory path
         id: yarn-cache-dir-path
         run: echo "dir=$(yarn cache dir)" >> $GITHUB_OUTPUT
-      - uses: actions/cache@cdf6c1fa76f9f475f3d7449005a359c84ca0f306 # v5.0.3
+      - uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
         id: yarn-cache
         with:
           path: |
-            **/node_modules
-            **/.eslintcache
+            evaluation/typescript/node_modules
+            evaluation/typescript/.eslintcache
             ${{ steps.yarn-cache-dir-path.outputs.dir }}
-          key: ${{ runner.os }}-yarn-${{ hashFiles('**/yarn.lock') }}
+          key: ${{ runner.os }}-evaluation-ts-yarn-${{ hashFiles('evaluation/typescript/yarn.lock') }}
           restore-keys: |
-            ${{ runner.os }}-yarn-
+            ${{ runner.os }}-evaluation-ts-yarn-
       - name: Init
-        run: make init
+        run: yarn install --frozen-lockfile
         
   lint:
     name: Lint
@@ -55,20 +54,22 @@ jobs:
     needs: install-dependencies
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
-      - uses: actions/setup-node@6044e13b5dc448c55e2357c09f80417699197238 # v6.2.0
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
           node-version: ${{ env.NODE_VERSION }}
-      - uses: actions/cache@cdf6c1fa76f9f475f3d7449005a359c84ca0f306 # v5.0.3
+      - uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
         id: yarn-cache
         with:
           path: |
-            **/node_modules
-            **/.eslintcache
+            evaluation/typescript/node_modules
+            evaluation/typescript/.eslintcache
             ${{ needs.install-dependencies.outputs.YARN_CACHE_DIR }}
-          key: ${{ runner.os }}-yarn-${{ hashFiles('**/yarn.lock') }}
+          key: ${{ runner.os }}-evaluation-ts-yarn-${{ hashFiles('evaluation/typescript/yarn.lock') }}
           restore-keys: |
-            ${{ runner.os }}-yarn-
+            ${{ runner.os }}-evaluation-ts-yarn-
+      - name: Install dependencies
+        run: yarn install --frozen-lockfile
       - name: Format
         run: make fmt
       - name: Lint
@@ -82,22 +83,26 @@ jobs:
     needs: install-dependencies
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
-      - uses: actions/setup-node@6044e13b5dc448c55e2357c09f80417699197238 # v6.2.0
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
           node-version: ${{ env.NODE_VERSION }}
-      - uses: actions/cache@cdf6c1fa76f9f475f3d7449005a359c84ca0f306 # v5.0.3
+      - uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
         id: yarn-cache
         with:
           path: |
-            **/node_modules
-            **/.eslintcache
+            evaluation/typescript/node_modules
+            evaluation/typescript/.eslintcache
             ${{ needs.install-dependencies.outputs.YARN_CACHE_DIR }}
-          key: ${{ runner.os }}-yarn-${{ hashFiles('**/yarn.lock') }}
+          key: ${{ runner.os }}-evaluation-ts-yarn-${{ hashFiles('evaluation/typescript/yarn.lock') }}
           restore-keys: |
-            ${{ runner.os }}-yarn-
+            ${{ runner.os }}-evaluation-ts-yarn-
+      - name: Install dependencies
+        run: yarn install --frozen-lockfile
       - name: Install Protoc
         uses: arduino/setup-protoc@c65c819552d16ad3c9b72d9dfd5ba5237b9c906b # v3.0.0
+        with:
+          repo-token: ${{ secrets.GITHUB_TOKEN }}
       - name: Generated proto code
         run: make gen_proto
       - name: Unit test
@@ -111,22 +116,26 @@ jobs:
     needs: install-dependencies
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
-      - uses: actions/setup-node@6044e13b5dc448c55e2357c09f80417699197238 # v6.2.0
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
           node-version: ${{ env.NODE_VERSION }}
-      - uses: actions/cache@cdf6c1fa76f9f475f3d7449005a359c84ca0f306 # v5.0.3
+      - uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
         id: yarn-cache
         with:
           path: |
-            **/node_modules
-            **/.eslintcache
+            evaluation/typescript/node_modules
+            evaluation/typescript/.eslintcache
             ${{ needs.install-dependencies.outputs.YARN_CACHE_DIR }}
-          key: ${{ runner.os }}-yarn-${{ hashFiles('**/yarn.lock') }}
+          key: ${{ runner.os }}-evaluation-ts-yarn-${{ hashFiles('evaluation/typescript/yarn.lock') }}
           restore-keys: |
-            ${{ runner.os }}-yarn-
+            ${{ runner.os }}-evaluation-ts-yarn-
+      - name: Install dependencies
+        run: yarn install --frozen-lockfile
       - name: Install Protoc
         uses: arduino/setup-protoc@c65c819552d16ad3c9b72d9dfd5ba5237b9c906b # v3.0.0
+        with:
+          repo-token: ${{ secrets.GITHUB_TOKEN }}
       - name: Generated proto code
         run: make gen_proto
       - name: Package Build

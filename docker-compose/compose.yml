@@ -5,6 +5,8 @@ secrets:
     file: ./secrets/mysql_root_password.txt
   postgres_password:
     file: ./secrets/postgres_password.txt
+  migration_db_url:
+    file: ./secrets/migration_db_url.txt
 
 services:
   mysql:
@@ -33,10 +35,42 @@ services:
     networks:
       - bucketeer
 
+  # PostgreSQL needs the key owned by its own user and not group readable, which
+  # neither a bind mount nor a git clone can guarantee. Runs the same image as
+  # postgres below so the user can be resolved by name rather than by uid.
+  postgres-certs:
+    image: timescale/timescaledb:${POSTGRES_VERSION:-2.25.2-pg18}
+    container_name: bucketeer-postgres-certs
+    network_mode: none
+    entrypoint:
+      - sh
+      - -c
+      - install -o postgres -g postgres -m 600 /src/tls.key /certs/tls.key &&
+        install -o postgres -g postgres -m 644 /src/tls.crt /certs/tls.crt
+    volumes:
+      - ../tools/dev/cert/postgres-tls.crt:/src/tls.crt:ro
+      - ../tools/dev/cert/postgres-tls.key:/src/tls.key:ro
+      - postgres_certs:/certs
+
+  # NOTE: If you are switching from the official postgres image to timescaledb (or vice versa),
+  # you must remove the existing volume or reset the database before starting, otherwise the
+  # container will fail to initialize due to incompatible data directory formats.
+  # Run: docker compose down -v  (warning: this will delete all local data)
   postgres:
-    image: postgres:${POSTGRES_VERSION:-18}
+    image: timescale/timescaledb:${POSTGRES_VERSION:-2.25.2-pg18}
     container_name: bucketeer-postgres
     restart: unless-stopped
+    depends_on:
+      postgres-certs:
+        condition: service_completed_successfully
+    # Plaintext keeps working, so tools that set no SSL mode are unaffected.
+    command:
+      - -c
+      - ssl=on
+      - -c
+      - ssl_cert_file=/usr/local/certs/postgres/tls.crt
+      - -c
+      - ssl_key_file=/usr/local/certs/postgres/tls.key
     environment:
       POSTGRES_USER: bucketeer
       POSTGRES_PASSWORD_FILE: /run/secrets/postgres_password
@@ -47,6 +81,8 @@ services:
       - "5432:5432"
     volumes:
       - postgres_data:/var/lib/postgresql
+      - ./init-db/postgres_dump.sql:/docker-entrypoint-initdb.d/postgres_dump.sql
+      - postgres_certs:/usr/local/certs/postgres:ro
     healthcheck:
       test: [ "CMD-SHELL", "export PGPASSWORD=`cat /run/secrets/postgres_password` && pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB" ]
       interval: 10s
@@ -79,13 +115,23 @@ services:
     depends_on:
       mysql:
         condition: service_healthy
-    command: 
+    # The database URL (user, password, host, port and database name) is read
+    # from the migration_db_url secret through config/atlas/atlas.hcl, so it is
+    # not written here. `make docker-compose-setup` creates
+    # secrets/migration_db_url.txt; edit that file to change the URL.
+    command:
       - migrate
       - apply
-      - -u
-      - mysql://bucketeer:bucketeer@mysql:3306/bucketeer
+      - --config
+      - file:///etc/atlas/atlas.hcl
+      - --env
+      - docker-compose
       - --baseline
       - "20240626022133"
+    secrets:
+      - migration_db_url
+    volumes:
+      - ./config/atlas/atlas.hcl:/etc/atlas/atlas.hcl:ro
     networks:
       - bucketeer
     restart: "no"
@@ -100,25 +146,37 @@ services:
     command: ["server"]
     environment:
       - BUCKETEER_TEST_ENABLED=true
+      - BUCKETEER_WEB_STORAGE_TYPE=mysql
       - BUCKETEER_WEB_MYSQL_USER=bucketeer
       - BUCKETEER_WEB_MYSQL_PASS=bucketeer
       - BUCKETEER_WEB_MYSQL_HOST=mysql
       - BUCKETEER_WEB_MYSQL_PORT=3306
       - BUCKETEER_WEB_MYSQL_DB_NAME=bucketeer
+      - BUCKETEER_WEB_POSTGRES_USER=bucketeer
+      - BUCKETEER_WEB_POSTGRES_PASS=bucketeer
+      - BUCKETEER_WEB_POSTGRES_HOST=postgres
+      - BUCKETEER_WEB_POSTGRES_PORT=5432
+      - BUCKETEER_WEB_POSTGRES_DB_NAME=bucketeer
+      - BUCKETEER_WEB_POSTGRES_SSL_MODE=verify-full
+      - BUCKETEER_WEB_POSTGRES_SSL_ROOT_CERT=/usr/local/certs/postgres/tls.crt
       - BUCKETEER_WEB_PERSISTENT_REDIS_SERVER_NAME=persistent-redis
       - BUCKETEER_WEB_PERSISTENT_REDIS_ADDR=redis:6379
       - BUCKETEER_WEB_PERSISTENT_REDIS_POOL_MAX_IDLE=25
       - BUCKETEER_WEB_PERSISTENT_REDIS_POOL_MAX_ACTIVE=25
+      - BUCKETEER_WEB_PERSISTENT_REDIS_MODE=auto
       - BUCKETEER_WEB_NON_PERSISTENT_REDIS_SERVER_NAME=non-persistent-redis
       - BUCKETEER_WEB_NON_PERSISTENT_REDIS_ADDR=redis:6379
       - BUCKETEER_WEB_NON_PERSISTENT_REDIS_POOL_MAX_IDLE=25
       - BUCKETEER_WEB_NON_PERSISTENT_REDIS_POOL_MAX_ACTIVE=25
+      - BUCKETEER_WEB_NON_PERSISTENT_REDIS_MODE=auto
       - BUCKETEER_WEB_PUBSUB_TYPE=redis-stream
       - BUCKETEER_WEB_PUBSUB_REDIS_SERVER_NAME=non-persistent-redis
       - BUCKETEER_WEB_PUBSUB_REDIS_ADDR=redis:6379
       - BUCKETEER_WEB_PUBSUB_REDIS_POOL_SIZE=25
       - BUCKETEER_WEB_PUBSUB_REDIS_MIN_IDLE=25
       - BUCKETEER_WEB_PUBSUB_REDIS_PARTITION_COUNT=16
+      - BUCKETEER_WEB_PUBSUB_REDIS_STREAM_MAX_LEN=10000
+      - BUCKETEER_WEB_PUBSUB_REDIS_MODE=auto
       - BUCKETEER_WEB_PROJECT=bucketeer-dev
       - BUCKETEER_WEB_BIGQUERY_DATA_SET=bucketeer
       - BUCKETEER_WEB_BIGQUERY_DATA_LOCATION=bucketeer
@@ -134,7 +192,7 @@ services:
       - BUCKETEER_WEB_EVENT_COUNTER_SERVICE_PORT=9096
       - BUCKETEER_WEB_EXPERIMENT_SERVICE_PORT=9097
       - BUCKETEER_WEB_FEATURE_SERVICE_PORT=9098
-      - BUCKETEER_WEB_NOTIFICATION_SERVICE_PORT=9100
+      - BUCKETEER_WEB_SUBSCRIPTION_SERVICE_PORT=9100
       - BUCKETEER_WEB_PUSH_SERVICE_PORT=9101
       - BUCKETEER_WEB_TAG_SERVICE_PORT=9104
       - BUCKETEER_WEB_TEAM_SERVICE_PORT=9107
@@ -143,6 +201,7 @@ services:
       - BUCKETEER_WEB_CODE_REFERENCE_SERVICE_PORT=9105
       - BUCKETEER_WEB_UNIFIED_GATEWAY_PORT=9106
       - BUCKETEER_WEB_METRICS_PORT=9002
+      - BUCKETEER_WEB_PROMETHEUS_URL=http://prometheus:9090
       - BUCKETEER_WEB_TIMEZONE=UTC
       - BUCKETEER_WEB_LOG_LEVEL=info
       - BUCKETEER_WEB_PROFILE=false
@@ -150,7 +209,12 @@ services:
       - BUCKETEER_WEB_USE_MYSQL=true
       - BUCKETEER_WEB_CLOUD_SERVICE=gcp
       - BUCKETEER_WEB_WEBHOOK_BASE_URL=https://localhost
-      - BUCKETEER_WEB_WEBHOOK_KMS_RESOURCE_NAME=vault
+      # Encryption of stored secrets (FCM service accounts, Slack webhook URLs).
+      # Set BUCKETEER_ENCRYPTION_TYPE=aead-local and BUCKETEER_ENCRYPTION_KEY_ID
+      # in .env to turn it on; the key is generated by `make docker-compose-setup`.
+      - BUCKETEER_WEB_ENCRYPTION_TYPE=${BUCKETEER_ENCRYPTION_TYPE:-none}
+      - BUCKETEER_WEB_ENCRYPTION_KEY_ID=${BUCKETEER_ENCRYPTION_KEY_ID:-}
+      - BUCKETEER_WEB_ENCRYPTION_KEY_PATH=/usr/local/encryption-key/key
       - BUCKETEER_WEB_OAUTH_PUBLIC_KEY=/usr/local/oauth-key/public.pem
       - BUCKETEER_WEB_OAUTH_PRIVATE_KEY=/usr/local/oauth-key/private.pem
       - BUCKETEER_WEB_OAUTH_CONFIG_PATH=/usr/local/oauth-config/oauth-config.json
@@ -163,22 +227,30 @@ services:
       # Internal gRPC client connections (routed through nginx gRPC proxy)
       - BUCKETEER_WEB_ACCOUNT_SERVICE=nginx:443
       - BUCKETEER_WEB_AUTH_SERVICE=nginx:443
-      - BUCKETEER_WEB_BATCH_SERVICE=nginx:443
       - BUCKETEER_WEB_ENVIRONMENT_SERVICE=nginx:443
       - BUCKETEER_WEB_EXPERIMENT_SERVICE=nginx:443
       - BUCKETEER_WEB_FEATURE_SERVICE=nginx:443
       - BUCKETEER_WEB_AUTOOPS_SERVICE=nginx:443
       - BUCKETEER_WEB_CODE_REFERENCE_SERVICE=nginx:443
       - BUCKETEER_WEB_DATA_WAREHOUSE_CONFIG_PATH=/usr/local/datawarehouse-config/datawarehouse.yaml
+      # AI Chat (optional — leave OPENAI_API_KEY empty to disable)
+      - BUCKETEER_WEB_OPENAI_API_KEY=${BUCKETEER_WEB_OPENAI_API_KEY:-}
+      - BUCKETEER_WEB_OPENAI_BASE_URL=${BUCKETEER_WEB_OPENAI_BASE_URL:-}
+      - BUCKETEER_WEB_AICHAT_MODEL=${BUCKETEER_WEB_AICHAT_MODEL:-}
+      - BUCKETEER_WEB_AICHAT_GITHUB_TOKEN=${BUCKETEER_WEB_AICHAT_GITHUB_TOKEN:-}
+      - BUCKETEER_WEB_AICHAT_MAX_TOKENS=${BUCKETEER_WEB_AICHAT_MAX_TOKENS:-1000}
+      - BUCKETEER_WEB_AICHAT_SERVICE_PORT=${BUCKETEER_WEB_AICHAT_SERVICE_PORT:-9109}
       # pprof settings
       - BUCKETEER_WEB_ENABLE_PPROF=${BUCKETEER_WEB_ENABLE_PPROF:-false}
       - BUCKETEER_WEB_PPROF_ADDR=${BUCKETEER_WEB_PPROF_ADDR:-127.0.0.1:6060}
     volumes:
       - ../tools/dev/cert/tls.crt:/usr/local/certs/service/tls.crt:ro
       - ../tools/dev/cert/tls.key:/usr/local/certs/service/tls.key:ro
+      - ../tools/dev/cert/postgres-tls.crt:/usr/local/certs/postgres/tls.crt:ro
       - ../tools/dev/cert/service-token:/usr/local/service-token/token:ro
       - ../tools/dev/cert/oauth-public.pem:/usr/local/oauth-key/public.pem:ro
       - ../tools/dev/cert/oauth-private.pem:/usr/local/oauth-key/private.pem:ro
+      - ../tools/dev/cert/encryption-key:/usr/local/encryption-key/key:ro
       - ./config/oauth-config.json:/usr/local/oauth-config/oauth-config.json:ro
       - ./config/email-config.json:/usr/local/email-config/email-config.json:ro
       - ./config/datawarehouse.yaml:/usr/local/datawarehouse-config/datawarehouse.yaml:ro
@@ -197,14 +269,25 @@ services:
     command: ["server"]
     environment:
       - BUCKETEER_API_PROJECT=bucketeer-dev
+      - BUCKETEER_API_STORAGE_TYPE=mysql
       - BUCKETEER_API_MYSQL_USER=bucketeer
       - BUCKETEER_API_MYSQL_PASS=bucketeer
       - BUCKETEER_API_MYSQL_HOST=mysql
       - BUCKETEER_API_MYSQL_PORT=3306
       - BUCKETEER_API_MYSQL_DB_NAME=bucketeer
+      - BUCKETEER_API_POSTGRES_USER=bucketeer
+      - BUCKETEER_API_POSTGRES_PASS=bucketeer
+      - BUCKETEER_API_POSTGRES_HOST=postgres
+      - BUCKETEER_API_POSTGRES_PORT=5432
+      - BUCKETEER_API_POSTGRES_DB_NAME=bucketeer
+      - BUCKETEER_API_POSTGRES_SSL_MODE=verify-full
+      - BUCKETEER_API_POSTGRES_SSL_ROOT_CERT=/usr/local/certs/postgres/tls.crt
       - BUCKETEER_API_GOAL_TOPIC=goal
       - BUCKETEER_API_EVALUATION_TOPIC=evaluation
-      - BUCKETEER_API_USER_TOPIC=user
+      - BUCKETEER_API_EVALUATION_DWH_TOPIC=evaluation-events-dwh
+      - BUCKETEER_API_EVALUATION_OPS_TOPIC=evaluation-events-ops
+      - BUCKETEER_API_GOAL_DWH_TOPIC=goal-events-dwh
+      - BUCKETEER_API_GOAL_OPS_TOPIC=goal-events-ops
       - BUCKETEER_API_METRICS_TOPIC=metrics
       - BUCKETEER_API_PUBLISH_NUM_GOROUTINES=200
       - BUCKETEER_API_PUBLISH_TIMEOUT=1m
@@ -212,14 +295,22 @@ services:
       - BUCKETEER_API_REDIS_ADDR=redis:6379
       - BUCKETEER_API_REDIS_POOL_MAX_IDLE=25
       - BUCKETEER_API_REDIS_POOL_MAX_ACTIVE=25
+      - BUCKETEER_API_REDIS_MODE=auto
       - BUCKETEER_API_PUBSUB_TYPE=redis-stream
       - BUCKETEER_API_PUBSUB_REDIS_SERVER_NAME=non-persistent-redis
       - BUCKETEER_API_PUBSUB_REDIS_ADDR=redis:6379
       - BUCKETEER_API_PUBSUB_REDIS_POOL_SIZE=25
       - BUCKETEER_API_PUBSUB_REDIS_MIN_IDLE=25
       - BUCKETEER_API_PUBSUB_REDIS_PARTITION_COUNT=16
-      - BUCKETEER_API_OLDEST_EVENT_TIMESTAMP=24h
+      - BUCKETEER_API_PUBSUB_REDIS_STREAM_MAX_LEN=10000
+      - BUCKETEER_API_PUBSUB_REDIS_MODE=auto
+      - BUCKETEER_API_OLDEST_EVENT_TIMESTAMP=168h
       - BUCKETEER_API_FURTHEST_EVENT_TIMESTAMP=24h
+      - BUCKETEER_API_FEATURES_MEMORY_CACHE_TTL=1m
+      - BUCKETEER_API_SEGMENT_USERS_MEMORY_CACHE_TTL=1m
+      - BUCKETEER_API_METRICS_WORKERS=4
+      - BUCKETEER_API_METRICS_QUEUE_SIZE=4096
+      - BUCKETEER_API_CACHE_INVALIDATION_TOPIC=cache-invalidation
       - BUCKETEER_API_PORT=9090
       - BUCKETEER_API_GRPC_GATEWAY_PORT=9089
       - BUCKETEER_API_METRICS_PORT=9002
@@ -231,9 +322,10 @@ services:
       - BUCKETEER_API_PUSH_SERVICE=web:9101
       - BUCKETEER_API_CODE_REF_SERVICE=web:9105
       - BUCKETEER_API_AUDIT_LOG_SERVICE=web:9093
+      - BUCKETEER_API_AUTO_OPS_SERVICE=web:9094
       - BUCKETEER_API_TAG_SERVICE=web:9104
       - BUCKETEER_API_TEAM_SERVICE=web:9107
-      - BUCKETEER_API_NOTIFICATION_SERVICE=web:9100
+      - BUCKETEER_API_SUBSCRIPTION_SERVICE=web:9100
       - BUCKETEER_API_EXPERIMENT_SERVICE=web:9097
       - BUCKETEER_API_EVENT_COUNTER_SERVICE=web:9096
       - BUCKETEER_API_ENVIRONMENT_SERVICE=web:9095
@@ -247,6 +339,7 @@ services:
     volumes:
       - ../tools/dev/cert/tls.crt:/usr/local/certs/service/tls.crt:ro
       - ../tools/dev/cert/tls.key:/usr/local/certs/service/tls.key:ro
+      - ../tools/dev/cert/postgres-tls.crt:/usr/local/certs/postgres/tls.crt:ro
       - ../tools/dev/cert/service-token:/usr/local/service-token/token:ro
     networks:
       - bucketeer
@@ -264,20 +357,31 @@ services:
     command: ["server"]
     environment:
       - BUCKETEER_BATCH_PROJECT=bucketeer-dev
+      - BUCKETEER_BATCH_STORAGE_TYPE=mysql
       - BUCKETEER_BATCH_MYSQL_USER=bucketeer
       - BUCKETEER_BATCH_MYSQL_PASS=bucketeer
       - BUCKETEER_BATCH_MYSQL_HOST=mysql
       - BUCKETEER_BATCH_MYSQL_PORT=3306
       - BUCKETEER_BATCH_MYSQL_DB_NAME=bucketeer
       - BUCKETEER_BATCH_MYSQL_DB_OPEN_CONNS=50
+      - BUCKETEER_BATCH_POSTGRES_USER=bucketeer
+      - BUCKETEER_BATCH_POSTGRES_PASS=bucketeer
+      - BUCKETEER_BATCH_POSTGRES_HOST=postgres
+      - BUCKETEER_BATCH_POSTGRES_PORT=5432
+      - BUCKETEER_BATCH_POSTGRES_DB_NAME=bucketeer
+      - BUCKETEER_BATCH_POSTGRES_SSL_MODE=verify-full
+      - BUCKETEER_BATCH_POSTGRES_SSL_ROOT_CERT=/usr/local/certs/postgres/tls.crt
+      - BUCKETEER_BATCH_POSTGRES_DB_OPEN_CONNS=50
       - BUCKETEER_BATCH_PERSISTENT_REDIS_SERVER_NAME=batch-persistent-redis
       - BUCKETEER_BATCH_PERSISTENT_REDIS_ADDR=redis:6379
       - BUCKETEER_BATCH_PERSISTENT_REDIS_POOL_MAX_IDLE=25
       - BUCKETEER_BATCH_PERSISTENT_REDIS_POOL_MAX_ACTIVE=25
+      - BUCKETEER_BATCH_PERSISTENT_REDIS_MODE=auto
       - BUCKETEER_BATCH_NON_PERSISTENT_REDIS_SERVER_NAME=batch-non-persistent-redis
       - BUCKETEER_BATCH_NON_PERSISTENT_REDIS_ADDR=redis:6379
       - BUCKETEER_BATCH_NON_PERSISTENT_REDIS_POOL_MAX_IDLE=25
       - BUCKETEER_BATCH_NON_PERSISTENT_REDIS_POOL_MAX_ACTIVE=25
+      - BUCKETEER_BATCH_NON_PERSISTENT_REDIS_MODE=auto
       - BUCKETEER_BATCH_PUBSUB_TYPE=redis-stream
       - BUCKETEER_BATCH_PUBSUB_REDIS_SERVER_NAME=non-persistent-redis
       - BUCKETEER_BATCH_PUBSUB_REDIS_ADDR=redis:6379
@@ -287,6 +391,7 @@ services:
       - BUCKETEER_BATCH_PORT=9000
       - BUCKETEER_BATCH_GRPC_GATEWAY_PORT=9089
       - BUCKETEER_BATCH_METRICS_PORT=9002
+      - BUCKETEER_BATCH_PROMETHEUS_URL=http://prometheus:9090
       - BUCKETEER_BATCH_TIMEZONE=UTC
       - BUCKETEER_BATCH_REFRESH_INTERVAL=10m
       - BUCKETEER_BATCH_EXPERIMENT_LOCK_TTL=1m
@@ -299,7 +404,7 @@ services:
       - BUCKETEER_BATCH_OAUTH_AUDIENCE=bucketeer
       - BUCKETEER_BATCH_OAUTH_CLIENT_ID=
       - BUCKETEER_BATCH_ACCOUNT_SERVICE=web:9091
-      - BUCKETEER_BATCH_NOTIFICATION_SERVICE=web:9100
+      - BUCKETEER_BATCH_SUBSCRIPTION_SERVICE=web:9100
       - BUCKETEER_BATCH_ENVIRONMENT_SERVICE=web:9095
       - BUCKETEER_BATCH_PUSH_SERVICE=web:9101
       - BUCKETEER_BATCH_AUTO_OPS_SERVICE=web:9094
@@ -319,6 +424,7 @@ services:
     volumes:
       - ../tools/dev/cert/tls.crt:/usr/local/certs/service/tls.crt:ro
       - ../tools/dev/cert/tls.key:/usr/local/certs/service/tls.key:ro
+      - ../tools/dev/cert/postgres-tls.crt:/usr/local/certs/postgres/tls.crt:ro
       - ../tools/dev/cert/service-token:/usr/local/service-token/token:ro
       - ../tools/dev/cert/oauth-public.pem:/usr/local/oauth-key/public.pem:ro
     networks:
@@ -337,20 +443,31 @@ services:
     command: ["server"]
     environment:
       - BUCKETEER_SUBSCRIBER_PROJECT=bucketeer-dev
+      - BUCKETEER_SUBSCRIBER_STORAGE_TYPE=mysql
       - BUCKETEER_SUBSCRIBER_MYSQL_USER=bucketeer
       - BUCKETEER_SUBSCRIBER_MYSQL_PASS=bucketeer
       - BUCKETEER_SUBSCRIBER_MYSQL_HOST=mysql
       - BUCKETEER_SUBSCRIBER_MYSQL_PORT=3306
       - BUCKETEER_SUBSCRIBER_MYSQL_DB_NAME=bucketeer
       - BUCKETEER_SUBSCRIBER_MYSQL_DB_OPEN_CONNS=50
+      - BUCKETEER_SUBSCRIBER_POSTGRES_USER=bucketeer
+      - BUCKETEER_SUBSCRIBER_POSTGRES_PASS=bucketeer
+      - BUCKETEER_SUBSCRIBER_POSTGRES_HOST=postgres
+      - BUCKETEER_SUBSCRIBER_POSTGRES_PORT=5432
+      - BUCKETEER_SUBSCRIBER_POSTGRES_DB_NAME=bucketeer
+      - BUCKETEER_SUBSCRIBER_POSTGRES_SSL_MODE=verify-full
+      - BUCKETEER_SUBSCRIBER_POSTGRES_SSL_ROOT_CERT=/usr/local/certs/postgres/tls.crt
+      - BUCKETEER_SUBSCRIBER_POSTGRES_DB_OPEN_CONNS=50
       - BUCKETEER_SUBSCRIBER_PERSISTENT_REDIS_SERVER_NAME=batch-persistent-redis
       - BUCKETEER_SUBSCRIBER_PERSISTENT_REDIS_ADDR=redis:6379
       - BUCKETEER_SUBSCRIBER_PERSISTENT_REDIS_POOL_MAX_IDLE=25
       - BUCKETEER_SUBSCRIBER_PERSISTENT_REDIS_POOL_MAX_ACTIVE=25
+      - BUCKETEER_SUBSCRIBER_PERSISTENT_REDIS_MODE=auto
       - BUCKETEER_SUBSCRIBER_NON_PERSISTENT_REDIS_SERVER_NAME=batch-non-persistent-redis
       - BUCKETEER_SUBSCRIBER_NON_PERSISTENT_REDIS_ADDR=redis:6379
       - BUCKETEER_SUBSCRIBER_NON_PERSISTENT_REDIS_POOL_MAX_IDLE=25
       - BUCKETEER_SUBSCRIBER_NON_PERSISTENT_REDIS_POOL_MAX_ACTIVE=25
+      - BUCKETEER_SUBSCRIBER_NON_PERSISTENT_REDIS_MODE=auto
       - BUCKETEER_SUBSCRIBER_PUBSUB_TYPE=redis-stream
       - BUCKETEER_SUBSCRIBER_PUBSUB_REDIS_SERVER_NAME=non-persistent-redis
       - BUCKETEER_SUBSCRIBER_PUBSUB_REDIS_ADDR=redis:6379
@@ -365,7 +482,11 @@ services:
       - BUCKETEER_SUBSCRIBER_KEY=/usr/local/certs/service/tls.key
       - BUCKETEER_SUBSCRIBER_SERVICE_TOKEN=/usr/local/service-token/token
       - BUCKETEER_SUBSCRIBER_OAUTH_PUBLIC_KEY=/usr/local/oauth-key/public.pem
-      - BUCKETEER_SUBSCRIBER_NOTIFICATION_SERVICE=web:9100
+      # Must match the web service settings (see the web service for details).
+      - BUCKETEER_SUBSCRIBER_ENCRYPTION_TYPE=${BUCKETEER_ENCRYPTION_TYPE:-none}
+      - BUCKETEER_SUBSCRIBER_ENCRYPTION_KEY_ID=${BUCKETEER_ENCRYPTION_KEY_ID:-}
+      - BUCKETEER_SUBSCRIBER_ENCRYPTION_KEY_PATH=/usr/local/encryption-key/key
+      - BUCKETEER_SUBSCRIBER_SUBSCRIPTION_SERVICE=web:9100
       - BUCKETEER_SUBSCRIBER_ENVIRONMENT_SERVICE=web:9095
       - BUCKETEER_SUBSCRIBER_PUSH_SERVICE=web:9101
       - BUCKETEER_SUBSCRIBER_AUTO_OPS_SERVICE=web:9094
@@ -386,8 +507,10 @@ services:
     volumes:
       - ../tools/dev/cert/tls.crt:/usr/local/certs/service/tls.crt:ro
       - ../tools/dev/cert/tls.key:/usr/local/certs/service/tls.key:ro
+      - ../tools/dev/cert/postgres-tls.crt:/usr/local/certs/postgres/tls.crt:ro
       - ../tools/dev/cert/service-token:/usr/local/service-token/token:ro
       - ../tools/dev/cert/oauth-public.pem:/usr/local/oauth-key/public.pem:ro
+      - ../tools/dev/cert/encryption-key:/usr/local/encryption-key/key:ro
       - ./config/subscriber-config:/usr/local/conf:ro
       - ./config/email-config.json:/usr/local/email-config/email-config.json:ro
     networks:
@@ -399,7 +522,7 @@ services:
     image: ghcr.io/bucketeer-io/bucketeer-httpstan:${HTTPSTAN_VERSION:-0.0.1}
     container_name: bucketeer-httpstan
     ports:
-      - "8080:8080"
+      - "${HTTPSTAN_HOST_PORT:-8080}:8080"
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:8080/v1/health"]
       timeout: 5s
@@ -437,9 +560,32 @@ services:
       - bucketeer
     restart: unless-stopped
 
+  # Prometheus for Insights metrics
+  prometheus:
+    image: prom/prometheus:v2.53.0
+    container_name: bucketeer-prometheus
+    restart: unless-stopped
+    ports:
+      - "9090:9090"
+    volumes:
+      - ./config/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./config/prometheus/recording_rules.yml:/etc/prometheus/recording_rules.yml:ro
+      - prometheus_data:/prometheus
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.retention.time=30d
+      - --web.enable-admin-api
+    healthcheck:
+      test: ["CMD", "wget", "--spider", "-q", "http://localhost:9090/-/healthy"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+    networks:
+      - bucketeer
+
   # Nginx reverse proxy for routing
   nginx:
-    image: nginx:${NGINX_VERSION:-1.25-alpine}
+    image: nginx:${NGINX_VERSION:-1.31.9-alpine}
     container_name: bucketeer-nginx
     ports:
       - "80:80"     # HTTP port
@@ -452,7 +598,10 @@ services:
       - ./config/nginx/nginx.conf:/etc/nginx/nginx.conf:ro
       - ./config/nginx/bucketeer.conf:/etc/nginx/conf.d/bucketeer.conf:ro
       - ./logs/nginx:/var/log/nginx
-      - ../tools/dev/cert:/etc/nginx/certs:ro
+      # Mount only the TLS pair: tools/dev/cert also holds the OAuth private key,
+      # the service token and the encryption key, which nginx must not see.
+      - ../tools/dev/cert/tls.crt:/etc/nginx/certs/tls.crt:ro
+      - ../tools/dev/cert/tls.key:/etc/nginx/certs/tls.key:ro
     networks:
       - bucketeer
     restart: unless-stopped
@@ -462,7 +611,11 @@ volumes:
     driver: local
   postgres_data:
     driver: local
+  postgres_certs:
+    driver: local
   redis_data:
+    driver: local
+  prometheus_data:
     driver: local
 
 networks:

@@ -16,16 +16,16 @@
 package api
 
 import (
-	"context"
 	"testing"
 	"time"
 
-	"github.com/golang/protobuf/ptypes"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/mock/gomock"
+	"google.golang.org/protobuf/types/known/anypb"
 
 	acclient "github.com/bucketeer-io/bucketeer/v2/pkg/account/client/mock"
+	accstoragemock "github.com/bucketeer-io/bucketeer/v2/pkg/account/storage/v2/mock"
 	aoclientmock "github.com/bucketeer-io/bucketeer/v2/pkg/autoops/client/mock"
 	autoopsdomain "github.com/bucketeer-io/bucketeer/v2/pkg/autoops/domain"
 	"github.com/bucketeer-io/bucketeer/v2/pkg/batch/jobs"
@@ -33,22 +33,31 @@ import (
 	cacher "github.com/bucketeer-io/bucketeer/v2/pkg/batch/jobs/cacher"
 	deleter "github.com/bucketeer-io/bucketeer/v2/pkg/batch/jobs/deleter"
 	"github.com/bucketeer-io/bucketeer/v2/pkg/batch/jobs/experiment"
+	holdoutjob "github.com/bucketeer-io/bucketeer/v2/pkg/batch/jobs/holdout"
+	"github.com/bucketeer-io/bucketeer/v2/pkg/batch/jobs/monthlysummary"
 	"github.com/bucketeer-io/bucketeer/v2/pkg/batch/jobs/notification"
 	"github.com/bucketeer-io/bucketeer/v2/pkg/batch/jobs/opsevent"
 	"github.com/bucketeer-io/bucketeer/v2/pkg/batch/jobs/rediscounter"
 	scheduledflagchange "github.com/bucketeer-io/bucketeer/v2/pkg/batch/jobs/scheduledflagchange"
 	"github.com/bucketeer-io/bucketeer/v2/pkg/cache"
-	cachemock "github.com/bucketeer-io/bucketeer/v2/pkg/cache/mock"
 	redismock "github.com/bucketeer-io/bucketeer/v2/pkg/cache/mock"
+	maucachemock "github.com/bucketeer-io/bucketeer/v2/pkg/cache/v3/mock"
+	coderefstoragemock "github.com/bucketeer-io/bucketeer/v2/pkg/coderef/storage/mock"
 	environmentclient "github.com/bucketeer-io/bucketeer/v2/pkg/environment/client/mock"
+	envstoragemock "github.com/bucketeer-io/bucketeer/v2/pkg/environment/storage/v2/mock"
 	ecclient "github.com/bucketeer-io/bucketeer/v2/pkg/eventcounter/client/mock"
 	experimentclient "github.com/bucketeer-io/bucketeer/v2/pkg/experiment/client/mock"
 	featureclientmock "github.com/bucketeer-io/bucketeer/v2/pkg/feature/client/mock"
 	featuredomain "github.com/bucketeer-io/bucketeer/v2/pkg/feature/domain"
+	featurestoragemock "github.com/bucketeer-io/bucketeer/v2/pkg/feature/storage/v2/mock"
+	holdoutstoragemock "github.com/bucketeer-io/bucketeer/v2/pkg/holdout/storage/v2/mock"
+	insightsstoragemock "github.com/bucketeer-io/bucketeer/v2/pkg/insights/storage/v2/mock"
 	"github.com/bucketeer-io/bucketeer/v2/pkg/log"
-	notificationsender "github.com/bucketeer-io/bucketeer/v2/pkg/notification/sender/mock"
 	opsexecutor "github.com/bucketeer-io/bucketeer/v2/pkg/opsevent/batch/executor/mock"
+	opseventstoragemock "github.com/bucketeer-io/bucketeer/v2/pkg/opsevent/storage/v2/mock"
 	mysqlmock "github.com/bucketeer-io/bucketeer/v2/pkg/storage/v2/mysql/mock"
+	subscriptionsender "github.com/bucketeer-io/bucketeer/v2/pkg/subscription/sender/mock"
+	tagstoragemock "github.com/bucketeer-io/bucketeer/v2/pkg/tag/storage/mock"
 	autoopsproto "github.com/bucketeer-io/bucketeer/v2/proto/autoops"
 	batchproto "github.com/bucketeer-io/bucketeer/v2/proto/batch"
 	environmentproto "github.com/bucketeer-io/bucketeer/v2/proto/environment"
@@ -64,14 +73,18 @@ type setupMockFunc func(
 	experimentMockClient *experimentclient.MockClient,
 	featureMockClient *featureclientmock.MockClient,
 	eventCounterMockClient *ecclient.MockClient,
-	notificationMockSender *notificationsender.MockSender,
+	notificationMockSender *subscriptionsender.MockSender,
 	mockAutoOpsExecutor *opsexecutor.MockAutoOpsExecutor,
 	mockProgressiveRolloutExecutor *opsexecutor.MockProgressiveRolloutExecutor,
-	// redisCounterDeleterMock *redisCounterDeleterMock,
 	mysqlMockClient *mysqlmock.MockClient,
 	mysqlMockRows *mysqlmock.MockRows,
 	redisMockClient *redismock.MockMultiGetCache,
 	mysqlMockQueryExecer *mysqlmock.MockQueryExecer,
+	featureStorageMock *featurestoragemock.MockFeatureStorage,
+	segmentStorageMock *featurestoragemock.MockSegmentStorage,
+	tagStorageMock *tagstoragemock.MockTagStorage,
+	accountStorageMock *accstoragemock.MockAccountStorage,
+	opsCountStorageMock *opseventstoragemock.MockOpsCountStorage,
 )
 
 func TestExperimentStatusUpdater(t *testing.T) {
@@ -83,13 +96,18 @@ func TestExperimentStatusUpdater(t *testing.T) {
 		experimentMockClient *experimentclient.MockClient,
 		featureMockClient *featureclientmock.MockClient,
 		eventCounterMockClient *ecclient.MockClient,
-		notificationMockSender *notificationsender.MockSender,
+		notificationMockSender *subscriptionsender.MockSender,
 		mockAutoOpsExecutor *opsexecutor.MockAutoOpsExecutor,
 		mockProgressiveRolloutExecutor *opsexecutor.MockProgressiveRolloutExecutor,
 		mysqlMockClient *mysqlmock.MockClient,
 		mysqlMockRows *mysqlmock.MockRows,
 		redisMockClient *redismock.MockMultiGetCache,
 		mysqlMockQueryExecer *mysqlmock.MockQueryExecer,
+		featureStorageMock *featurestoragemock.MockFeatureStorage,
+		segmentStorageMock *featurestoragemock.MockSegmentStorage,
+		tagStorageMock *tagstoragemock.MockTagStorage,
+		accountStorageMock *accstoragemock.MockAccountStorage,
+		opsCountStorageMock *opseventstoragemock.MockOpsCountStorage,
 	) {
 		environmentMockClient.EXPECT().
 			ListEnvironmentsV2(gomock.Any(), gomock.Any()).
@@ -130,13 +148,18 @@ func TestExperimentRunningWatcher(t *testing.T) {
 		experimentMockClient *experimentclient.MockClient,
 		featureMockClient *featureclientmock.MockClient,
 		eventCounterMockClient *ecclient.MockClient,
-		notificationMockSender *notificationsender.MockSender,
+		notificationMockSender *subscriptionsender.MockSender,
 		mockAutoOpsExecutor *opsexecutor.MockAutoOpsExecutor,
 		mockProgressiveRolloutExecutor *opsexecutor.MockProgressiveRolloutExecutor,
 		mysqlMockClient *mysqlmock.MockClient,
 		mysqlMockRows *mysqlmock.MockRows,
 		redisMockClient *redismock.MockMultiGetCache,
 		mysqlMockQueryExecer *mysqlmock.MockQueryExecer,
+		featureStorageMock *featurestoragemock.MockFeatureStorage,
+		segmentStorageMock *featurestoragemock.MockSegmentStorage,
+		tagStorageMock *tagstoragemock.MockTagStorage,
+		accountStorageMock *accstoragemock.MockAccountStorage,
+		opsCountStorageMock *opseventstoragemock.MockOpsCountStorage,
 	) {
 		environmentMockClient.EXPECT().
 			ListEnvironmentsV2(gomock.Any(), gomock.Any()).
@@ -174,13 +197,18 @@ func TestFeatureStaleWatcher(t *testing.T) {
 		experimentMockClient *experimentclient.MockClient,
 		featureMockClient *featureclientmock.MockClient,
 		eventCounterMockClient *ecclient.MockClient,
-		notificationMockSender *notificationsender.MockSender,
+		notificationMockSender *subscriptionsender.MockSender,
 		mockAutoOpsExecutor *opsexecutor.MockAutoOpsExecutor,
 		mockProgressiveRolloutExecutor *opsexecutor.MockProgressiveRolloutExecutor,
 		mysqlMockClient *mysqlmock.MockClient,
 		mysqlMockRows *mysqlmock.MockRows,
 		redisMockClient *redismock.MockMultiGetCache,
 		mysqlMockQueryExecer *mysqlmock.MockQueryExecer,
+		featureStorageMock *featurestoragemock.MockFeatureStorage,
+		segmentStorageMock *featurestoragemock.MockSegmentStorage,
+		tagStorageMock *tagstoragemock.MockTagStorage,
+		accountStorageMock *accstoragemock.MockAccountStorage,
+		opsCountStorageMock *opseventstoragemock.MockOpsCountStorage,
 	) {
 		environmentMockClient.EXPECT().
 			ListEnvironmentsV2(gomock.Any(), gomock.Any()).
@@ -218,13 +246,18 @@ func TestDatetimeWatcher(t *testing.T) {
 		experimentMockClient *experimentclient.MockClient,
 		featureMockClient *featureclientmock.MockClient,
 		eventCounterMockClient *ecclient.MockClient,
-		notificationMockSender *notificationsender.MockSender,
+		notificationMockSender *subscriptionsender.MockSender,
 		mockAutoOpsExecutor *opsexecutor.MockAutoOpsExecutor,
 		mockProgressiveRolloutExecutor *opsexecutor.MockProgressiveRolloutExecutor,
 		mysqlMockClient *mysqlmock.MockClient,
 		mysqlMockRows *mysqlmock.MockRows,
 		redisMockClient *redismock.MockMultiGetCache,
 		mysqlMockQueryExecer *mysqlmock.MockQueryExecer,
+		featureStorageMock *featurestoragemock.MockFeatureStorage,
+		segmentStorageMock *featurestoragemock.MockSegmentStorage,
+		tagStorageMock *tagstoragemock.MockTagStorage,
+		accountStorageMock *accstoragemock.MockAccountStorage,
+		opsCountStorageMock *opseventstoragemock.MockOpsCountStorage,
 	) {
 		environmentMockClient.EXPECT().
 			ListEnvironmentsV2(gomock.Any(), gomock.Any()).
@@ -270,13 +303,18 @@ func TestEventCountWatcher(t *testing.T) {
 		experimentMockClient *experimentclient.MockClient,
 		featureMockClient *featureclientmock.MockClient,
 		eventCounterMockClient *ecclient.MockClient,
-		notificationMockSender *notificationsender.MockSender,
+		notificationMockSender *subscriptionsender.MockSender,
 		mockAutoOpsExecutor *opsexecutor.MockAutoOpsExecutor,
 		mockProgressiveRolloutExecutor *opsexecutor.MockProgressiveRolloutExecutor,
 		mysqlMockClient *mysqlmock.MockClient,
 		mysqlMockRows *mysqlmock.MockRows,
 		redisMockClient *redismock.MockMultiGetCache,
 		mysqlMockQueryExecer *mysqlmock.MockQueryExecer,
+		featureStorageMock *featurestoragemock.MockFeatureStorage,
+		segmentStorageMock *featurestoragemock.MockSegmentStorage,
+		tagStorageMock *tagstoragemock.MockTagStorage,
+		accountStorageMock *accstoragemock.MockAccountStorage,
+		opsCountStorageMock *opseventstoragemock.MockOpsCountStorage,
 	) {
 		environmentMockClient.EXPECT().
 			ListEnvironmentsV2(gomock.Any(), gomock.Any()).
@@ -347,12 +385,10 @@ func TestEventCountWatcher(t *testing.T) {
 				},
 				nil,
 			)
-		mysqlMockClient.EXPECT().
-			ExecContext(
-				gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(),
-				gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).
+		opsCountStorageMock.EXPECT().
+			UpsertOpsCount(gomock.Any(), gomock.Any(), gomock.Any()).
 			Times(2).
-			Return(nil, nil)
+			Return(nil)
 		mysqlMockQueryExecer.EXPECT().ExecContext(
 			gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(),
 			gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(),
@@ -377,13 +413,18 @@ func TestProgressiveRolloutWatcher(t *testing.T) {
 		experimentMockClient *experimentclient.MockClient,
 		featureMockClient *featureclientmock.MockClient,
 		eventCounterMockClient *ecclient.MockClient,
-		notificationMockSender *notificationsender.MockSender,
+		notificationMockSender *subscriptionsender.MockSender,
 		mockAutoOpsExecutor *opsexecutor.MockAutoOpsExecutor,
 		mockProgressiveRolloutExecutor *opsexecutor.MockProgressiveRolloutExecutor,
 		mysqlMockClient *mysqlmock.MockClient,
 		mysqlMockRows *mysqlmock.MockRows,
 		redisMockClient *redismock.MockMultiGetCache,
 		mysqlMockQueryExecer *mysqlmock.MockQueryExecer,
+		featureStorageMock *featurestoragemock.MockFeatureStorage,
+		segmentStorageMock *featurestoragemock.MockSegmentStorage,
+		tagStorageMock *tagstoragemock.MockTagStorage,
+		accountStorageMock *accstoragemock.MockAccountStorage,
+		opsCountStorageMock *opseventstoragemock.MockOpsCountStorage,
 	) {
 		environmentMockClient.EXPECT().
 			ListEnvironmentsV2(gomock.Any(), gomock.Any()).
@@ -444,21 +485,22 @@ func TestFeatureFlagCacher(t *testing.T) {
 		experimentMockClient *experimentclient.MockClient,
 		featureMockClient *featureclientmock.MockClient,
 		eventCounterMockClient *ecclient.MockClient,
-		notificationMockSender *notificationsender.MockSender,
+		notificationMockSender *subscriptionsender.MockSender,
 		mockAutoOpsExecutor *opsexecutor.MockAutoOpsExecutor,
 		mockProgressiveRolloutExecutor *opsexecutor.MockProgressiveRolloutExecutor,
 		mysqlMockClient *mysqlmock.MockClient,
 		mysqlMockRows *mysqlmock.MockRows,
 		redisMockClient *redismock.MockMultiGetCache,
 		mysqlMockQueryExecer *mysqlmock.MockQueryExecer,
+		featureStorageMock *featurestoragemock.MockFeatureStorage,
+		segmentStorageMock *featurestoragemock.MockSegmentStorage,
+		tagStorageMock *tagstoragemock.MockTagStorage,
+		accountStorageMock *accstoragemock.MockAccountStorage,
+		opsCountStorageMock *opseventstoragemock.MockOpsCountStorage,
 	) {
-		mysqlMockRows.EXPECT().Close().Return(nil)
-		mysqlMockRows.EXPECT().Next().Return(false)
-		mysqlMockRows.EXPECT().Err().Return(nil)
-
-		mysqlMockClient.EXPECT().QueryContext(
-			gomock.Any(), gomock.Any(), gomock.Any(),
-		).Return(mysqlMockRows, nil)
+		featureStorageMock.EXPECT().ListAllEnvironmentFeatures(
+			gomock.Any(),
+		).Return([]*featureproto.EnvironmentFeature{}, nil)
 		redisMockClient.EXPECT().
 			Put(gomock.Any(), gomock.Any(), gomock.Any()).
 			AnyTimes().
@@ -478,22 +520,22 @@ func TestSegmentUserCacher(t *testing.T) {
 		experimentMockClient *experimentclient.MockClient,
 		featureMockClient *featureclientmock.MockClient,
 		eventCounterMockClient *ecclient.MockClient,
-		notificationMockSender *notificationsender.MockSender,
+		notificationMockSender *subscriptionsender.MockSender,
 		mockAutoOpsExecutor *opsexecutor.MockAutoOpsExecutor,
 		mockProgressiveRolloutExecutor *opsexecutor.MockProgressiveRolloutExecutor,
 		mysqlMockClient *mysqlmock.MockClient,
 		mysqlMockRows *mysqlmock.MockRows,
 		redisMockClient *redismock.MockMultiGetCache,
 		mysqlMockQueryExecer *mysqlmock.MockQueryExecer,
+		featureStorageMock *featurestoragemock.MockFeatureStorage,
+		segmentStorageMock *featurestoragemock.MockSegmentStorage,
+		tagStorageMock *tagstoragemock.MockTagStorage,
+		accountStorageMock *accstoragemock.MockAccountStorage,
+		opsCountStorageMock *opseventstoragemock.MockOpsCountStorage,
 	) {
-		// Mock for ListAllInUseSegments query - returns empty (no in-use segments)
-		mysqlMockRows.EXPECT().Close().Return(nil)
-		mysqlMockRows.EXPECT().Next().Return(false)
-		mysqlMockRows.EXPECT().Err().Return(nil)
-
-		mysqlMockClient.EXPECT().QueryContext(
-			gomock.Any(), gomock.Any(),
-		).Return(mysqlMockRows, nil)
+		segmentStorageMock.EXPECT().ListAllInUseSegments(
+			gomock.Any(),
+		).Return(nil, nil)
 		redisMockClient.EXPECT().
 			Put(gomock.Any(), gomock.Any(), gomock.Any()).
 			AnyTimes().
@@ -513,21 +555,22 @@ func TestAPIKeyCacher(t *testing.T) {
 		experimentMockClient *experimentclient.MockClient,
 		featureMockClient *featureclientmock.MockClient,
 		eventCounterMockClient *ecclient.MockClient,
-		notificationMockSender *notificationsender.MockSender,
+		notificationMockSender *subscriptionsender.MockSender,
 		mockAutoOpsExecutor *opsexecutor.MockAutoOpsExecutor,
 		mockProgressiveRolloutExecutor *opsexecutor.MockProgressiveRolloutExecutor,
 		mysqlMockClient *mysqlmock.MockClient,
 		mysqlMockRows *mysqlmock.MockRows,
 		redisMockClient *redismock.MockMultiGetCache,
 		mysqlMockQueryExecer *mysqlmock.MockQueryExecer,
+		featureStorageMock *featurestoragemock.MockFeatureStorage,
+		segmentStorageMock *featurestoragemock.MockSegmentStorage,
+		tagStorageMock *tagstoragemock.MockTagStorage,
+		accountStorageMock *accstoragemock.MockAccountStorage,
+		opsCountStorageMock *opseventstoragemock.MockOpsCountStorage,
 	) {
-		mysqlMockRows.EXPECT().Close().Return(nil)
-		mysqlMockRows.EXPECT().Next().Return(false)
-		mysqlMockRows.EXPECT().Err().Return(nil)
-
-		mysqlMockClient.EXPECT().QueryContext(
-			gomock.Any(), gomock.Any(), gomock.Any(),
-		).Return(mysqlMockRows, nil)
+		accountStorageMock.EXPECT().
+			ListAllEnvironmentAPIKeys(gomock.Any()).
+			Return(nil, nil)
 	}
 	executeMockBatchJob(t, &batchproto.BatchJobRequest{
 		Job: batchproto.BatchJob_ApiKeyCacher,
@@ -543,13 +586,18 @@ func TestExperimentCacher(t *testing.T) {
 		experimentMockClient *experimentclient.MockClient,
 		featureMockClient *featureclientmock.MockClient,
 		eventCounterMockClient *ecclient.MockClient,
-		notificationMockSender *notificationsender.MockSender,
+		notificationMockSender *subscriptionsender.MockSender,
 		mockAutoOpsExecutor *opsexecutor.MockAutoOpsExecutor,
 		mockProgressiveRolloutExecutor *opsexecutor.MockProgressiveRolloutExecutor,
 		mysqlMockClient *mysqlmock.MockClient,
 		mysqlMockRows *mysqlmock.MockRows,
 		redisMockClient *redismock.MockMultiGetCache,
 		mysqlMockQueryExecer *mysqlmock.MockQueryExecer,
+		featureStorageMock *featurestoragemock.MockFeatureStorage,
+		segmentStorageMock *featurestoragemock.MockSegmentStorage,
+		tagStorageMock *tagstoragemock.MockTagStorage,
+		accountStorageMock *accstoragemock.MockAccountStorage,
+		opsCountStorageMock *opseventstoragemock.MockOpsCountStorage,
 	) {
 		environmentMockClient.EXPECT().
 			ListEnvironmentsV2(gomock.Any(), gomock.Any()).
@@ -572,9 +620,9 @@ func TestExperimentCacher(t *testing.T) {
 				nil,
 			)
 		redisMockClient.EXPECT().
-			Put(gomock.Any(), gomock.Any(), gomock.Any()).
+			PutIfNewer(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).
 			Times(2).
-			Return(nil)
+			Return(true, nil)
 	}
 	executeMockBatchJob(t, &batchproto.BatchJobRequest{
 		Job: batchproto.BatchJob_ExperimentCacher,
@@ -590,13 +638,18 @@ func TestAutoOpsRulesCacher(t *testing.T) {
 		experimentMockClient *experimentclient.MockClient,
 		featureMockClient *featureclientmock.MockClient,
 		eventCounterMockClient *ecclient.MockClient,
-		notificationMockSender *notificationsender.MockSender,
+		notificationMockSender *subscriptionsender.MockSender,
 		mockAutoOpsExecutor *opsexecutor.MockAutoOpsExecutor,
 		mockProgressiveRolloutExecutor *opsexecutor.MockProgressiveRolloutExecutor,
 		mysqlMockClient *mysqlmock.MockClient,
 		mysqlMockRows *mysqlmock.MockRows,
 		redisMockClient *redismock.MockMultiGetCache,
 		mysqlMockQueryExecer *mysqlmock.MockQueryExecer,
+		featureStorageMock *featurestoragemock.MockFeatureStorage,
+		segmentStorageMock *featurestoragemock.MockSegmentStorage,
+		tagStorageMock *tagstoragemock.MockTagStorage,
+		accountStorageMock *accstoragemock.MockAccountStorage,
+		opsCountStorageMock *opseventstoragemock.MockOpsCountStorage,
 	) {
 		environmentMockClient.EXPECT().
 			ListEnvironmentsV2(gomock.Any(), gomock.Any()).
@@ -623,9 +676,9 @@ func TestAutoOpsRulesCacher(t *testing.T) {
 				nil,
 			)
 		redisMockClient.EXPECT().
-			Put(gomock.Any(), gomock.Any(), gomock.Any()).
+			PutIfNewer(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).
 			Times(2).
-			Return(nil)
+			Return(true, nil)
 	}
 	executeMockBatchJob(t, &batchproto.BatchJobRequest{
 		Job: batchproto.BatchJob_AutoOpsRulesCacher,
@@ -637,7 +690,7 @@ func executeMockBatchJob(t *testing.T,
 	controller := gomock.NewController(t)
 	defer controller.Finish()
 	service := newBatchService(t, controller, setupMock)
-	_, err := service.ExecuteBatchJob(context.Background(), request)
+	_, err := service.ExecuteBatchJob(createContextWithServiceToken(t), request)
 	assert.NoError(t, err)
 }
 
@@ -652,14 +705,24 @@ func newBatchService(t *testing.T,
 	experimentMockClient := experimentclient.NewMockClient(mockController)
 	featureMockClient := featureclientmock.NewMockClient(mockController)
 	eventCounterMockClient := ecclient.NewMockClient(mockController)
-	notificationMockSender := notificationsender.NewMockSender(mockController)
+	notificationMockSender := subscriptionsender.NewMockSender(mockController)
 	mockAutoOpsExecutor := opsexecutor.NewMockAutoOpsExecutor(mockController)
 	mockProgressiveRolloutExecutor := opsexecutor.NewMockProgressiveRolloutExecutor(mockController)
-	cacheMock := cachemock.NewMockMultiGetDeleteCountCache(mockController)
+	cacheMock := redismock.NewMockMultiGetDeleteCountCache(mockController)
+	envStorageMock := envstoragemock.NewMockEnvironmentStorage(mockController)
+	codeRefStorageMock := coderefstoragemock.NewMockCodeReferenceStorage(mockController)
+	opsCountStorageMock := opseventstoragemock.NewMockOpsCountStorage(mockController)
 	mysqlMockClient := mysqlmock.NewMockClient(mockController)
 	mysqlMockRows := mysqlmock.NewMockRows(mockController)
 	redisMockClient := redismock.NewMockMultiGetCache(mockController)
 	mysqlMockQueryExecer := mysqlmock.NewMockQueryExecer(mockController)
+	mauCacheMock := maucachemock.NewMockMAUCache(mockController)
+	monthlySummaryStorageMock := insightsstoragemock.NewMockMonthlySummaryStorage(mockController)
+	accountStorageMock := accstoragemock.NewMockAccountStorage(mockController)
+	featureStorageMock := featurestoragemock.NewMockFeatureStorage(mockController)
+	segmentStorageMock := featurestoragemock.NewMockSegmentStorage(mockController)
+	tagStorageMock := tagstoragemock.NewMockTagStorage(mockController)
+	scheduledFlagChangeStorageMock := featurestoragemock.NewMockScheduledFlagChangeStorage(mockController)
 
 	setupMock(
 		accountMockClient,
@@ -675,6 +738,11 @@ func newBatchService(t *testing.T,
 		mysqlMockRows,
 		redisMockClient,
 		mysqlMockQueryExecer,
+		featureStorageMock,
+		segmentStorageMock,
+		tagStorageMock,
+		accountStorageMock,
+		opsCountStorageMock,
 	)
 
 	service := NewBatchService(
@@ -706,7 +774,7 @@ func newBatchService(t *testing.T,
 			jobs.WithLogger(logger),
 		),
 		opsevent.NewEventCountWatcher(
-			mysqlMockClient,
+			opsCountStorageMock,
 			environmentMockClient,
 			autoOpsRulesMockClient,
 			eventCounterMockClient,
@@ -716,7 +784,7 @@ func newBatchService(t *testing.T,
 			jobs.WithTimeout(5*time.Minute),
 			jobs.WithLogger(logger),
 		),
-		opsevent.NewProgressiveRolloutWacher(
+		opsevent.NewProgressiveRolloutWatcher(
 			environmentMockClient,
 			autoOpsRulesMockClient,
 			mockProgressiveRolloutExecutor,
@@ -727,20 +795,21 @@ func newBatchService(t *testing.T,
 		rediscounter.NewRedisCounterDeleter(
 			cacheMock,
 			environmentMockClient,
+			nil,
 			jobs.WithTimeout(5*time.Minute),
 			jobs.WithLogger(logger),
 		),
 		nil,
 		cacher.NewFeatureFlagCacher(
-			mysqlMockClient,
+			featureStorageMock,
 			[]cache.MultiGetCache{redisMockClient},
 		),
 		cacher.NewSegmentUserCacher(
-			mysqlMockClient,
+			segmentStorageMock,
 			[]cache.MultiGetCache{redisMockClient},
 		),
 		cacher.NewAPIKeyCacher(
-			mysqlMockClient,
+			accountStorageMock,
 			[]cache.MultiGetCache{redisMockClient},
 		),
 		cacher.NewExperimentCacher(
@@ -753,17 +822,47 @@ func newBatchService(t *testing.T,
 			autoOpsRulesMockClient,
 			redisMockClient,
 		),
-		deleter.NewTagDeleter(mysqlMockClient),
+		deleter.NewTagDeleter(tagStorageMock, featureStorageMock),
 		autoarchive.NewFeatureAutoArchiver(
-			mysqlMockClient,
+			envStorageMock,
+			featureStorageMock,
+			codeRefStorageMock,
 			featureMockClient,
 			jobs.WithTimeout(10*time.Minute),
 			jobs.WithLogger(logger),
 		),
 		scheduledflagchange.NewScheduledFlagChangeExecutor(
-			mysqlMockClient,
+			scheduledFlagChangeStorageMock,
 			featureMockClient,
 			jobs.WithTimeout(50*time.Second),
+			jobs.WithLogger(logger),
+		),
+		monthlysummary.NewMonthlySummarizer(
+			environmentMockClient,
+			mauCacheMock,
+			monthlySummaryStorageMock,
+			nil,
+			jobs.WithLogger(logger),
+		),
+		rediscounter.NewEvaluationDailyCountBackfiller(
+			cacheMock,
+			environmentMockClient,
+			jobs.WithTimeout(30*time.Minute),
+			jobs.WithLogger(logger),
+		),
+		holdoutjob.NewHoldoutGroupStatusUpdater(
+			environmentMockClient,
+			featureMockClient,
+			jobs.WithLogger(logger),
+		),
+		cacher.NewHoldoutGroupCacher(
+			environmentMockClient,
+			nil,
+			nil,
+			jobs.WithLogger(logger),
+		),
+		holdoutjob.NewHoldoutSegmentSnapshotDeleter(
+			holdoutstoragemock.NewMockHoldoutStorage(mockController),
 			jobs.WithLogger(logger),
 		),
 		logger,
@@ -861,7 +960,7 @@ func newProgressiveRollout(t *testing.T) *autoopsproto.ProgressiveRollout {
 			},
 		},
 	}
-	c, err := ptypes.MarshalAny(dc)
+	c, err := anypb.New(dc)
 	require.NoError(t, err)
 	return &autoopsproto.ProgressiveRollout{
 		Id:        "prID",

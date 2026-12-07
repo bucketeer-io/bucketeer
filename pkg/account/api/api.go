@@ -30,7 +30,7 @@ import (
 	"github.com/bucketeer-io/bucketeer/v2/pkg/log"
 	"github.com/bucketeer-io/bucketeer/v2/pkg/pubsub/publisher"
 	"github.com/bucketeer-io/bucketeer/v2/pkg/role"
-	"github.com/bucketeer-io/bucketeer/v2/pkg/storage/v2/mysql"
+	"github.com/bucketeer-io/bucketeer/v2/pkg/storage/v2/database"
 	tagstorage "github.com/bucketeer-io/bucketeer/v2/pkg/tag/storage"
 	teamstorage "github.com/bucketeer-io/bucketeer/v2/pkg/team/storage"
 	proto "github.com/bucketeer-io/bucketeer/v2/proto/account"
@@ -59,20 +59,24 @@ func WithLogger(logger *zap.Logger) Option {
 }
 
 type AccountService struct {
-	environmentClient    environmentclient.Client
-	mysqlClient          mysql.Client
-	accountStorage       v2.AccountStorage
-	tagStorage           tagstorage.TagStorage
-	teamStorage          teamstorage.TeamStorage
-	adminAuditLogStorage auditlogstorage.AdminAuditLogStorage
-	publisher            publisher.Publisher
-	opts                 *options
-	logger               *zap.Logger
+	environmentClient environmentclient.Client
+	dbClient          database.Client
+	accountStorage    v2.AccountStorage
+	tagStorage        tagstorage.TagStorage
+	teamStorage       teamstorage.TeamStorage
+	auditLogStorage   auditlogstorage.AuditLogStorage
+	publisher         publisher.Publisher
+	opts              *options
+	logger            *zap.Logger
 }
 
 func NewAccountService(
 	e environmentclient.Client,
-	mysqlClient mysql.Client,
+	dbClient database.Client,
+	accountStorage v2.AccountStorage,
+	tagStorage tagstorage.TagStorage,
+	teamStorage teamstorage.TeamStorage,
+	auditLogStorage auditlogstorage.AuditLogStorage,
 	publisher publisher.Publisher,
 	opts ...Option,
 ) *AccountService {
@@ -81,15 +85,15 @@ func NewAccountService(
 		opt(&options)
 	}
 	return &AccountService{
-		environmentClient:    e,
-		mysqlClient:          mysqlClient,
-		accountStorage:       v2.NewAccountStorage(mysqlClient),
-		tagStorage:           tagstorage.NewTagStorage(mysqlClient),
-		teamStorage:          teamstorage.NewTeamStorage(mysqlClient),
-		adminAuditLogStorage: auditlogstorage.NewAdminAuditLogStorage(mysqlClient),
-		publisher:            publisher,
-		opts:                 &options,
-		logger:               options.logger.Named("api"),
+		environmentClient: e,
+		dbClient:          dbClient,
+		accountStorage:    accountStorage,
+		tagStorage:        tagStorage,
+		teamStorage:       teamStorage,
+		auditLogStorage:   auditLogStorage,
+		publisher:         publisher,
+		opts:              &options,
+		logger:            options.logger.Named("api"),
 	}
 }
 
@@ -143,6 +147,16 @@ func (s *AccountService) listEnvironmentsByOrganizationID(
 	ctx context.Context,
 	organizationID string,
 ) ([]*environmentproto.EnvironmentV2, error) {
+	return s.listEnvironmentsByOrganizationIDWithArchived(ctx, organizationID, wrapperspb.Bool(false))
+}
+
+// listEnvironmentsByOrganizationIDWithArchived lists the organization's
+// environments. A nil archived filter lists archived environments as well.
+func (s *AccountService) listEnvironmentsByOrganizationIDWithArchived(
+	ctx context.Context,
+	organizationID string,
+	archived *wrapperspb.BoolValue,
+) ([]*environmentproto.EnvironmentV2, error) {
 	var environments []*environmentproto.EnvironmentV2
 	cursor := ""
 	for {
@@ -150,7 +164,7 @@ func (s *AccountService) listEnvironmentsByOrganizationID(
 			PageSize:       listRequestPageSize,
 			Cursor:         cursor,
 			OrganizationId: organizationID,
-			Archived:       wrapperspb.Bool(false),
+			Archived:       archived,
 		})
 		if err != nil {
 			return nil, err
@@ -262,45 +276,22 @@ func (s *AccountService) checkOrganizationRole(
 	requiredRole proto.AccountV2_Role_Organization,
 	organizationID string,
 ) (*eventproto.Editor, error) {
-	editor, err := role.CheckOrganizationRole(ctx, requiredRole, func(email string) (*proto.GetAccountV2Response, error) {
-		account, err := s.getAccountV2(ctx, email, organizationID)
-		if err != nil {
-			return nil, err
-		}
-		return &proto.GetAccountV2Response{Account: account.AccountV2}, nil
-	})
-	if err != nil {
-		switch status.Code(err) {
-		case codes.Unauthenticated:
-			s.logger.Error(
-				"Unauthenticated",
-				log.FieldsFromIncomingContext(ctx).AddFields(
-					zap.Error(err),
-					zap.String("organizationID", organizationID),
-				)...,
-			)
-			return nil, statusUnauthenticated.Err()
-		case codes.PermissionDenied:
-			s.logger.Error(
-				"Permission denied",
-				log.FieldsFromIncomingContext(ctx).AddFields(
-					zap.Error(err),
-					zap.String("organizationID", organizationID),
-				)...,
-			)
-			return nil, statusPermissionDenied.Err()
-		default:
-			s.logger.Error(
-				"Failed to check role",
-				log.FieldsFromIncomingContext(ctx).AddFields(
-					zap.Error(err),
-					zap.String("organizationID", organizationID),
-				)...,
-			)
-			return nil, api.NewGRPCStatus(err).Err()
-		}
-	}
-	return editor, nil
+	return role.CheckOrganizationRoleWithLog(
+		ctx,
+		requiredRole,
+		organizationID,
+		func(email string) (*proto.GetAccountV2Response, error) {
+			account, err := s.getAccountV2(ctx, email, organizationID)
+			if err != nil {
+				return nil, err
+			}
+			return &proto.GetAccountV2Response{Account: account.AccountV2}, nil
+		},
+		s.logger,
+		statusUnauthenticated.Err(),
+		statusPermissionDenied.Err(),
+		func(err error) error { return api.NewGRPCStatus(err).Err() },
+	)
 }
 
 func (s *AccountService) checkOrganizationRoleByEnvironmentID(
@@ -308,43 +299,20 @@ func (s *AccountService) checkOrganizationRoleByEnvironmentID(
 	requiredRole proto.AccountV2_Role_Organization,
 	environmentID string,
 ) (*eventproto.Editor, error) {
-	editor, err := role.CheckOrganizationRole(ctx, requiredRole, func(email string) (*proto.GetAccountV2Response, error) {
-		account, err := s.getAccountV2ByEnvironmentID(ctx, email, environmentID)
-		if err != nil {
-			return nil, err
-		}
-		return &proto.GetAccountV2Response{Account: account.AccountV2}, nil
-	})
-	if err != nil {
-		switch status.Code(err) {
-		case codes.Unauthenticated:
-			s.logger.Error(
-				"Unauthenticated",
-				log.FieldsFromIncomingContext(ctx).AddFields(
-					zap.Error(err),
-					zap.String("environmentID", environmentID),
-				)...,
-			)
-			return nil, statusUnauthenticated.Err()
-		case codes.PermissionDenied:
-			s.logger.Error(
-				"Permission denied",
-				log.FieldsFromIncomingContext(ctx).AddFields(
-					zap.Error(err),
-					zap.String("environmentID", environmentID),
-				)...,
-			)
-			return nil, statusPermissionDenied.Err()
-		default:
-			s.logger.Error(
-				"Failed to check role",
-				log.FieldsFromIncomingContext(ctx).AddFields(
-					zap.Error(err),
-					zap.String("environmentID", environmentID),
-				)...,
-			)
-			return nil, api.NewGRPCStatus(err).Err()
-		}
-	}
-	return editor, nil
+	return role.CheckOrganizationRoleByEnvironmentIDWithLog(
+		ctx,
+		requiredRole,
+		environmentID,
+		func(email string) (*proto.GetAccountV2Response, error) {
+			account, err := s.getAccountV2ByEnvironmentID(ctx, email, environmentID)
+			if err != nil {
+				return nil, err
+			}
+			return &proto.GetAccountV2Response{Account: account.AccountV2}, nil
+		},
+		s.logger,
+		statusUnauthenticated.Err(),
+		statusPermissionDenied.Err(),
+		func(err error) error { return api.NewGRPCStatus(err).Err() },
+	)
 }

@@ -18,6 +18,7 @@ import (
 	"bytes"
 	"net/http"
 	"strings"
+	"unicode/utf8"
 )
 
 type middleware func(http.Handler) http.Handler
@@ -45,8 +46,9 @@ func (ms *middlewares) Handle(handler http.Handler) http.Handler {
 
 type responseRecorder struct {
 	http.ResponseWriter
-	statusCode int
-	body       *bytes.Buffer
+	statusCode    int
+	body          *bytes.Buffer
+	skipBodyWrite bool
 }
 
 func (rr *responseRecorder) WriteHeader(statusCode int) {
@@ -55,15 +57,54 @@ func (rr *responseRecorder) WriteHeader(statusCode int) {
 }
 
 func (rr *responseRecorder) Write(b []byte) (int, error) {
-	rr.body.Write(b)
+	if !rr.skipBodyWrite {
+		rr.body.Write(b)
+	}
 	return rr.ResponseWriter.Write(b)
+}
+
+// DisableBodyRecording stops accumulating response bytes in this recorder
+// and any wrapped responseRecorder in the chain.
+func DisableBodyRecording(w http.ResponseWriter) {
+	for {
+		rr, ok := w.(*responseRecorder)
+		if !ok {
+			return
+		}
+		rr.skipBodyWrite = true
+		w = rr.ResponseWriter
+	}
+}
+
+// Flush implements http.Flusher by delegating to the underlying ResponseWriter
+// if it supports flushing. This is required for SSE (Server-Sent Events) streaming.
+func (rr *responseRecorder) Flush() {
+	if f, ok := rr.ResponseWriter.(http.Flusher); ok {
+		f.Flush()
+	}
+}
+
+// Unwrap returns the wrapped ResponseWriter so that http.ResponseController
+// can reach the underlying connection through the middleware chain, e.g. to
+// clear the write deadline of a long-lived SSE response.
+func (rr *responseRecorder) Unwrap() http.ResponseWriter {
+	return rr.ResponseWriter
 }
 
 func splitURLPath(path string) (string, string, string) {
 	// format: /api_version/service_name/api_name
 	parts := strings.Split(path, "/")
 	if len(parts) != 4 {
-		return "unknown", "unknown", "unknown"
+		return unknownLabelValue, unknownLabelValue, unknownLabelValue
 	}
-	return parts[1], parts[2], parts[3]
+	return prometheusLabelValue(parts[1]), prometheusLabelValue(parts[2]), prometheusLabelValue(parts[3])
+}
+
+// prometheusLabelValue returns a label safe for Prometheus CounterVec/HistogramVec.
+// Invalid UTF-8 in URL path segments must not reach WithLabelValues (it panics).
+func prometheusLabelValue(value string) string {
+	if value == "" || !utf8.ValidString(value) {
+		return unknownLabelValue
+	}
+	return value
 }

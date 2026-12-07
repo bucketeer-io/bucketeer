@@ -22,8 +22,7 @@ import (
 
 	"go.uber.org/zap"
 	"google.golang.org/grpc"
-	"google.golang.org/grpc/codes"
-	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/reflect/protoregistry"
 
 	accountclient "github.com/bucketeer-io/bucketeer/v2/pkg/account/client"
 	v2as "github.com/bucketeer-io/bucketeer/v2/pkg/account/storage/v2"
@@ -33,7 +32,6 @@ import (
 	"github.com/bucketeer-io/bucketeer/v2/pkg/locale"
 	"github.com/bucketeer-io/bucketeer/v2/pkg/log"
 	"github.com/bucketeer-io/bucketeer/v2/pkg/role"
-	"github.com/bucketeer-io/bucketeer/v2/pkg/storage/v2/mysql"
 	accountproto "github.com/bucketeer-io/bucketeer/v2/proto/account"
 	proto "github.com/bucketeer-io/bucketeer/v2/proto/auditlog"
 	eventproto "github.com/bucketeer-io/bucketeer/v2/proto/event/domain"
@@ -59,10 +57,6 @@ func WithLogger(l *zap.Logger) Option {
 type AuditlogService interface {
 	Register(*grpc.Server)
 	ListAuditLogs(context.Context, *proto.ListAuditLogsRequest) (*proto.ListAuditLogsResponse, error)
-	ListAdminAuditLogs(
-		ctx context.Context,
-		req *proto.ListAdminAuditLogsRequest,
-	) (*proto.ListAdminAuditLogsResponse, error)
 	ListFeatureHistory(
 		ctx context.Context,
 		req *proto.ListFeatureHistoryRequest,
@@ -70,17 +64,17 @@ type AuditlogService interface {
 }
 
 type auditlogService struct {
-	accountClient        accountclient.Client
-	accountStorage       v2as.AccountStorage
-	auditLogStorage      v2als.AuditLogStorage
-	adminAuditLogStorage v2als.AdminAuditLogStorage
-	opts                 *options
-	logger               *zap.Logger
+	accountClient   accountclient.Client
+	accountStorage  v2as.AccountStorage
+	auditLogStorage v2als.AuditLogStorage
+	opts            *options
+	logger          *zap.Logger
 }
 
 func NewAuditLogService(
 	accountClient accountclient.Client,
-	mysqlClient mysql.Client,
+	accountStorage v2as.AccountStorage,
+	auditLogStorage v2als.AuditLogStorage,
 	opts ...Option,
 ) AuditlogService {
 	dopts := &options{
@@ -90,12 +84,11 @@ func NewAuditLogService(
 		opt(dopts)
 	}
 	return &auditlogService{
-		accountClient:        accountClient,
-		accountStorage:       v2as.NewAccountStorage(mysqlClient),
-		auditLogStorage:      v2als.NewAuditLogStorage(mysqlClient),
-		adminAuditLogStorage: v2als.NewAdminAuditLogStorage(mysqlClient),
-		opts:                 dopts,
-		logger:               dopts.logger.Named("api"),
+		accountClient:   accountClient,
+		accountStorage:  accountStorage,
+		auditLogStorage: auditLogStorage,
+		opts:            dopts,
+		logger:          dopts.logger.Named("api"),
 	}
 }
 
@@ -108,21 +101,22 @@ func (s *auditlogService) GetAuditLog(
 	req *proto.GetAuditLogRequest,
 ) (*proto.GetAuditLogResponse, error) {
 	localizer := locale.NewLocalizer(ctx)
-	_, err := s.checkEnvironmentRole(
-		ctx, accountproto.AccountV2_Role_Environment_VIEWER,
-		req.EnvironmentId)
-	if err != nil {
+	if err := s.checkScopeRole(ctx, req.EnvironmentId, req.OrganizationId); err != nil {
 		return nil, err
 	}
 	if req.Id == "" {
 		s.logger.Error("Missing audit log id",
 			log.FieldsFromIncomingContext(ctx).AddFields(
 				zap.String("environmentId", req.EnvironmentId),
+				zap.String("organizationId", req.OrganizationId),
 			)...,
 		)
 		return nil, statusMissingID.Err()
 	}
-	auditlog, err := s.auditLogStorage.GetAuditLog(ctx, req.Id, req.EnvironmentId)
+	auditlog, err := s.auditLogStorage.GetAuditLog(ctx, req.Id, req.EnvironmentId, req.OrganizationId)
+	if err == nil {
+		sanitizeEvents(auditlog)
+	}
 	if err != nil {
 		s.logger.Error("Failed to get audit log",
 			log.FieldsFromIncomingContext(ctx).AddFields(
@@ -137,7 +131,16 @@ func (s *auditlogService) GetAuditLog(
 		return nil, api.NewGRPCStatus(err).Err()
 	}
 	auditlog.LocalizedMessage = domainevent.LocalizedMessage(auditlog.Type, localizer)
+	s.obfuscateAPIKey(auditlog)
+	s.redactSecretFields(auditlog)
+	s.maskWebhookURL(auditlog)
 
+	// Editor avatars are stored per environment; organization-only scope skips them.
+	if req.EnvironmentId == "" {
+		return &proto.GetAuditLogResponse{
+			AuditLog: auditlog,
+		}, nil
+	}
 	accounts, err := s.getAccountMapByEmails(ctx, []string{auditlog.Editor.Email}, req.EnvironmentId)
 	if err != nil {
 		s.logger.Error("Failed to get account map by emails",
@@ -171,98 +174,35 @@ func (s *auditlogService) ListAuditLogs(
 	req *proto.ListAuditLogsRequest,
 ) (*proto.ListAuditLogsResponse, error) {
 	localizer := locale.NewLocalizer(ctx)
-	_, err := s.checkEnvironmentRole(
-		ctx, accountproto.AccountV2_Role_Environment_VIEWER,
-		req.EnvironmentId)
+	// Combined with environment_id, organization_id lists that environment's
+	// logs plus the organization's organization-level logs in one timeline.
+	if err := s.checkScopeRole(ctx, req.EnvironmentId, req.OrganizationId); err != nil {
+		return nil, err
+	}
+	params, err := listAuditLogsParams(req)
 	if err != nil {
 		return nil, err
 	}
-
-	// Use maximum page size as default when not provided, is 0, or exceeds the maximum
-	limit := int(req.PageSize)
-	if limit <= 0 || limit > maxAuditLogPageSize {
-		limit = maxAuditLogPageSize
-	}
-
-	cursor := req.Cursor
-	if cursor == "" {
-		cursor = "0"
-	}
-	offset, err := strconv.Atoi(cursor)
+	params.EnvironmentID = req.EnvironmentId
+	params.OrganizationID = req.OrganizationId
+	auditlogs, nextCursor, totalCount, err := s.listAuditLogs(ctx, params)
 	if err != nil {
-		return nil, statusInvalidCursor.Err()
+		return nil, err
 	}
-	var filters = []*mysql.FilterV2{
-		{
-			Column:   "environment_id",
-			Operator: mysql.OperatorEqual,
-			Value:    req.EnvironmentId,
-		},
-	}
-	if req.From != 0 {
-		filters = append(filters, &mysql.FilterV2{
-			Column:   "timestamp",
-			Operator: mysql.OperatorGreaterThanOrEqual,
-			Value:    req.From,
-		})
-	}
-	if req.To != 0 {
-		filters = append(filters, &mysql.FilterV2{
-			Column:   "timestamp",
-			Operator: mysql.OperatorLessThanOrEqual,
-			Value:    req.To,
-		})
-	}
-	if req.EntityType != nil {
-		filters = append(filters, &mysql.FilterV2{
-			Column:   "entity_type",
-			Operator: mysql.OperatorEqual,
-			Value:    req.EntityType.Value,
-		})
-	}
-	var searchQuery *mysql.SearchQuery
-	if req.SearchKeyword != "" {
-		searchQuery = &mysql.SearchQuery{
-			Columns: []string{"editor"},
-			Keyword: req.SearchKeyword,
+	sanitizeEvents(auditlogs...)
+	// Editor avatars are stored per environment; organization-only scope skips them.
+	accounts := make(map[string]*accountproto.AccountV2)
+	if req.EnvironmentId != "" {
+		editorEmails := make([]string, 0, len(auditlogs))
+		for _, auditlog := range auditlogs {
+			editorEmails = append(editorEmails, auditlog.Editor.Email)
+		}
+		editorEmails = deDuplicateStrings(editorEmails)
+		accounts, err = s.getAccountMapByEmails(ctx, editorEmails, req.EnvironmentId)
+		if err != nil {
+			return nil, err
 		}
 	}
-	orders, err := s.newAuditLogListOrders(req.OrderBy, req.OrderDirection)
-	if err != nil {
-		s.logger.Error(
-			"Invalid argument",
-			log.FieldsFromIncomingContext(ctx).AddFields(zap.Error(err))...,
-		)
-		return nil, err
-	}
-	options := &mysql.ListOptions{
-		Limit:       limit,
-		Offset:      offset,
-		Filters:     filters,
-		InFilters:   nil,
-		JSONFilters: nil,
-		NullFilters: nil,
-		SearchQuery: searchQuery,
-		Orders:      orders,
-	}
-	auditlogs, nextCursor, totalCount, err := s.auditLogStorage.ListAuditLogs(ctx, options)
-	if err != nil {
-		s.logger.Error(
-			"Failed to list auditlogs",
-			log.FieldsFromIncomingContext(ctx).AddFields(zap.Error(err))...,
-		)
-		return nil, api.NewGRPCStatus(err).Err()
-	}
-	editorEmails := make([]string, 0, len(auditlogs))
-	for _, auditlog := range auditlogs {
-		editorEmails = append(editorEmails, auditlog.Editor.Email)
-	}
-	editorEmails = deDuplicateStrings(editorEmails)
-	accounts, err := s.getAccountMapByEmails(ctx, editorEmails, req.EnvironmentId)
-	if err != nil {
-		return nil, err
-	}
-
 	for i := range auditlogs {
 		if account, ok := accounts[auditlogs[i].Editor.Email]; ok {
 			auditlogs[i].Editor.AvatarImage = account.AvatarImage
@@ -274,7 +214,9 @@ func (s *auditlogService) ListAuditLogs(
 		}
 		auditlogs[i].LocalizedMessage = domainevent.LocalizedMessage(auditlogs[i].Type, localizer)
 	}
-
+	s.obfuscateAPIKeys(auditlogs)
+	s.redactSecretFields(auditlogs...)
+	s.maskWebhookURLs(auditlogs)
 	return &proto.ListAuditLogsResponse{
 		AuditLogs:  auditlogs,
 		Cursor:     strconv.Itoa(nextCursor),
@@ -282,131 +224,66 @@ func (s *auditlogService) ListAuditLogs(
 	}, nil
 }
 
-func (s *auditlogService) newAuditLogListOrders(
-	orderBy proto.ListAuditLogsRequest_OrderBy,
-	orderDirection proto.ListAuditLogsRequest_OrderDirection,
-) ([]*mysql.Order, error) {
-	var column string
-	switch orderBy {
-	case proto.ListAuditLogsRequest_DEFAULT,
-		proto.ListAuditLogsRequest_TIMESTAMP:
-		column = "timestamp"
-	default:
-		return nil, statusInvalidOrderBy.Err()
-	}
-	direction := mysql.OrderDirectionDesc
-	if orderDirection == proto.ListAuditLogsRequest_ASC {
-		direction = mysql.OrderDirectionAsc
-	}
-	return []*mysql.Order{mysql.NewOrder(column, direction)}, nil
-}
-
-func (s *auditlogService) ListAdminAuditLogs(
-	ctx context.Context,
-	req *proto.ListAdminAuditLogsRequest,
-) (*proto.ListAdminAuditLogsResponse, error) {
-	localizer := locale.NewLocalizer(ctx)
-	_, err := s.checkSystemAdminRole(ctx)
-	if err != nil {
-		return nil, err
-	}
-	filters := []*mysql.FilterV2{}
-	if req.From != 0 {
-		filters = append(filters, &mysql.FilterV2{
-			Column:   "timestamp",
-			Operator: mysql.OperatorGreaterThanOrEqual,
-			Value:    req.From,
-		})
-	}
-	if req.To != 0 {
-		filters = append(filters, &mysql.FilterV2{
-			Column:   "timestamp",
-			Operator: mysql.OperatorLessThanOrEqual,
-			Value:    req.To,
-		})
-	}
-	if req.EntityType != nil {
-		filters = append(filters, &mysql.FilterV2{
-			Column:   "entity_type",
-			Operator: mysql.OperatorEqual,
-			Value:    req.EntityType.Value,
-		})
-	}
-	var searchQuery *mysql.SearchQuery
-	if req.SearchKeyword != "" {
-		searchQuery = &mysql.SearchQuery{
-			Columns: []string{"editor"},
-			Keyword: req.SearchKeyword,
-		}
-	}
-	orders, err := s.newAdminAuditLogListOrders(req.OrderBy, req.OrderDirection)
-	if err != nil {
-		s.logger.Error(
-			"Invalid argument",
-			log.FieldsFromIncomingContext(ctx).AddFields(zap.Error(err))...,
-		)
-		return nil, err
-	}
-
+func listAuditLogsParams(req *proto.ListAuditLogsRequest) (v2als.ListAuditLogsParams, error) {
 	// Use maximum page size as default when not provided, is 0, or exceeds the maximum
 	limit := int(req.PageSize)
 	if limit <= 0 || limit > maxAuditLogPageSize {
 		limit = maxAuditLogPageSize
 	}
-
 	cursor := req.Cursor
 	if cursor == "" {
 		cursor = "0"
 	}
-	offset, err := strconv.Atoi(cursor)
-	if err != nil {
-		return nil, statusInvalidCursor.Err()
+	// Validate cursor before passing to storage
+	if offset, err := strconv.Atoi(cursor); err != nil || offset < 0 {
+		return v2als.ListAuditLogsParams{}, statusInvalidCursor.Err()
 	}
-	options := &mysql.ListOptions{
-		Limit:       limit,
-		Offset:      offset,
-		SearchQuery: searchQuery,
-		Orders:      orders,
-		Filters:     filters,
-		NullFilters: nil,
-		InFilters:   nil,
-		JSONFilters: nil,
+	var entityType *int32
+	if req.EntityType != nil {
+		v := req.EntityType.Value
+		entityType = &v
 	}
-	auditlogs, nextCursor, totalCount, err := s.adminAuditLogStorage.ListAdminAuditLogs(ctx, options)
-	if err != nil {
-		s.logger.Error(
-			"Failed to list admin auditlogs",
-			log.FieldsFromIncomingContext(ctx).AddFields(zap.Error(err))...,
-		)
-		return nil, api.NewGRPCStatus(err).Err()
-	}
-	for _, auditlog := range auditlogs {
-		auditlog.LocalizedMessage = domainevent.LocalizedMessage(auditlog.Type, localizer)
-	}
-	return &proto.ListAdminAuditLogsResponse{
-		AuditLogs:  auditlogs,
-		Cursor:     strconv.Itoa(nextCursor),
-		TotalCount: totalCount,
+	return v2als.ListAuditLogsParams{
+		EntityType:     entityType,
+		From:           req.From,
+		To:             req.To,
+		SearchKeyword:  req.SearchKeyword,
+		OrderBy:        req.OrderBy,
+		OrderDirection: req.OrderDirection,
+		PageSize:       limit,
+		Cursor:         cursor,
 	}, nil
 }
 
-func (s *auditlogService) newAdminAuditLogListOrders(
-	orderBy proto.ListAdminAuditLogsRequest_OrderBy,
-	orderDirection proto.ListAdminAuditLogsRequest_OrderDirection,
-) ([]*mysql.Order, error) {
-	var column string
-	switch orderBy {
-	case proto.ListAdminAuditLogsRequest_DEFAULT,
-		proto.ListAdminAuditLogsRequest_TIMESTAMP:
-		column = "timestamp"
-	default:
-		return nil, statusInvalidOrderBy.Err()
+// sanitizeEvents clears event payloads whose message type no longer exists in
+// the proto registry, so one legacy row cannot fail the whole response marshal.
+func sanitizeEvents(auditlogs ...*proto.AuditLog) {
+	for _, al := range auditlogs {
+		if al == nil || al.Event == nil {
+			continue
+		}
+		if _, err := protoregistry.GlobalTypes.FindMessageByURL(al.Event.TypeUrl); err != nil {
+			al.Event = nil
+		}
 	}
-	direction := mysql.OrderDirectionDesc
-	if orderDirection == proto.ListAdminAuditLogsRequest_ASC {
-		direction = mysql.OrderDirectionAsc
+}
+
+func (s *auditlogService) listAuditLogs(
+	ctx context.Context,
+	params v2als.ListAuditLogsParams,
+) ([]*proto.AuditLog, int, int64, error) {
+	auditlogs, nextCursor, totalCount, err := s.auditLogStorage.ListAuditLogs(ctx, params)
+	if err != nil {
+		if errors.Is(err, v2als.ErrInvalidOrderBy) {
+			return nil, 0, 0, statusInvalidOrderBy.Err()
+		}
+		s.logger.Error(
+			"Failed to list auditlogs",
+			log.FieldsFromIncomingContext(ctx).AddFields(zap.Error(err))...,
+		)
+		return nil, 0, 0, api.NewGRPCStatus(err).Err()
 	}
-	return []*mysql.Order{mysql.NewOrder(column, direction)}, nil
+	return auditlogs, nextCursor, totalCount, nil
 }
 
 func (s *auditlogService) ListFeatureHistory(
@@ -420,52 +297,6 @@ func (s *auditlogService) ListFeatureHistory(
 	if err != nil {
 		return nil, err
 	}
-	filters := []*mysql.FilterV2{
-		{
-			Column:   "environment_id",
-			Operator: mysql.OperatorEqual,
-			Value:    req.EnvironmentId,
-		},
-		{
-			Column:   "entity_type",
-			Operator: mysql.OperatorEqual,
-			Value:    int32(eventproto.Event_FEATURE),
-		},
-		{
-			Column:   "entity_id",
-			Operator: mysql.OperatorEqual,
-			Value:    req.FeatureId,
-		},
-	}
-	if req.From != 0 {
-		filters = append(filters, &mysql.FilterV2{
-			Column:   "timestamp",
-			Operator: mysql.OperatorGreaterThanOrEqual,
-			Value:    req.From,
-		})
-	}
-	if req.To != 0 {
-		filters = append(filters, &mysql.FilterV2{
-			Column:   "timestamp",
-			Operator: mysql.OperatorLessThanOrEqual,
-			Value:    req.To,
-		})
-	}
-	var searchQuery *mysql.SearchQuery
-	if req.SearchKeyword != "" {
-		searchQuery = &mysql.SearchQuery{
-			Columns: []string{"editor"},
-			Keyword: req.SearchKeyword,
-		}
-	}
-	orders, err := s.newFeatureHistoryAuditLogListOrders(req.OrderBy, req.OrderDirection)
-	if err != nil {
-		s.logger.Error(
-			"Invalid argument",
-			log.FieldsFromIncomingContext(ctx).AddFields(zap.Error(err))...,
-		)
-		return nil, err
-	}
 
 	// Use maximum page size as default when not provided, is 0, or exceeds the maximum
 	limit := int(req.PageSize)
@@ -477,22 +308,32 @@ func (s *auditlogService) ListFeatureHistory(
 	if cursor == "" {
 		cursor = "0"
 	}
-	offset, err := strconv.Atoi(cursor)
-	if err != nil {
+	// Validate cursor before passing to storage
+	if offset, err := strconv.Atoi(cursor); err != nil || offset < 0 {
 		return nil, statusInvalidCursor.Err()
 	}
-	options := &mysql.ListOptions{
-		Limit:       limit,
-		Offset:      offset,
-		SearchQuery: searchQuery,
-		Orders:      orders,
-		Filters:     filters,
-		NullFilters: nil,
-		InFilters:   nil,
-		JSONFilters: nil,
+
+	entityType := int32(eventproto.Event_FEATURE)
+	params := v2als.ListAuditLogsParams{
+		EnvironmentID:  req.EnvironmentId,
+		EntityType:     &entityType,
+		EntityID:       req.FeatureId,
+		From:           req.From,
+		To:             req.To,
+		SearchKeyword:  req.SearchKeyword,
+		OrderBy:        proto.ListAuditLogsRequest_OrderBy(req.OrderBy),
+		OrderDirection: proto.ListAuditLogsRequest_OrderDirection(req.OrderDirection),
+		PageSize:       limit,
+		Cursor:         cursor,
 	}
-	auditlogs, nextCursor, totalCount, err := s.auditLogStorage.ListAuditLogs(ctx, options)
+	auditlogs, nextCursor, totalCount, err := s.auditLogStorage.ListAuditLogs(ctx, params)
+	if err == nil {
+		sanitizeEvents(auditlogs...)
+	}
 	if err != nil {
+		if errors.Is(err, v2als.ErrInvalidOrderBy) {
+			return nil, statusInvalidOrderBy.Err()
+		}
 		s.logger.Error(
 			"Failed to list feature history",
 			log.FieldsFromIncomingContext(ctx).AddFields(
@@ -506,6 +347,7 @@ func (s *auditlogService) ListFeatureHistory(
 	for _, auditlog := range auditlogs {
 		auditlog.LocalizedMessage = domainevent.LocalizedMessage(auditlog.Type, localizer)
 	}
+	s.obfuscateAPIKeys(auditlogs)
 	return &proto.ListFeatureHistoryResponse{
 		AuditLogs:  auditlogs,
 		Cursor:     strconv.Itoa(nextCursor),
@@ -522,29 +364,11 @@ func (s *auditlogService) getAccountMapByEmails(
 	if len(emails) == 0 {
 		return accountMap, nil
 	}
-	emailsArg := make([]interface{}, len(emails))
-	for i, email := range emails {
-		emailsArg[i] = email
+	params := v2as.GetAvatarAccountsV2Params{
+		Emails:        emails,
+		EnvironmentID: environmentID,
 	}
-	options := &mysql.ListOptions{
-		Limit:  0,
-		Offset: 0,
-		Orders: nil,
-		InFilters: []*mysql.InFilter{
-			{
-				Column: "a.email",
-				Values: emailsArg,
-			},
-		},
-		Filters: []*mysql.FilterV2{
-			{
-				Column:   "e.id",
-				Operator: mysql.OperatorEqual,
-				Value:    environmentID,
-			},
-		},
-	}
-	accounts, err := s.accountStorage.GetAvatarAccountsV2(ctx, options)
+	accounts, err := s.accountStorage.GetAvatarAccountsV2(ctx, params)
 	if err != nil {
 		s.logger.Error(
 			"Failed to list feature history",
@@ -562,23 +386,39 @@ func (s *auditlogService) getAccountMapByEmails(
 	return accountMap, nil
 }
 
-func (s *auditlogService) newFeatureHistoryAuditLogListOrders(
-	orderBy proto.ListFeatureHistoryRequest_OrderBy,
-	orderDirection proto.ListFeatureHistoryRequest_OrderDirection,
-) ([]*mysql.Order, error) {
-	var column string
-	switch orderBy {
-	case proto.ListFeatureHistoryRequest_DEFAULT,
-		proto.ListFeatureHistoryRequest_TIMESTAMP:
-		column = "timestamp"
-	default:
-		return nil, statusInvalidOrderBy.Err()
+// checkScopeRole authorizes the audit log scope used by GetAuditLog and
+// ListAuditLogs. Every ID the storage is filtered by is checked on its own:
+// organization_id requires the organization admin role and environment_id
+// requires the environment viewer role. When both IDs are set, both checks must
+// pass, so the organization role alone never grants access to an environment
+// that belongs to a different organization.
+func (s *auditlogService) checkScopeRole(
+	ctx context.Context,
+	environmentID, organizationID string,
+) error {
+	if environmentID == "" && organizationID == "" {
+		return statusMissingEnvironmentOrOrganization.Err()
 	}
-	direction := mysql.OrderDirectionDesc
-	if orderDirection == proto.ListFeatureHistoryRequest_ASC {
-		direction = mysql.OrderDirectionAsc
+	if organizationID != "" {
+		// System admins can read any organization's logs without being a member.
+		if _, err := role.CheckSystemAdminRole(ctx); err != nil {
+			_, err := s.checkOrganizationRole(
+				ctx, accountproto.AccountV2_Role_Organization_ADMIN,
+				organizationID)
+			if err != nil {
+				return err
+			}
+		}
 	}
-	return []*mysql.Order{mysql.NewOrder(column, direction)}, nil
+	if environmentID != "" {
+		_, err := s.checkEnvironmentRole(
+			ctx, accountproto.AccountV2_Role_Environment_VIEWER,
+			environmentID)
+		if err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (s *auditlogService) checkEnvironmentRole(
@@ -586,7 +426,7 @@ func (s *auditlogService) checkEnvironmentRole(
 	requiredRole accountproto.AccountV2_Role_Environment,
 	environmentId string,
 ) (*eventproto.Editor, error) {
-	editor, err := role.CheckEnvironmentRole(
+	return role.CheckEnvironmentRoleWithLog(
 		ctx,
 		requiredRole,
 		environmentId,
@@ -599,68 +439,34 @@ func (s *auditlogService) checkEnvironmentRole(
 				return nil, err
 			}
 			return resp.Account, nil
-		})
-	if err != nil {
-		switch status.Code(err) {
-		case codes.Unauthenticated:
-			s.logger.Error(
-				"Unauthenticated",
-				log.FieldsFromIncomingContext(ctx).AddFields(
-					zap.Error(err),
-					zap.String("environmentId", environmentId),
-				)...,
-			)
-			return nil, statusUnauthenticated.Err()
-		case codes.PermissionDenied:
-			s.logger.Error(
-				"Permission denied",
-				log.FieldsFromIncomingContext(ctx).AddFields(
-					zap.Error(err),
-					zap.String("environmentId", environmentId),
-				)...,
-			)
-			return nil, statusPermissionDenied.Err()
-		default:
-			s.logger.Error(
-				"Failed to check role",
-				log.FieldsFromIncomingContext(ctx).AddFields(
-					zap.Error(err),
-					zap.String("environmentId", environmentId),
-				)...,
-			)
-			return nil, api.NewGRPCStatus(err).Err()
-		}
-	}
-	return editor, nil
+		},
+		s.logger,
+		statusUnauthenticated.Err(),
+		statusPermissionDenied.Err(),
+		func(err error) error { return api.NewGRPCStatus(err).Err() },
+	)
 }
 
-func (s *auditlogService) checkSystemAdminRole(
+func (s *auditlogService) checkOrganizationRole(
 	ctx context.Context,
+	requiredRole accountproto.AccountV2_Role_Organization,
+	organizationID string,
 ) (*eventproto.Editor, error) {
-	editor, err := role.CheckSystemAdminRole(ctx)
-	if err != nil {
-		switch status.Code(err) {
-		case codes.Unauthenticated:
-			s.logger.Error(
-				"Unauthenticated",
-				log.FieldsFromIncomingContext(ctx).AddFields(zap.Error(err))...,
-			)
-			return nil, statusUnauthenticated.Err()
-		case codes.PermissionDenied:
-			s.logger.Error(
-				"Permission denied",
-				log.FieldsFromIncomingContext(ctx).AddFields(zap.Error(err))...,
-			)
-			return nil, statusPermissionDenied.Err()
-		default:
-			s.logger.Error(
-				"Failed to check role",
-				log.FieldsFromIncomingContext(ctx).AddFields(zap.Error(err))...,
-			)
-			return nil, api.NewGRPCStatus(err).Err()
-		}
-	}
-	return editor, nil
+	return role.CheckOrganizationRoleWithLog(
+		ctx,
+		requiredRole,
+		organizationID,
+		func(email string) (*accountproto.GetAccountV2Response, error) {
+			return s.accountClient.GetAccountV2(ctx, &accountproto.GetAccountV2Request{
+				Email:          email,
+				OrganizationId: organizationID,
+			})
+		},
+		s.logger,
+		statusUnauthenticated.Err(),
+		statusPermissionDenied.Err(),
+		func(err error) error { return api.NewGRPCStatus(err).Err() },
+	)
 }
 
 func deDuplicateStrings(args []string) []string {

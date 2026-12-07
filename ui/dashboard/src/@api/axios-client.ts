@@ -3,6 +3,7 @@ import type { AxiosInstance } from 'axios';
 import { urls } from 'configs';
 import { getTokenStorage, setTokenStorage } from 'storage/token';
 import { refreshTokenFetcher } from './auth';
+import { installCacheInvalidationInterceptor } from './cache-invalidation-interceptor';
 
 let isRefreshing = false;
 
@@ -23,24 +24,29 @@ axiosClient.interceptors.request.use(
   }
 );
 
+installCacheInvalidationInterceptor(axiosClient);
+
 axiosClient.interceptors.response.use(
   response => response,
   async error => {
     const authToken = getTokenStorage();
     const originalRequest = error.config;
     if (!authToken && error.response?.status === 401) {
-      return document.dispatchEvent(
+      document.dispatchEvent(
         new CustomEvent('unauthenticated', {
           bubbles: true
         })
       );
+      return Promise.reject(error);
     }
     if (
       authToken?.refreshToken &&
       error.response?.status === 401 &&
-      !isRefreshing
+      !isRefreshing &&
+      !originalRequest._retry
     ) {
       isRefreshing = true;
+      originalRequest._retry = true;
       return refreshTokenFetcher(authToken?.refreshToken)
         .then(response => {
           const newAccessToken = response.token.accessToken;
@@ -63,6 +69,13 @@ axiosClient.interceptors.response.use(
           );
           return Promise.reject(err);
         });
+    }
+    if (error.response?.status === 401 && originalRequest._retry) {
+      document.dispatchEvent(
+        new CustomEvent('unauthenticated', {
+          bubbles: true
+        })
+      );
     }
     return Promise.reject(error);
   }

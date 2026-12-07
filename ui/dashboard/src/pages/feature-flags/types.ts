@@ -2,11 +2,7 @@ import { CollectionStatusType, OrderBy, OrderDirection } from '@types';
 
 export type FlagDataType = 'number' | 'string' | 'json' | 'boolean';
 export type FlagActionType =
-  | 'ARCHIVE'
-  | 'UNARCHIVE'
-  | 'CLONE'
-  | 'ACTIVE'
-  | 'INACTIVE';
+  'ARCHIVE' | 'UNARCHIVE' | 'CLONE' | 'ACTIVE' | 'INACTIVE';
 
 export enum StatusFilterType {
   NEVER_USED = 'NEW',
@@ -31,6 +27,8 @@ export interface FlagFilters {
   tags?: string[];
   status?: StatusFilterType;
   hasFeatureFlagAsRule?: boolean;
+  hasActiveAutoOps?: boolean;
+  hasFinishedAutoOps?: boolean;
 }
 
 export enum FeatureActivityStatus {

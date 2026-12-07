@@ -1,14 +1,18 @@
 import { memo, useCallback, useEffect, useState } from 'react';
 import { I18nextProvider } from 'react-i18next';
 import {
-  BrowserRouter,
+  createBrowserRouter,
+  createRoutesFromElements,
+  Outlet,
   Route,
-  Routes,
+  RouteObject,
+  RouterProvider,
   useParams,
   useNavigate,
-  useLocation
-} from 'react-router-dom';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+  useLocation,
+  useRoutes
+} from 'react-router';
+import { QueryClientProvider } from '@tanstack/react-query';
 import {
   AuthCallbackPage,
   AuthProvider,
@@ -17,8 +21,11 @@ import {
   hasEditable,
   AuthDemoCallbackPage
 } from 'auth';
+import { AI_CHAT_ENABLED } from 'configs';
+import { queryClient } from 'configs/query-client';
 import { ENVIRONMENT_WITH_EMPTY_ID } from 'constants/app';
 import {
+  PAGE_PATH_ANY_NEW,
   PAGE_PATH_APIKEYS,
   PAGE_PATH_AUDIT_LOGS,
   PAGE_PATH_AUTH_CALLBACK,
@@ -29,9 +36,10 @@ import {
   PAGE_PATH_EXPERIMENTS,
   PAGE_PATH_FEATURES,
   PAGE_PATH_GOALS,
+  PAGE_PATH_INSIGHTS,
   PAGE_PATH_MEMBERS,
-  PAGE_PATH_NEW,
   PAGE_PATH_NOTIFICATIONS,
+  PAGE_PATH_NOTIFICATION_FEED,
   PAGE_PATH_ORGANIZATIONS,
   PAGE_PATH_PROJECTS,
   PAGE_PATH_PUSHES,
@@ -39,6 +47,7 @@ import {
   PAGE_PATH_SETTINGS,
   PAGE_PATH_USER_SEGMENTS
 } from 'constants/routing';
+import { WalkthroughProvider } from 'contexts/walkthrough-context';
 import { ConfirmProvider } from 'hooks/use-unsaved-leave-page';
 import { i18n } from 'i18n';
 import pickBy from 'lodash/pickBy';
@@ -47,23 +56,29 @@ import {
   setCurrentEnvIdStorage
 } from 'storage/environment';
 import { getIsLoginFirstTimeStorage } from 'storage/login';
+import { getNavigationCollapsedStorage } from 'storage/navigation';
+import { getOrgIdStorage } from 'storage/organization';
 import {
   getCurrentProjectEnvironmentStorage,
   setCurrentProjectEnvironmentStorage
 } from 'storage/project-environment';
 import { getTokenStorage } from 'storage/token';
-import { v4 as uuid } from 'uuid';
 import { ConsoleAccount, EnvironmentRole } from '@types';
 import { isNotEmpty } from 'utils/data-type';
 import { checkEnvironmentEmptyId } from 'utils/function';
+import { getHoldoutGroupRoutePaths } from 'utils/holdout-console';
 import { stringifyParams, useSearchParams } from 'utils/search-params';
+import { cn } from 'utils/style';
 import AccessDeniedPage from 'pages/access-denied';
 import APIKeysPage from 'pages/api-keys';
 import AuditLogsPage from 'pages/audit-logs';
 import DebuggerPage from 'pages/debugger';
 import AccessDemoPage from 'pages/demo';
 import CreateDemoPage from 'pages/demo/demo-create';
+import HoldoutGroupsPage from 'pages/holdout-groups';
+import InsightsPage from 'pages/insights';
 import NotFoundPage from 'pages/not-found';
+import NotificationFeedPage from 'pages/notification-feed';
 import NotificationsPage from 'pages/notifications';
 import PushesPage from 'pages/pushes';
 import SettingsPage from 'pages/settings';
@@ -71,16 +86,18 @@ import SignInPage from 'pages/signin';
 import SignInEmailPage from 'pages/signin/email';
 import UserInformation from 'pages/signin/information';
 import SelectOrganizationPage from 'pages/signin/organization';
-import UserSegmentsPage from 'pages/user-segments';
+import ChatWidget from 'components/ai-chat';
 import Navigation from 'components/navigation';
 import Spinner from 'components/spinner';
 import {
   ExperimentsRoot,
+  HoldoutsRoot,
   OrganizationsRoot,
   ProjectsRoot,
   GoalsRoot,
   FeatureFlagsRoot,
-  MemberRoot
+  MemberRoot,
+  UserSegmentsRoot
 } from './routers';
 
 export const AppLoading = () => (
@@ -89,47 +106,19 @@ export const AppLoading = () => (
   </div>
 );
 
-const queryClient = new QueryClient({
-  defaultOptions: {
-    queries: {
-      staleTime: 30 * 60 * 1000 // Set the global stale time to 30 minutes
-    }
-  }
-});
+const AppLayout = () => (
+  <ConfirmProvider>
+    <AuthProvider>
+      <Outlet />
+    </AuthProvider>
+  </ConfirmProvider>
+);
 
 function App() {
   return (
     <I18nextProvider i18n={i18n}>
       <QueryClientProvider client={queryClient}>
-        <ConfirmProvider>
-          <BrowserRouter>
-            <AuthProvider>
-              <Routes>
-                <Route
-                  path={PAGE_PATH_AUTH_CALLBACK}
-                  element={<AuthCallbackPage />}
-                />
-                <Route
-                  path={PAGE_PATH_AUTH_DEMO_CALLBACK}
-                  element={<AuthDemoCallbackPage />}
-                />
-                <Route
-                  path={PAGE_PATH_AUTH_SIGNIN}
-                  element={<SignInEmailPage />}
-                />
-                <Route
-                  path={PAGE_PATH_DEMO_SITE}
-                  element={<AccessDemoPage />}
-                />
-                <Route
-                  path={`${PAGE_PATH_DEMO_SITE}/new`}
-                  element={<CreateDemoPage />}
-                />
-                <Route path={`${PAGE_PATH_ROOT}*`} element={<Root />} />
-              </Routes>
-            </AuthProvider>
-          </BrowserRouter>
-        </ConfirmProvider>
+        <RouterProvider router={router} />
         {/* {process.env.NODE_ENV === 'development' && (
           <ReactQueryDevtools initialIsOpen={false} />
         )} */}
@@ -140,13 +129,31 @@ function App() {
 
 export const Root = memo(() => {
   const authToken = getTokenStorage();
-  const [pageKey, setPageKey] = useState<string>(uuid());
+  const [isNavCollapsed, setIsNavCollapsed] = useState(
+    getNavigationCollapsedStorage
+  );
   const { isInitialLoading, isLogin, consoleAccount, myOrganizations } =
     useAuth();
 
-  const handleChangePageKey = useCallback(() => {
-    setPageKey(uuid());
-  }, [setPageKey]);
+  const rootRoutes: RouteObject[] = [
+    ...(consoleAccount?.isSystemAdmin
+      ? [
+          {
+            path: `${PAGE_PATH_ORGANIZATIONS}/*`,
+            element: <OrganizationsRoot />
+          }
+        ]
+      : []),
+    {
+      path: '/:envUrlCode?/*',
+      element: consoleAccount ? (
+        <EnvironmentRoot account={consoleAccount} />
+      ) : null
+    },
+    { path: '*', element: <NotFoundPage /> }
+  ];
+
+  const rootElement = useRoutes(rootRoutes);
 
   if (isInitialLoading) {
     return <AppLoading />;
@@ -158,25 +165,23 @@ export const Root = memo(() => {
       return <UserInformation />;
     }
     return (
-      <div className="flex flex-row w-full h-full">
-        <Navigation onClickNavLink={handleChangePageKey} />
-        <div className="w-full ml-[248px] shadow-lg overflow-y-auto">
-          <Routes>
-            {consoleAccount.isSystemAdmin && (
-              <Route
-                path={`${PAGE_PATH_ORGANIZATIONS}/*`}
-                element={<OrganizationsRoot />}
-              />
+      <WalkthroughProvider>
+        <div className="flex flex-row w-full h-full">
+          <Navigation
+            isCollapsed={isNavCollapsed}
+            onToggleCollapsed={setIsNavCollapsed}
+          />
+          <div
+            className={cn(
+              'w-full shadow-lg overflow-y-auto transition-all duration-300 ease-in-out',
+              isNavCollapsed ? 'ml-[60px]' : 'ml-[248px]'
             )}
-            <Route
-              key={pageKey}
-              path={'/:envUrlCode?/*'}
-              element={<EnvironmentRoot account={consoleAccount} />}
-            />
-            <Route path="*" element={<NotFoundPage />} />
-          </Routes>
+          >
+            {rootElement}
+          </div>
+          {AI_CHAT_ENABLED && <ChatWidget />}
         </div>
-      </div>
+      </WalkthroughProvider>
     );
   }
 
@@ -198,6 +203,17 @@ export const EnvironmentRoot = memo(
     const currentEnv = getCurrentEnvironment(account);
 
     const handleCheckEnvCodeOnInit = useCallback(() => {
+      // While switching organizations, the account still belongs to the
+      // previous org until the new one is fetched. Skip syncing so we don't
+      // write the old org's environment back into storage or navigate to it.
+      const orgIdStorage = getOrgIdStorage();
+      if (
+        orgIdStorage &&
+        account.organization?.id &&
+        account.organization.id !== orgIdStorage
+      )
+        return;
+
       const envIdStorage = getCurrentEnvIdStorage();
       const projectEnvironment = getCurrentProjectEnvironmentStorage();
       let isExistEnv: EnvironmentRole | undefined = undefined;
@@ -258,45 +274,66 @@ export const EnvironmentRoot = memo(
       handleCheckEnvCodeOnInit();
     }, [account, envUrlCode]);
 
+    const holdoutPaths = getHoldoutGroupRoutePaths();
+    const environmentRoutes: RouteObject[] = [
+      ...(!editable
+        ? [
+            // Creating a holdout group depends on the organization role, not
+            // on the role in the environment, and its page checks that
+            // itself.
+            { path: holdoutPaths.create, element: <HoldoutGroupsPage /> },
+            { path: PAGE_PATH_ANY_NEW, element: <AccessDeniedPage /> }
+          ]
+        : []),
+      { path: `${PAGE_PATH_FEATURES}/*`, element: <FeatureFlagsRoot /> },
+      { path: PAGE_PATH_SETTINGS, element: <SettingsPage /> },
+      { path: `${PAGE_PATH_PROJECTS}/*`, element: <ProjectsRoot /> },
+      { path: `${PAGE_PATH_APIKEYS}/*`, element: <APIKeysPage /> },
+      { path: `${PAGE_PATH_MEMBERS}/*`, element: <MemberRoot /> },
+      {
+        path: `${PAGE_PATH_NOTIFICATIONS}/*`,
+        element: <NotificationsPage />
+      },
+      { path: `${PAGE_PATH_PUSHES}/*`, element: <PushesPage /> },
+      {
+        path: `${PAGE_PATH_NOTIFICATION_FEED}/*`,
+        element: <NotificationFeedPage />
+      },
+      { path: `${PAGE_PATH_GOALS}/*`, element: <GoalsRoot /> },
+      {
+        path: `${PAGE_PATH_USER_SEGMENTS}/*`,
+        element: <UserSegmentsRoot />
+      },
+      { path: `${PAGE_PATH_EXPERIMENTS}/*`, element: <ExperimentsRoot /> },
+      { path: holdoutPaths.all, element: <HoldoutsRoot /> },
+      { path: `${PAGE_PATH_AUDIT_LOGS}/*`, element: <AuditLogsPage /> },
+      { path: `${PAGE_PATH_DEBUGGER}/*`, element: <DebuggerPage /> },
+      { path: `${PAGE_PATH_INSIGHTS}/*`, element: <InsightsPage /> },
+      { path: '*', element: <NotFoundPage /> }
+    ];
+
+    const environmentElement = useRoutes(environmentRoutes);
+
     if (pathname === '/') return <AppLoading />;
 
-    return (
-      <Routes>
-        {!editable && (
-          <Route
-            path={`/:any${PAGE_PATH_NEW}`}
-            element={<AccessDeniedPage />}
-          />
-        )}
-        <Route
-          path={`${PAGE_PATH_FEATURES}/*`}
-          element={<FeatureFlagsRoot />}
-        />
-        <Route path={`${PAGE_PATH_SETTINGS}`} element={<SettingsPage />} />
-        <Route path={`${PAGE_PATH_PROJECTS}/*`} element={<ProjectsRoot />} />
-        <Route path={`${PAGE_PATH_APIKEYS}/*`} element={<APIKeysPage />} />
-        <Route path={`${PAGE_PATH_MEMBERS}/*`} element={<MemberRoot />} />
-        <Route
-          path={`${PAGE_PATH_NOTIFICATIONS}/*`}
-          element={<NotificationsPage />}
-        />
-        <Route path={`${PAGE_PATH_PUSHES}/*`} element={<PushesPage />} />
-        <Route path={`${PAGE_PATH_GOALS}/*`} element={<GoalsRoot />} />
-        <Route
-          path={`${PAGE_PATH_USER_SEGMENTS}/*`}
-          element={<UserSegmentsPage />}
-        />
-        <Route
-          path={`${PAGE_PATH_EXPERIMENTS}/*`}
-          element={<ExperimentsRoot />}
-        />
-        <Route path={`${PAGE_PATH_AUDIT_LOGS}/*`} element={<AuditLogsPage />} />
-        <Route path={`${PAGE_PATH_DEBUGGER}/*`} element={<DebuggerPage />} />
-
-        <Route path="*" element={<NotFoundPage />} />
-      </Routes>
-    );
+    return environmentElement;
   }
+);
+
+const router = createBrowserRouter(
+  createRoutesFromElements(
+    <Route element={<AppLayout />}>
+      <Route path={PAGE_PATH_AUTH_CALLBACK} element={<AuthCallbackPage />} />
+      <Route
+        path={PAGE_PATH_AUTH_DEMO_CALLBACK}
+        element={<AuthDemoCallbackPage />}
+      />
+      <Route path={PAGE_PATH_AUTH_SIGNIN} element={<SignInEmailPage />} />
+      <Route path={PAGE_PATH_DEMO_SITE} element={<AccessDemoPage />} />
+      <Route path={`${PAGE_PATH_DEMO_SITE}/new`} element={<CreateDemoPage />} />
+      <Route path={`${PAGE_PATH_ROOT}*`} element={<Root />} />
+    </Route>
+  )
 );
 
 export default App;

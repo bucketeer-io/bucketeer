@@ -18,6 +18,7 @@ import (
 	"context"
 	"errors"
 	"regexp"
+	"strconv"
 	"time"
 
 	"go.uber.org/zap"
@@ -36,8 +37,8 @@ import (
 	"github.com/bucketeer-io/bucketeer/v2/pkg/log"
 	"github.com/bucketeer-io/bucketeer/v2/pkg/pubsub/publisher"
 	"github.com/bucketeer-io/bucketeer/v2/pkg/role"
-	"github.com/bucketeer-io/bucketeer/v2/pkg/storage/v2/mysql"
-	"github.com/bucketeer-io/bucketeer/v2/pkg/team/storage"
+	"github.com/bucketeer-io/bucketeer/v2/pkg/storage/v2/database"
+	teamstorage "github.com/bucketeer-io/bucketeer/v2/pkg/team/storage"
 	"github.com/bucketeer-io/bucketeer/v2/pkg/token"
 	accproto "github.com/bucketeer-io/bucketeer/v2/proto/account"
 	authproto "github.com/bucketeer-io/bucketeer/v2/proto/auth"
@@ -76,12 +77,12 @@ type EnvironmentService struct {
 	audience            string
 	signer              token.Signer
 	accountClient       accountclient.Client
-	mysqlClient         mysql.Client
+	dbClient            database.Client
 	projectStorage      v2.ProjectStorage
 	orgStorage          v2.OrganizationStorage
 	environmentStorage  v2.EnvironmentStorage
 	accountStorage      v2acc.AccountStorage
-	teamStorage         storage.TeamStorage
+	teamStorage         teamstorage.TeamStorage
 	fluiStorage         ftstorage.FeatureLastUsedInfoStorage
 	publisher           publisher.Publisher
 	googleAuthenticator auth.Authenticator
@@ -92,7 +93,13 @@ type EnvironmentService struct {
 
 func NewEnvironmentService(
 	ac accountclient.Client,
-	mysqlClient mysql.Client,
+	dbClient database.Client,
+	projectStorage v2.ProjectStorage,
+	orgStorage v2.OrganizationStorage,
+	environmentStorage v2.EnvironmentStorage,
+	accountStorage v2acc.AccountStorage,
+	teamStorage teamstorage.TeamStorage,
+	fluiStorage ftstorage.FeatureLastUsedInfoStorage,
 	publisher publisher.Publisher,
 	config *auth.OAuthConfig,
 	issuer string,
@@ -110,13 +117,13 @@ func NewEnvironmentService(
 	logger := dopts.logger.Named("api")
 	return &EnvironmentService{
 		accountClient:      ac,
-		mysqlClient:        mysqlClient,
-		projectStorage:     v2.NewProjectStorage(mysqlClient),
-		orgStorage:         v2.NewOrganizationStorage(mysqlClient),
-		environmentStorage: v2.NewEnvironmentStorage(mysqlClient),
-		accountStorage:     v2acc.NewAccountStorage(mysqlClient),
-		teamStorage:        storage.NewTeamStorage(mysqlClient),
-		fluiStorage:        ftstorage.NewFeatureLastUsedInfoStorage(mysqlClient),
+		dbClient:           dbClient,
+		projectStorage:     projectStorage,
+		orgStorage:         orgStorage,
+		environmentStorage: environmentStorage,
+		accountStorage:     accountStorage,
+		teamStorage:        teamStorage,
+		fluiStorage:        fluiStorage,
 		publisher:          publisher,
 		googleAuthenticator: google.NewAuthenticator(
 			&config.GoogleConfig, logger,
@@ -141,7 +148,6 @@ func (s *EnvironmentService) ExchangeDemoToken(
 	if !s.opts.isDemoSiteEnabled {
 		s.logger.Error("Demo site is not enabled",
 			zap.Any("type", req.Type),
-			zap.String("code", req.Code),
 			zap.String("redirect_url", req.RedirectUrl),
 		)
 		return nil, statusDemoSiteDisabled.Err()
@@ -150,7 +156,6 @@ func (s *EnvironmentService) ExchangeDemoToken(
 		s.logger.Error("Failed to validate the exchange demo token request",
 			zap.Error(err),
 			zap.Any("type", req.Type),
-			zap.String("code", req.Code),
 			zap.String("redirect_url", req.RedirectUrl),
 		)
 		return nil, err
@@ -160,7 +165,6 @@ func (s *EnvironmentService) ExchangeDemoToken(
 		s.logger.Error("Failed to get the authenticator",
 			zap.Error(err),
 			zap.Any("type", req.Type),
-			zap.String("code", req.Code),
 			zap.String("redirect_url", req.RedirectUrl),
 		)
 		return nil, statusInternal.Err()
@@ -170,7 +174,6 @@ func (s *EnvironmentService) ExchangeDemoToken(
 		s.logger.Error("Failed to exchange",
 			zap.Error(err),
 			zap.Any("type", req.Type),
-			zap.String("code", req.Code),
 			zap.String("redirect_url", req.RedirectUrl),
 		)
 		return nil, statusInternal.Err()
@@ -183,7 +186,6 @@ func (s *EnvironmentService) ExchangeDemoToken(
 		s.logger.Error("Email already exists in the system",
 			zap.String("email", userInfo.Email),
 			zap.Any("type", req.Type),
-			zap.String("code", req.Code),
 			zap.String("redirect_url", req.RedirectUrl),
 		)
 		return nil, statusUserAlreadyInOrganization.Err()
@@ -194,7 +196,6 @@ func (s *EnvironmentService) ExchangeDemoToken(
 		s.logger.Error("Failed to generate demoToken",
 			zap.Error(err),
 			zap.Any("type", req.Type),
-			zap.String("code", req.Code),
 			zap.String("redirect_url", req.RedirectUrl),
 		)
 		return nil, err
@@ -281,17 +282,16 @@ func (s *EnvironmentService) checkEmail(
 func (s *EnvironmentService) getAuthenticator(
 	authType authproto.AuthType,
 ) (auth.Authenticator, error) {
-	var authenticator auth.Authenticator
 	switch authType {
 	case authproto.AuthType_AUTH_TYPE_GOOGLE:
-		authenticator = s.googleAuthenticator
-	case authproto.AuthType_AUTH_TYPE_GITHUB:
-
+		return s.googleAuthenticator, nil
 	default:
+		// Any auth type without a configured authenticator (including the
+		// not yet supported GitHub type) is rejected here, so callers never
+		// receive a nil authenticator.
 		s.logger.Error("Unknown auth type", zap.String("authType", authType.String()))
 		return nil, auth.StatusUnknownAuthType.Err()
 	}
-	return authenticator, nil
 }
 
 func validateExchangeDemoTokenRequest(
@@ -305,6 +305,23 @@ func validateExchangeDemoTokenRequest(
 	}
 	if req.RedirectUrl == "" {
 		return auth.StatusMissingRedirectURL.Err()
+	}
+	return nil
+}
+
+// validateListPagination checks the page_size and cursor of a list request.
+// Both become the LIMIT and OFFSET of the list query, which the database
+// rejects when negative, so a negative page size or a cursor that is not a
+// non-negative integer is reported as an invalid argument.
+func validateListPagination(pageSize int64, cursor string) error {
+	if pageSize < 0 {
+		return statusInvalidPageSize.Err()
+	}
+	if cursor == "" {
+		return nil
+	}
+	if offset, err := strconv.Atoi(cursor); err != nil || offset < 0 {
+		return statusInvalidCursor.Err()
 	}
 	return nil
 }
@@ -343,39 +360,21 @@ func (s *EnvironmentService) checkOrganizationRole(
 	organizationID string,
 	requiredRole accproto.AccountV2_Role_Organization,
 ) (*eventproto.Editor, error) {
-	editor, err := role.CheckOrganizationRole(
+	return role.CheckOrganizationRoleWithLog(
 		ctx,
 		requiredRole,
+		organizationID,
 		func(email string) (*accproto.GetAccountV2Response, error) {
 			return s.accountClient.GetAccountV2(ctx, &accproto.GetAccountV2Request{
 				Email:          email,
 				OrganizationId: organizationID,
 			})
 		},
+		s.logger,
+		statusUnauthenticated.Err(),
+		statusPermissionDenied.Err(),
+		func(err error) error { return api.NewGRPCStatus(err).Err() },
 	)
-	if err != nil {
-		switch status.Code(err) {
-		case codes.Unauthenticated:
-			s.logger.Error(
-				"Unauthenticated",
-				log.FieldsFromIncomingContext(ctx).AddFields(zap.Error(err))...,
-			)
-			return nil, statusUnauthenticated.Err()
-		case codes.PermissionDenied:
-			s.logger.Error(
-				"Permission denied",
-				log.FieldsFromIncomingContext(ctx).AddFields(zap.Error(err))...,
-			)
-			return nil, statusPermissionDenied.Err()
-		default:
-			s.logger.Error(
-				"Failed to check role",
-				log.FieldsFromIncomingContext(ctx).AddFields(zap.Error(err))...,
-			)
-			return nil, api.NewGRPCStatus(err).Err()
-		}
-	}
-	return editor, nil
 }
 
 func (s *EnvironmentService) checkOrganizationRoleByEnvironmentID(
@@ -383,57 +382,29 @@ func (s *EnvironmentService) checkOrganizationRoleByEnvironmentID(
 	requiredRole accproto.AccountV2_Role_Organization,
 	environmentID string,
 ) (*eventproto.Editor, error) {
-	editor, err := role.CheckOrganizationRole(
+	return role.CheckOrganizationRoleByEnvironmentIDWithLog(
 		ctx,
 		requiredRole,
-		func(email string,
-		) (*accproto.GetAccountV2Response, error) {
+		environmentID,
+		func(email string) (*accproto.GetAccountV2Response, error) {
 			account, err := s.getAccountV2ByEnvironmentID(ctx, email, environmentID)
 			if err != nil {
 				return nil, err
 			}
 			return &accproto.GetAccountV2Response{Account: account.AccountV2}, nil
-		})
-	if err != nil {
-		switch status.Code(err) {
-		case codes.Unauthenticated:
-			s.logger.Error(
-				"Unauthenticated",
-				log.FieldsFromIncomingContext(ctx).AddFields(
-					zap.Error(err),
-					zap.String("environmentID", environmentID),
-				)...,
-			)
-			return nil, statusUnauthenticated.Err()
-		case codes.PermissionDenied:
-			s.logger.Error(
-				"Permission denied",
-				log.FieldsFromIncomingContext(ctx).AddFields(
-					zap.Error(err),
-					zap.String("environmentID", environmentID),
-				)...,
-			)
-			return nil, statusPermissionDenied.Err()
-		default:
-			s.logger.Error(
-				"Failed to check role",
-				log.FieldsFromIncomingContext(ctx).AddFields(
-					zap.Error(err),
-					zap.String("environmentID", environmentID),
-				)...,
-			)
-			return nil, api.NewGRPCStatus(err).Err()
-		}
-	}
-	return editor, nil
+		},
+		s.logger,
+		statusUnauthenticated.Err(),
+		statusPermissionDenied.Err(),
+		func(err error) error { return api.NewGRPCStatus(err).Err() },
+	)
 }
 
 func (s *EnvironmentService) getAccountV2ByEnvironmentID(
 	ctx context.Context,
 	email, environmentID string,
 ) (*accdomain.AccountV2, error) {
-	storage := v2acc.NewAccountStorage(s.mysqlClient)
-	account, err := storage.GetAccountV2ByEnvironmentID(ctx, email, environmentID)
+	account, err := s.accountStorage.GetAccountV2ByEnvironmentID(ctx, email, environmentID)
 	if err != nil {
 		if errors.Is(err, v2acc.ErrAccountNotFound) {
 			return nil, statusAccountNotFound.Err()
@@ -449,4 +420,28 @@ func (s *EnvironmentService) getAccountV2ByEnvironmentID(
 		return nil, api.NewGRPCStatus(err).Err()
 	}
 	return account, nil
+}
+
+// publishDomainEvent publishes a domain event after the transaction that
+// produced it has committed. Publishing inside the transaction would emit the
+// event even when the transaction is rolled back afterwards.
+// On failure it logs the publisher error and returns statusInternal, so the
+// caller does not receive a success response for a committed change whose
+// event was never published, and the publisher's error text does not leak
+// into the response.
+func (s *EnvironmentService) publishDomainEvent(
+	ctx context.Context,
+	event *eventproto.Event,
+) error {
+	if err := s.publisher.Publish(ctx, event); err != nil {
+		s.logger.Error(
+			"Failed to publish domain event",
+			log.FieldsFromIncomingContext(ctx).AddFields(
+				zap.Error(err),
+				zap.String("organizationId", event.OrganizationId),
+			)...,
+		)
+		return statusInternal.Err()
+	}
+	return nil
 }

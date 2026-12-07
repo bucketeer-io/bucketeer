@@ -17,19 +17,26 @@ package experimentcalc
 
 import (
 	"context"
+	"net"
+	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
 	"go.uber.org/mock/gomock"
 	"go.uber.org/zap"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 
 	envclient "github.com/bucketeer-io/bucketeer/v2/pkg/environment/client/mock"
 	ecclient "github.com/bucketeer-io/bucketeer/v2/pkg/eventcounter/client/mock"
 	experimentclient "github.com/bucketeer-io/bucketeer/v2/pkg/experiment/client/mock"
+	"github.com/bucketeer-io/bucketeer/v2/pkg/experimentcalculator/domain"
 	"github.com/bucketeer-io/bucketeer/v2/pkg/experimentcalculator/stan"
+	storagemock "github.com/bucketeer-io/bucketeer/v2/pkg/experimentcalculator/storage/v2/mock"
+	featureclient "github.com/bucketeer-io/bucketeer/v2/pkg/feature/client/mock"
 	metricsmock "github.com/bucketeer-io/bucketeer/v2/pkg/metrics/mock"
-	mysqlmock "github.com/bucketeer-io/bucketeer/v2/pkg/storage/v2/mysql/mock"
 	"github.com/bucketeer-io/bucketeer/v2/proto/eventcounter"
 	experimentproto "github.com/bucketeer-io/bucketeer/v2/proto/experiment"
 	featureproto "github.com/bucketeer-io/bucketeer/v2/proto/feature"
@@ -52,7 +59,8 @@ func creatExperimentCalculator(mockController *gomock.Controller) *ExperimentCal
 		envclient.NewMockClient(mockController),
 		ecclient.NewMockClient(mockController),
 		experimentclient.NewMockClient(mockController),
-		mysqlmock.NewMockClient(mockController),
+		featureclient.NewMockClient(mockController),
+		storagemock.NewMockExperimentResultStorage(mockController),
 		registerer,
 		jpLocation,
 		zap.NewNop(),
@@ -370,4 +378,417 @@ func TestExpectedLossWithBinomialModelSamples(t *testing.T) {
 	// Log the actual values for reference
 	t.Logf("vid1 expected loss: %.2f%%", variationResults[0].ExpectedLoss)
 	t.Logf("vid2 expected loss: %.2f%%", variationResults[1].ExpectedLoss)
+}
+
+// TestBuildGetFeatureRequestForSRM verifies that the GetFeature request used
+// to fetch the feature definition for the SRM check only pins FeatureVersion
+// when the experiment carries an explicit positive version. Sending an
+// explicit wrapperspb.Int32(0) on a legacy/unset experiment would force a
+// lookup for "version 0", which does not exist, NotFound the request, and
+// needlessly degrade the SRM result to SKIPPED.
+func TestBuildGetFeatureRequestForSRM(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name               string
+		experiment         *experimentproto.Experiment
+		wantFeatureVersion *int32 // nil → request must omit FeatureVersion
+	}{
+		{
+			name: "explicit positive version is forwarded as a wrapped value",
+			experiment: &experimentproto.Experiment{
+				FeatureId:      "feature-1",
+				FeatureVersion: 3,
+			},
+			wantFeatureVersion: int32Ptr(3),
+		},
+		{
+			name: "zero version is treated as unset (request omits FeatureVersion → fetch current)",
+			experiment: &experimentproto.Experiment{
+				FeatureId:      "feature-1",
+				FeatureVersion: 0,
+			},
+			wantFeatureVersion: nil,
+		},
+		{
+			name: "negative version (defensive: should never happen, but must not be forwarded)",
+			experiment: &experimentproto.Experiment{
+				FeatureId:      "feature-1",
+				FeatureVersion: -1,
+			},
+			wantFeatureVersion: nil,
+		},
+	}
+	for _, tt := range tests {
+		tt := tt
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			req := buildGetFeatureRequestForSRM("env-1", tt.experiment)
+			assert.Equal(t, "feature-1", req.Id)
+			assert.Equal(t, "env-1", req.EnvironmentId)
+			if tt.wantFeatureVersion == nil {
+				assert.Nil(t, req.FeatureVersion,
+					"FeatureVersion must be nil when experiment version is non-positive, "+
+						"otherwise we force a lookup for an explicit version that doesn't exist")
+				return
+			}
+			if assert.NotNil(t, req.FeatureVersion) {
+				assert.Equal(t, *tt.wantFeatureVersion, req.FeatureVersion.Value)
+			}
+		})
+	}
+}
+
+func int32Ptr(v int32) *int32 { return &v }
+
+// TestComputeExperimentSRM_NoGoalResults_ReturnsSkippedWithReason covers the
+// early-return path in computeExperimentSRM when the calculator hands it an
+// empty []*GoalResult (e.g. every goal produced an empty per-variation list,
+// or the calculator hit one of the early-skip branches in calcGoalResult for
+// every goal). The SRM result must still be non-nil with a stable, exact
+// skip_reason — the dashboard renders this string verbatim, so it's
+// effectively part of the API contract and any change should be a deliberate
+// test update.
+func TestComputeExperimentSRM_NoGoalResults_ReturnsSkippedWithReason(t *testing.T) {
+	t.Parallel()
+	mockController := gomock.NewController(t)
+	defer mockController.Finish()
+	calc := creatExperimentCalculator(mockController)
+	// No EXPECT on the feature client — the empty-goalResults branch must
+	// short-circuit before calling it.
+	exp := &experimentproto.Experiment{Id: "exp-1", FeatureId: "feature-1", FeatureVersion: 3}
+
+	res := calc.computeExperimentSRM(context.Background(), "env-1", exp, nil)
+
+	if assert.NotNil(t, res) {
+		assert.Equal(t, eventcounter.SrmResult_SKIPPED, res.Status)
+		assert.Equal(t,
+			"no goal results available to derive observed traffic split",
+			res.SkipReason,
+			"skip_reason for the empty-goalResults early-return must be a "+
+				"stable, exact string — the UI renders it verbatim")
+		assert.InDelta(t, DefaultSRMThreshold, res.Threshold, 1e-9)
+		assert.Empty(t, res.Variations,
+			"no goal results → no per-variation breakdown to surface")
+	}
+}
+
+// TestComputeExperimentSRM_FeatureFetchFailure_DoesNotLeakError verifies that
+// when the feature client returns an error (network, NotFound, auth, etc.),
+// the SRM result returned to the API does NOT echo the raw error string. The
+// underlying error can carry internal backend details (gRPC status metadata,
+// internal error chains, stack hints) that we must not expose to external API
+// consumers; the detailed error is logged at Warn level instead.
+func TestComputeExperimentSRM_FeatureFetchFailure_DoesNotLeakError(t *testing.T) {
+	t.Parallel()
+	mockController := gomock.NewController(t)
+	defer mockController.Finish()
+
+	registerer := metricsmock.NewMockRegisterer(mockController)
+	registerer.EXPECT().MustRegister(gomock.Any()).Return().AnyTimes()
+
+	mockFeatureClient := featureclient.NewMockClient(mockController)
+	// Sensitive-looking internal error string we must not echo back.
+	internalErr := status.Error(codes.Internal,
+		"internal: backend db connection refused (host=db-internal-01:3306, user=admin)")
+	mockFeatureClient.EXPECT().
+		GetFeature(gomock.Any(), gomock.Any()).
+		Return(nil, internalErr).
+		Times(1)
+
+	calc := NewExperimentCalculator(
+		stan.NewStan("localhost", "8080", registerer, zap.NewNop()),
+		stanModelID,
+		envclient.NewMockClient(mockController),
+		ecclient.NewMockClient(mockController),
+		experimentclient.NewMockClient(mockController),
+		mockFeatureClient,
+		storagemock.NewMockExperimentResultStorage(mockController),
+		registerer,
+		jpLocation,
+		zap.NewNop(),
+	)
+
+	// Minimum-viable experiment + a single goal result so the path reaches
+	// the feature fetch (computeExperimentSRM early-returns when goalResults
+	// is empty before calling the feature client).
+	exp := &experimentproto.Experiment{
+		Id:             "exp-1",
+		FeatureId:      "feature-1",
+		FeatureVersion: 3,
+	}
+	goalResults := []*eventcounter.GoalResult{{
+		VariationResults: []*eventcounter.VariationResult{
+			{VariationId: "vid1", EvaluationCount: &eventcounter.VariationCount{UserCount: 5000}},
+			{VariationId: "vid2", EvaluationCount: &eventcounter.VariationCount{UserCount: 5000}},
+		},
+	}}
+
+	res := calc.computeExperimentSRM(context.Background(), "env-1", exp, goalResults)
+
+	if assert.NotNil(t, res) {
+		assert.Equal(t, eventcounter.SrmResult_SKIPPED, res.Status)
+		assert.Equal(t, "could not fetch feature definition", res.SkipReason,
+			"skip_reason must be a fixed generic string — the raw gRPC error "+
+				"can carry internal backend detail and must not be exposed via the API")
+		// Defense-in-depth: explicitly assert that none of the sensitive
+		// substrings from the internal error leaked into the API field.
+		for _, leak := range []string{"db-internal-01", "admin", "connection refused", "Internal"} {
+			assert.False(t,
+				strings.Contains(res.SkipReason, leak),
+				"skip_reason must not leak internal error substring %q (got %q)",
+				leak, res.SkipReason)
+		}
+		assert.InDelta(t, DefaultSRMThreshold, res.Threshold, 1e-9)
+	}
+}
+
+func TestPickBestVariations(t *testing.T) {
+	t.Parallel()
+
+	// CVR favors vid2; value-per-user favors vid1. Asserting both lists
+	// independently confirms the banner can stay metric-aware.
+	variationResults := []*eventcounter.VariationResult{
+		{
+			VariationId:                         "vid1",
+			CvrProbBeatBaseline:                 &eventcounter.DistributionSummary{Mean: 0.90},
+			GoalValueSumPerUserProbBeatBaseline: &eventcounter.DistributionSummary{Mean: 0.99},
+		},
+		{
+			VariationId:                         "vid2",
+			CvrProbBeatBaseline:                 &eventcounter.DistributionSummary{Mean: 0.97},
+			GoalValueSumPerUserProbBeatBaseline: &eventcounter.DistributionSummary{Mean: 0.50},
+		},
+		{
+			// nil summaries must be skipped, not panic.
+			VariationId: "vid3",
+		},
+	}
+
+	cvrBest := pickBestVariations(variationResults, func(vr *eventcounter.VariationResult) *eventcounter.DistributionSummary {
+		return vr.CvrProbBeatBaseline
+	})
+	if assert.Len(t, cvrBest, 1) {
+		assert.Equal(t, "vid2", cvrBest[0].Id)
+		assert.True(t, cvrBest[0].IsBest)
+		assert.InDelta(t, 0.97, cvrBest[0].Probability, 1e-9)
+	}
+
+	valueBest := pickBestVariations(variationResults, func(vr *eventcounter.VariationResult) *eventcounter.DistributionSummary {
+		return vr.GoalValueSumPerUserProbBeatBaseline
+	})
+	if assert.Len(t, valueBest, 1) {
+		assert.Equal(t, "vid1", valueBest[0].Id)
+		assert.True(t, valueBest[0].IsBest)
+		assert.InDelta(t, 0.99, valueBest[0].Probability, 1e-9)
+	}
+}
+
+func TestPickBestVariations_NoneAboveThreshold(t *testing.T) {
+	t.Parallel()
+
+	variationResults := []*eventcounter.VariationResult{
+		{VariationId: "vid1", CvrProbBeatBaseline: &eventcounter.DistributionSummary{Mean: 0.80}},
+		{VariationId: "vid2", CvrProbBeatBaseline: &eventcounter.DistributionSummary{Mean: 0.95}},
+	}
+
+	best := pickBestVariations(variationResults, func(vr *eventcounter.VariationResult) *eventcounter.DistributionSummary {
+		return vr.CvrProbBeatBaseline
+	})
+	assert.Empty(t, best, "0.95 is not strictly greater than the 0.95 threshold")
+}
+
+// TestCalculateSummary_SafeToStopFlags verifies that calculateSummary correctly
+// derives CvrSafeToStop and ValueSafeToStop from the BFs already populated by
+// fillSequentialBayesFactors, and that the baseline is excluded.
+func TestCalculateSummary_SafeToStopFlags(t *testing.T) {
+	t.Parallel()
+	logger := zap.NewNop()
+	calc := ExperimentCalculator{logger: logger}
+
+	t.Run("safe_to_stop_true_when_treatment_bf_above_threshold", func(t *testing.T) {
+		t.Parallel()
+		goalResult := &eventcounter.GoalResult{
+			Summary: &eventcounter.Summary{},
+			VariationResults: []*eventcounter.VariationResult{
+				{
+					VariationId:                         "baseline",
+					CvrSequentialBayesFactor:            1.0,
+					ValueSequentialBayesFactor:          1.0,
+					CvrProbBeatBaseline:                 &eventcounter.DistributionSummary{Mean: 0.0},
+					GoalValueSumPerUserProbBeatBaseline: &eventcounter.DistributionSummary{Mean: 0.0},
+					ExperimentCount:                     &eventcounter.VariationCount{},
+				},
+				{
+					VariationId:                         "treatment",
+					CvrSequentialBayesFactor:            25.0,  // above threshold
+					ValueSequentialBayesFactor:          100.0, // above threshold
+					CvrProbBeatBaseline:                 &eventcounter.DistributionSummary{Mean: 0.98},
+					GoalValueSumPerUserProbBeatBaseline: &eventcounter.DistributionSummary{Mean: 0.99},
+					ExperimentCount:                     &eventcounter.VariationCount{},
+				},
+			},
+		}
+		calc.calculateSummary(context.Background(), goalResult, "baseline")
+
+		assert.True(t, goalResult.Summary.CvrSafeToStop,
+			"CvrSafeToStop must be true when treatment CVR BF >= threshold")
+		assert.True(t, goalResult.Summary.ValueSafeToStop,
+			"ValueSafeToStop must be true when treatment value BF >= threshold")
+	})
+
+	t.Run("safe_to_stop_false_when_bf_below_threshold", func(t *testing.T) {
+		t.Parallel()
+		goalResult := &eventcounter.GoalResult{
+			Summary: &eventcounter.Summary{},
+			VariationResults: []*eventcounter.VariationResult{
+				{
+					VariationId:                         "baseline",
+					CvrSequentialBayesFactor:            1.0,
+					ValueSequentialBayesFactor:          1.0,
+					CvrProbBeatBaseline:                 &eventcounter.DistributionSummary{Mean: 0.0},
+					GoalValueSumPerUserProbBeatBaseline: &eventcounter.DistributionSummary{Mean: 0.0},
+					ExperimentCount:                     &eventcounter.VariationCount{},
+				},
+				{
+					VariationId:                         "treatment",
+					CvrSequentialBayesFactor:            3.0, // below threshold
+					ValueSequentialBayesFactor:          5.0, // below threshold
+					CvrProbBeatBaseline:                 &eventcounter.DistributionSummary{Mean: 0.90},
+					GoalValueSumPerUserProbBeatBaseline: &eventcounter.DistributionSummary{Mean: 0.85},
+					ExperimentCount:                     &eventcounter.VariationCount{},
+				},
+			},
+		}
+		calc.calculateSummary(context.Background(), goalResult, "baseline")
+
+		assert.False(t, goalResult.Summary.CvrSafeToStop,
+			"CvrSafeToStop must be false when all treatment CVR BFs < threshold")
+		assert.False(t, goalResult.Summary.ValueSafeToStop,
+			"ValueSafeToStop must be false when all treatment value BFs < threshold")
+	})
+
+	t.Run("baseline_bf_never_triggers_safe_to_stop", func(t *testing.T) {
+		t.Parallel()
+		// Even with an artificially high baseline BF, safe-to-stop must be false
+		// because the baseline is excluded from the check.
+		goalResult := &eventcounter.GoalResult{
+			Summary: &eventcounter.Summary{},
+			VariationResults: []*eventcounter.VariationResult{
+				{
+					VariationId:                         "baseline",
+					CvrSequentialBayesFactor:            9999.0, // must be ignored
+					ValueSequentialBayesFactor:          9999.0,
+					CvrProbBeatBaseline:                 &eventcounter.DistributionSummary{Mean: 0.0},
+					GoalValueSumPerUserProbBeatBaseline: &eventcounter.DistributionSummary{Mean: 0.0},
+					ExperimentCount:                     &eventcounter.VariationCount{},
+				},
+			},
+		}
+		calc.calculateSummary(context.Background(), goalResult, "baseline")
+
+		assert.False(t, goalResult.Summary.CvrSafeToStop,
+			"baseline-only result must have CvrSafeToStop=false")
+		assert.False(t, goalResult.Summary.ValueSafeToStop,
+			"baseline-only result must have ValueSafeToStop=false")
+	})
+
+	t.Run("safe_to_stop_false_when_prob_high_but_bf_below_threshold", func(t *testing.T) {
+		t.Parallel()
+		// This sub-test exercises the dual-signal UX intent: ProbBeatBaseline can
+		// be high (e.g. 0.97) while safe_to_stop is false (BF < 20) — the banner
+		// should show "trending, continue monitoring" in that state. Conversely,
+		// when BF >= 20 the banner shows "safe to decide".
+		goalResult := &eventcounter.GoalResult{
+			Summary: &eventcounter.Summary{},
+			VariationResults: []*eventcounter.VariationResult{
+				{
+					VariationId:                         "baseline",
+					CvrSequentialBayesFactor:            1.0,
+					ValueSequentialBayesFactor:          1.0,
+					CvrProbBeatBaseline:                 &eventcounter.DistributionSummary{Mean: 0.0},
+					GoalValueSumPerUserProbBeatBaseline: &eventcounter.DistributionSummary{Mean: 0.0},
+					ExperimentCount:                     &eventcounter.VariationCount{},
+				},
+				{
+					VariationId:                         "treatment",
+					CvrSequentialBayesFactor:            12.0, // high prob, but BF < 20
+					ValueSequentialBayesFactor:          1.5,
+					CvrProbBeatBaseline:                 &eventcounter.DistributionSummary{Mean: 0.97},
+					GoalValueSumPerUserProbBeatBaseline: &eventcounter.DistributionSummary{Mean: 0.60},
+					ExperimentCount:                     &eventcounter.VariationCount{},
+				},
+			},
+		}
+		calc.calculateSummary(context.Background(), goalResult, "baseline")
+
+		// Prob is high enough for BestVariations but BF is below threshold.
+		assert.Len(t, goalResult.Summary.BestVariations, 1,
+			"treatment with prob>0.95 should appear in BestVariations")
+		assert.False(t, goalResult.Summary.CvrSafeToStop,
+			"CVR BF=12 < 20: safe_to_stop must be false even though prob=0.97")
+	})
+}
+
+func TestRunDoesNotWriteResultWhenSamplingFails(t *testing.T) {
+	t.Parallel()
+	mockController := gomock.NewController(t)
+	defer mockController.Finish()
+
+	registerer := metricsmock.NewMockRegisterer(mockController)
+	registerer.EXPECT().MustRegister(gomock.Any()).Return().AnyTimes()
+
+	// A closed server makes every httpstan call fail, like an httpstan restart.
+	srv := httptest.NewServer(nil)
+	host, port, err := net.SplitHostPort(srv.Listener.Addr().String())
+	assert.NoError(t, err)
+	srv.Close()
+
+	ecClient := ecclient.NewMockClient(mockController)
+	ecClient.EXPECT().GetExperimentEvaluationCount(gomock.Any(), gomock.Any()).Return(
+		&eventcounter.GetExperimentEvaluationCountResponse{
+			VariationCounts: []*eventcounter.VariationCount{
+				{VariationId: "vid1", UserCount: 100},
+				{VariationId: "vid2", UserCount: 100},
+			},
+		}, nil).AnyTimes()
+	ecClient.EXPECT().GetExperimentGoalCount(gomock.Any(), gomock.Any()).Return(
+		&eventcounter.GetExperimentGoalCountResponse{
+			VariationCounts: []*eventcounter.VariationCount{
+				{VariationId: "vid1", UserCount: 10},
+				{VariationId: "vid2", UserCount: 20},
+			},
+		}, nil).AnyTimes()
+	storage := storagemock.NewMockExperimentResultStorage(mockController)
+	storage.EXPECT().UpdateExperimentResult(gomock.Any(), gomock.Any(), gomock.Any()).Times(0)
+
+	calc := NewExperimentCalculator(
+		stan.NewStan(host, port, registerer, zap.NewNop()),
+		stanModelID,
+		envclient.NewMockClient(mockController),
+		ecClient,
+		experimentclient.NewMockClient(mockController),
+		featureclient.NewMockClient(mockController),
+		storage,
+		registerer,
+		jpLocation,
+		zap.NewNop(),
+	)
+	now := time.Now().Unix()
+	err = calc.Run(context.Background(), &domain.ExperimentCalculatorReq{
+		EnvironmentId: "env-1",
+		Experiment: &experimentproto.Experiment{
+			Id:              "exp-1",
+			FeatureId:       "feature-1",
+			FeatureVersion:  1,
+			GoalIds:         []string{"goal-1"},
+			BaseVariationId: "vid1",
+			Variations: []*featureproto.Variation{
+				{Id: "vid1"},
+				{Id: "vid2"},
+			},
+			StartAt: now - 3600,
+			StopAt:  now + 3600,
+		},
+	})
+	assert.ErrorIs(t, err, errFailedToSample)
 }

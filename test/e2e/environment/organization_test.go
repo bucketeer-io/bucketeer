@@ -15,11 +15,13 @@ import (
 	environmentproto "github.com/bucketeer-io/bucketeer/v2/proto/environment"
 	experimentproto "github.com/bucketeer-io/bucketeer/v2/proto/experiment"
 	featureproto "github.com/bucketeer-io/bucketeer/v2/proto/feature"
-	notificationproto "github.com/bucketeer-io/bucketeer/v2/proto/notification"
 	pushproto "github.com/bucketeer-io/bucketeer/v2/proto/push"
+	subscriptionproto "github.com/bucketeer-io/bucketeer/v2/proto/subscription"
 )
 
 const (
+	// The system admin (SYS_ADMIN_EMAIL in the Makefile) owns the created organization so its token can write to it.
+	sysAdminEmail         = "sysadmin@bucketeer.io"
 	defaultOrganizationID = "e2e"
 )
 
@@ -42,18 +44,18 @@ var (
 func TestCreateDeleteOrganization(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
-	envc := newEnvironmentClient(t)
-	ftc := newFeatureClient(t)
-	expc := newExperimentClient(t)
-	pushc := newPushClient(t)
-	notic := newNotificationClient(t)
-	opsc := newAutoOpsClient(t)
-	accountc := newAccountClient(t)
+	envc := newEnvironmentClient(t, *sysAdminAccessTokenPath)
+	ftc := newFeatureClient(t, *sysAdminAccessTokenPath)
+	expc := newExperimentClient(t, *sysAdminAccessTokenPath)
+	pushc := newPushClient(t, *sysAdminAccessTokenPath)
+	subc := newSubscriptionClient(t, *sysAdminAccessTokenPath)
+	opsc := newAutoOpsClient(t, *sysAdminAccessTokenPath)
+	accountc := newAccountClient(t, *sysAdminAccessTokenPath)
 	defer envc.Close()
 	defer ftc.Close()
 	defer expc.Close()
 	defer pushc.Close()
-	defer notic.Close()
+	defer subc.Close()
 	defer opsc.Close()
 	defer accountc.Close()
 
@@ -62,7 +64,7 @@ func TestCreateDeleteOrganization(t *testing.T) {
 		Name:          fmt.Sprintf("org-e2e-%d", time.Now().UnixNano()),
 		UrlCode:       fmt.Sprintf("org-url-%d", time.Now().UnixNano()),
 		IsSystemAdmin: false,
-		OwnerEmail:    "demo@bucketeer.io",
+		OwnerEmail:    sysAdminEmail,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -126,17 +128,17 @@ func TestCreateDeleteOrganization(t *testing.T) {
 	}
 
 	// 3.4 create subscription
-	createSubscription, err := notic.CreateSubscription(ctx, &notificationproto.CreateSubscriptionRequest{
+	createSubscription, err := subc.CreateSubscription(ctx, &subscriptionproto.CreateSubscriptionRequest{
 		EnvironmentId: envID,
 		Name:          fmt.Sprintf("subscription-name-e2e-%d", time.Now().UnixNano()),
-		SourceTypes: []notificationproto.Subscription_SourceType{
-			notificationproto.Subscription_DOMAIN_EVENT_FEATURE,
-			notificationproto.Subscription_DOMAIN_EVENT_APIKEY,
+		SourceTypes: []subscriptionproto.Subscription_SourceType{
+			subscriptionproto.Subscription_DOMAIN_EVENT_FEATURE,
+			subscriptionproto.Subscription_DOMAIN_EVENT_APIKEY,
 		},
-		Recipient: &notificationproto.Recipient{
-			Type: notificationproto.Recipient_SlackChannel,
-			SlackChannelRecipient: &notificationproto.SlackChannelRecipient{
-				WebhookUrl: "https://hooks.slack",
+		Recipient: &subscriptionproto.Recipient{
+			Type: subscriptionproto.Recipient_SlackChannel,
+			SlackChannelRecipient: &subscriptionproto.SlackChannelRecipient{
+				WebhookUrl: "https://hooks.slack.com/services/T000/B000/token",
 			},
 		},
 	})
@@ -263,7 +265,7 @@ func TestCreateDeleteOrganization(t *testing.T) {
 	}
 
 	// 4.4 verify subscription still exists
-	getSubscriptionResp, err := notic.GetSubscription(ctx, &notificationproto.GetSubscriptionRequest{
+	getSubscriptionResp, err := subc.GetSubscription(ctx, &subscriptionproto.GetSubscriptionRequest{
 		EnvironmentId: envID,
 		Id:            createSubscription.Subscription.Id,
 	})
@@ -359,7 +361,7 @@ func TestCreateDeleteOrganization(t *testing.T) {
 	}
 
 	// 6.4 verify subscription is deleted
-	_, err = notic.GetSubscription(ctx, &notificationproto.GetSubscriptionRequest{
+	_, err = subc.GetSubscription(ctx, &subscriptionproto.GetSubscriptionRequest{
 		EnvironmentId: envID,
 		Id:            createSubscription.Subscription.Id,
 	})
@@ -407,7 +409,7 @@ func TestCreateDeleteOrganization(t *testing.T) {
 func TestGetOrganization(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
-	c := newEnvironmentClient(t)
+	c := newEnvironmentClient(t, *orgOwnerDefaultAccessTokenPath)
 	defer c.Close()
 	id := defaultOrganizationID
 	resp, err := c.GetOrganization(ctx, &environmentproto.GetOrganizationRequest{Id: id})
@@ -422,7 +424,7 @@ func TestGetOrganization(t *testing.T) {
 func TestListOrganizations(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
-	c := newEnvironmentClient(t)
+	c := newEnvironmentClient(t, *sysAdminAccessTokenPath)
 	defer c.Close()
 	pageSize := int64(1)
 	resp, err := c.ListOrganizations(ctx, &environmentproto.ListOrganizationsRequest{PageSize: pageSize})
@@ -438,7 +440,7 @@ func TestListOrganizations(t *testing.T) {
 func TestUpdateOrganization(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
-	c := newEnvironmentClient(t)
+	c := newEnvironmentClient(t, *orgOwnerE2EAccessTokenPath)
 	defer c.Close()
 	id := defaultOrganizationID
 	newDesc := fmt.Sprintf("This organization is for organization e2e tests (Updated at %d)", time.Now().Unix())
@@ -469,7 +471,7 @@ func TestUpdateOrganization(t *testing.T) {
 func TestEnableAndDisableOrganization(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
-	c := newEnvironmentClient(t)
+	c := newEnvironmentClient(t, *sysAdminAccessTokenPath)
 	defer c.Close()
 	id := defaultOrganizationID
 	_, err := c.DisableOrganization(ctx, &environmentproto.DisableOrganizationRequest{
@@ -504,7 +506,7 @@ func TestEnableAndDisableOrganization(t *testing.T) {
 func TestArchiveAndUnarchiveOrganization(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
-	c := newEnvironmentClient(t)
+	c := newEnvironmentClient(t, *sysAdminAccessTokenPath)
 	defer c.Close()
 	id := defaultOrganizationID
 	_, err := c.ArchiveOrganization(ctx, &environmentproto.ArchiveOrganizationRequest{

@@ -8,10 +8,7 @@ export interface RolloutCollection {
 
 export type RolloutType = 'MANUAL_SCHEDULE' | 'TEMPLATE_SCHEDULE';
 export type RolloutStoppedBy =
-  | 'UNKNOWN'
-  | 'USER'
-  | 'OPS_SCHEDULE'
-  | 'OPS_KILL_SWITCH';
+  'UNKNOWN' | 'USER' | 'OPS_SCHEDULE' | 'OPS_KILL_SWITCH';
 export type IntervalType = 'UNKNOWN' | 'HOURLY' | 'DAILY' | 'WEEKLY';
 export interface Rollout {
   id: string;
@@ -41,6 +38,8 @@ export interface RolloutSchedule {
 export interface RolloutManualScheduleClause {
   schedules: RolloutSchedule[];
   variationId: string;
+  targetVariationId: string;
+  controlVariationId: string;
 }
 
 export interface RolloutTemplateScheduleClause {
@@ -48,4 +47,6 @@ export interface RolloutTemplateScheduleClause {
   interval: IntervalType;
   increments: string;
   variationId: string;
+  targetVariationId: string;
+  controlVariationId: string;
 }

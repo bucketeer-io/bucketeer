@@ -22,13 +22,16 @@ import (
 	"time"
 
 	"go.uber.org/zap"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 
+	"github.com/bucketeer-io/bucketeer/v2/pkg/api/api"
 	domainevent "github.com/bucketeer-io/bucketeer/v2/pkg/domainevent/domain"
 	"github.com/bucketeer-io/bucketeer/v2/pkg/feature/domain"
 	"github.com/bucketeer-io/bucketeer/v2/pkg/feature/scheduled"
 	v2fs "github.com/bucketeer-io/bucketeer/v2/pkg/feature/storage/v2"
 	"github.com/bucketeer-io/bucketeer/v2/pkg/log"
-	"github.com/bucketeer-io/bucketeer/v2/pkg/storage/v2/mysql"
+	"github.com/bucketeer-io/bucketeer/v2/pkg/storage/v2/database"
 	accountproto "github.com/bucketeer-io/bucketeer/v2/proto/account"
 	eventproto "github.com/bucketeer-io/bucketeer/v2/proto/event/domain"
 	ftproto "github.com/bucketeer-io/bucketeer/v2/proto/feature"
@@ -55,7 +58,7 @@ func (s *FeatureService) CreateScheduledFlagChange(
 
 	// Feature lookup, count check, and create must be atomic to prevent race conditions
 	// Without transaction, concurrent requests could exceed the max schedules limit
-	err = s.mysqlClient.RunInTransactionV2(ctx, func(ctxWithTx context.Context, _ mysql.Transaction) error {
+	err = s.dbClient.RunInTransactionV2(ctx, func(ctxWithTx context.Context) error {
 		// Get the feature to validate it exists and get its version
 		feature, err := s.featureStorage.GetFeature(ctxWithTx, req.FeatureId, req.EnvironmentId)
 		if err != nil {
@@ -186,6 +189,9 @@ func (s *FeatureService) CreateScheduledFlagChange(
 		return nil, err
 	}
 
+	// The schedule is already committed. If the domain event cannot be
+	// published, the audit log entry is lost, so surface the failure to the
+	// caller instead of answering 200, as the other handlers of this service do.
 	if err := s.publishScheduledFlagChangeCreatedEvent(
 		ctx,
 		editor,
@@ -202,7 +208,7 @@ func (s *FeatureService) CreateScheduledFlagChange(
 				zap.String("environmentId", req.EnvironmentId),
 			)...,
 		)
-		// Don't fail the request if event publishing fails
+		return nil, statusInternal.Err()
 	}
 
 	return &ftproto.CreateScheduledFlagChangeResponse{
@@ -291,7 +297,7 @@ func (s *FeatureService) UpdateScheduledFlagChange(
 	var previousScheduledAt int64
 	var detectedConflicts []*ftproto.ScheduledChangeConflict
 
-	err = s.mysqlClient.RunInTransactionV2(ctx, func(ctxWithTx context.Context, _ mysql.Transaction) error {
+	err = s.dbClient.RunInTransactionV2(ctx, func(ctxWithTx context.Context) error {
 		var err error
 		sfc, err = s.scheduledFlagChangeStorage.GetScheduledFlagChange(ctxWithTx, req.Id, req.EnvironmentId)
 		if err != nil {
@@ -430,7 +436,8 @@ func (s *FeatureService) UpdateScheduledFlagChange(
 		return nil, err
 	}
 
-	// Publish domain event for audit log
+	// Publish domain event for audit log. The update is already committed;
+	// a publish failure is returned so it is not silently lost.
 	featureName := ""
 	if feature != nil {
 		featureName = feature.Name
@@ -452,7 +459,7 @@ func (s *FeatureService) UpdateScheduledFlagChange(
 				zap.String("environmentId", req.EnvironmentId),
 			)...,
 		)
-		// Don't fail the request if event publishing fails
+		return nil, statusInternal.Err()
 	}
 
 	return &ftproto.UpdateScheduledFlagChangeResponse{
@@ -479,7 +486,7 @@ func (s *FeatureService) DeleteScheduledFlagChange(
 	var sfc *domain.ScheduledFlagChange
 	var featureName string
 
-	err = s.mysqlClient.RunInTransactionV2(ctx, func(ctxWithTx context.Context, _ mysql.Transaction) error {
+	err = s.dbClient.RunInTransactionV2(ctx, func(ctxWithTx context.Context) error {
 		var err error
 		sfc, err = s.scheduledFlagChangeStorage.GetScheduledFlagChange(ctxWithTx, req.Id, req.EnvironmentId)
 		if err != nil {
@@ -525,7 +532,8 @@ func (s *FeatureService) DeleteScheduledFlagChange(
 		return nil, err
 	}
 
-	// Publish domain event for audit log
+	// Publish domain event for audit log. The cancellation is already
+	// committed; a publish failure is returned so it is not silently lost.
 	if err := s.publishScheduledFlagChangeCancelledEvent(
 		ctx,
 		editor,
@@ -542,7 +550,7 @@ func (s *FeatureService) DeleteScheduledFlagChange(
 				zap.String("environmentId", req.EnvironmentId),
 			)...,
 		)
-		// Don't fail the request if event publishing fails
+		return nil, statusInternal.Err()
 	}
 
 	return &ftproto.DeleteScheduledFlagChangeResponse{}, nil
@@ -557,72 +565,6 @@ func (s *FeatureService) ListScheduledFlagChanges(
 		req.EnvironmentId)
 	if err != nil {
 		return nil, err
-	}
-
-	// Build filters
-	filters := []*mysql.FilterV2{
-		{
-			Column:   "environment_id",
-			Operator: mysql.OperatorEqual,
-			Value:    req.EnvironmentId,
-		},
-	}
-
-	if req.FeatureId != "" {
-		filters = append(filters, &mysql.FilterV2{
-			Column:   "feature_id",
-			Operator: mysql.OperatorEqual,
-			Value:    req.FeatureId,
-		})
-	}
-
-	if req.FromScheduledAt > 0 {
-		filters = append(filters, &mysql.FilterV2{
-			Column:   "scheduled_at",
-			Operator: mysql.OperatorGreaterThanOrEqual,
-			Value:    req.FromScheduledAt,
-		})
-	}
-
-	if req.ToScheduledAt > 0 {
-		filters = append(filters, &mysql.FilterV2{
-			Column:   "scheduled_at",
-			Operator: mysql.OperatorLessThanOrEqual,
-			Value:    req.ToScheduledAt,
-		})
-	}
-
-	// Status filter
-	var inFilters []*mysql.InFilter
-	if len(req.Statuses) > 0 {
-		statusValues := make([]interface{}, 0, len(req.Statuses))
-		for _, status := range req.Statuses {
-			statusValues = append(statusValues, int32(status))
-		}
-		inFilters = append(inFilters, &mysql.InFilter{
-			Column: "status",
-			Values: statusValues,
-		})
-	}
-
-	// Order
-	var orders []*mysql.Order
-	switch req.OrderBy {
-	case ftproto.ListScheduledFlagChangesRequest_SCHEDULED_AT:
-		direction := mysql.OrderDirectionAsc
-		if req.OrderDirection == ftproto.ListScheduledFlagChangesRequest_DESC {
-			direction = mysql.OrderDirectionDesc
-		}
-		orders = append(orders, mysql.NewOrder("scheduled_at", direction))
-	case ftproto.ListScheduledFlagChangesRequest_CREATED_AT:
-		direction := mysql.OrderDirectionAsc
-		if req.OrderDirection == ftproto.ListScheduledFlagChangesRequest_DESC {
-			direction = mysql.OrderDirectionDesc
-		}
-		orders = append(orders, mysql.NewOrder("created_at", direction))
-	default:
-		// Default: order by scheduled_at ASC
-		orders = append(orders, mysql.NewOrder("scheduled_at", mysql.OrderDirectionAsc))
 	}
 
 	// Pagination
@@ -643,15 +585,19 @@ func (s *FeatureService) ListScheduledFlagChanges(
 		}
 	}
 
-	options := &mysql.ListOptions{
-		Filters:   filters,
-		InFilters: inFilters,
-		Orders:    orders,
-		Limit:     limit,
-		Offset:    offset,
+	params := v2fs.ListScheduledFlagChangesParams{
+		EnvironmentID:   req.EnvironmentId,
+		FeatureID:       req.FeatureId,
+		FromScheduledAt: req.FromScheduledAt,
+		ToScheduledAt:   req.ToScheduledAt,
+		Statuses:        req.Statuses,
+		OrderBy:         req.OrderBy,
+		OrderDirection:  req.OrderDirection,
+		PageSize:        limit,
+		Offset:          offset,
 	}
 
-	sfcs, nextOffset, totalCount, err := s.scheduledFlagChangeStorage.ListScheduledFlagChanges(ctx, options)
+	sfcs, nextOffset, totalCount, err := s.scheduledFlagChangeStorage.ListScheduledFlagChanges(ctx, params)
 	if err != nil {
 		s.logger.Error(
 			"Failed to list scheduled flag changes",
@@ -707,16 +653,75 @@ func (s *FeatureService) ExecuteScheduledFlagChange(
 
 	var sfc *domain.ScheduledFlagChange
 	var event *eventproto.Event
+	// Failure reason for permanent (non-retryable) failures. It must be
+	// persisted OUTSIDE the transaction: returning an error from the
+	// transaction callback rolls back everything, including any status
+	// update written inside it. Persisting FAILED after the rollback
+	// prevents the batch executor from retrying the same broken schedule
+	// forever.
+	var failureReason string
 
-	err = s.mysqlClient.RunInTransactionV2(ctx, func(ctxWithTx context.Context, _ mysql.Transaction) error {
-		var err error
-		sfc, err = s.scheduledFlagChangeStorage.GetScheduledFlagChange(ctxWithTx, req.Id, req.EnvironmentId)
+	// Resolve the flag ID outside the transaction so the lock order inside it
+	// can be flag row first, then schedule row. Archiving a flag (which cancels
+	// its pending schedules) takes the same order, so the two cannot deadlock.
+	// A plain read here is safe: it is not part of the transaction snapshot.
+	// The schedule is re-read under its lock below before it is trusted.
+	pending, err := s.scheduledFlagChangeStorage.GetScheduledFlagChange(ctx, req.Id, req.EnvironmentId)
+	if err != nil {
+		if errors.Is(err, v2fs.ErrScheduledFlagChangeNotFound) {
+			return nil, statusScheduledFlagChangeNotFound.Err()
+		}
+		s.logger.Error(
+			"Failed to get scheduled flag change for execution",
+			log.FieldsFromIncomingContext(ctx).AddFields(
+				zap.Error(err),
+				zap.String("id", req.Id),
+				zap.String("environmentId", req.EnvironmentId),
+			)...,
+		)
+		return nil, statusInternal.Err()
+	}
+	if !pending.IsPending() {
+		return nil, statusScheduledFlagChangeNotPending.Err()
+	}
+	featureID := pending.FeatureId
+	// Seed with the unlocked copy so a permanent failure before the schedule
+	// row is locked (e.g. the flag no longer exists) can still be marked FAILED.
+	sfc = pending
+
+	err = s.dbClient.RunInTransactionV2(ctx, func(ctxWithTx context.Context) error {
+		// Both reads below are locking reads. On MySQL REPEATABLE READ a
+		// locking read does not pin the transaction snapshot, so the first
+		// consistent read (the holdout target guard) still sees an enrollment
+		// that committed just before the flag lock was granted.
+		feature, err := s.featureStorage.GetFeatureForUpdate(ctxWithTx, featureID, req.EnvironmentId)
+		if err != nil {
+			if errors.Is(err, v2fs.ErrFeatureNotFound) {
+				failureReason = "Feature not found"
+				return statusFeatureNotFound.Err()
+			}
+			s.logger.Error(
+				"Failed to get feature for scheduled change execution",
+				log.FieldsFromIncomingContext(ctx).AddFields(
+					zap.Error(err),
+					zap.String("id", req.Id),
+					zap.String("featureId", featureID),
+					zap.String("environmentId", req.EnvironmentId),
+				)...,
+			)
+			return statusInternal.Err()
+		}
+
+		// Lock the schedule row so two executors cannot run the same schedule,
+		// then re-check it: it may have been executed or cancelled since the
+		// unlocked read above.
+		sfc, err = s.scheduledFlagChangeStorage.GetScheduledFlagChangeForUpdate(ctxWithTx, req.Id, req.EnvironmentId)
 		if err != nil {
 			if errors.Is(err, v2fs.ErrScheduledFlagChangeNotFound) {
 				return statusScheduledFlagChangeNotFound.Err()
 			}
 			s.logger.Error(
-				"Failed to get scheduled flag change for execution",
+				"Failed to lock scheduled flag change for execution",
 				log.FieldsFromIncomingContext(ctx).AddFields(
 					zap.Error(err),
 					zap.String("id", req.Id),
@@ -725,27 +730,60 @@ func (s *FeatureService) ExecuteScheduledFlagChange(
 			)
 			return statusInternal.Err()
 		}
-
-		// Only allow executing pending schedules
 		if !sfc.IsPending() {
 			return statusScheduledFlagChangeNotPending.Err()
 		}
+		if sfc.FeatureId != featureID {
+			// The locked flag is not the one this schedule targets; do not
+			// apply it under the wrong lock.
+			s.logger.Error(
+				"Scheduled flag change target changed between reads",
+				log.FieldsFromIncomingContext(ctx).AddFields(
+					zap.String("id", req.Id),
+					zap.String("featureId", featureID),
+					zap.String("lockedFeatureId", sfc.FeatureId),
+					zap.String("environmentId", req.EnvironmentId),
+				)...,
+			)
+			return statusInternal.Err()
+		}
 
-		// Get the feature
-		feature, err := s.featureStorage.GetFeature(ctxWithTx, sfc.FeatureId, req.EnvironmentId)
-		if err != nil {
-			if errors.Is(err, v2fs.ErrFeatureNotFound) {
-				sfc.MarkFailed("Feature not found")
-				_ = s.scheduledFlagChangeStorage.UpdateScheduledFlagChange(ctxWithTx, sfc)
-				return statusFeatureNotFound.Err()
+		// Applying a schedule is a flag update, so the preconditions
+		// UpdateFeature checks before any change apply here as well, whether
+		// the schedule is run by the batch executor at its time or applied
+		// early by a user: the flag must not have a waiting or running
+		// experiment, and when the environment requires a comment the schedule
+		// itself must carry one (the "Applied from scheduled change" prefix
+		// added below does not count). They run under the row locks so the
+		// comment checked is the one that is applied. Like the other
+		// preconditions on the flag's current state, a failure is permanent:
+		// the schedule is marked FAILED with the reason so the batch executor
+		// does not retry it; a lookup error leaves it PENDING.
+		preconditionErr := s.validateFeatureStatus(ctx, featureID, req.EnvironmentId)
+		if preconditionErr == nil {
+			preconditionErr = s.validateEnvironmentSettings(ctx, req.EnvironmentId, sfc.Comment)
+		}
+		if preconditionErr != nil {
+			if isPermanentScheduledChangeError(preconditionErr) {
+				failureReason = preconditionErr.Error()
 			}
-			return err
+			s.logger.Warn(
+				"Scheduled flag change does not meet the preconditions for updating the flag",
+				log.FieldsFromIncomingContext(ctx).AddFields(
+					zap.Error(preconditionErr),
+					zap.String("id", req.Id),
+					zap.String("featureId", featureID),
+					zap.String("environmentId", req.EnvironmentId),
+				)...,
+			)
+			return preconditionErr
 		}
 
 		// Validate references still exist
 		if err := s.validateScheduledChangePayload(ctxWithTx, sfc.Payload, feature.Feature, req.EnvironmentId); err != nil {
-			sfc.MarkFailed(err.Error())
-			_ = s.scheduledFlagChangeStorage.UpdateScheduledFlagChange(ctxWithTx, sfc)
+			if isPermanentScheduledChangeError(err) {
+				failureReason = err.Error()
+			}
 			return err
 		}
 
@@ -755,8 +793,9 @@ func (s *FeatureService) ExecuteScheduledFlagChange(
 
 		event, _, err = s.updateFeatureWithinTransaction(ctxWithTx, editor, updateReq)
 		if err != nil {
-			sfc.MarkFailed(err.Error())
-			_ = s.scheduledFlagChangeStorage.UpdateScheduledFlagChange(ctxWithTx, sfc)
+			if isPermanentScheduledChangeError(err) {
+				failureReason = err.Error()
+			}
 			return err
 		}
 
@@ -767,6 +806,9 @@ func (s *FeatureService) ExecuteScheduledFlagChange(
 	})
 
 	if err != nil {
+		if failureReason != "" && sfc != nil {
+			s.markScheduledFlagChangeFailed(ctx, sfc, failureReason, req.EnvironmentId)
+		}
 		s.logger.Error(
 			"Failed to execute scheduled flag change",
 			log.FieldsFromIncomingContext(ctx).AddFields(
@@ -775,25 +817,89 @@ func (s *FeatureService) ExecuteScheduledFlagChange(
 				zap.String("environmentId", req.EnvironmentId),
 			)...,
 		)
-		return nil, err
+		return nil, api.NewGRPCStatus(err).Err()
 	}
 
-	// Publish domain event and update cache (post-transaction operations)
+	// Publish the FEATURE_UPDATED event (post-transaction operation). The flag
+	// change and the EXECUTED status are already committed, so a publish
+	// failure cannot be rolled back; it is returned, like UpdateFeature does,
+	// so the lost audit log entry is visible to the caller instead of being
+	// hidden behind a 200. The batch executor does not retry a schedule that
+	// is no longer PENDING, so the change is not applied twice.
 	if errs := s.publishDomainEvents(ctx, []*eventproto.Event{event}); len(errs) > 0 {
 		s.logger.Error(
 			"Failed to publish events after scheduled flag change execution",
 			log.FieldsFromIncomingContext(ctx).AddFields(
 				zap.Any("errors", errs),
+				zap.String("id", req.Id),
+				zap.String("featureId", featureID),
 				zap.String("environmentId", req.EnvironmentId),
 			)...,
 		)
-		// Don't fail the execution if event publishing fails
+		return nil, statusInternal.Err()
 	}
-	s.updateFeatureFlagCache(ctx)
 
 	return &ftproto.ExecuteScheduledFlagChangeResponse{
 		ScheduledFlagChange: sfc.ScheduledFlagChange,
 	}, nil
+}
+
+// isPermanentScheduledChangeError reports whether an execution error is
+// permanent (caused by the schedule's payload or the flag's current state)
+// as opposed to transient (storage/infrastructure). Only permanent errors
+// should mark the schedule FAILED; transient errors leave it PENDING so the
+// batch executor retries it.
+func isPermanentScheduledChangeError(err error) bool {
+	st, ok := status.FromError(err)
+	if !ok {
+		// Not a gRPC status error: domain validation errors (pkg/error
+		// BktError) are mapped to their equivalent gRPC code; raw storage
+		// errors map to Unknown and are treated as transient.
+		st = api.NewGRPCStatus(err)
+	}
+	switch st.Code() {
+	case codes.InvalidArgument,
+		codes.NotFound,
+		codes.AlreadyExists,
+		codes.FailedPrecondition,
+		codes.OutOfRange:
+		return true
+	default:
+		return false
+	}
+}
+
+// markScheduledFlagChangeFailed persists the FAILED status in its own write,
+// outside any (rolled back) transaction, so the schedule is not retried by
+// the batch executor. It uses a detached context so the write still succeeds
+// when the caller's context is already cancelled or past its deadline
+// (e.g. the batch executor's timeout).
+func (s *FeatureService) markScheduledFlagChangeFailed(
+	ctx context.Context,
+	sfc *domain.ScheduledFlagChange,
+	reason, environmentID string,
+) {
+	// WithoutCancel detaches cancellation/deadline (so the write succeeds
+	// even if the caller's context is already cancelled) while preserving
+	// request-scoped values such as trace IDs. The caller's context never
+	// carries a transaction: RunInTransactionV2 only injects it into the
+	// callback's context, so this write always goes to the pool.
+	writeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+
+	sfc.MarkFailed(reason)
+	if err := s.scheduledFlagChangeStorage.UpdateScheduledFlagChange(writeCtx, sfc); err != nil {
+		s.logger.Error(
+			"Failed to mark scheduled flag change as failed",
+			log.FieldsFromIncomingContext(ctx).AddFields(
+				zap.Error(err),
+				zap.String("id", sfc.Id),
+				zap.String("featureId", sfc.FeatureId),
+				zap.String("environmentId", environmentID),
+				zap.String("failureReason", reason),
+			)...,
+		)
+	}
 }
 
 func (s *FeatureService) GetScheduledFlagChangeSummary(
@@ -812,38 +918,19 @@ func (s *FeatureService) GetScheduledFlagChangeSummary(
 	}
 
 	// Get all pending and conflict schedules for this feature
-	filters := []*mysql.FilterV2{
-		{
-			Column:   "environment_id",
-			Operator: mysql.OperatorEqual,
-			Value:    req.EnvironmentId,
+	params := v2fs.ListScheduledFlagChangesParams{
+		EnvironmentID: req.EnvironmentId,
+		FeatureID:     req.FeatureId,
+		Statuses: []ftproto.ScheduledFlagChangeStatus{
+			ftproto.ScheduledFlagChangeStatus_SCHEDULED_FLAG_CHANGE_STATUS_PENDING,
+			ftproto.ScheduledFlagChangeStatus_SCHEDULED_FLAG_CHANGE_STATUS_CONFLICT,
 		},
-		{
-			Column:   "feature_id",
-			Operator: mysql.OperatorEqual,
-			Value:    req.FeatureId,
-		},
+		OrderBy:  ftproto.ListScheduledFlagChangesRequest_SCHEDULED_AT,
+		PageSize: database.QueryNoLimit,
+		Offset:   database.QueryNoOffset,
 	}
 
-	inFilters := []*mysql.InFilter{
-		{
-			Column: "status",
-			Values: []interface{}{
-				int32(ftproto.ScheduledFlagChangeStatus_SCHEDULED_FLAG_CHANGE_STATUS_PENDING),
-				int32(ftproto.ScheduledFlagChangeStatus_SCHEDULED_FLAG_CHANGE_STATUS_CONFLICT),
-			},
-		},
-	}
-
-	options := &mysql.ListOptions{
-		Filters:   filters,
-		InFilters: inFilters,
-		Orders:    []*mysql.Order{mysql.NewOrder("scheduled_at", mysql.OrderDirectionAsc)},
-		Limit:     mysql.QueryNoLimit,
-		Offset:    mysql.QueryNoOffset,
-	}
-
-	sfcs, _, _, err := s.scheduledFlagChangeStorage.ListScheduledFlagChanges(ctx, options)
+	sfcs, _, _, err := s.scheduledFlagChangeStorage.ListScheduledFlagChanges(ctx, params)
 	if err != nil {
 		s.logger.Error(
 			"Failed to get scheduled flag change summary",
@@ -962,6 +1049,33 @@ func (s *FeatureService) validateScheduledChangePayload(
 		}
 	}
 
+	// Validate ordered_rule_ids: if provided, must exactly match the post-change rule set.
+	// Build the expected rule IDs by applying CREATE/DELETE changes to the current rules.
+	if len(payload.OrderedRuleIds) > 0 {
+		expectedRuleIDs := make(map[string]struct{}, len(feature.Rules)+len(payload.RuleChanges))
+		for _, rule := range feature.Rules {
+			if rule != nil && rule.Id != "" {
+				expectedRuleIDs[rule.Id] = struct{}{}
+			}
+		}
+		for _, rc := range payload.RuleChanges {
+			switch rc.ChangeType {
+			case ftproto.ChangeType_CREATE:
+				expectedRuleIDs[rc.Rule.Id] = struct{}{}
+			case ftproto.ChangeType_DELETE:
+				delete(expectedRuleIDs, rc.Rule.Id)
+			}
+		}
+		if len(payload.OrderedRuleIds) != len(expectedRuleIDs) {
+			return statusInvalidRuleOrder.Err()
+		}
+		for _, id := range payload.OrderedRuleIds {
+			if _, ok := expectedRuleIDs[id]; !ok {
+				return statusInvalidRuleOrder.Err()
+			}
+		}
+	}
+
 	// Validate target references
 	for _, tc := range payload.TargetChanges {
 		if tc.Target == nil {
@@ -982,7 +1096,13 @@ func (s *FeatureService) validateScheduledChangePayload(
 			}
 			prereqFeature, err := s.featureStorage.GetFeature(ctx, pc.Prerequisite.FeatureId, environmentID)
 			if err != nil {
-				return statusInvalidPrerequisiteReference.Err()
+				if errors.Is(err, v2fs.ErrFeatureNotFound) {
+					return statusInvalidPrerequisiteReference.Err()
+				}
+				// Transient storage error: don't misreport it as an invalid
+				// reference, or execution would permanently mark the schedule
+				// FAILED instead of retrying.
+				return statusInternal.Err()
 			}
 			if !domain.VariationExists(prereqFeature.Feature, pc.Prerequisite.VariationId) {
 				return statusInvalidPrerequisiteReference.Err()
@@ -1021,6 +1141,29 @@ func (s *FeatureService) validateScheduledChangePayload(
 		}
 	}
 
+	if len(payload.VariationChanges) > 0 {
+		if _, err := (&domain.Feature{Feature: feature}).Update(
+			nil,
+			nil,
+			nil,
+			nil,
+			nil,
+			nil,
+			nil,
+			false,
+			nil,
+			nil,
+			nil,
+			payload.VariationChanges,
+			nil,
+			nil,
+			nil,
+			nil,
+		); err != nil {
+			return err
+		}
+	}
+
 	return nil
 }
 
@@ -1028,38 +1171,19 @@ func (s *FeatureService) listPendingSchedulesForFeature(
 	ctx context.Context,
 	featureID, environmentID string,
 ) ([]*ftproto.ScheduledFlagChange, error) {
-	filters := []*mysql.FilterV2{
-		{
-			Column:   "environment_id",
-			Operator: mysql.OperatorEqual,
-			Value:    environmentID,
+	params := v2fs.ListScheduledFlagChangesParams{
+		EnvironmentID: environmentID,
+		FeatureID:     featureID,
+		Statuses: []ftproto.ScheduledFlagChangeStatus{
+			ftproto.ScheduledFlagChangeStatus_SCHEDULED_FLAG_CHANGE_STATUS_PENDING,
+			ftproto.ScheduledFlagChangeStatus_SCHEDULED_FLAG_CHANGE_STATUS_CONFLICT,
 		},
-		{
-			Column:   "feature_id",
-			Operator: mysql.OperatorEqual,
-			Value:    featureID,
-		},
-	}
-
-	inFilters := []*mysql.InFilter{
-		{
-			Column: "status",
-			Values: []interface{}{
-				int32(ftproto.ScheduledFlagChangeStatus_SCHEDULED_FLAG_CHANGE_STATUS_PENDING),
-				int32(ftproto.ScheduledFlagChangeStatus_SCHEDULED_FLAG_CHANGE_STATUS_CONFLICT),
-			},
-		},
-	}
-
-	options := &mysql.ListOptions{
-		Filters:   filters,
-		InFilters: inFilters,
-		Limit:     mysql.QueryNoLimit,
-		Offset:    mysql.QueryNoOffset,
+		PageSize: database.QueryNoLimit,
+		Offset:   database.QueryNoOffset,
 	}
 
 	sfcs, _, _, err := s.scheduledFlagChangeStorage.ListScheduledFlagChanges(
-		ctx, options,
+		ctx, params,
 	)
 	if err != nil {
 		return nil, err
@@ -1112,6 +1236,7 @@ func convertPayloadToUpdateRequest(
 		Archived:            payload.Archived,
 		ResetSamplingSeed:   payload.ResetSamplingSeed,
 		Maintainer:          payload.Maintainer,
+		OrderedRuleIds:      payload.OrderedRuleIds,
 	}
 	return req
 }
@@ -1121,37 +1246,18 @@ func (s *FeatureService) cancelPendingScheduledFlagChanges(
 	ctx context.Context,
 	featureID, environmentID, cancelledBy, reason string,
 ) error {
-	filters := []*mysql.FilterV2{
-		{
-			Column:   "environment_id",
-			Operator: mysql.OperatorEqual,
-			Value:    environmentID,
+	params := v2fs.ListScheduledFlagChangesParams{
+		EnvironmentID: environmentID,
+		FeatureID:     featureID,
+		Statuses: []ftproto.ScheduledFlagChangeStatus{
+			ftproto.ScheduledFlagChangeStatus_SCHEDULED_FLAG_CHANGE_STATUS_PENDING,
+			ftproto.ScheduledFlagChangeStatus_SCHEDULED_FLAG_CHANGE_STATUS_CONFLICT,
 		},
-		{
-			Column:   "feature_id",
-			Operator: mysql.OperatorEqual,
-			Value:    featureID,
-		},
+		PageSize: database.QueryNoLimit,
+		Offset:   database.QueryNoOffset,
 	}
 
-	inFilters := []*mysql.InFilter{
-		{
-			Column: "status",
-			Values: []interface{}{
-				int32(ftproto.ScheduledFlagChangeStatus_SCHEDULED_FLAG_CHANGE_STATUS_PENDING),
-				int32(ftproto.ScheduledFlagChangeStatus_SCHEDULED_FLAG_CHANGE_STATUS_CONFLICT),
-			},
-		},
-	}
-
-	options := &mysql.ListOptions{
-		Filters:   filters,
-		InFilters: inFilters,
-		Limit:     mysql.QueryNoLimit,
-		Offset:    mysql.QueryNoOffset,
-	}
-
-	sfcs, _, _, err := s.scheduledFlagChangeStorage.ListScheduledFlagChanges(ctx, options)
+	sfcs, _, _, err := s.scheduledFlagChangeStorage.ListScheduledFlagChanges(ctx, params)
 	if err != nil {
 		return err
 	}
@@ -1297,15 +1403,12 @@ func (s *FeatureService) checkCircularPrerequisites(
 	// Get non-archived, non-deleted features in the environment for dependency validation.
 	// Archived features are excluded because all pending schedules are cancelled on archive,
 	// so they can't participate in prerequisite cycles.
-	filters := []*mysql.FilterV2{
-		{Column: "feature.deleted", Operator: mysql.OperatorEqual, Value: false},
-		{Column: "feature.archived", Operator: mysql.OperatorEqual, Value: false},
-		{Column: "feature.environment_id", Operator: mysql.OperatorEqual, Value: environmentID},
-	}
-	features, _, _, err := s.featureStorage.ListFeatures(ctx, &mysql.ListOptions{
-		Filters: filters,
-		Limit:   mysql.QueryNoLimit,
-		Offset:  mysql.QueryNoOffset,
+	deleted := false
+	archived := false
+	features, _, _, err := s.featureStorage.ListFeatures(ctx, v2fs.ListFeaturesParams{
+		EnvironmentID: environmentID,
+		Deleted:       &deleted,
+		Archived:      &archived,
 	})
 	if err != nil {
 		return nil // Best-effort: don't fail if we can't list features

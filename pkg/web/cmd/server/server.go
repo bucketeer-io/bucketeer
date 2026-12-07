@@ -18,6 +18,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"regexp"
 	"sync"
@@ -31,42 +32,102 @@ import (
 
 	accountapi "github.com/bucketeer-io/bucketeer/v2/pkg/account/api"
 	accountclient "github.com/bucketeer-io/bucketeer/v2/pkg/account/client"
+	v2as "github.com/bucketeer-io/bucketeer/v2/pkg/account/storage/v2"
+	accountmysql "github.com/bucketeer-io/bucketeer/v2/pkg/account/storage/v2/mysql"
+	accountpostgres "github.com/bucketeer-io/bucketeer/v2/pkg/account/storage/v2/postgres"
+	aichatapi "github.com/bucketeer-io/bucketeer/v2/pkg/aichat/api"
+	aichatllm "github.com/bucketeer-io/bucketeer/v2/pkg/aichat/llm"
+	aichatrag "github.com/bucketeer-io/bucketeer/v2/pkg/aichat/rag"
+	aichatratelimit "github.com/bucketeer-io/bucketeer/v2/pkg/aichat/ratelimit"
 	auditlogapi "github.com/bucketeer-io/bucketeer/v2/pkg/auditlog/api"
+	v2als "github.com/bucketeer-io/bucketeer/v2/pkg/auditlog/storage/v2"
+	auditlogmysql "github.com/bucketeer-io/bucketeer/v2/pkg/auditlog/storage/v2/mysql"
+	auditlogpostgres "github.com/bucketeer-io/bucketeer/v2/pkg/auditlog/storage/v2/postgres"
 	"github.com/bucketeer-io/bucketeer/v2/pkg/auth"
 	authapi "github.com/bucketeer-io/bucketeer/v2/pkg/auth/api"
 	authclient "github.com/bucketeer-io/bucketeer/v2/pkg/auth/client"
 	autoopsapi "github.com/bucketeer-io/bucketeer/v2/pkg/autoops/api"
 	autoopsclient "github.com/bucketeer-io/bucketeer/v2/pkg/autoops/client"
-	btclient "github.com/bucketeer-io/bucketeer/v2/pkg/batch/client"
+	v2aos "github.com/bucketeer-io/bucketeer/v2/pkg/autoops/storage/v2"
+	autoopsmysql "github.com/bucketeer-io/bucketeer/v2/pkg/autoops/storage/v2/mysql"
+	autoopspostgres "github.com/bucketeer-io/bucketeer/v2/pkg/autoops/storage/v2/postgres"
 	"github.com/bucketeer-io/bucketeer/v2/pkg/cache"
 	cachev3 "github.com/bucketeer-io/bucketeer/v2/pkg/cache/v3"
 	"github.com/bucketeer-io/bucketeer/v2/pkg/cli"
 	coderefapi "github.com/bucketeer-io/bucketeer/v2/pkg/coderef/api"
+	coderefstorage "github.com/bucketeer-io/bucketeer/v2/pkg/coderef/storage"
+	coderefmysql "github.com/bucketeer-io/bucketeer/v2/pkg/coderef/storage/mysql"
+	coderefpostgres "github.com/bucketeer-io/bucketeer/v2/pkg/coderef/storage/postgres"
+	"github.com/bucketeer-io/bucketeer/v2/pkg/encryption"
 	environmentapi "github.com/bucketeer-io/bucketeer/v2/pkg/environment/api"
 	environmentclient "github.com/bucketeer-io/bucketeer/v2/pkg/environment/client"
+	v2es "github.com/bucketeer-io/bucketeer/v2/pkg/environment/storage/v2"
+	environmentmysql "github.com/bucketeer-io/bucketeer/v2/pkg/environment/storage/v2/mysql"
+	environmentpostgres "github.com/bucketeer-io/bucketeer/v2/pkg/environment/storage/v2/postgres"
 	eventcounterapi "github.com/bucketeer-io/bucketeer/v2/pkg/eventcounter/api"
+	dwhdatabase "github.com/bucketeer-io/bucketeer/v2/pkg/eventcounter/storage/v2/dwh_database"
+	dwhbigquery "github.com/bucketeer-io/bucketeer/v2/pkg/eventcounter/storage/v2/dwh_database/bigquery"
+	dwhmysql "github.com/bucketeer-io/bucketeer/v2/pkg/eventcounter/storage/v2/dwh_database/mysql"
+	dwhpostgres "github.com/bucketeer-io/bucketeer/v2/pkg/eventcounter/storage/v2/dwh_database/postgres"
+	v2er "github.com/bucketeer-io/bucketeer/v2/pkg/eventcounter/storage/v2/operational_database"
+	eventcountermysql "github.com/bucketeer-io/bucketeer/v2/pkg/eventcounter/storage/v2/operational_database/mysql"
+	eventcounterpostgres "github.com/bucketeer-io/bucketeer/v2/pkg/eventcounter/storage/v2/operational_database/postgres"
 	experimentapi "github.com/bucketeer-io/bucketeer/v2/pkg/experiment/api"
 	experimentclient "github.com/bucketeer-io/bucketeer/v2/pkg/experiment/client"
+	v2exs "github.com/bucketeer-io/bucketeer/v2/pkg/experiment/storage/v2"
+	experimentmysql "github.com/bucketeer-io/bucketeer/v2/pkg/experiment/storage/v2/mysql"
+	experimentpostgres "github.com/bucketeer-io/bucketeer/v2/pkg/experiment/storage/v2/postgres"
 	featureapi "github.com/bucketeer-io/bucketeer/v2/pkg/feature/api"
 	featureclient "github.com/bucketeer-io/bucketeer/v2/pkg/feature/client"
+	v2fs "github.com/bucketeer-io/bucketeer/v2/pkg/feature/storage/v2"
+	featuremysql "github.com/bucketeer-io/bucketeer/v2/pkg/feature/storage/v2/mysql"
+	featurepostgres "github.com/bucketeer-io/bucketeer/v2/pkg/feature/storage/v2/postgres"
 	"github.com/bucketeer-io/bucketeer/v2/pkg/health"
+	v2hs "github.com/bucketeer-io/bucketeer/v2/pkg/holdout/storage/v2"
+	holdoutmysql "github.com/bucketeer-io/bucketeer/v2/pkg/holdout/storage/v2/mysql"
+	holdoutpostgres "github.com/bucketeer-io/bucketeer/v2/pkg/holdout/storage/v2/postgres"
+	insightsapi "github.com/bucketeer-io/bucketeer/v2/pkg/insights/api"
+	insightsstorage "github.com/bucketeer-io/bucketeer/v2/pkg/insights/storage/v2"
+	insightsmysql "github.com/bucketeer-io/bucketeer/v2/pkg/insights/storage/v2/mysql"
+	insightspostgres "github.com/bucketeer-io/bucketeer/v2/pkg/insights/storage/v2/postgres"
 	"github.com/bucketeer-io/bucketeer/v2/pkg/locale"
 	"github.com/bucketeer-io/bucketeer/v2/pkg/metrics"
 	notificationapi "github.com/bucketeer-io/bucketeer/v2/pkg/notification/api"
+	notificationstorage "github.com/bucketeer-io/bucketeer/v2/pkg/notification/storage"
+	notificationmysql "github.com/bucketeer-io/bucketeer/v2/pkg/notification/storage/mysql"
+	notificationpostgres "github.com/bucketeer-io/bucketeer/v2/pkg/notification/storage/postgres"
+	v2os "github.com/bucketeer-io/bucketeer/v2/pkg/opsevent/storage/v2"
+	opseventmysql "github.com/bucketeer-io/bucketeer/v2/pkg/opsevent/storage/v2/mysql"
+	opseventpostgres "github.com/bucketeer-io/bucketeer/v2/pkg/opsevent/storage/v2/postgres"
+	"github.com/bucketeer-io/bucketeer/v2/pkg/prometheus"
 	"github.com/bucketeer-io/bucketeer/v2/pkg/pubsub/factory"
 	"github.com/bucketeer-io/bucketeer/v2/pkg/pubsub/publisher"
 	pushapi "github.com/bucketeer-io/bucketeer/v2/pkg/push/api"
+	v2ps "github.com/bucketeer-io/bucketeer/v2/pkg/push/storage/v2"
 	redisv3 "github.com/bucketeer-io/bucketeer/v2/pkg/redis/v3"
 	"github.com/bucketeer-io/bucketeer/v2/pkg/rest"
 	"github.com/bucketeer-io/bucketeer/v2/pkg/rpc"
 	"github.com/bucketeer-io/bucketeer/v2/pkg/rpc/client"
 	gatewayapi "github.com/bucketeer-io/bucketeer/v2/pkg/rpc/gateway"
 	bqquerier "github.com/bucketeer-io/bucketeer/v2/pkg/storage/v2/bigquery/querier"
+	"github.com/bucketeer-io/bucketeer/v2/pkg/storage/v2/database"
 	"github.com/bucketeer-io/bucketeer/v2/pkg/storage/v2/mysql"
+	"github.com/bucketeer-io/bucketeer/v2/pkg/storage/v2/postgres"
+	subscriptionapi "github.com/bucketeer-io/bucketeer/v2/pkg/subscription/api"
+	v2ns "github.com/bucketeer-io/bucketeer/v2/pkg/subscription/storage/v2"
+	subscriptionmysql "github.com/bucketeer-io/bucketeer/v2/pkg/subscription/storage/v2/mysql"
+	subscriptionpostgres "github.com/bucketeer-io/bucketeer/v2/pkg/subscription/storage/v2/postgres"
 	tagapi "github.com/bucketeer-io/bucketeer/v2/pkg/tag/api"
+	tagstorage "github.com/bucketeer-io/bucketeer/v2/pkg/tag/storage"
+	tagmysql "github.com/bucketeer-io/bucketeer/v2/pkg/tag/storage/mysql"
+	tagpostgres "github.com/bucketeer-io/bucketeer/v2/pkg/tag/storage/postgres"
 	teamapi "github.com/bucketeer-io/bucketeer/v2/pkg/team/api"
+	teamstorage "github.com/bucketeer-io/bucketeer/v2/pkg/team/storage"
+	teammysql "github.com/bucketeer-io/bucketeer/v2/pkg/team/storage/mysql"
+	teampostgres "github.com/bucketeer-io/bucketeer/v2/pkg/team/storage/postgres"
 	"github.com/bucketeer-io/bucketeer/v2/pkg/token"
 	accountproto "github.com/bucketeer-io/bucketeer/v2/proto/account"
+	aichatproto "github.com/bucketeer-io/bucketeer/v2/proto/aichat"
 	auditlogproto "github.com/bucketeer-io/bucketeer/v2/proto/auditlog"
 	authproto "github.com/bucketeer-io/bucketeer/v2/proto/auth"
 	autoopsproto "github.com/bucketeer-io/bucketeer/v2/proto/autoops"
@@ -75,8 +136,10 @@ import (
 	eventcounterproto "github.com/bucketeer-io/bucketeer/v2/proto/eventcounter"
 	experimentproto "github.com/bucketeer-io/bucketeer/v2/proto/experiment"
 	featureproto "github.com/bucketeer-io/bucketeer/v2/proto/feature"
+	insightsproto "github.com/bucketeer-io/bucketeer/v2/proto/insights"
 	notificationproto "github.com/bucketeer-io/bucketeer/v2/proto/notification"
 	pushproto "github.com/bucketeer-io/bucketeer/v2/proto/push"
+	subscriptionproto "github.com/bucketeer-io/bucketeer/v2/proto/subscription"
 	tagproto "github.com/bucketeer-io/bucketeer/v2/proto/tag"
 	teamproto "github.com/bucketeer-io/bucketeer/v2/proto/team"
 )
@@ -105,71 +168,116 @@ type GracefulStopper interface {
 
 type server struct {
 	*kingpin.CmdClause
-	port                            *int
-	project                         *string
-	isDemoSiteEnabled               *bool
-	timezone                        *string
-	certPath                        *string
-	keyPath                         *string
-	serviceTokenPath                *string
-	mysqlUser                       *string
-	mysqlPass                       *string
-	mysqlHost                       *string
-	mysqlPort                       *int
-	mysqlDBName                     *string
-	persistentRedisServerName       *string
-	persistentRedisAddr             *string
-	persistentRedisPoolMaxIdle      *int
-	persistentRedisPoolMaxActive    *int
-	nonPersistentRedisServerName    *string
-	nonPersistentRedisAddr          *string
-	nonPersistentRedisPoolMaxIdle   *int
-	nonPersistentRedisPoolMaxActive *int
-	bigQueryDataSet                 *string
-	bigQueryDataLocation            *string
-	domainTopic                     *string
-	bulkSegmentUsersReceivedTopic   *string
-	accountServicePort              *int
-	authServicePort                 *int
-	auditLogServicePort             *int
-	autoOpsServicePort              *int
-	environmentServicePort          *int
-	eventCounterServicePort         *int
-	experimentServicePort           *int
-	featureServicePort              *int
-	notificationServicePort         *int
-	pushServicePort                 *int
-	dashboardServicePort            *int
-	tagServicePort                  *int
-	codeReferenceServicePort        *int
-	teamServicePort                 *int
-	webGrpcGatewayPort              *int
-	accountService                  *string
-	authService                     *string
-	batchService                    *string
-	environmentService              *string
-	experimentService               *string
-	featureService                  *string
-	autoOpsService                  *string
-	codeReferenceService            *string
-	accessTokenTTL                  *time.Duration
-	refreshTokenTTL                 *time.Duration
-	emailFilter                     *string
-	oauthConfigPath                 *string
-	oauthPublicKeyPath              *string
-	oauthPrivateKeyPath             *string
-	webhookBaseURL                  *string
-	webhookKMSResourceName          *string
-	cloudService                    *string
-	webConsoleEnvJSPath             *string
-	pubSubType                      *string
-	pubSubRedisServerName           *string
-	pubSubRedisAddr                 *string
-	pubSubRedisPoolSize             *int
-	pubSubRedisMinIdle              *int
-	pubSubRedisPartitionCount       *int
-	dataWarehouseType               *string
-	dataWarehouseConfigPath         *string
+	port                                    *int
+	project                                 *string
+	isDemoSiteEnabled                       *bool
+	timezone                                *string
+	certPath                                *string
+	keyPath                                 *string
+	serviceTokenPath                        *string
+	operationalDatabaseType                 *string
+	mysqlUser                               *string
+	mysqlPass                               *string
+	mysqlHost                               *string
+	mysqlPort                               *int
+	mysqlDBName                             *string
+	postgresUser                            *string
+	postgresPass                            *string
+	postgresHost                            *string
+	postgresPort                            *int
+	postgresDBName                          *string
+	postgresSSLMode                         *string
+	postgresSSLRootCert                     *string
+	postgresSSLCert                         *string
+	postgresSSLKey                          *string
+	persistentRedisServerName               *string
+	persistentRedisAddr                     *string
+	persistentRedisPoolMaxIdle              *int
+	persistentRedisPoolMaxActive            *int
+	persistentRedisMode                     *string
+	persistentRedisDB                       *int
+	persistentRedisTLSEnabled               *bool
+	persistentRedisTLSCACert                *string
+	persistentRedisTLSCert                  *string
+	persistentRedisTLSKey                   *string
+	persistentRedisTLSInsecureSkipVerify    *bool
+	nonPersistentRedisServerName            *string
+	nonPersistentRedisAddr                  *string
+	nonPersistentRedisPoolMaxIdle           *int
+	nonPersistentRedisPoolMaxActive         *int
+	nonPersistentRedisMode                  *string
+	nonPersistentRedisDB                    *int
+	nonPersistentRedisTLSEnabled            *bool
+	nonPersistentRedisTLSCACert             *string
+	nonPersistentRedisTLSCert               *string
+	nonPersistentRedisTLSKey                *string
+	nonPersistentRedisTLSInsecureSkipVerify *bool
+	bigQueryDataSet                         *string
+	bigQueryDataLocation                    *string
+	domainTopic                             *string
+	bulkSegmentUsersReceivedTopic           *string
+	accountServicePort                      *int
+	authServicePort                         *int
+	auditLogServicePort                     *int
+	autoOpsServicePort                      *int
+	environmentServicePort                  *int
+	eventCounterServicePort                 *int
+	experimentServicePort                   *int
+	featureServicePort                      *int
+	subscriptionServicePort                 *int
+	pushServicePort                         *int
+	dashboardServicePort                    *int
+	tagServicePort                          *int
+	codeReferenceServicePort                *int
+	teamServicePort                         *int
+	insightsServicePort                     *int
+	notificationServicePort                 *int
+	prometheusURL                           *string
+	webGrpcGatewayPort                      *int
+	accountService                          *string
+	authService                             *string
+	environmentService                      *string
+	experimentService                       *string
+	featureService                          *string
+	autoOpsService                          *string
+	codeReferenceService                    *string
+	accessTokenTTL                          *time.Duration
+	refreshTokenTTL                         *time.Duration
+	maxSignInAge                            *time.Duration
+	emailFilter                             *string
+	oauthConfigPath                         *string
+	oauthPublicKeyPath                      *string
+	oauthPrivateKeyPath                     *string
+	webhookBaseURL                          *string
+	webhookKMSResourceName                  *string
+	encryptionType                          *string
+	encryptionKeyID                         *string
+	encryptionKeyPath                       *string
+	cloudService                            *string
+	webConsoleEnvJSPath                     *string
+	pubSubType                              *string
+	pubSubRedisServerName                   *string
+	pubSubRedisAddr                         *string
+	pubSubRedisPoolSize                     *int
+	pubSubRedisMinIdle                      *int
+	pubSubRedisPartitionCount               *int
+	pubSubRedisStreamMaxLen                 *int64
+	pubSubRedisMode                         *string
+	pubSubRedisDB                           *int
+	pubSubRedisTLSEnabled                   *bool
+	pubSubRedisTLSCACert                    *string
+	pubSubRedisTLSCert                      *string
+	pubSubRedisTLSKey                       *string
+	pubSubRedisTLSInsecureSkipVerify        *bool
+	dataWarehouseType                       *string
+	dataWarehouseConfigPath                 *string
+	// AI Chat configuration
+	openAIAPIKey      *string
+	openAIBaseURL     *string
+	aichatModel       *string
+	aichatGitHubToken *string
+	aichatMaxTokens   *int
+	aichatServicePort *int
 }
 
 type DataWarehouseConfig struct {
@@ -197,11 +305,15 @@ type DataWarehouseMySQLConfig struct {
 }
 
 type DataWarehousePostgresConfig struct {
-	Host     string `yaml:"host"`
-	Port     int    `yaml:"port"`
-	User     string `yaml:"user"`
-	Password string `yaml:"password"`
-	Database string `yaml:"database"`
+	Host        string `yaml:"host"`
+	Port        int    `yaml:"port"`
+	User        string `yaml:"user"`
+	Password    string `yaml:"password"`
+	Database    string `yaml:"database"`
+	SSLMode     string `yaml:"sslMode"`
+	SSLRootCert string `yaml:"sslRootCert"`
+	SSLCert     string `yaml:"sslCert"`
+	SSLKey      string `yaml:"sslKey"`
 }
 
 func RegisterCommand(r cli.CommandRegistry, p cli.ParentCommand) cli.Command {
@@ -213,11 +325,34 @@ func RegisterCommand(r cli.CommandRegistry, p cli.ParentCommand) cli.Command {
 		isDemoSiteEnabled: cmd.Flag(
 			"demo-site-enabled",
 			"Is demo site enabled").Default("false").Bool(),
-		mysqlUser:   cmd.Flag("mysql-user", "MySQL user.").Required().String(),
-		mysqlPass:   cmd.Flag("mysql-pass", "MySQL password.").Required().String(),
-		mysqlHost:   cmd.Flag("mysql-host", "MySQL host.").Required().String(),
-		mysqlPort:   cmd.Flag("mysql-port", "MySQL port.").Required().Int(),
-		mysqlDBName: cmd.Flag("mysql-db-name", "MySQL database name.").Required().String(),
+		operationalDatabaseType: cmd.Flag("storage-type", "Operational database type (mysql, postgres).").
+			Default("mysql").String(),
+		mysqlUser:      cmd.Flag("mysql-user", "MySQL user. Required when storage-type=mysql.").String(),
+		mysqlPass:      cmd.Flag("mysql-pass", "MySQL password.").String(),
+		mysqlHost:      cmd.Flag("mysql-host", "MySQL host. Required when storage-type=mysql.").String(),
+		mysqlPort:      cmd.Flag("mysql-port", "MySQL port. Required when storage-type=mysql.").Int(),
+		mysqlDBName:    cmd.Flag("mysql-db-name", "MySQL database name. Required when storage-type=mysql.").String(),
+		postgresUser:   cmd.Flag("postgres-user", "PostgreSQL user.").String(),
+		postgresPass:   cmd.Flag("postgres-pass", "PostgreSQL password.").String(),
+		postgresHost:   cmd.Flag("postgres-host", "PostgreSQL host.").String(),
+		postgresPort:   cmd.Flag("postgres-port", "PostgreSQL port.").Int(),
+		postgresDBName: cmd.Flag("postgres-db-name", "PostgreSQL database name.").String(),
+		postgresSSLMode: cmd.Flag(
+			"postgres-ssl-mode",
+			"PostgreSQL SSL mode (disable, allow, prefer, require, verify-ca, verify-full).",
+		).Default(postgres.SSLModeRequire).String(),
+		postgresSSLRootCert: cmd.Flag(
+			"postgres-ssl-root-cert",
+			"Path to the PostgreSQL SSL root certificate (CA) file.",
+		).String(),
+		postgresSSLCert: cmd.Flag(
+			"postgres-ssl-cert",
+			"Path to the PostgreSQL SSL client certificate file.",
+		).String(),
+		postgresSSLKey: cmd.Flag(
+			"postgres-ssl-key",
+			"Path to the PostgreSQL SSL client private key file.",
+		).String(),
 		persistentRedisServerName: cmd.Flag(
 			"persistent-redis-server-name",
 			"Name of the persistent redis.",
@@ -234,6 +369,32 @@ func RegisterCommand(r cli.CommandRegistry, p cli.ParentCommand) cli.Command {
 			"persistent-redis-pool-max-active",
 			"Maximum number of connections allocated by the persistent redis connections pool at a given time.",
 		).Default("10").Int(),
+		persistentRedisMode: cmd.Flag("persistent-redis-mode",
+			"Persistent Redis client mode: cluster, standalone, or auto.",
+		).Default("auto").String(),
+		persistentRedisDB: cmd.Flag("persistent-redis-db",
+			"Persistent Redis logical database index to select. Ignored in cluster mode.",
+		).Default("0").Int(),
+		persistentRedisTLSEnabled: cmd.Flag(
+			"persistent-redis-tls-enabled",
+			"Enable TLS when connecting to the persistent Redis server.",
+		).Default("false").Bool(),
+		persistentRedisTLSCACert: cmd.Flag(
+			"persistent-redis-tls-ca-cert",
+			"Path to the persistent Redis TLS CA certificate file. Uses the system CA pool if unset.",
+		).String(),
+		persistentRedisTLSCert: cmd.Flag(
+			"persistent-redis-tls-cert",
+			"Path to the persistent Redis TLS client certificate file (for mutual TLS).",
+		).String(),
+		persistentRedisTLSKey: cmd.Flag(
+			"persistent-redis-tls-key",
+			"Path to the persistent Redis TLS client private key file (for mutual TLS).",
+		).String(),
+		persistentRedisTLSInsecureSkipVerify: cmd.Flag(
+			"persistent-redis-tls-insecure-skip-verify",
+			"Skip persistent Redis server certificate verification. Not recommended for production.",
+		).Default("false").Bool(),
 		nonPersistentRedisServerName: cmd.Flag(
 			"non-persistent-redis-server-name",
 			"Name of the non-persistent redis.",
@@ -250,6 +411,32 @@ func RegisterCommand(r cli.CommandRegistry, p cli.ParentCommand) cli.Command {
 			"non-persistent-redis-pool-max-active",
 			"Maximum number of connections allocated by the non-persistent redis connections pool at a given time.",
 		).Default("10").Int(),
+		nonPersistentRedisMode: cmd.Flag("non-persistent-redis-mode",
+			"Non-persistent Redis client mode: cluster, standalone, or auto.",
+		).Default("auto").String(),
+		nonPersistentRedisDB: cmd.Flag("non-persistent-redis-db",
+			"Non-persistent Redis logical database index to select. Ignored in cluster mode.",
+		).Default("0").Int(),
+		nonPersistentRedisTLSEnabled: cmd.Flag(
+			"non-persistent-redis-tls-enabled",
+			"Enable TLS when connecting to the non-persistent Redis server.",
+		).Default("false").Bool(),
+		nonPersistentRedisTLSCACert: cmd.Flag(
+			"non-persistent-redis-tls-ca-cert",
+			"Path to the non-persistent Redis TLS CA certificate file. Uses the system CA pool if unset.",
+		).String(),
+		nonPersistentRedisTLSCert: cmd.Flag(
+			"non-persistent-redis-tls-cert",
+			"Path to the non-persistent Redis TLS client certificate file (for mutual TLS).",
+		).String(),
+		nonPersistentRedisTLSKey: cmd.Flag(
+			"non-persistent-redis-tls-key",
+			"Path to the non-persistent Redis TLS client private key file (for mutual TLS).",
+		).String(),
+		nonPersistentRedisTLSInsecureSkipVerify: cmd.Flag(
+			"non-persistent-redis-tls-insecure-skip-verify",
+			"Skip non-persistent Redis server certificate verification. Not recommended for production.",
+		).Default("false").Bool(),
 		bigQueryDataSet:      cmd.Flag("bigquery-data-set", "BigQuery DataSet Name").String(),
 		bigQueryDataLocation: cmd.Flag("bigquery-data-location", "BigQuery DataSet Location").String(),
 		domainTopic: cmd.Flag(
@@ -292,9 +479,9 @@ func RegisterCommand(r cli.CommandRegistry, p cli.ParentCommand) cli.Command {
 			"feature-service-port",
 			"Port to bind to feature service.",
 		).Default("9098").Int(),
-		notificationServicePort: cmd.Flag(
-			"notification-service-port",
-			"Port to bind to notification service.",
+		subscriptionServicePort: cmd.Flag(
+			"subscription-service-port",
+			"Port to bind to subscription service.",
 		).Default("9100").Int(),
 		pushServicePort: cmd.Flag(
 			"push-service-port",
@@ -316,6 +503,18 @@ func RegisterCommand(r cli.CommandRegistry, p cli.ParentCommand) cli.Command {
 			"team-service-port",
 			"Port to bind to team service.",
 		).Default("9107").Int(),
+		insightsServicePort: cmd.Flag(
+			"insights-service-port",
+			"Port to bind to insights service.",
+		).Default("9108").Int(),
+		notificationServicePort: cmd.Flag(
+			"notification-service-port",
+			"Port to bind to notification service.",
+		).Default("9110").Int(),
+		prometheusURL: cmd.Flag(
+			"prometheus-url",
+			"URL of the Prometheus server. If empty, time-series APIs are disabled.",
+		).Default("").String(),
 		webGrpcGatewayPort: cmd.Flag(
 			"web-grpc-gateway-port",
 			"Port to bind to web gRPC gateway.",
@@ -327,10 +526,6 @@ func RegisterCommand(r cli.CommandRegistry, p cli.ParentCommand) cli.Command {
 		authService: cmd.Flag(
 			"auth-service",
 			"bucketeer-auth-service address.",
-		).Default("localhost:9001").String(),
-		batchService: cmd.Flag(
-			"batch-service",
-			"bucketeer-batch-service address.",
 		).Default("localhost:9001").String(),
 		environmentService: cmd.Flag(
 			"environment-service",
@@ -376,6 +571,10 @@ func RegisterCommand(r cli.CommandRegistry, p cli.ParentCommand) cli.Command {
 			"refresh-token-ttl",
 			"TTL for refresh token.",
 		).Default("168h").Duration(),
+		maxSignInAge: cmd.Flag(
+			"max-sign-in-age",
+			"How long after signing in a session can still be refreshed.",
+		).Default("720h").Duration(),
 		emailFilter:     cmd.Flag("email-filter", "Regexp pattern for filtering email.").String(),
 		oauthConfigPath: cmd.Flag("oauth-config-path", "Path to oauth config.").Required().String(),
 		oauthPrivateKeyPath: cmd.Flag(
@@ -383,10 +582,25 @@ func RegisterCommand(r cli.CommandRegistry, p cli.ParentCommand) cli.Command {
 			"Path to private key for signing oauth token.",
 		).Required().String(),
 		webhookBaseURL: cmd.Flag("webhook-base-url", "the base url for incoming webhooks.").Required().String(),
+		// Deprecated: the flag was never read. It is still accepted so that
+		// deployments passing it keep starting; configure encryption-type instead.
 		webhookKMSResourceName: cmd.Flag(
 			"webhook-kms-resource-name",
-			"Cloud KMS resource name to encrypt and decrypt webhook credentials.",
-		).Required().String(),
+			"Deprecated and ignored. Use encryption-type instead.",
+		).Hidden().String(),
+		encryptionType: cmd.Flag(
+			"encryption-type",
+			"Encryption of stored secrets such as FCM service accounts and Slack webhook URLs (none, aead-local).",
+		).Default(encryption.TypeNone).String(),
+		encryptionKeyID: cmd.Flag(
+			"encryption-key-id",
+			"Identifier recorded in every encrypted value so that keys can be rotated. "+
+				"Required when encryption-type is aead-local.",
+		).String(),
+		encryptionKeyPath: cmd.Flag(
+			"encryption-key-path",
+			"Path to the file holding the base64-encoded 32-byte key. Required when encryption-type is aead-local.",
+		).String(),
 		cloudService:        cmd.Flag("cloud-service", "Cloud Service info").Default(gcp).String(),
 		webConsoleEnvJSPath: cmd.Flag("web-console-env-js-path", "console env js path").Required().String(),
 		// PubSub configuration
@@ -408,6 +622,61 @@ func RegisterCommand(r cli.CommandRegistry, p cli.ParentCommand) cli.Command {
 		pubSubRedisPartitionCount: cmd.Flag("pubsub-redis-partition-count",
 			"Number of partitions for Redis Streams PubSub.",
 		).Default("16").Int(),
+		pubSubRedisStreamMaxLen: cmd.Flag("pubsub-redis-stream-max-len",
+			"Approximate max entries kept per Redis Stream partition (XADD MAXLEN ~). "+
+				"Also the max backlog a lagging consumer can have before losing messages. 0 disables trimming.",
+		).Default("10000").Int64(),
+		pubSubRedisMode: cmd.Flag("pubsub-redis-mode",
+			"PubSub Redis client mode: cluster, standalone, or auto.",
+		).Default("auto").String(),
+		pubSubRedisDB: cmd.Flag("pubsub-redis-db",
+			"Redis logical database index to select for PubSub. Ignored in cluster mode.",
+		).Default("0").Int(),
+		pubSubRedisTLSEnabled: cmd.Flag(
+			"pubsub-redis-tls-enabled",
+			"Enable TLS when connecting to the PubSub Redis server.",
+		).Default("false").Bool(),
+		pubSubRedisTLSCACert: cmd.Flag(
+			"pubsub-redis-tls-ca-cert",
+			"Path to the PubSub Redis TLS CA certificate file. Uses the system CA pool if unset.",
+		).String(),
+		pubSubRedisTLSCert: cmd.Flag(
+			"pubsub-redis-tls-cert",
+			"Path to the PubSub Redis TLS client certificate file (for mutual TLS).",
+		).String(),
+		pubSubRedisTLSKey: cmd.Flag(
+			"pubsub-redis-tls-key",
+			"Path to the PubSub Redis TLS client private key file (for mutual TLS).",
+		).String(),
+		pubSubRedisTLSInsecureSkipVerify: cmd.Flag(
+			"pubsub-redis-tls-insecure-skip-verify",
+			"Skip PubSub Redis server certificate verification. Not recommended for production.",
+		).Default("false").Bool(),
+		// AI Chat configuration (optional — disabled when openai-api-key is empty)
+		openAIAPIKey: cmd.Flag(
+			"openai-api-key",
+			"OpenAI API key for AI Chat feature. Leave empty to disable AI Chat.",
+		).Default("").String(),
+		openAIBaseURL: cmd.Flag(
+			"openai-base-url",
+			"Base URL for the OpenAI-compatible API endpoint. Leave empty for default OpenAI endpoint.",
+		).Default("").String(),
+		aichatModel: cmd.Flag(
+			"aichat-model",
+			"LLM model name for AI Chat.",
+		).Default("").String(),
+		aichatGitHubToken: cmd.Flag(
+			"aichat-github-token",
+			"GitHub token for AI Chat RAG documentation search. Optional but increases rate limit.",
+		).Default("").String(),
+		aichatMaxTokens: cmd.Flag(
+			"aichat-max-tokens",
+			"Maximum tokens for AI Chat responses.",
+		).Default("1000").Int(),
+		aichatServicePort: cmd.Flag(
+			"aichat-service-port",
+			"Port to bind to AI Chat service.",
+		).Default("9109").Int(),
 	}
 	r.RegisterCommand(server)
 	return server
@@ -460,17 +729,145 @@ func (s *server) Run(ctx context.Context, metrics metrics.Metrics, logger *zap.L
 		rest.WithMetrics(registerer),
 	)
 	go healthcheckServer.Run()
-	// mysqlClient
-	mysqlClient, err := s.createMySQLClient(ctx, registerer, logger)
+
+	// Encryption of secrets stored at rest (FCM service accounts and Slack
+	// webhook URLs). The storages below are wrapped so that the rest of the
+	// application keeps working with plaintext values.
+	if *s.webhookKMSResourceName != "" {
+		logger.Warn("The webhook-kms-resource-name flag is deprecated and ignored; use encryption-type instead")
+	}
+	fieldEncryptor, err := encryption.New(ctx, encryption.Config{
+		Type:    *s.encryptionType,
+		KeyID:   *s.encryptionKeyID,
+		KeyPath: *s.encryptionKeyPath,
+	})
 	if err != nil {
+		logger.Error("Failed to configure encryption of stored secrets", zap.Error(err))
 		return err
 	}
+	if *s.encryptionType == encryption.TypeNone {
+		logger.Warn("Stored secrets are not encrypted at rest because encryption-type is none")
+	}
+
+	var dbClient database.Client
+	var mysqlClient mysql.Client
+	var pushStorage v2ps.PushStorage
+	var featureStorage v2fs.FeatureStorage
+	var segmentStorage v2fs.SegmentStorage
+	var segmentUserStorage v2fs.SegmentUserStorage
+	var tagStorage tagstorage.TagStorage
+	var flagTriggerStorage v2fs.FlagTriggerStorage
+	var auditLogStorage v2als.AuditLogStorage
+	var postgresClient postgres.Client
+	var accountStorage v2as.AccountStorage
+	var projectStorage v2es.ProjectStorage
+	var orgStorage v2es.OrganizationStorage
+	var environmentStorage v2es.EnvironmentStorage
+	var opsCountStorage v2os.OpsCountStorage
+	var codeRefStorage coderefstorage.CodeReferenceStorage
+	var autoOpsStorage v2aos.AutoOpsRuleStorage
+	var prStorage v2aos.ProgressiveRolloutStorage
+	var experimentStorage v2exs.ExperimentStorage
+	var goalStorage v2exs.GoalStorage
+	var experimentResultStorage v2er.ExperimentResultStorage
+	var monthlySummaryStorage insightsstorage.MonthlySummaryStorage
+	var subscriptionStorage v2ns.SubscriptionStorage
+	var adminSubscriptionStorage v2ns.AdminSubscriptionStorage
+	var teamStorage teamstorage.TeamStorage
+	var featureLastUsedInfoStorage v2fs.FeatureLastUsedInfoStorage
+	var notificationStorage notificationstorage.NotificationStorage
+	var scheduledFlagChangeStorage v2fs.ScheduledFlagChangeStorage
+	var holdoutStorage v2hs.HoldoutStorage
+	if *s.operationalDatabaseType == "postgres" {
+		if *s.postgresUser == "" || *s.postgresHost == "" || *s.postgresDBName == "" {
+			return fmt.Errorf("postgres-user, postgres-host, and postgres-db-name are required when storage-type=postgres")
+		}
+		postgresClient, err = s.createPostgresClient(ctx, registerer, logger)
+		if err != nil {
+			return err
+		}
+		dbClient = database.NewPostgresStorageClient(postgresClient)
+		pushStorage = v2ps.NewPostgresPushStorage(postgresClient)
+		featureStorage = featurepostgres.NewFeatureStorage(postgresClient)
+		segmentStorage = featurepostgres.NewSegmentStorage(postgresClient)
+		segmentUserStorage = featurepostgres.NewSegmentUserStorage(postgresClient)
+		tagStorage = tagpostgres.NewTagStorage(postgresClient)
+		flagTriggerStorage = featurepostgres.NewFlagTriggerStorage(postgresClient)
+		auditLogStorage = auditlogpostgres.NewAuditLogStorage(postgresClient)
+		accountStorage = accountpostgres.NewAccountStorage(postgresClient)
+		projectStorage = environmentpostgres.NewProjectStorage(postgresClient)
+		orgStorage = environmentpostgres.NewOrganizationStorage(postgresClient)
+		environmentStorage = environmentpostgres.NewEnvironmentStorage(postgresClient)
+		opsCountStorage = opseventpostgres.NewOpsCountStorage(postgresClient)
+		codeRefStorage = coderefpostgres.NewCodeReferenceStorage(postgresClient)
+		autoOpsStorage = autoopspostgres.NewAutoOpsRuleStorage(postgresClient)
+		prStorage = autoopspostgres.NewProgressiveRolloutStorage(postgresClient)
+		experimentStorage = experimentpostgres.NewExperimentStorage(postgresClient)
+		goalStorage = experimentpostgres.NewGoalStorage(postgresClient)
+		experimentResultStorage = eventcounterpostgres.NewExperimentResultStorage(postgresClient)
+		monthlySummaryStorage = insightspostgres.NewMonthlySummaryStorage(postgresClient)
+		subscriptionStorage = subscriptionpostgres.NewSubscriptionStorage(postgresClient)
+		adminSubscriptionStorage = subscriptionpostgres.NewAdminSubscriptionStorage(postgresClient)
+		teamStorage = teampostgres.NewTeamStorage(postgresClient)
+		featureLastUsedInfoStorage = featurepostgres.NewFeatureLastUsedInfoStorage(postgresClient)
+		notificationStorage = notificationpostgres.NewNotificationStorage(postgresClient)
+		scheduledFlagChangeStorage = featurepostgres.NewScheduledFlagChangeStorage(postgresClient)
+		holdoutStorage = holdoutpostgres.NewHoldoutStorage(postgresClient)
+	} else {
+		if *s.mysqlUser == "" || *s.mysqlHost == "" || *s.mysqlPort == 0 || *s.mysqlDBName == "" {
+			return fmt.Errorf("mysql-user, mysql-host, mysql-port, and mysql-db-name are required when storage-type=mysql")
+		}
+		mysqlClient, err = s.createMySQLClient(ctx, registerer, logger)
+		if err != nil {
+			return err
+		}
+		dbClient = database.NewMySQLStorageClient(mysqlClient)
+		pushStorage = v2ps.NewMySQLPushStorage(mysqlClient)
+		featureStorage = featuremysql.NewFeatureStorage(mysqlClient)
+		segmentStorage = featuremysql.NewSegmentStorage(mysqlClient)
+		segmentUserStorage = featuremysql.NewSegmentUserStorage(mysqlClient)
+		tagStorage = tagmysql.NewTagStorage(mysqlClient)
+		flagTriggerStorage = featuremysql.NewFlagTriggerStorage(mysqlClient)
+		auditLogStorage = auditlogmysql.NewAuditLogStorage(mysqlClient)
+		accountStorage = accountmysql.NewAccountStorage(mysqlClient)
+		projectStorage = environmentmysql.NewProjectStorage(mysqlClient)
+		orgStorage = environmentmysql.NewOrganizationStorage(mysqlClient)
+		environmentStorage = environmentmysql.NewEnvironmentStorage(mysqlClient)
+		codeRefStorage = coderefmysql.NewCodeReferenceStorage(mysqlClient)
+		opsCountStorage = opseventmysql.NewOpsCountStorage(mysqlClient)
+		autoOpsStorage = autoopsmysql.NewAutoOpsRuleStorage(mysqlClient)
+		prStorage = autoopsmysql.NewProgressiveRolloutStorage(mysqlClient)
+		experimentResultStorage = eventcountermysql.NewExperimentResultStorage(mysqlClient)
+		experimentStorage = experimentmysql.NewExperimentStorage(mysqlClient)
+		goalStorage = experimentmysql.NewGoalStorage(mysqlClient)
+		monthlySummaryStorage = insightsmysql.NewMonthlySummaryStorage(mysqlClient)
+		subscriptionStorage = subscriptionmysql.NewSubscriptionStorage(mysqlClient)
+		adminSubscriptionStorage = subscriptionmysql.NewAdminSubscriptionStorage(mysqlClient)
+		teamStorage = teammysql.NewTeamStorage(mysqlClient)
+		featureLastUsedInfoStorage = featuremysql.NewFeatureLastUsedInfoStorage(mysqlClient)
+		notificationStorage = notificationmysql.NewNotificationStorage(mysqlClient)
+		scheduledFlagChangeStorage = featuremysql.NewScheduledFlagChangeStorage(mysqlClient)
+		holdoutStorage = holdoutmysql.NewHoldoutStorage(mysqlClient)
+	}
+	pushStorage = v2ps.NewEncryptedPushStorage(pushStorage, fieldEncryptor)
+	subscriptionStorage = v2ns.NewEncryptedSubscriptionStorage(subscriptionStorage, fieldEncryptor)
+	adminSubscriptionStorage = v2ns.NewEncryptedAdminSubscriptionStorage(adminSubscriptionStorage, fieldEncryptor)
+
 	// persistentRedisClient
 	persistentRedisClient, err := redisv3.NewClient(
 		*s.persistentRedisAddr,
 		redisv3.WithPoolSize(*s.persistentRedisPoolMaxActive),
 		redisv3.WithMinIdleConns(*s.persistentRedisPoolMaxIdle),
 		redisv3.WithServerName(*s.persistentRedisServerName),
+		redisv3.WithRedisMode(redisv3.RedisMode(*s.persistentRedisMode)),
+		redisv3.WithDB(*s.persistentRedisDB),
+		redisv3.WithTLS(redisv3.TLSConfig{
+			Enabled:            *s.persistentRedisTLSEnabled,
+			CACert:             *s.persistentRedisTLSCACert,
+			Cert:               *s.persistentRedisTLSCert,
+			Key:                *s.persistentRedisTLSKey,
+			InsecureSkipVerify: *s.persistentRedisTLSInsecureSkipVerify,
+		}),
 		redisv3.WithMetrics(registerer),
 		redisv3.WithLogger(logger),
 	)
@@ -484,6 +881,15 @@ func (s *server) Run(ctx context.Context, metrics metrics.Metrics, logger *zap.L
 		redisv3.WithPoolSize(*s.nonPersistentRedisPoolMaxActive),
 		redisv3.WithMinIdleConns(*s.nonPersistentRedisPoolMaxIdle),
 		redisv3.WithServerName(*s.nonPersistentRedisServerName),
+		redisv3.WithRedisMode(redisv3.RedisMode(*s.nonPersistentRedisMode)),
+		redisv3.WithDB(*s.nonPersistentRedisDB),
+		redisv3.WithTLS(redisv3.TLSConfig{
+			Enabled:            *s.nonPersistentRedisTLSEnabled,
+			CACert:             *s.nonPersistentRedisTLSCACert,
+			Cert:               *s.nonPersistentRedisTLSCert,
+			Key:                *s.nonPersistentRedisTLSKey,
+			InsecureSkipVerify: *s.nonPersistentRedisTLSInsecureSkipVerify,
+		}),
 		redisv3.WithMetrics(registerer),
 		redisv3.WithLogger(logger),
 	)
@@ -553,17 +959,6 @@ func (s *server) Run(ctx context.Context, metrics metrics.Metrics, logger *zap.L
 	if err != nil {
 		return err
 	}
-	// batchClient
-	batchClient, err := btclient.NewClient(*s.batchService, *s.certPath,
-		client.WithPerRPCCredentials(creds),
-		client.WithDialTimeout(clientDialTimeout),
-		client.WithBlock(),
-		client.WithMetrics(registerer),
-		client.WithLogger(logger),
-	)
-	if err != nil {
-		return err
-	}
 	// environmentClient
 	environmentClient, err := environmentclient.NewClient(*s.environmentService, *s.certPath,
 		client.WithPerRPCCredentials(creds),
@@ -609,7 +1004,18 @@ func (s *server) Run(ctx context.Context, metrics metrics.Metrics, logger *zap.L
 		return err
 	}
 	// authService
-	authService, err := s.createAuthService(mysqlClient, accountClient, verifier, oAuthConfig, logger)
+	authService, err := s.createAuthService(
+		ctx,
+		dbClient,
+		accountClient,
+		accountStorage,
+		orgStorage,
+		projectStorage,
+		environmentStorage,
+		verifier,
+		oAuthConfig,
+		logger,
+	)
 	if err != nil {
 		return err
 	}
@@ -620,10 +1026,15 @@ func (s *server) Run(ctx context.Context, metrics metrics.Metrics, logger *zap.L
 		rpc.WithLogger(logger),
 	)
 	go authServer.Run()
+
 	// accountService
 	accountService := accountapi.NewAccountService(
 		environmentClient,
-		mysqlClient,
+		dbClient,
+		accountStorage,
+		tagStorage,
+		teamStorage,
+		auditLogStorage,
 		domainTopicPublisher,
 		accountapi.WithLogger(logger),
 	)
@@ -639,7 +1050,8 @@ func (s *server) Run(ctx context.Context, metrics metrics.Metrics, logger *zap.L
 	// auditLogService
 	auditLogService := auditlogapi.NewAuditLogService(
 		accountClient,
-		mysqlClient,
+		accountStorage,
+		auditLogStorage,
 		auditlogapi.WithLogger(logger),
 	)
 	auditLogServer := rpc.NewServer(auditLogService, *s.certPath, *s.keyPath,
@@ -653,7 +1065,11 @@ func (s *server) Run(ctx context.Context, metrics metrics.Metrics, logger *zap.L
 
 	// autoOpsService
 	autoOpsService := autoopsapi.NewAutoOpsService(
-		mysqlClient,
+		dbClient,
+		autoOpsStorage,
+		prStorage,
+		opsCountStorage,
+		featureStorage,
 		featureClient,
 		experimentClient,
 		accountClient,
@@ -672,8 +1088,14 @@ func (s *server) Run(ctx context.Context, metrics metrics.Metrics, logger *zap.L
 
 	// environmentService
 	environmentService, err := s.createEnvironmentService(
-		mysqlClient,
+		dbClient,
 		accountClient,
+		projectStorage,
+		orgStorage,
+		environmentStorage,
+		accountStorage,
+		teamStorage,
+		featureLastUsedInfoStorage,
 		domainTopicPublisher,
 		oAuthConfig,
 		verifier,
@@ -692,19 +1114,26 @@ func (s *server) Run(ctx context.Context, metrics metrics.Metrics, logger *zap.L
 	)
 	go environmentServer.Run()
 
+	// eventCounter data-warehouse storage. Always opens a dedicated DWH pool
+	// (separate from mysqlClient / postgresClient) so the closer is non-nil
+	// for the MySQL/Postgres backends and must be closed on shutdown.
+	eventDWHStorage, dwhCloser, err := s.createDWHEventStorage(
+		ctx, dataWarehouseConfig, bigQueryQuerier, bigQueryDataSet, registerer, logger,
+	)
+	if err != nil {
+		return err
+	}
 	// eventCounterService
 	eventCounterService := eventcounterapi.NewEventCounterService(
-		mysqlClient,
+		eventDWHStorage,
+		experimentResultStorage,
 		experimentClient,
 		featureClient,
 		accountClient,
-		bigQueryQuerier,
-		bigQueryDataSet,
 		registerer,
 		persistentRedisV3Cache,
 		location,
 		logger,
-		eventcounterapi.WithDataWarehouseConfig(s.convertToAPIDataWarehouseConfig(dataWarehouseConfig)),
 	)
 	eventCounterServer := rpc.NewServer(eventCounterService, *s.certPath, *s.keyPath,
 		"event-counter-server",
@@ -722,7 +1151,9 @@ func (s *server) Run(ctx context.Context, metrics metrics.Metrics, logger *zap.L
 		featureClient,
 		accountClient,
 		autoOpsClient,
-		mysqlClient,
+		dbClient,
+		experimentStorage,
+		goalStorage,
 		domainTopicPublisher,
 		experimentapi.WithLogger(logger),
 	)
@@ -737,16 +1168,23 @@ func (s *server) Run(ctx context.Context, metrics metrics.Metrics, logger *zap.L
 
 	// featureService
 	featureService, err := s.createFeatureService(
+		dbClient,
+		featureStorage,
+		segmentStorage,
+		segmentUserStorage,
+		tagStorage,
+		flagTriggerStorage,
+		scheduledFlagChangeStorage,
+		holdoutStorage,
+		experimentStorage,
 		accountClient,
 		experimentClient,
 		autoOpsClient,
-		batchClient,
 		environmentClient,
 		nonPersistentRedisV3Cache,
 		persistentRedisV3Cache,
 		segmentUsersPublisher,
 		domainTopicPublisher,
-		mysqlClient,
 		logger,
 	)
 	if err != nil {
@@ -761,25 +1199,28 @@ func (s *server) Run(ctx context.Context, metrics metrics.Metrics, logger *zap.L
 	)
 	go featureServer.Run()
 
-	// notificationService
-	notificationService := notificationapi.NewNotificationService(
-		mysqlClient,
+	// subscriptionService
+	subscriptionService := subscriptionapi.NewSubscriptionService(
+		dbClient,
+		adminSubscriptionStorage,
+		subscriptionStorage,
 		accountClient,
 		domainTopicPublisher,
-		notificationapi.WithLogger(logger),
+		subscriptionapi.WithLogger(logger),
 	)
-	notificationServer := rpc.NewServer(notificationService, *s.certPath, *s.keyPath,
-		"notification-server",
-		rpc.WithPort(*s.notificationServicePort),
+	subscriptionServer := rpc.NewServer(subscriptionService, *s.certPath, *s.keyPath,
+		"subscription-server",
+		rpc.WithPort(*s.subscriptionServicePort),
 		rpc.WithVerifier(verifier),
 		rpc.WithMetrics(registerer),
 		rpc.WithLogger(logger),
 	)
-	go notificationServer.Run()
+	go subscriptionServer.Run()
 
 	// pushService
 	pushService := pushapi.NewPushService(
-		mysqlClient,
+		dbClient,
+		pushStorage,
 		featureClient,
 		experimentClient,
 		accountClient,
@@ -797,7 +1238,9 @@ func (s *server) Run(ctx context.Context, metrics metrics.Metrics, logger *zap.L
 
 	// tagService
 	tagService := tagapi.NewTagService(
-		mysqlClient,
+		dbClient,
+		tagStorage,
+		featureStorage,
 		accountClient,
 		domainTopicPublisher,
 		tagapi.WithLogger(logger),
@@ -814,7 +1257,8 @@ func (s *server) Run(ctx context.Context, metrics metrics.Metrics, logger *zap.L
 	// codeReferenceService
 	codeReferenceService := coderefapi.NewCodeReferenceService(
 		accountClient,
-		mysqlClient,
+		dbClient,
+		codeRefStorage,
 		domainTopicPublisher,
 		coderefapi.WithLogger(logger),
 	)
@@ -829,7 +1273,8 @@ func (s *server) Run(ctx context.Context, metrics metrics.Metrics, logger *zap.L
 
 	// teamService
 	teamService := teamapi.NewTeamService(
-		mysqlClient,
+		dbClient,
+		teamStorage,
 		accountClient,
 		domainTopicPublisher,
 		teamapi.WithLogger(logger),
@@ -843,13 +1288,105 @@ func (s *server) Run(ctx context.Context, metrics metrics.Metrics, logger *zap.L
 	)
 	go teamServer.Run()
 
-	// Start the dashboard servers
-	dashboardServer := rest.NewServer(
-		*s.certPath, *s.keyPath,
+	// insightsService
+	var promClient prometheus.Client
+	if *s.prometheusURL != "" {
+		promClient, err = prometheus.NewClient(
+			*s.prometheusURL,
+			prometheus.WithLogger(logger),
+		)
+		if err != nil {
+			logger.Error("Failed to create Prometheus client", zap.Error(err))
+			return err
+		}
+	}
+	insightsService := insightsapi.NewInsightsService(
+		accountClient,
+		promClient,
+		monthlySummaryStorage,
+		insightsapi.WithLogger(logger),
+	)
+	insightsServer := rpc.NewServer(insightsService, *s.certPath, *s.keyPath,
+		"insights-server",
+		rpc.WithPort(*s.insightsServicePort),
+		rpc.WithVerifier(verifier),
+		rpc.WithMetrics(registerer),
+		rpc.WithLogger(logger),
+	)
+	go insightsServer.Run()
+
+	// notificationService
+	notificationService := notificationapi.NewNotificationService(
+		dbClient,
+		notificationStorage,
+		notificationapi.WithLogger(logger),
+	)
+	notificationServer := rpc.NewServer(notificationService, *s.certPath, *s.keyPath,
+		"notification-server",
+		rpc.WithPort(*s.notificationServicePort),
+		rpc.WithVerifier(verifier),
+		rpc.WithMetrics(registerer),
+		rpc.WithLogger(logger),
+	)
+	go notificationServer.Run()
+
+	// aichatService (optional — enabled when OpenAI API key is provided)
+	var aichatServer *rpc.Server
+	dashboardRestOpts := []rest.Option{
 		rest.WithLogger(logger),
 		rest.WithPort(*s.dashboardServicePort),
 		rest.WithService(NewDashboardService(*s.webConsoleEnvJSPath)),
 		rest.WithMetrics(registerer),
+	}
+	if *s.openAIAPIKey != "" {
+		if *s.aichatModel == "" {
+			return fmt.Errorf("aichat-model must be set when openai-api-key is configured")
+		}
+		llmClient := aichatllm.NewOpenAIClient(*s.openAIAPIKey, *s.openAIBaseURL)
+		ragSearcher := aichatrag.NewGitHubSearcher(logger, *s.aichatGitHubToken)
+		chatCfg := aichatapi.ChatConfig{
+			Model:       *s.aichatModel,
+			MaxTokens:   *s.aichatMaxTokens,
+			Temperature: 0.7,
+		}
+		rateLimiter := aichatratelimit.NewLimiter(ctx, aichatratelimit.DefaultConfig())
+		aichatGRPCService := aichatapi.NewAIChatService(
+			llmClient,
+			ragSearcher,
+			chatCfg,
+			accountClient,
+			featureClient,
+			logger,
+			aichatapi.WithGRPCRateLimiter(rateLimiter),
+		)
+		aichatServer = rpc.NewServer(aichatGRPCService, *s.certPath, *s.keyPath,
+			"aichat-server",
+			rpc.WithPort(*s.aichatServicePort),
+			rpc.WithVerifier(verifier),
+			rpc.WithMetrics(registerer),
+			rpc.WithLogger(logger),
+		)
+		go aichatServer.Run()
+		// Chat HTTP service for dashboard REST server (SSE streaming)
+		chatHTTPSvc := aichatapi.NewChatHTTPService(
+			llmClient, ragSearcher, chatCfg,
+			verifier, accountClient, featureClient,
+			logger,
+			aichatapi.WithRateLimiter(rateLimiter),
+		)
+		dashboardRestOpts = append(dashboardRestOpts, rest.WithService(chatHTTPSvc))
+		logger.Info("AI Chat service enabled",
+			zap.String("model", *s.aichatModel),
+			zap.Int("port", *s.aichatServicePort),
+		)
+	} else {
+		logger.Info("AI Chat service disabled (no OpenAI API key configured)")
+	}
+
+	// Start the dashboard servers
+	dashboardServer := rest.NewServer(
+		*s.certPath, *s.keyPath,
+		dashboardRestOpts...,
 	)
 	go dashboardServer.Run()
 
@@ -862,12 +1399,26 @@ func (s *server) Run(ctx context.Context, metrics metrics.Metrics, logger *zap.L
 		gatewayapi.WithMetrics(registerer),
 		gatewayapi.WithCertPath(*s.certPath),
 		gatewayapi.WithKeyPath(*s.keyPath),
+		// Forward only the headers the web services consume as gRPC metadata.
+		// This keeps HTTP clients from setting arbitrary metadata through
+		// "Grpc-Metadata-*" headers, such as the API key metadata that is
+		// reserved for requests relayed by the public API gateway.
+		gatewayapi.WithIncomingHeaderMatcher(gatewayapi.AllowedIncomingHeaderMatcher("authorization")),
 	)
 	if err != nil {
-		return fmt.Errorf("failed to create web gRPC gateway: %v", err)
+		return fmt.Errorf("failed to create web gRPC gateway: %w", err)
 	}
 
-	if err := webGrpcGateway.Start(ctx, s.createGatewayHandlers()...); err != nil {
+	gatewayHandlers := s.createGatewayHandlers()
+	if aichatServer != nil {
+		gatewayHandlers = append(gatewayHandlers,
+			func(ctx context.Context, mux *runtime.ServeMux, opts []grpc.DialOption) error {
+				aichatGrpcAddr := fmt.Sprintf("localhost:%d", *s.aichatServicePort)
+				return aichatproto.RegisterAIChatServiceHandlerFromEndpoint(ctx, mux, aichatGrpcAddr, opts)
+			},
+		)
+	}
+	if err := webGrpcGateway.Start(ctx, gatewayHandlers...); err != nil {
 		return fmt.Errorf("failed to start web gRPC gateway: %v", err)
 	}
 
@@ -918,11 +1469,16 @@ func (s *server) Run(ctx context.Context, metrics metrics.Metrics, logger *zap.L
 			experimentServer,
 			eventCounterServer,
 			featureServer,
-			notificationServer,
+			subscriptionServer,
 			pushServer,
 			tagServer,
 			codeReferenceServer,
 			teamServer,
+			insightsServer,
+			notificationServer,
+		}
+		if aichatServer != nil {
+			servers = append(servers, aichatServer)
 		}
 
 		for _, server := range servers {
@@ -938,7 +1494,15 @@ func (s *server) Run(ctx context.Context, metrics metrics.Metrics, logger *zap.L
 
 		// Close clients
 		// These are fast cleanup operations that can run asynchronously.
-		go mysqlClient.Close()
+		if mysqlClient != nil {
+			go mysqlClient.Close()
+		}
+		if postgresClient != nil {
+			go postgresClient.Close()
+		}
+		if dwhCloser != nil {
+			go func() { _ = dwhCloser.Close() }()
+		}
 		go persistentRedisClient.Close()
 		go nonPersistentRedisClient.Close()
 		if dataWarehouseConfig.Type == "bigquery" {
@@ -948,7 +1512,6 @@ func (s *server) Run(ctx context.Context, metrics metrics.Metrics, logger *zap.L
 		go segmentUsersPublisher.Stop()
 		go accountClient.Close()
 		go authClient.Close()
-		go batchClient.Close()
 		go environmentClient.Close()
 		go experimentClient.Close()
 		go featureClient.Close()
@@ -980,6 +1543,29 @@ func (s *server) createMySQLClient(
 		*s.mysqlDBName,
 		mysql.WithLogger(logger),
 		mysql.WithMetrics(registerer),
+	)
+}
+
+func (s *server) createPostgresClient(
+	ctx context.Context,
+	registerer metrics.Registerer,
+	logger *zap.Logger,
+) (postgres.Client, error) {
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	return postgres.NewClient(
+		ctx,
+		*s.postgresUser, *s.postgresPass, *s.postgresHost,
+		*s.postgresPort,
+		*s.postgresDBName,
+		postgres.WithSSL(postgres.SSLConfig{
+			Mode:     *s.postgresSSLMode,
+			RootCert: *s.postgresSSLRootCert,
+			Cert:     *s.postgresSSLCert,
+			Key:      *s.postgresSSLKey,
+		}),
+		postgres.WithLogger(logger),
+		postgres.WithMetrics(registerer),
 	)
 }
 
@@ -1024,6 +1610,15 @@ func (s *server) createPublisher(
 			redisv3.WithPoolSize(*s.pubSubRedisPoolSize),
 			redisv3.WithMinIdleConns(*s.pubSubRedisMinIdle),
 			redisv3.WithServerName(*s.pubSubRedisServerName),
+			redisv3.WithRedisMode(redisv3.RedisMode(*s.pubSubRedisMode)),
+			redisv3.WithDB(*s.pubSubRedisDB),
+			redisv3.WithTLS(redisv3.TLSConfig{
+				Enabled:            *s.pubSubRedisTLSEnabled,
+				CACert:             *s.pubSubRedisTLSCACert,
+				Cert:               *s.pubSubRedisTLSCert,
+				Key:                *s.pubSubRedisTLSKey,
+				InsecureSkipVerify: *s.pubSubRedisTLSInsecureSkipVerify,
+			}),
 			redisv3.WithMetrics(registerer),
 			redisv3.WithLogger(logger),
 		)
@@ -1032,6 +1627,7 @@ func (s *server) createPublisher(
 		}
 		factoryOpts = append(factoryOpts, factory.WithRedisClient(redisClient))
 		factoryOpts = append(factoryOpts, factory.WithPartitionCount(*s.pubSubRedisPartitionCount))
+		factoryOpts = append(factoryOpts, factory.WithStreamMaxLen(*s.pubSubRedisStreamMaxLen))
 	}
 
 	// Create the PubSub client using the factory
@@ -1065,8 +1661,13 @@ func (s *server) readOAuthConfig(
 }
 
 func (s *server) createAuthService(
-	mysqlClient mysql.Client,
+	ctx context.Context,
+	dbClient database.Client,
 	accountClient accountclient.Client,
+	accountStorage v2as.AccountStorage,
+	orgStorage v2es.OrganizationStorage,
+	projectStorage v2es.ProjectStorage,
+	environmentStorage v2es.EnvironmentStorage,
 	verifier token.Verifier,
 	config *auth.OAuthConfig,
 	logger *zap.Logger,
@@ -1079,7 +1680,20 @@ func (s *server) createAuthService(
 		authapi.WithLogger(logger),
 		authapi.WithAccessTokenTTL(*s.accessTokenTTL),
 		authapi.WithRefreshTokenTTL(*s.refreshTokenTTL),
+		authapi.WithMaxSignInAge(*s.maxSignInAge),
 		authapi.WithDemoSiteEnabled(*s.isDemoSiteEnabled),
+		// Sign-in attempts share a bucket per targeted account, so the limit
+		// is deliberately tight. Token exchanges and rejected token refreshes
+		// are counted per client address, which many users may share behind
+		// a proxy, so that limit is kept generous.
+		authapi.WithSignInRateLimiter(aichatratelimit.NewLimiter(ctx, aichatratelimit.Config{
+			RequestsPerMinute: 10,
+			BurstSize:         5,
+		})),
+		authapi.WithTokenRateLimiter(aichatratelimit.NewLimiter(ctx, aichatratelimit.Config{
+			RequestsPerMinute: 120,
+			BurstSize:         30,
+		})),
 	}
 	if *s.emailFilter != "" {
 		filter, err := regexp.Compile(*s.emailFilter)
@@ -1093,16 +1707,26 @@ func (s *server) createAuthService(
 		config.Audience,
 		signer,
 		verifier,
-		mysqlClient,
+		dbClient,
 		accountClient,
+		accountStorage,
+		orgStorage,
+		projectStorage,
+		environmentStorage,
 		config,
 		serviceOptions...,
 	), nil
 }
 
 func (s *server) createEnvironmentService(
-	mysqlClient mysql.Client,
+	dbClient database.Client,
 	accountClient accountclient.Client,
+	projectStorage v2es.ProjectStorage,
+	orgStorage v2es.OrganizationStorage,
+	environmentStorage v2es.EnvironmentStorage,
+	accountStorage v2as.AccountStorage,
+	teamStorage teamstorage.TeamStorage,
+	featureLastUsedInfoStorage v2fs.FeatureLastUsedInfoStorage,
 	domainTopicPublisher publisher.Publisher,
 	oAuthConfig *auth.OAuthConfig,
 	verifier token.Verifier,
@@ -1127,7 +1751,13 @@ func (s *server) createEnvironmentService(
 
 	return environmentapi.NewEnvironmentService(
 		accountClient,
-		mysqlClient,
+		dbClient,
+		projectStorage,
+		orgStorage,
+		environmentStorage,
+		accountStorage,
+		teamStorage,
+		featureLastUsedInfoStorage,
 		domainTopicPublisher,
 		oAuthConfig,
 		config.Issuer,
@@ -1139,24 +1769,38 @@ func (s *server) createEnvironmentService(
 }
 
 func (s *server) createFeatureService(
+	dbClient database.Client,
+	featureStorage v2fs.FeatureStorage,
+	segmentStorage v2fs.SegmentStorage,
+	segmentUserStorage v2fs.SegmentUserStorage,
+	tagStorage tagstorage.TagStorage,
+	flagTriggerStorage v2fs.FlagTriggerStorage,
+	scheduledFlagChangeStorage v2fs.ScheduledFlagChangeStorage,
+	holdoutStorage v2hs.HoldoutStorage,
+	experimentStorage v2exs.ExperimentStorage,
 	accountClient accountclient.Client,
 	experimentClient experimentclient.Client,
 	autoOpsClient autoopsclient.Client,
-	batchClient btclient.Client,
 	environmentClient environmentclient.Client,
 	nonPersistentRedisV3Cache cache.MultiGetDeleteCountCache,
 	persistentRedisV3Cache cache.MultiGetDeleteCountCache,
 	segmentUsersPublisher publisher.Publisher,
 	domainTopicPublisher publisher.Publisher,
-	mysqlClient mysql.Client,
 	logger *zap.Logger,
 ) (rpc.Service, error) {
 	featureService := featureapi.NewFeatureService(
-		mysqlClient,
+		dbClient,
+		featureStorage,
+		segmentStorage,
+		segmentUserStorage,
+		tagStorage,
+		flagTriggerStorage,
+		scheduledFlagChangeStorage,
+		holdoutStorage,
+		experimentStorage,
 		accountClient,
 		experimentClient,
 		autoOpsClient,
-		batchClient,
 		environmentClient,
 		nonPersistentRedisV3Cache,
 		persistentRedisV3Cache,
@@ -1204,8 +1848,8 @@ func (s *server) createGatewayHandlers() []gatewayapi.HandlerRegistrar {
 			return featureproto.RegisterFeatureServiceHandlerFromEndpoint(ctx, mux, featureGrpcAddr, opts)
 		},
 		func(ctx context.Context, mux *runtime.ServeMux, opts []grpc.DialOption) error {
-			notificationGrpcAddr := fmt.Sprintf("localhost:%d", *s.notificationServicePort)
-			return notificationproto.RegisterNotificationServiceHandlerFromEndpoint(ctx, mux, notificationGrpcAddr, opts)
+			subscriptionGrpcAddr := fmt.Sprintf("localhost:%d", *s.subscriptionServicePort)
+			return subscriptionproto.RegisterSubscriptionServiceHandlerFromEndpoint(ctx, mux, subscriptionGrpcAddr, opts)
 		},
 		func(ctx context.Context, mux *runtime.ServeMux, opts []grpc.DialOption) error {
 			pushGrpcAddr := fmt.Sprintf("localhost:%d", *s.pushServicePort)
@@ -1222,6 +1866,14 @@ func (s *server) createGatewayHandlers() []gatewayapi.HandlerRegistrar {
 		func(ctx context.Context, mux *runtime.ServeMux, opts []grpc.DialOption) error {
 			codeRefGrpcAddr := fmt.Sprintf("localhost:%d", *s.codeReferenceServicePort)
 			return coderefproto.RegisterCodeReferenceServiceHandlerFromEndpoint(ctx, mux, codeRefGrpcAddr, opts)
+		},
+		func(ctx context.Context, mux *runtime.ServeMux, opts []grpc.DialOption) error {
+			insightsGrpcAddr := fmt.Sprintf("localhost:%d", *s.insightsServicePort)
+			return insightsproto.RegisterInsightsServiceHandlerFromEndpoint(ctx, mux, insightsGrpcAddr, opts)
+		},
+		func(ctx context.Context, mux *runtime.ServeMux, opts []grpc.DialOption) error {
+			notificationGrpcAddr := fmt.Sprintf("localhost:%d", *s.notificationServicePort)
+			return notificationproto.RegisterNotificationServiceHandlerFromEndpoint(ctx, mux, notificationGrpcAddr, opts)
 		},
 	}
 }
@@ -1272,30 +1924,142 @@ func (s *server) readDataWarehouseConfig(
 	return config, nil
 }
 
-func (s *server) convertToAPIDataWarehouseConfig(config *DataWarehouseConfig) *eventcounterapi.DataWarehouseConfig {
-	return &eventcounterapi.DataWarehouseConfig{
-		Type:      config.Type,
-		BatchSize: config.BatchSize,
-		Timezone:  config.Timezone,
-		MySQL: eventcounterapi.DataWarehouseMySQLConfig{
-			UseMainConnection: config.MySQL.UseMainConnection,
-			Host:              config.MySQL.Host,
-			Port:              config.MySQL.Port,
-			User:              config.MySQL.User,
-			Password:          config.MySQL.Password,
-			Database:          config.MySQL.Database,
-		},
-		BigQuery: eventcounterapi.DataWarehouseBigQueryConfig{
-			Project:  config.BigQuery.Project,
-			Dataset:  config.BigQuery.Dataset,
-			Location: config.BigQuery.Location,
-		},
-		Postgres: eventcounterapi.DataWarehousePostgresConfig{
-			Host:     config.Postgres.Host,
-			Port:     config.Postgres.Port,
-			User:     config.Postgres.User,
-			Password: config.Postgres.Password,
-			Database: config.Postgres.Database,
-		},
+// createDWHEventStorage builds the eventcounter EventStorage backed by the configured data warehouse.
+func (s *server) createDWHEventStorage(
+	ctx context.Context,
+	config *DataWarehouseConfig,
+	bigQueryQuerier bqquerier.Client,
+	bigQueryDataSet string,
+	registerer metrics.Registerer,
+	logger *zap.Logger,
+) (dwhdatabase.EventStorage, io.Closer, error) {
+	switch config.Type {
+	case "mysql":
+		clientCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
+		defer cancel()
+		client, err := s.createDWHMySQLClient(clientCtx, config.MySQL, registerer, logger)
+		if err != nil {
+			logger.Error("Failed to create MySQL client for data warehouse",
+				zap.Error(err),
+			)
+			return nil, nil, err
+		}
+		return dwhmysql.NewMySQLEventStorage(client, logger), client, nil
+	case "postgres":
+		clientCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
+		defer cancel()
+		client, err := s.createDWHPostgresClient(clientCtx, config.Postgres, logger)
+		if err != nil {
+			logger.Error("Failed to create Postgres client for data warehouse",
+				zap.Error(err),
+				zap.String("host", config.Postgres.Host),
+				zap.String("database", config.Postgres.Database),
+			)
+			return nil, nil, err
+		}
+		return dwhpostgres.NewPostgresEventStorage(client, logger), client, nil
+	case "bigquery":
+		return dwhbigquery.NewBigQueryEventStorage(bigQueryQuerier, bigQueryDataSet, logger), nil, nil
+	default:
+		// Default to BigQuery for backward compatibility
+		return dwhbigquery.NewBigQueryEventStorage(bigQueryQuerier, bigQueryDataSet, logger), nil, nil
 	}
+}
+
+// createDWHMySQLClient opens a fresh MySQL pool dedicated to the data warehouse.
+func (s *server) createDWHMySQLClient(
+	ctx context.Context,
+	config DataWarehouseMySQLConfig,
+	registerer metrics.Registerer,
+	logger *zap.Logger,
+) (mysql.Client, error) {
+	user := config.User
+	password := config.Password
+	host := config.Host
+	port := config.Port
+	database := config.Database
+	if config.UseMainConnection {
+		user = *s.mysqlUser
+		password = *s.mysqlPass
+		host = *s.mysqlHost
+		port = *s.mysqlPort
+		database = *s.mysqlDBName
+		if host == "" || database == "" || user == "" {
+			return nil, fmt.Errorf(
+				"data warehouse useMainConnection needs the mysql-user, mysql-host, and mysql-db-name flags",
+			)
+		}
+	}
+	if host == "" || database == "" || user == "" {
+		return nil, fmt.Errorf("mysql host, database, and user are required for data warehouse connection")
+	}
+	if port == 0 {
+		port = 3306
+	}
+	opts := []mysql.Option{mysql.WithLogger(logger)}
+	// The operational MySQL client registers the shared MySQL metrics; register them here only without it.
+	if registerer != nil && *s.operationalDatabaseType == "postgres" {
+		opts = append(opts, mysql.WithMetrics(registerer))
+	}
+	client, err := mysql.NewClient(
+		ctx,
+		user,
+		password,
+		host,
+		port,
+		database,
+		opts...,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("failed to create data warehouse MySQL client: %w", err)
+	}
+	logger.Info("Created dedicated MySQL client for data warehouse",
+		zap.String("host", host),
+		zap.Int("port", port),
+		zap.String("database", database),
+		zap.String("user", user),
+		zap.Bool("useMainConnection", config.UseMainConnection),
+	)
+	return client, nil
+}
+
+// createDWHPostgresClient builds a fresh Postgres client/pool dedicated to the
+// data warehouse, independent of the operational postgresClient.
+func (s *server) createDWHPostgresClient(
+	ctx context.Context,
+	config DataWarehousePostgresConfig,
+	logger *zap.Logger,
+) (postgres.Client, error) {
+	if config.Host == "" || config.Database == "" || config.User == "" {
+		return nil, fmt.Errorf("postgres host, database, and user are required for data warehouse connection")
+	}
+	port := config.Port
+	if port == 0 {
+		port = 5432
+	}
+	client, err := postgres.NewClient(
+		ctx,
+		config.User,
+		config.Password,
+		config.Host,
+		port,
+		config.Database,
+		postgres.WithSSL(postgres.SSLConfig{
+			Mode:     config.SSLMode,
+			RootCert: config.SSLRootCert,
+			Cert:     config.SSLCert,
+			Key:      config.SSLKey,
+		}),
+		postgres.WithLogger(logger),
+	)
+	if err != nil {
+		return nil, fmt.Errorf("failed to create data warehouse Postgres client: %w", err)
+	}
+	logger.Info("Created Postgres client for data warehouse",
+		zap.String("host", config.Host),
+		zap.Int("port", port),
+		zap.String("database", config.Database),
+		zap.String("user", config.User),
+	)
+	return client, nil
 }

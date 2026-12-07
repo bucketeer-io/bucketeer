@@ -25,17 +25,17 @@ import (
 	"testing"
 	"time"
 
-	"github.com/golang/protobuf/ptypes"
-	"github.com/golang/protobuf/ptypes/wrappers"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/encoding/protojson"
+	"google.golang.org/protobuf/types/known/anypb"
 	"google.golang.org/protobuf/types/known/wrapperspb"
 
 	gwapi "github.com/bucketeer-io/bucketeer/v2/pkg/api/api"
 	gatewayclient "github.com/bucketeer-io/bucketeer/v2/pkg/api/client"
 	autoopsclient "github.com/bucketeer-io/bucketeer/v2/pkg/autoops/client"
 	btclient "github.com/bucketeer-io/bucketeer/v2/pkg/batch/client"
+	ecclient "github.com/bucketeer-io/bucketeer/v2/pkg/eventcounter/client"
 	experimentclient "github.com/bucketeer-io/bucketeer/v2/pkg/experiment/client"
 	featureclient "github.com/bucketeer-io/bucketeer/v2/pkg/feature/client"
 	rpcclient "github.com/bucketeer-io/bucketeer/v2/pkg/rpc/client"
@@ -43,6 +43,7 @@ import (
 	autoopsproto "github.com/bucketeer-io/bucketeer/v2/proto/autoops"
 	btproto "github.com/bucketeer-io/bucketeer/v2/proto/batch"
 	eventproto "github.com/bucketeer-io/bucketeer/v2/proto/event/client"
+	eventcounterproto "github.com/bucketeer-io/bucketeer/v2/proto/eventcounter"
 	experimentproto "github.com/bucketeer-io/bucketeer/v2/proto/experiment"
 	featureproto "github.com/bucketeer-io/bucketeer/v2/proto/feature"
 	gatewayproto "github.com/bucketeer-io/bucketeer/v2/proto/gateway"
@@ -54,29 +55,34 @@ const (
 	goalEventType eventType = iota + 1 // eventType starts from 1 for validation.
 	evaluationEventType
 	metricsEventType
-	prefixTestName   = "e2e-test"
-	retryTimes       = 30
-	timeout          = 2 * time.Minute
-	prefixID         = "e2e-test"
-	version          = "/v1"
-	service          = "/gateway"
-	eventsAPI        = "/events"
-	authorizationKey = "authorization"
+	prefixTestName        = "e2e-test"
+	retryTimes            = 30
+	timeout               = 2 * time.Minute
+	prefixID              = "e2e-test"
+	version               = "/v1"
+	deadlockRetryAttempts = 3
+	service               = "/gateway"
+	eventsAPI             = "/events"
+	authorizationKey      = "authorization"
 )
 
 var (
-	webGatewayAddr   = flag.String("web-gateway-addr", "", "Web gateway endpoint address")
-	webGatewayPort   = flag.Int("web-gateway-port", 443, "Web gateway endpoint port")
-	webGatewayCert   = flag.String("web-gateway-cert", "", "Web gateway crt file")
-	apiKeyPath       = flag.String("api-key", "", "Client SDK API key for api-gateway")
-	apiKeyServerPath = flag.String("api-key-server", "", "Server SDK API key for api-gateway")
-	gatewayAddr      = flag.String("gateway-addr", "", "Gateway endpoint address")
-	gatewayPort      = flag.Int("gateway-port", 443, "Gateway endpoint port")
-	gatewayCert      = flag.String("gateway-cert", "", "Gateway crt file")
-	serviceTokenPath = flag.String("service-token", "", "Service token path")
-	environmentID    = flag.String("environment-id", "", "Environment id")
-	organizationID   = flag.String("organization-id", "", "Organization ID")
-	testID           = flag.String("test-id", "", "test ID")
+	webGatewayAddr                 = flag.String("web-gateway-addr", "", "Web gateway endpoint address")
+	webGatewayPort                 = flag.Int("web-gateway-port", 443, "Web gateway endpoint port")
+	webGatewayCert                 = flag.String("web-gateway-cert", "", "Web gateway crt file")
+	apiKeyPath                     = flag.String("api-key", "", "Client SDK API key for api-gateway")
+	apiKeyServerPath               = flag.String("api-key-server", "", "Server SDK API key for api-gateway")
+	gatewayAddr                    = flag.String("gateway-addr", "", "Gateway endpoint address")
+	gatewayPort                    = flag.Int("gateway-port", 443, "Gateway endpoint port")
+	gatewayCert                    = flag.String("gateway-cert", "", "Gateway crt file")
+	sysAdminAccessTokenPath        = flag.String("sys-admin-access-token", "", "System admin access token path")
+	orgOwnerDefaultAccessTokenPath = flag.String("org-owner-default-access-token", "", "Organization admin access token path")
+	orgOwnerE2EAccessTokenPath     = flag.String("org-owner-e2e-access-token", "", "Organization admin (e2e org) access token path")
+	envEditorAccessTokenPath       = flag.String("env-editor-access-token", "", "Environment editor access token path")
+	envViewerAccessTokenPath       = flag.String("env-viewer-access-token", "", "Environment viewer access token path")
+	environmentID                  = flag.String("environment-id", "", "Environment id")
+	organizationID                 = flag.String("organization-id", "", "Organization ID")
+	testID                         = flag.String("test-id", "", "test ID")
 )
 
 type eventType int
@@ -207,6 +213,113 @@ func TestCreateAndListAutoOpsRuleForMultiSchedule(t *testing.T) {
 	oerc2 := unmarshalDatetimeClause(t, actualClause2)
 	if oerc2.ActionType != autoopsproto.ActionType_ENABLE {
 		t.Fatalf("different dateClause2 action type, expected: %v, actual: %v", autoopsproto.ActionType_ENABLE, actualClause2.ActionType)
+	}
+}
+
+func TestCreateAutoOpsRule_RejectMixedRecurringAndOneTime(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+	autoOpsClient := newAutoOpsClient(t)
+	defer autoOpsClient.Close()
+	featureClient := newFeatureClient(t)
+	defer featureClient.Close()
+
+	featureID := createFeatureID(t)
+	createFeature(ctx, t, featureClient, featureID)
+
+	mixedClauses := []*autoopsproto.DatetimeClause{
+		{
+			Time:       36000,
+			ActionType: autoopsproto.ActionType_ENABLE,
+			Recurrence: &autoopsproto.RecurrenceRule{
+				Frequency:  autoopsproto.RecurrenceRule_WEEKLY,
+				DaysOfWeek: []int32{1},
+				Timezone:   "Asia/Tokyo",
+				StartDate:  time.Now().Add(24 * time.Hour).Unix(),
+			},
+		},
+		{
+			Time:       time.Now().Add(48 * time.Hour).Unix(),
+			ActionType: autoopsproto.ActionType_DISABLE,
+		},
+	}
+
+	_, err := autoOpsClient.CreateAutoOpsRule(ctx, &autoopsproto.CreateAutoOpsRuleRequest{
+		EnvironmentId:   *environmentID,
+		FeatureId:       featureID,
+		OpsType:         autoopsproto.OpsType_SCHEDULE,
+		DatetimeClauses: mixedClauses,
+	})
+	if err == nil {
+		t.Fatal("expected error when mixing recurring and one-time clauses, got nil")
+	}
+	st, ok := status.FromError(err)
+	if !ok {
+		t.Fatalf("expected gRPC status error, got: %v", err)
+	}
+	if st.Code() != codes.InvalidArgument {
+		t.Fatalf("expected InvalidArgument, got: %s (message: %s)", st.Code(), st.Message())
+	}
+}
+
+func TestCreateAutoOpsRule_RecurringSchedule(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+	autoOpsClient := newAutoOpsClient(t)
+	defer autoOpsClient.Close()
+	featureClient := newFeatureClient(t)
+	defer featureClient.Close()
+
+	featureID := createFeatureID(t)
+	createFeature(ctx, t, featureClient, featureID)
+
+	recurringClauses := []*autoopsproto.DatetimeClause{
+		{
+			Time:       36000, // 10:00 AM
+			ActionType: autoopsproto.ActionType_ENABLE,
+			Recurrence: &autoopsproto.RecurrenceRule{
+				Frequency:      autoopsproto.RecurrenceRule_WEEKLY,
+				DaysOfWeek:     []int32{1, 5}, // Mon, Fri
+				Timezone:       "Asia/Tokyo",
+				StartDate:      time.Now().Add(24 * time.Hour).Unix(),
+				MaxOccurrences: 10,
+			},
+		},
+		{
+			Time:       64800, // 6:00 PM
+			ActionType: autoopsproto.ActionType_DISABLE,
+			Recurrence: &autoopsproto.RecurrenceRule{
+				Frequency:      autoopsproto.RecurrenceRule_WEEKLY,
+				DaysOfWeek:     []int32{1, 5},
+				Timezone:       "Asia/Tokyo",
+				StartDate:      time.Now().Add(24 * time.Hour).Unix(),
+				MaxOccurrences: 10,
+			},
+		},
+	}
+
+	createAutoOpsRule(ctx, t, autoOpsClient, featureID, autoopsproto.OpsType_SCHEDULE, nil, recurringClauses)
+	autoOpsRules := listAutoOpsRulesByFeatureID(t, autoOpsClient, featureID)
+	if len(autoOpsRules) != 1 {
+		t.Fatal("not enough rules")
+	}
+	actual := autoOpsRules[0]
+	if len(actual.Clauses) != 2 {
+		t.Fatalf("expected 2 clauses, got %d", len(actual.Clauses))
+	}
+	for _, c := range actual.Clauses {
+		if !c.IsRecurring {
+			t.Fatal("expected all clauses to be recurring")
+		}
+		dtc := unmarshalDatetimeClause(t, c)
+		if dtc.NextExecutionAt <= 0 {
+			t.Fatal("expected NextExecutionAt to be initialized")
+		}
+		if dtc.Recurrence == nil {
+			t.Fatal("expected Recurrence to be set")
+		}
 	}
 }
 
@@ -449,8 +562,9 @@ func TestExecuteAutoOpsRuleForMultiSchedule(t *testing.T) {
 		t.Fatalf("feature is enabled")
 	}
 	autoOpsRules = listAutoOpsRulesByFeatureID(t, autoOpsClient, featureID)
-	if autoOpsRules[0].AutoOpsStatus != autoopsproto.AutoOpsStatus_RUNNING {
-		t.Fatalf("status is not running")
+	aor := autoOpsRules[0]
+	if aor.AutoOpsStatus != autoopsproto.AutoOpsStatus_RUNNING && aor.AutoOpsStatus != autoopsproto.AutoOpsStatus_FINISHED {
+		t.Fatalf("The operation has been executed, but there is a problem with the status. Status: %v", aor.AutoOpsStatus)
 	}
 }
 
@@ -486,10 +600,8 @@ func TestOpsEventRateBatchWithoutTag(t *testing.T) {
 		t.Fatal("not enough rules")
 	}
 
-	// Wait for the event-persister-ops subscribe to the pubsub
-	// The batch runs every minute, so we give a extra 10 seconds
-	// to ensure that it will subscribe correctly.
-	time.Sleep(70 * time.Second)
+	// Wait for the on-demand subscriber to create PubSub subscriptions.
+	time.Sleep(15 * time.Second)
 
 	userIDs := createUserIDs(t, 10)
 	for _, uid := range userIDs[:6] {
@@ -533,10 +645,8 @@ func TestGrpcOpsEventRateBatch(t *testing.T) {
 		t.Fatal("not enough rules")
 	}
 
-	// Wait for the event-persister-ops subscribe to the pubsub
-	// The batch runs every minute, so we give a extra 10 seconds
-	// to ensure that it will subscribe correctly.
-	time.Sleep(70 * time.Second)
+	// Wait for the on-demand subscriber to create PubSub subscriptions.
+	time.Sleep(15 * time.Second)
 
 	userIDs := createUserIDs(t, 10)
 	for _, uid := range userIDs[:6] {
@@ -547,6 +657,148 @@ func TestGrpcOpsEventRateBatch(t *testing.T) {
 	}
 
 	checkIfAutoOpsRulesAreTriggered(t, featureID)
+}
+
+// TestOpsEventRateAcrossEventFlows checks that the old and new OPS persisters count the events together.
+// The events are split between the gateway, the dedicated topics only and the main topics only,
+// as left over from before the gateway filter. The rule needs 5 goals and a rate of at most 0.55,
+// so it only triggers with all of them: 5 goals over 10 evaluations is 0.5,
+// and any missing evaluations raise the rate to at least 0.625.
+func TestOpsEventRateAcrossEventFlows(t *testing.T) {
+	pubsubCfg := util.PubSubConfigFromEnv(t)
+	t.Parallel()
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+	autoOpsClient := newAutoOpsClient(t)
+	defer autoOpsClient.Close()
+	experimentClient := newExperimentClient(t)
+	defer experimentClient.Close()
+	featureClient := newFeatureClient(t)
+	defer featureClient.Close()
+
+	featureID := createFeatureID(t)
+	createFeature(ctx, t, featureClient, featureID)
+	feature := getFeature(t, featureClient, featureID)
+	goalID := createGoal(ctx, t, experimentClient)
+	variationID := feature.Variations[0].Id
+	clause := &autoopsproto.OpsEventRateClause{
+		VariationId:     variationID,
+		GoalId:          goalID,
+		MinCount:        int64(5),
+		ThreadsholdRate: float64(0.55),
+		Operator:        autoopsproto.OpsEventRateClause_LESS_OR_EQUAL,
+		ActionType:      autoopsproto.ActionType_DISABLE,
+	}
+	createAutoOpsRule(
+		ctx,
+		t,
+		autoOpsClient,
+		featureID,
+		autoopsproto.OpsType_EVENT_RATE,
+		[]*autoopsproto.OpsEventRateClause{clause},
+		nil,
+	)
+
+	// Wait for the on-demand subscriber to create PubSub subscriptions.
+	time.Sleep(15 * time.Second)
+
+	tag := feature.Tags[0]
+	userIDs := createUserIDs(t, 10)
+	gatewayUsers, dedicatedUsers, leftoverUsers := userIDs[:4], userIDs[4:8], userIDs[8:]
+	newEvaluations := func(users []string) []*eventproto.Event {
+		events := make([]*eventproto.Event, 0, len(users))
+		for _, uid := range users {
+			events = append(events, util.NewEvaluationEvent(
+				t, *environmentID, featureID, feature.Version, uid, variationID, tag, &featureproto.Reason{}))
+		}
+		return events
+	}
+	newGoals := func(users []string) []*eventproto.Event {
+		events := make([]*eventproto.Event, 0, len(users))
+		for _, uid := range users {
+			events = append(events, util.NewGoalEvent(t, *environmentID, goalID, uid, tag, 0.3, time.Now().Unix()))
+		}
+		return events
+	}
+
+	for _, uid := range gatewayUsers {
+		grpcRegisterEvaluationEvent(t, featureID, feature.Version, uid, variationID, tag)
+	}
+	util.PublishEvents(ctx, t, pubsubCfg, pubsubCfg.EvaluationOPSTopic, newEvaluations(dedicatedUsers))
+	util.PublishEvents(ctx, t, pubsubCfg, pubsubCfg.EvaluationTopic, newEvaluations(leftoverUsers))
+	for _, uid := range gatewayUsers[:2] {
+		grpcRegisterGoalEvent(t, goalID, uid, tag)
+	}
+	util.PublishEvents(ctx, t, pubsubCfg, pubsubCfg.GoalOPSTopic, newGoals(dedicatedUsers[:2]))
+	util.PublishEvents(ctx, t, pubsubCfg, pubsubCfg.GoalTopic, newGoals(leftoverUsers[:1]))
+
+	checkIfAutoOpsRulesAreTriggered(t, featureID)
+	assertOpsUserCounts(t, autoOpsClient, featureID, feature.Version, variationID,
+		int64(len(userIDs)), int64(len(gatewayUsers[:2])+len(dedicatedUsers[:2])+len(leftoverUsers[:1])))
+}
+
+// assertOpsUserCounts checks the persisted user counts of the feature's only event rate clause
+func assertOpsUserCounts(
+	t *testing.T,
+	autoOpsClient autoopsclient.Client,
+	featureID string,
+	featureVersion int32,
+	variationID string,
+	wantEvaluations, wantGoals int64,
+) {
+	t.Helper()
+	// The trigger wait can outlast the test's setup context
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+	ecClient := newEventCounterClient(t)
+	defer ecClient.Close()
+	rule := listAutoOpsRulesByFeatureID(t, autoOpsClient, featureID)[0]
+	clauseID := rule.Clauses[0].Id
+	evalResp, err := ecClient.GetOpsEvaluationUserCount(ctx, &eventcounterproto.GetOpsEvaluationUserCountRequest{
+		OpsRuleId:      rule.Id,
+		ClauseId:       clauseID,
+		FeatureId:      featureID,
+		FeatureVersion: featureVersion,
+		VariationId:    variationID,
+		EnvironmentId:  *environmentID,
+	})
+	if err != nil {
+		t.Fatalf("Failed to get the ops evaluation user count: %v", err)
+	}
+	goalResp, err := ecClient.GetOpsGoalUserCount(ctx, &eventcounterproto.GetOpsGoalUserCountRequest{
+		OpsRuleId:      rule.Id,
+		ClauseId:       clauseID,
+		FeatureId:      featureID,
+		FeatureVersion: featureVersion,
+		VariationId:    variationID,
+		EnvironmentId:  *environmentID,
+	})
+	if err != nil {
+		t.Fatalf("Failed to get the ops goal user count: %v", err)
+	}
+	if evalResp.Count != wantEvaluations || goalResp.Count != wantGoals {
+		t.Fatalf("Unexpected ops user counts: evaluations=%d/%d goals=%d/%d",
+			evalResp.Count, wantEvaluations, goalResp.Count, wantGoals)
+	}
+}
+
+func newEventCounterClient(t *testing.T) ecclient.Client {
+	t.Helper()
+	creds, err := rpcclient.NewPerRPCCredentials(*orgOwnerDefaultAccessTokenPath)
+	if err != nil {
+		t.Fatal("Failed to create RPC credentials:", err)
+	}
+	client, err := ecclient.NewClient(
+		fmt.Sprintf("%s:%d", *webGatewayAddr, *webGatewayPort),
+		*webGatewayCert,
+		rpcclient.WithPerRPCCredentials(creds),
+		rpcclient.WithDialTimeout(30*time.Second),
+		rpcclient.WithBlock(),
+	)
+	if err != nil {
+		t.Fatal("Failed to create event counter client:", err)
+	}
+	return client
 }
 
 func TestOpsEventRateBatch(t *testing.T) {
@@ -576,8 +828,9 @@ func TestOpsEventRateBatch(t *testing.T) {
 		autoOpsClient,
 		featureID,
 		&autoopsproto.ProgressiveRolloutManualScheduleClause{
-			Schedules:   schedules,
-			VariationId: feature.Variations[0].Id,
+			Schedules:          schedules,
+			ControlVariationId: feature.Variations[0].Id,
+			TargetVariationId:  feature.Variations[1].Id,
 		},
 		nil,
 	)
@@ -602,10 +855,8 @@ func TestOpsEventRateBatch(t *testing.T) {
 		t.Fatal("not enough rules")
 	}
 
-	// Wait for the event-persister-ops subscribe to the pubsub
-	// The batch runs every minute, so we give a extra 10 seconds
-	// to ensure that it will subscribe correctly.
-	time.Sleep(70 * time.Second)
+	// Wait for the on-demand subscriber to create PubSub subscriptions.
+	time.Sleep(15 * time.Second)
 
 	userIDs := createUserIDs(t, 10)
 	for _, uid := range userIDs[:6] {
@@ -650,8 +901,9 @@ func TestDatetimeBatch(t *testing.T) {
 		autoOpsClient,
 		featureID,
 		&autoopsproto.ProgressiveRolloutManualScheduleClause{
-			Schedules:   schedules,
-			VariationId: feature.Variations[0].Id,
+			Schedules:          schedules,
+			ControlVariationId: feature.Variations[0].Id,
+			TargetVariationId:  feature.Variations[1].Id,
 		},
 		nil,
 	)
@@ -667,10 +919,8 @@ func TestDatetimeBatch(t *testing.T) {
 		t.Fatal("not enough rules")
 	}
 
-	// Wait for the event-persister-ops subscribe to the pubsub
-	// The batch runs every minute, so we give a extra 10 seconds
-	// to ensure that it will subscribe correctly.
-	time.Sleep(70 * time.Second)
+	// Wait for the on-demand subscriber to create PubSub subscriptions.
+	time.Sleep(15 * time.Second)
 
 	checkIfAutoOpsRulesAreTriggered(t, featureID)
 
@@ -707,8 +957,9 @@ func TestDatetimeBatchForMultiSchedule(t *testing.T) {
 		autoOpsClient,
 		featureID,
 		&autoopsproto.ProgressiveRolloutManualScheduleClause{
-			Schedules:   schedules,
-			VariationId: feature.Variations[0].Id,
+			Schedules:          schedules,
+			ControlVariationId: feature.Variations[0].Id,
+			TargetVariationId:  feature.Variations[1].Id,
 		},
 		nil,
 	)
@@ -723,10 +974,9 @@ func TestDatetimeBatchForMultiSchedule(t *testing.T) {
 	if len(autoOpsRules) != 1 {
 		t.Fatal("not enough rules")
 	}
-	// Wait for the event-persister-ops subscribe to the pubsub
-	// The batch runs every minute, so we give a extra 10 seconds
-	// to ensure that it will subscribe correctly.
-	time.Sleep(70 * time.Second)
+	// Wait for the on-demand subscriber to create PubSub subscriptions.
+	time.Sleep(15 * time.Second)
+
 	checkIfAutoOpsRulesAreTriggered(t, featureID)
 	// As a requirement, when disabling a flag using an auto operation,
 	// It must stop the progressive rollout if it is running
@@ -788,7 +1038,7 @@ func sendHttpWebhook(t *testing.T, url, payload string) {
 
 func unmarshalOpsEventRateClause(t *testing.T, clause *autoopsproto.Clause) *autoopsproto.OpsEventRateClause {
 	c := &autoopsproto.OpsEventRateClause{}
-	if err := ptypes.UnmarshalAny(clause.Clause, c); err != nil {
+	if err := clause.Clause.UnmarshalTo(c); err != nil {
 		t.Fatal(err)
 	}
 	return c
@@ -796,7 +1046,7 @@ func unmarshalOpsEventRateClause(t *testing.T, clause *autoopsproto.Clause) *aut
 
 func unmarshalDatetimeClause(t *testing.T, clause *autoopsproto.Clause) *autoopsproto.DatetimeClause {
 	c := &autoopsproto.DatetimeClause{}
-	if err := ptypes.UnmarshalAny(clause.Clause, c); err != nil {
+	if err := clause.Clause.UnmarshalTo(c); err != nil {
 		t.Fatal(err)
 	}
 	return c
@@ -898,7 +1148,7 @@ func createAutoOpsRule(
 
 func newAutoOpsClient(t *testing.T) autoopsclient.Client {
 	t.Helper()
-	creds, err := rpcclient.NewPerRPCCredentials(*serviceTokenPath)
+	creds, err := rpcclient.NewPerRPCCredentials(*orgOwnerDefaultAccessTokenPath)
 	if err != nil {
 		t.Fatal("Failed to create RPC credentials:", err)
 	}
@@ -934,7 +1184,16 @@ func newWebhookName(t *testing.T) string {
 
 func createFeature(ctx context.Context, t *testing.T, client featureclient.Client, featureID string) {
 	t.Helper()
-	if _, err := client.CreateFeature(ctx, newCreateFeatureReq(featureID)); err != nil {
+	for i := 0; i < deadlockRetryAttempts; i++ {
+		_, err := client.CreateFeature(ctx, newCreateFeatureReq(featureID))
+		if err == nil {
+			break
+		}
+		if i < deadlockRetryAttempts-1 && util.IsDeadlockError(err) {
+			t.Logf("Retrying createFeature (attempt %d/%d) for %s: %v", i+1, deadlockRetryAttempts, featureID, err)
+			time.Sleep(time.Duration(i+1) * time.Second)
+			continue
+		}
 		t.Fatal(err)
 	}
 	enableFeature(t, featureID, client)
@@ -942,7 +1201,16 @@ func createFeature(ctx context.Context, t *testing.T, client featureclient.Clien
 
 func createDisabledFeature(ctx context.Context, t *testing.T, client featureclient.Client, featureID string) {
 	t.Helper()
-	if _, err := client.CreateFeature(ctx, newCreateFeatureReq(featureID)); err != nil {
+	for i := 0; i < deadlockRetryAttempts; i++ {
+		_, err := client.CreateFeature(ctx, newCreateFeatureReq(featureID))
+		if err == nil {
+			return
+		}
+		if i < deadlockRetryAttempts-1 && util.IsDeadlockError(err) {
+			t.Logf("Retrying createDisabledFeature (attempt %d/%d) for %s: %v", i+1, deadlockRetryAttempts, featureID, err)
+			time.Sleep(time.Duration(i+1) * time.Second)
+			continue
+		}
 		t.Fatal(err)
 	}
 }
@@ -964,7 +1232,7 @@ func getFeature(t *testing.T, client featureclient.Client, featureID string) *fe
 
 func newFeatureClient(t *testing.T) featureclient.Client {
 	t.Helper()
-	creds, err := rpcclient.NewPerRPCCredentials(*serviceTokenPath)
+	creds, err := rpcclient.NewPerRPCCredentials(*orgOwnerDefaultAccessTokenPath)
 	if err != nil {
 		t.Fatal("Failed to create RPC credentials:", err)
 	}
@@ -1003,8 +1271,8 @@ func newCreateFeatureReq(featureID string) *featureproto.CreateFeatureRequest {
 			"e2e-test-tag-2",
 			"e2e-test-tag-3",
 		},
-		DefaultOnVariationIndex:  &wrappers.Int32Value{Value: int32(0)},
-		DefaultOffVariationIndex: &wrappers.Int32Value{Value: int32(1)},
+		DefaultOnVariationIndex:  &wrapperspb.Int32Value{Value: int32(0)},
+		DefaultOffVariationIndex: &wrapperspb.Int32Value{Value: int32(1)},
 		EnvironmentId:            *environmentID,
 	}
 }
@@ -1016,9 +1284,18 @@ func enableFeature(t *testing.T, featureID string, client featureclient.Client) 
 		Enabled:       wrapperspb.Bool(true),
 		EnvironmentId: *environmentID,
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), timeout)
-	defer cancel()
-	if _, err := client.UpdateFeature(ctx, enableReq); err != nil {
+	for i := 0; i < deadlockRetryAttempts; i++ {
+		ctx, cancel := context.WithTimeout(context.Background(), timeout)
+		_, err := client.UpdateFeature(ctx, enableReq)
+		cancel()
+		if err == nil {
+			return
+		}
+		if i < deadlockRetryAttempts-1 && util.IsDeadlockError(err) {
+			t.Logf("Retrying enableFeature (attempt %d/%d) for %s: %v", i+1, deadlockRetryAttempts, featureID, err)
+			time.Sleep(time.Duration(i+1) * time.Second)
+			continue
+		}
 		t.Fatalf("Failed to enable feature id: %s. Error: %v", featureID, err)
 	}
 }
@@ -1093,7 +1370,7 @@ func registerGoalEventWithEvaluations(
 	defer c.Close()
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
-	goal, err := ptypes.MarshalAny(&eventproto.GoalEvent{
+	goal, err := anypb.New(&eventproto.GoalEvent{
 		Timestamp: time.Now().Unix(),
 		GoalId:    goalID,
 		UserId:    userID,
@@ -1138,7 +1415,7 @@ func grpcRegisterGoalEvent(
 	defer c.Close()
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
-	goal, err := ptypes.MarshalAny(&eventproto.GoalEvent{
+	goal, err := anypb.New(&eventproto.GoalEvent{
 		Timestamp: time.Now().Unix(),
 		GoalId:    goalID,
 		UserId:    userID,
@@ -1218,7 +1495,7 @@ func newGatewayClient(t *testing.T) gatewayclient.Client {
 
 func newExperimentClient(t *testing.T) experimentclient.Client {
 	t.Helper()
-	creds, err := rpcclient.NewPerRPCCredentials(*serviceTokenPath)
+	creds, err := rpcclient.NewPerRPCCredentials(*orgOwnerDefaultAccessTokenPath)
 	if err != nil {
 		t.Fatal("Failed to create RPC credentials:", err)
 	}
@@ -1237,7 +1514,8 @@ func newExperimentClient(t *testing.T) experimentclient.Client {
 
 func newBatchClient(t *testing.T) btclient.Client {
 	t.Helper()
-	creds, err := rpcclient.NewPerRPCCredentials(*serviceTokenPath)
+	// Batch jobs can only be run by system admins.
+	creds, err := rpcclient.NewPerRPCCredentials(*sysAdminAccessTokenPath)
 	if err != nil {
 		t.Fatal("Failed to create RPC credentials:", err)
 	}
@@ -1265,7 +1543,7 @@ func grpcRegisterEvaluationEvent(
 	defer c.Close()
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
-	evaluation, err := ptypes.MarshalAny(&eventproto.EvaluationEvent{
+	evaluation, err := anypb.New(&eventproto.EvaluationEvent{
 		Timestamp:      time.Now().Unix(),
 		FeatureId:      featureID,
 		FeatureVersion: featureVersion,

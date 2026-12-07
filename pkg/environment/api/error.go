@@ -26,6 +26,8 @@ var (
 		pkgErr.NewErrorInvalidArgNil(pkgErr.EnvironmentPackageName, "no command", "Command"))
 	statusInvalidCursor = api.NewGRPCStatus(
 		pkgErr.NewErrorInvalidArgNotMatchFormat(pkgErr.EnvironmentPackageName, "cursor is invalid", "Cursor"))
+	statusInvalidPageSize = api.NewGRPCStatus(
+		pkgErr.NewErrorInvalidArgNotMatchFormat(pkgErr.EnvironmentPackageName, "page_size is invalid", "PageSize"))
 	// Essentially, the id field is required, but no validation is performed because some older services do not have ID.
 	//statusEnvironmentIDRequired = gstatus.New(codes.InvalidArgument, "environment: environment id must be specified")
 	statusEnvironmentNameRequired = api.NewGRPCStatus(
@@ -47,7 +49,7 @@ var (
 			"EnvironmentUrlCode",
 		))
 	statusEnvironmentIDRequired = api.NewGRPCStatus(
-		pkgErr.NewErrorInvalidArgEmpty(pkgErr.EnvironmentPackageName, "environment id must be specified", "environment_id"))
+		pkgErr.NewErrorInvalidArgEmpty(pkgErr.EnvironmentPackageName, "environment id must be specified", "EnvironmentId"))
 	statusProjectIDRequired = api.NewGRPCStatus(
 		pkgErr.NewErrorInvalidArgEmpty(pkgErr.EnvironmentPackageName, "project id must be specified", "ProjectId"))
 	statusProjectNameRequired = api.NewGRPCStatus(
@@ -91,18 +93,16 @@ var (
 	statusCannotUpdateSystemAdmin = api.NewGRPCStatus(
 		pkgErr.NewErrorFailedPrecondition(
 			pkgErr.EnvironmentPackageName,
-			"cannot update system admin organization",
-		))
+			"cannot update system admin organization").
+			WithMessageKey("CannotUpdateSystemAdminOrganizationError"))
 	statusCannotDeleteOrganization = api.NewGRPCStatus(
 		pkgErr.NewErrorFailedPrecondition(
 			pkgErr.EnvironmentPackageName,
-			"cannot delete organization",
-		))
+			"cannot delete organization"))
 	statusCannotDeleteEnvironment = api.NewGRPCStatus(
 		pkgErr.NewErrorFailedPrecondition(
 			pkgErr.EnvironmentPackageName,
-			"cannot delete environment",
-		))
+			"cannot delete environment"))
 	statusEnvironmentNotFound = api.NewGRPCStatus(
 		pkgErr.NewErrorNotFound(pkgErr.EnvironmentPackageName, "environment not found", "Environment"))
 	statusProjectNotFound = api.NewGRPCStatus(
@@ -116,7 +116,8 @@ var (
 	statusOrganizationAlreadyExists = api.NewGRPCStatus(
 		pkgErr.NewErrorAlreadyExists(pkgErr.EnvironmentPackageName, "organization already exists"))
 	statusProjectDisabled = api.NewGRPCStatus(
-		pkgErr.NewErrorFailedPrecondition(pkgErr.EnvironmentPackageName, "project disabled"))
+		pkgErr.NewErrorFailedPrecondition(pkgErr.EnvironmentPackageName, "project disabled").
+			WithMessageKey("ProjectDisabled"))
 	statusUnauthenticated = api.NewGRPCStatus(
 		pkgErr.NewErrorUnauthenticated(pkgErr.EnvironmentPackageName, "unauthenticated"))
 	statusPermissionDenied = api.NewGRPCStatus(
@@ -124,9 +125,11 @@ var (
 	statusAccountNotFound = api.NewGRPCStatus(
 		pkgErr.NewErrorNotFound(pkgErr.EnvironmentPackageName, "account not found", "Account"))
 	statusDemoSiteDisabled = api.NewGRPCStatus(
-		pkgErr.NewErrorFailedPrecondition(pkgErr.EnvironmentPackageName, "demo site is not enabled"))
+		pkgErr.NewErrorFailedPrecondition(pkgErr.EnvironmentPackageName, "demo site is not enabled").
+			WithMessageKey("DemoSiteNotEnabled"))
 	statusUserAlreadyInOrganization = api.NewGRPCStatus(
-		pkgErr.NewErrorFailedPrecondition(pkgErr.EnvironmentPackageName, "user already in organization"))
+		pkgErr.NewErrorFailedPrecondition(pkgErr.EnvironmentPackageName, "user already in organization").
+			WithMessageKey("UserAlreadyInOrganization"))
 	statusInvalidAutoArchiveUnusedDays = api.NewGRPCStatus(
 		pkgErr.NewErrorInvalidArgNotMatchFormat(
 			pkgErr.EnvironmentPackageName,

@@ -35,6 +35,7 @@ CREATE TABLE `organization` (
 LOCK TABLES `organization` WRITE;
 INSERT INTO `organization` VALUES ('default', 'Default organization', 'default', 'This organization is for local development', 0, 0, 0, 0, 1706092038, 1706092038);
 INSERT INTO `organization` VALUES ('e2e', 'E2E organization', 'e2e', 'This organization is for organization e2e tests', 0, 0, 0, 0, 1706092038, 1706092038);
+INSERT INTO `organization` VALUES ('system-admin', 'System admin organization', 'system-admin', 'This organization makes the e2e system admin account a system admin', 0, 0, 0, 1, 1706092038, 1706092038);
 UNLOCK TABLES;
 
 --
@@ -130,6 +131,14 @@ CREATE TABLE `account_v2` (
   KEY `account_v2_foreign_organization_id` (`organization_id`),
   CONSTRAINT `account_v2_foreign_organization_id` FOREIGN KEY (`organization_id`) REFERENCES `organization` (`id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
+
+LOCK TABLES `account_v2` WRITE;
+-- Admin account for local development / e2e tests.
+-- Member of the default org with ADMIN role + EDITOR role on the e2e environment.
+INSERT INTO `account_v2` VALUES ('localenv@bucketeer.io', 'localenv', '', 'default', 2, '[{"environment_id":"e2e","role":2}]', 0, 1706092038, 1706092038);
+-- Also member of the e2e org with ADMIN role (no environments in the e2e org).
+INSERT INTO `account_v2` VALUES ('localenv@bucketeer.io', 'localenv', '', 'e2e', 3, '[]', 0, 1706092038, 1706092038);
+UNLOCK TABLES;
 
 --
 -- Table structure for table `admin_account`
@@ -539,4 +548,4 @@ CREATE TABLE `tag` (
   `updated_at` bigint NOT NULL,
   `environment_namespace` varchar(255) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL,
   PRIMARY KEY (`id`,`environment_namespace`)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin; 
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;

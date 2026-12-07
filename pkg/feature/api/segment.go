@@ -27,7 +27,8 @@ import (
 	"github.com/bucketeer-io/bucketeer/v2/pkg/feature/domain"
 	v2fs "github.com/bucketeer-io/bucketeer/v2/pkg/feature/storage/v2"
 	"github.com/bucketeer-io/bucketeer/v2/pkg/log"
-	"github.com/bucketeer-io/bucketeer/v2/pkg/storage/v2/mysql"
+	"github.com/bucketeer-io/bucketeer/v2/pkg/storage/v2/database"
+	"github.com/bucketeer-io/bucketeer/v2/pkg/uuid"
 	accountproto "github.com/bucketeer-io/bucketeer/v2/proto/account"
 	eventproto "github.com/bucketeer-io/bucketeer/v2/proto/event/domain"
 	featureproto "github.com/bucketeer-io/bucketeer/v2/proto/feature"
@@ -47,6 +48,16 @@ func (s *FeatureService) CreateSegment(
 		req.EnvironmentId)
 	if err != nil {
 		return nil, err
+	}
+	if err := generateSegmentRuleIDs(req.Rules); err != nil {
+		s.logger.Error(
+			"Failed to generate segment rule ids",
+			log.FieldsFromIncomingContext(ctx).AddFields(
+				zap.Error(err),
+				zap.String("environmentId", req.EnvironmentId),
+			)...,
+		)
+		return nil, api.NewGRPCStatus(err).Err()
 	}
 	if err := validateCreateSegmentRequest(req); err != nil {
 		s.logger.Info(
@@ -69,7 +80,10 @@ func (s *FeatureService) CreateSegment(
 		)
 		return nil, api.NewGRPCStatus(err).Err()
 	}
-	err = s.mysqlClient.RunInTransactionV2(ctx, func(contextWithTx context.Context, _ mysql.Transaction) error {
+	if len(req.Rules) > 0 {
+		segment.Rules = req.Rules
+	}
+	err = s.dbClient.RunInTransactionV2(ctx, func(contextWithTx context.Context) error {
 		if err := s.segmentStorage.CreateSegment(contextWithTx, segment, req.EnvironmentId); err != nil {
 			s.logger.Error(
 				"Failed to store segment",
@@ -80,24 +94,7 @@ func (s *FeatureService) CreateSegment(
 			)
 			return err
 		}
-		e, err := domainevent.NewEvent(
-			editor,
-			eventproto.Event_SEGMENT,
-			segment.Id,
-			eventproto.Event_SEGMENT_CREATED,
-			&eventproto.SegmentCreatedEvent{
-				Id:          segment.Id,
-				Name:        segment.Name,
-				Description: segment.Description,
-			},
-			req.EnvironmentId,
-			segment.Segment,
-			nil,
-		)
-		if err != nil {
-			return nil
-		}
-		return s.domainPublisher.Publish(ctx, e)
+		return nil
 	})
 	if err != nil {
 		if errors.Is(err, v2fs.ErrSegmentAlreadyExists) {
@@ -108,6 +105,44 @@ func (s *FeatureService) CreateSegment(
 			log.FieldsFromIncomingContext(ctx).AddFields(
 				zap.Error(err),
 				zap.String("environmentId", req.EnvironmentId),
+			)...,
+		)
+		return nil, api.NewGRPCStatus(err).Err()
+	}
+	// Publish only after the transaction commits: consumers such as the
+	// cache refresher re-read MySQL on each event, so publishing inside
+	// the transaction would let them read (and cache) pre-commit state.
+	e, err := domainevent.NewEvent(
+		editor,
+		eventproto.Event_SEGMENT,
+		segment.Id,
+		eventproto.Event_SEGMENT_CREATED,
+		&eventproto.SegmentCreatedEvent{
+			Id:          segment.Id,
+			Name:        segment.Name,
+			Description: segment.Description,
+		},
+		req.EnvironmentId,
+		segment.Segment,
+		nil,
+	)
+	if err != nil {
+		s.logger.Error(
+			"Failed to create domain event",
+			log.FieldsFromIncomingContext(ctx).AddFields(
+				zap.Error(err),
+				zap.String("environmentId", req.EnvironmentId),
+			)...,
+		)
+		return nil, api.NewGRPCStatus(err).Err()
+	}
+	if err := s.domainPublisher.Publish(ctx, e); err != nil {
+		s.logger.Error(
+			"Failed to publish domain event",
+			log.FieldsFromIncomingContext(ctx).AddFields(
+				zap.Error(err),
+				zap.String("environmentId", req.EnvironmentId),
+				zap.Any("event", e),
 			)...,
 		)
 		return nil, api.NewGRPCStatus(err).Err()
@@ -140,8 +175,11 @@ func (s *FeatureService) DeleteSegment(
 	if err := s.checkSegmentInUse(ctx, req.Id, req.EnvironmentId); err != nil {
 		return nil, err
 	}
-	err = s.mysqlClient.RunInTransactionV2(ctx, func(contextWithTx context.Context, _ mysql.Transaction) error {
-		segment, _, err := s.segmentStorage.GetSegment(contextWithTx, req.Id, req.EnvironmentId)
+	var eventPb *eventproto.Event
+	err = s.dbClient.RunInTransactionV2(ctx, func(contextWithTx context.Context) error {
+		// Lock the segment row before any other read, then check that no
+		// serving holdout group references it.
+		segment, _, err := s.segmentStorage.GetSegmentForUpdate(contextWithTx, req.Id, req.EnvironmentId)
 		if err != nil {
 			s.logger.Error(
 				"Failed to get segment",
@@ -152,7 +190,10 @@ func (s *FeatureService) DeleteSegment(
 			)
 			return err
 		}
-		event, err := domainevent.NewEvent(
+		if err := s.ensureSegmentNotLockedByHoldout(contextWithTx, segment.Id, req.EnvironmentId); err != nil {
+			return err
+		}
+		eventPb, err = domainevent.NewEvent(
 			editor,
 			eventproto.Event_SEGMENT,
 			segment.Id,
@@ -165,12 +206,9 @@ func (s *FeatureService) DeleteSegment(
 			segment.Segment, // Previous state: what was deleted
 		)
 		if err != nil {
-			return nil
-		}
-		if err := s.domainPublisher.Publish(ctx, event); err != nil {
 			return err
 		}
-		return s.segmentStorage.DeleteSegment(contextWithTx, segment.Id)
+		return s.segmentStorage.DeleteSegment(contextWithTx, segment.Id, req.EnvironmentId)
 	})
 	if err != nil {
 		if errors.Is(err, v2fs.ErrSegmentNotFound) || errors.Is(err, v2fs.ErrSegmentUnexpectedAffectedRows) {
@@ -184,6 +222,20 @@ func (s *FeatureService) DeleteSegment(
 		)
 		return nil, api.NewGRPCStatus(err).Err()
 	}
+	// Publish only after the transaction commits: consumers such as the
+	// cache refresher act on the event immediately, so publishing inside
+	// the transaction would let them observe pre-commit state.
+	if err := s.domainPublisher.Publish(ctx, eventPb); err != nil {
+		s.logger.Error(
+			"Failed to publish domain event",
+			log.FieldsFromIncomingContext(ctx).AddFields(
+				zap.Error(err),
+				zap.String("environmentId", req.EnvironmentId),
+				zap.Any("event", eventPb),
+			)...,
+		)
+		return nil, api.NewGRPCStatus(err).Err()
+	}
 	return &featureproto.DeleteSegmentResponse{}, nil
 }
 
@@ -191,29 +243,11 @@ func (s *FeatureService) checkSegmentInUse(
 	ctx context.Context,
 	segmentID, environmentId string,
 ) error {
-	featureStorage := v2fs.NewFeatureStorage(s.mysqlClient)
-	filters := []*mysql.FilterV2{
-		{
-			Column:   "deleted",
-			Operator: mysql.OperatorEqual,
-			Value:    false,
-		},
-		{
-			Column:   "feature.environment_id",
-			Operator: mysql.OperatorEqual,
-			Value:    environmentId,
-		},
-	}
-	options := &mysql.ListOptions{
-		Filters:     filters,
-		JSONFilters: nil,
-		Orders:      nil,
-		NullFilters: nil,
-		InFilters:   nil,
-		Limit:       mysql.QueryNoLimit,
-		Offset:      mysql.QueryNoOffset,
-	}
-	features, _, _, err := featureStorage.ListFeatures(ctx, options)
+	deleted := false
+	features, _, _, err := s.featureStorage.ListFeatures(ctx, v2fs.ListFeaturesParams{
+		EnvironmentID: environmentId,
+		Deleted:       &deleted,
+	})
 	if err != nil {
 		s.logger.Error(
 			"Failed to list features",
@@ -271,6 +305,18 @@ func (s *FeatureService) UpdateSegment(
 		)
 		return nil, err
 	}
+	if req.Rules != nil {
+		if err := generateSegmentRuleIDs(req.Rules.Values); err != nil {
+			s.logger.Error(
+				"Failed to generate segment rule ids",
+				log.FieldsFromIncomingContext(ctx).AddFields(
+					zap.Error(err),
+					zap.String("environmentId", req.EnvironmentId),
+				)...,
+			)
+			return nil, api.NewGRPCStatus(err).Err()
+		}
+	}
 	err = validateUpdateSegmentRequest(req)
 	if err != nil {
 		s.logger.Error(
@@ -283,8 +329,11 @@ func (s *FeatureService) UpdateSegment(
 		return nil, err
 	}
 	var updatedSegment *featureproto.Segment
-	err = s.mysqlClient.RunInTransactionV2(ctx, func(contextWithTx context.Context, _ mysql.Transaction) error {
-		segment, _, err := s.segmentStorage.GetSegment(contextWithTx, req.Id, req.EnvironmentId)
+	var eventPb *eventproto.Event
+	err = s.dbClient.RunInTransactionV2(ctx, func(contextWithTx context.Context) error {
+		// Lock the segment row before any other read, then check that no
+		// serving holdout group references it.
+		segment, _, err := s.segmentStorage.GetSegmentForUpdate(contextWithTx, req.Id, req.EnvironmentId)
 		if err != nil {
 			s.logger.Error(
 				"Failed to get segment",
@@ -293,6 +342,9 @@ func (s *FeatureService) UpdateSegment(
 					zap.String("environmentId", req.EnvironmentId),
 				)...,
 			)
+			return err
+		}
+		if err := s.ensureSegmentNotLockedByHoldout(contextWithTx, segment.Id, req.EnvironmentId); err != nil {
 			return err
 		}
 		updated, err := segment.UpdateSegment(req.Name, req.Description)
@@ -306,25 +358,27 @@ func (s *FeatureService) UpdateSegment(
 			)
 			return err
 		}
+		// Absent = unchanged, present = full replacement of the rules list.
+		if req.Rules != nil {
+			updated.UpdateRules(req.Rules.Values)
+		}
 		updatedSegment = updated.Segment
-		e, err := domainevent.NewEvent(
+		eventPb, err = domainevent.NewEvent(
 			editor,
 			eventproto.Event_SEGMENT,
 			req.Id,
-			eventproto.Event_SEGMENT_NAME_CHANGED,
+			eventproto.Event_SEGMENT_UPDATED,
 			&eventproto.SegmentUpdatedEvent{
 				Id:          req.Id,
 				Name:        req.Name,
 				Description: req.Description,
+				Rules:       req.Rules,
 			},
 			req.EnvironmentId,
 			updated.Segment,
 			segment.Segment,
 		)
 		if err != nil {
-			return err
-		}
-		if err := s.domainPublisher.Publish(ctx, e); err != nil {
 			return err
 		}
 		return s.segmentStorage.UpdateSegment(contextWithTx, updated, req.EnvironmentId)
@@ -342,9 +396,103 @@ func (s *FeatureService) UpdateSegment(
 		)
 		return nil, api.NewGRPCStatus(err).Err()
 	}
+	// Publish only after the transaction commits: the cache refresher
+	// re-reads MySQL on each event, so publishing inside the transaction
+	// would let it read the pre-update segment and overwrite the segment
+	// users cache with stale rules.
+	if err := s.domainPublisher.Publish(ctx, eventPb); err != nil {
+		s.logger.Error(
+			"Failed to publish domain event",
+			log.FieldsFromIncomingContext(ctx).AddFields(
+				zap.Error(err),
+				zap.String("environmentId", req.EnvironmentId),
+				zap.Any("event", eventPb),
+			)...,
+		)
+		return nil, api.NewGRPCStatus(err).Err()
+	}
+	// Refresh the segment users cache so evaluation and server SDK sync paths
+	// pick up the rule change without waiting for the batch cacher.
+	// The cache refresh is best effort: on failure the batch cacher will
+	// eventually refresh the entry.
+	if req.Rules != nil {
+		s.refreshSegmentUsersCache(ctx, updatedSegment, req.EnvironmentId)
+	}
 	return &featureproto.UpdateSegmentResponse{
 		Segment: updatedSegment,
 	}, nil
+}
+
+// refreshSegmentUsersCache updates the cached SegmentUsers entry with the
+// latest user list and rules so the change propagates immediately.
+func (s *FeatureService) refreshSegmentUsersCache(
+	ctx context.Context,
+	segment *featureproto.Segment,
+	environmentId string,
+) {
+	// The user list is always loaded from storage: reusing the cached list
+	// could write back a stale user list with a fresh updated_at when a
+	// concurrent user upload or the batch cacher updates the entry.
+	// UpdateSegment is a rare admin operation, so the extra read is fine.
+	users, err := s.segmentStorage.ListSegmentUsersBySegment(ctx, segment.Id, environmentId)
+	if err != nil {
+		s.logger.Error(
+			"Failed to list segment users for cache refresh",
+			log.FieldsFromIncomingContext(ctx).AddFields(
+				zap.Error(err),
+				zap.String("environmentId", environmentId),
+				zap.String("segmentId", segment.Id),
+			)...,
+		)
+		return
+	}
+	segmentUsers := &featureproto.SegmentUsers{
+		SegmentId: segment.Id,
+		Users:     users,
+		Rules:     segment.Rules,
+		UpdatedAt: segment.UpdatedAt,
+	}
+	if err := s.segmentUsersCache.Put(segmentUsers, environmentId); err != nil {
+		s.logger.Error(
+			"Failed to refresh segment users cache",
+			log.FieldsFromIncomingContext(ctx).AddFields(
+				zap.Error(err),
+				zap.String("environmentId", environmentId),
+				zap.String("segmentId", segment.Id),
+			)...,
+		)
+	}
+}
+
+// generateSegmentRuleIDs assigns a uuid to every rule and clause
+// that doesn't have an id yet. Ids provided by the caller are kept
+// and validated later by validateSegmentRules.
+func generateSegmentRuleIDs(rules []*featureproto.Rule) error {
+	for _, rule := range rules {
+		if rule == nil {
+			continue
+		}
+		if rule.Id == "" {
+			id, err := uuid.NewUUID()
+			if err != nil {
+				return err
+			}
+			rule.Id = id.String()
+		}
+		for _, clause := range rule.Clauses {
+			if clause == nil {
+				continue
+			}
+			if clause.Id == "" {
+				id, err := uuid.NewUUID()
+				if err != nil {
+					return err
+				}
+				clause.Id = id.String()
+			}
+		}
+	}
+	return nil
 }
 
 func (s *FeatureService) GetSegment(
@@ -424,69 +572,36 @@ func (s *FeatureService) ListSegments(
 		)
 		return nil, err
 	}
-	filters := []*mysql.FilterV2{
-		{
-			Column:   "seg.deleted",
-			Operator: mysql.OperatorEqual,
-			Value:    false,
-		},
-		{
-			Column:   "seg.environment_id",
-			Operator: mysql.OperatorEqual,
-			Value:    req.EnvironmentId,
-		},
-	}
+	var status *int32
 	if req.Status != nil {
-		filters = append(filters, &mysql.FilterV2{
-			Column:   "seg.status",
-			Operator: mysql.OperatorEqual,
-			Value:    req.Status.Value,
-		})
-	}
-	var searchQuery *mysql.SearchQuery
-	if req.SearchKeyword != "" {
-		searchQuery = &mysql.SearchQuery{
-			Columns: []string{"seg.name", "seg.description"},
-			Keyword: req.SearchKeyword,
-		}
-	}
-	orders, err := s.newSegmentListOrders(req.OrderBy, req.OrderDirection)
-	if err != nil {
-		s.logger.Error(
-			"Invalid argument",
-			log.FieldsFromIncomingContext(ctx).AddFields(zap.Error(err))...,
-		)
-		return nil, err
-	}
-	limit := int(req.PageSize)
-	cursor := req.Cursor
-	if cursor == "" {
-		cursor = "0"
-	}
-	offset, err := strconv.Atoi(cursor)
-	if err != nil {
-		return nil, statusInvalidCursor.Err()
+		v := req.Status.Value
+		status = &v
 	}
 	var isInUseStatus *bool
 	if req.IsInUseStatus != nil {
 		isInUseStatus = &req.IsInUseStatus.Value
 	}
-	options := &mysql.ListOptions{
-		Limit:       limit,
-		Offset:      offset,
-		Filters:     filters,
-		NullFilters: nil,
-		JSONFilters: nil,
-		InFilters:   nil,
-		SearchQuery: searchQuery,
-		Orders:      orders,
+	params := v2fs.ListSegmentsParams{
+		PageSize:       req.PageSize,
+		Cursor:         req.Cursor,
+		EnvironmentID:  req.EnvironmentId,
+		Status:         status,
+		SearchKeyword:  req.SearchKeyword,
+		IsInUseStatus:  isInUseStatus,
+		OrderBy:        req.OrderBy,
+		OrderDirection: req.OrderDirection,
 	}
 	segments, nextCursor, totalCount, featureIDsMap, err := s.segmentStorage.ListSegments(
 		ctx,
-		options,
-		isInUseStatus,
+		params,
 	)
 	if err != nil {
+		if errors.Is(err, v2fs.ErrInvalidListSegmentsCursor) {
+			return nil, statusInvalidCursor.Err()
+		}
+		if errors.Is(err, v2fs.ErrInvalidListSegmentsOrderBy) {
+			return nil, statusInvalidOrderBy.Err()
+		}
 		s.logger.Error(
 			"Failed to list segments",
 			log.FieldsFromIncomingContext(ctx).AddFields(
@@ -516,33 +631,6 @@ func (s *FeatureService) ListSegments(
 		Cursor:     strconv.Itoa(nextCursor),
 		TotalCount: totalCount,
 	}, nil
-}
-
-func (s *FeatureService) newSegmentListOrders(
-	orderBy featureproto.ListSegmentsRequest_OrderBy,
-	orderDirection featureproto.ListSegmentsRequest_OrderDirection,
-) ([]*mysql.Order, error) {
-	var column string
-	switch orderBy {
-	case featureproto.ListSegmentsRequest_DEFAULT,
-		featureproto.ListSegmentsRequest_NAME:
-		column = "seg.name"
-	case featureproto.ListSegmentsRequest_CREATED_AT:
-		column = "seg.created_at"
-	case featureproto.ListSegmentsRequest_UPDATED_AT:
-		column = "seg.updated_at"
-	case featureproto.ListSegmentsRequest_USERS:
-		column = "seg.included_user_count"
-	case featureproto.ListSegmentsRequest_CONNECTIONS:
-		column = "feature_ids"
-	default:
-		return nil, statusInvalidOrderBy.Err()
-	}
-	direction := mysql.OrderDirectionAsc
-	if orderDirection == featureproto.ListSegmentsRequest_DESC {
-		direction = mysql.OrderDirectionDesc
-	}
-	return []*mysql.Order{mysql.NewOrder(column, direction)}, nil
 }
 
 func (s *FeatureService) injectFeaturesIntoSegments(
@@ -582,10 +670,12 @@ func (s *FeatureService) listAllFeatures(
 ) (map[string]*featureproto.Feature, error) {
 	fs, _, _, err := s.listFeatures(
 		ctx,
-		mysql.QueryNoLimit,
+		database.QueryNoLimit,
 		"",
 		nil,
 		"",
+		nil,
+		nil,
 		nil,
 		nil,
 		nil,

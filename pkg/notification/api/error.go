@@ -16,58 +16,71 @@ package api
 
 import (
 	"github.com/bucketeer-io/bucketeer/v2/pkg/api/api"
-	err "github.com/bucketeer-io/bucketeer/v2/pkg/error"
+	bkterr "github.com/bucketeer-io/bucketeer/v2/pkg/error"
 )
 
 var (
-	statusIDRequired = api.NewGRPCStatus(
-		err.NewErrorInvalidArgEmpty(err.NotificationPackageName, "id must be specified", "ID"),
-	)
-	statusNameRequired = api.NewGRPCStatus(
-		err.NewErrorInvalidArgEmpty(err.NotificationPackageName, "name must be specified", "Name"),
-	)
-	statusSourceTypesRequired = api.NewGRPCStatus(err.NewErrorInvalidArgEmpty(
-		err.NotificationPackageName,
-		"notification types must be specified",
-		"NotificationType",
-	))
-	statusUnknownRecipient = api.NewGRPCStatus(
-		err.NewErrorInvalidArgUnknown(err.NotificationPackageName, "unknown recipient", "NotificationRecipient"),
-	)
-	statusRecipientRequired = api.NewGRPCStatus(err.NewErrorInvalidArgEmpty(
-		err.NotificationPackageName,
-		"recipient must be specified",
-		"NotificationRecipient",
-	))
-	statusSlackRecipientRequired = api.NewGRPCStatus(err.NewErrorInvalidArgEmpty(
-		err.NotificationPackageName,
-		"slack recipient must be specified",
-		"NotificationSlackRecipient",
-	))
-	statusSlackRecipientWebhookURLRequired = api.NewGRPCStatus(err.NewErrorInvalidArgEmpty(
-		err.NotificationPackageName,
-		"webhook URL must be specified",
-		"WebhookURL",
-	))
-	statusInvalidCursor = api.NewGRPCStatus(
-		err.NewErrorInvalidArgNotMatchFormat(err.NotificationPackageName, "cursor is invalid", "Cursor"),
-	)
-	statusNoCommand = api.NewGRPCStatus(
-		err.NewErrorInvalidArgEmpty(err.NotificationPackageName, "no command", "Command"),
-	)
-	statusInvalidOrderBy = api.NewGRPCStatus(
-		err.NewErrorInvalidArgNotMatchFormat(err.NotificationPackageName, "order_by is invalid", "OrderBy"),
-	)
-	statusNotFound = api.NewGRPCStatus(
-		err.NewErrorNotFound(err.NotificationPackageName, "not found", "Notification"),
-	)
-	statusAlreadyExists = api.NewGRPCStatus(
-		err.NewErrorAlreadyExists(err.NotificationPackageName, "already exists"),
-	)
 	statusUnauthenticated = api.NewGRPCStatus(
-		err.NewErrorUnauthenticated(err.NotificationPackageName, "unauthenticated"),
-	)
+		bkterr.NewErrorUnauthenticated(bkterr.NotificationPackageName, "unauthenticated"))
 	statusPermissionDenied = api.NewGRPCStatus(
-		err.NewErrorPermissionDenied(err.NotificationPackageName, "permission denied"),
-	)
+		bkterr.NewErrorPermissionDenied(bkterr.NotificationPackageName, "permission denied"))
+	statusLocalizationRequired = api.NewGRPCStatus(
+		bkterr.NewErrorInvalidArgEmpty(
+			bkterr.NotificationPackageName,
+			"at least one localization must be specified",
+			"Localizations"))
+	statusLanguageRequired = api.NewGRPCStatus(
+		bkterr.NewErrorInvalidArgEmpty(
+			bkterr.NotificationPackageName,
+			"language must be specified",
+			"Language"))
+	statusDuplicatedLanguage = api.NewGRPCStatus(
+		bkterr.NewErrorInvalidArgDuplicated(
+			bkterr.NotificationPackageName,
+			"language is duplicated",
+			"Language"))
+	statusTitleRequired = api.NewGRPCStatus(
+		bkterr.NewErrorInvalidArgEmpty(
+			bkterr.NotificationPackageName,
+			"title must be specified",
+			"Title"))
+	statusContentRequired = api.NewGRPCStatus(
+		bkterr.NewErrorInvalidArgEmpty(
+			bkterr.NotificationPackageName,
+			"content must be specified",
+			"Content"))
+	statusNotificationAlreadyExists = api.NewGRPCStatus(
+		bkterr.NewErrorAlreadyExists(bkterr.NotificationPackageName, "already exists"))
+	statusNotificationIDRequired = api.NewGRPCStatus(
+		bkterr.NewErrorInvalidArgEmpty(
+			bkterr.NotificationPackageName,
+			"notification id must be specified",
+			"Id"))
+	statusNotificationIDsRequired = api.NewGRPCStatus(
+		bkterr.NewErrorInvalidArgEmpty(
+			bkterr.NotificationPackageName,
+			"at least one notification id must be specified",
+			"Ids"))
+	statusTooManyNotificationIDs = api.NewGRPCStatus(
+		bkterr.NewErrorExceededMax(
+			bkterr.NotificationPackageName,
+			"too many notification ids",
+			"Ids", maxNotificationPageSize))
+	statusNotificationNotFound = api.NewGRPCStatus(
+		bkterr.NewErrorNotFound(bkterr.NotificationPackageName, "not found", "Notification"))
+	statusNotificationAlreadyPublished = api.NewGRPCStatus(
+		bkterr.NewErrorFailedPrecondition(
+			bkterr.NotificationPackageName,
+			"notification is already published").
+			WithMessageKey("NotificationAlreadyPublished"))
+	statusInvalidCursor = api.NewGRPCStatus(
+		bkterr.NewErrorInvalidArgNotMatchFormat(
+			bkterr.NotificationPackageName,
+			"cursor is invalid",
+			"Cursor"))
+	statusInvalidOrderBy = api.NewGRPCStatus(
+		bkterr.NewErrorInvalidArgNotMatchFormat(
+			bkterr.NotificationPackageName,
+			"order_by is invalid",
+			"OrderBy"))
 )

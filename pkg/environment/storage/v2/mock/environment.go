@@ -16,7 +16,7 @@ import (
 	gomock "go.uber.org/mock/gomock"
 
 	domain "github.com/bucketeer-io/bucketeer/v2/pkg/environment/domain"
-	mysql "github.com/bucketeer-io/bucketeer/v2/pkg/storage/v2/mysql"
+	v2 "github.com/bucketeer-io/bucketeer/v2/pkg/environment/storage/v2"
 	environment "github.com/bucketeer-io/bucketeer/v2/proto/environment"
 )
 
@@ -72,32 +72,32 @@ func (mr *MockEnvironmentStorageMockRecorder) CreateEnvironmentV2(ctx, e any) *g
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "CreateEnvironmentV2", reflect.TypeOf((*MockEnvironmentStorage)(nil).CreateEnvironmentV2), ctx, e)
 }
 
-// DeleteEnvironmentV2 mocks base method.
-func (m *MockEnvironmentStorage) DeleteEnvironmentV2(ctx context.Context, whereParts []mysql.WherePart) error {
+// DeleteEnvironmentsV2 mocks base method.
+func (m *MockEnvironmentStorage) DeleteEnvironmentsV2(ctx context.Context, ids []string) error {
 	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "DeleteEnvironmentV2", ctx, whereParts)
+	ret := m.ctrl.Call(m, "DeleteEnvironmentsV2", ctx, ids)
 	ret0, _ := ret[0].(error)
 	return ret0
 }
 
-// DeleteEnvironmentV2 indicates an expected call of DeleteEnvironmentV2.
-func (mr *MockEnvironmentStorageMockRecorder) DeleteEnvironmentV2(ctx, whereParts any) *gomock.Call {
+// DeleteEnvironmentsV2 indicates an expected call of DeleteEnvironmentsV2.
+func (mr *MockEnvironmentStorageMockRecorder) DeleteEnvironmentsV2(ctx, ids any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "DeleteEnvironmentV2", reflect.TypeOf((*MockEnvironmentStorage)(nil).DeleteEnvironmentV2), ctx, whereParts)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "DeleteEnvironmentsV2", reflect.TypeOf((*MockEnvironmentStorage)(nil).DeleteEnvironmentsV2), ctx, ids)
 }
 
 // DeleteTargetFromEnvironmentV2 mocks base method.
-func (m *MockEnvironmentStorage) DeleteTargetFromEnvironmentV2(ctx context.Context, environmentID, targetID string) error {
+func (m *MockEnvironmentStorage) DeleteTargetFromEnvironmentV2(ctx context.Context, environmentID, target string) error {
 	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "DeleteTargetFromEnvironmentV2", ctx, environmentID, targetID)
+	ret := m.ctrl.Call(m, "DeleteTargetFromEnvironmentV2", ctx, environmentID, target)
 	ret0, _ := ret[0].(error)
 	return ret0
 }
 
 // DeleteTargetFromEnvironmentV2 indicates an expected call of DeleteTargetFromEnvironmentV2.
-func (mr *MockEnvironmentStorageMockRecorder) DeleteTargetFromEnvironmentV2(ctx, environmentID, targetID any) *gomock.Call {
+func (mr *MockEnvironmentStorageMockRecorder) DeleteTargetFromEnvironmentV2(ctx, environmentID, target any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "DeleteTargetFromEnvironmentV2", reflect.TypeOf((*MockEnvironmentStorage)(nil).DeleteTargetFromEnvironmentV2), ctx, environmentID, targetID)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "DeleteTargetFromEnvironmentV2", reflect.TypeOf((*MockEnvironmentStorage)(nil).DeleteTargetFromEnvironmentV2), ctx, environmentID, target)
 }
 
 // GetEnvironmentV2 mocks base method.
@@ -131,9 +131,9 @@ func (mr *MockEnvironmentStorageMockRecorder) ListAutoArchiveEnabledEnvironments
 }
 
 // ListEnvironmentsV2 mocks base method.
-func (m *MockEnvironmentStorage) ListEnvironmentsV2(ctx context.Context, options *mysql.ListOptions) ([]*environment.EnvironmentV2, int, int64, error) {
+func (m *MockEnvironmentStorage) ListEnvironmentsV2(ctx context.Context, params v2.ListEnvironmentsV2Params) ([]*environment.EnvironmentV2, int, int64, error) {
 	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "ListEnvironmentsV2", ctx, options)
+	ret := m.ctrl.Call(m, "ListEnvironmentsV2", ctx, params)
 	ret0, _ := ret[0].([]*environment.EnvironmentV2)
 	ret1, _ := ret[1].(int)
 	ret2, _ := ret[2].(int64)
@@ -142,9 +142,9 @@ func (m *MockEnvironmentStorage) ListEnvironmentsV2(ctx context.Context, options
 }
 
 // ListEnvironmentsV2 indicates an expected call of ListEnvironmentsV2.
-func (mr *MockEnvironmentStorageMockRecorder) ListEnvironmentsV2(ctx, options any) *gomock.Call {
+func (mr *MockEnvironmentStorageMockRecorder) ListEnvironmentsV2(ctx, params any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ListEnvironmentsV2", reflect.TypeOf((*MockEnvironmentStorage)(nil).ListEnvironmentsV2), ctx, options)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ListEnvironmentsV2", reflect.TypeOf((*MockEnvironmentStorage)(nil).ListEnvironmentsV2), ctx, params)
 }
 
 // UpdateEnvironmentV2 mocks base method.

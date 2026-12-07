@@ -7,7 +7,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/golang/protobuf/ptypes/wrappers"
 	"github.com/google/uuid"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -19,27 +18,33 @@ import (
 	"github.com/bucketeer-io/bucketeer/v2/proto/auditlog"
 	eventproto "github.com/bucketeer-io/bucketeer/v2/proto/event/domain"
 	"github.com/bucketeer-io/bucketeer/v2/proto/feature"
+	"github.com/bucketeer-io/bucketeer/v2/test/e2e/util"
 )
 
 const (
 	timeout                  = 60 * time.Second
 	sleepTimeBetweenRequests = 10 * time.Second
 	maxRetries               = 15
+	deadlockRetryAttempts    = 3
 )
 
 var (
-	webGatewayAddr   = flag.String("web-gateway-addr", "", "Web gateway endpoint address")
-	webGatewayPort   = flag.Int("web-gateway-port", 443, "Web gateway endpoint port")
-	webGatewayCert   = flag.String("web-gateway-cert", "", "Web gateway crt file")
-	apiKeyPath       = flag.String("api-key", "", "Client SDK API key for api-gateway")
-	apiKeyServerPath = flag.String("api-key-server", "", "Server SDK API key for api-gateway")
-	gatewayAddr      = flag.String("gateway-addr", "", "Gateway endpoint address")
-	gatewayPort      = flag.Int("gateway-port", 443, "Gateway endpoint port")
-	gatewayCert      = flag.String("gateway-cert", "", "Gateway crt file")
-	serviceTokenPath = flag.String("service-token", "", "Service token path")
-	environmentID    = flag.String("environment-id", "", "Environment id")
-	organizationID   = flag.String("organization-id", "", "Organization ID")
-	testID           = flag.String("test-id", "", "test ID")
+	webGatewayAddr                 = flag.String("web-gateway-addr", "", "Web gateway endpoint address")
+	webGatewayPort                 = flag.Int("web-gateway-port", 443, "Web gateway endpoint port")
+	webGatewayCert                 = flag.String("web-gateway-cert", "", "Web gateway crt file")
+	apiKeyPath                     = flag.String("api-key", "", "Client SDK API key for api-gateway")
+	apiKeyServerPath               = flag.String("api-key-server", "", "Server SDK API key for api-gateway")
+	gatewayAddr                    = flag.String("gateway-addr", "", "Gateway endpoint address")
+	gatewayPort                    = flag.Int("gateway-port", 443, "Gateway endpoint port")
+	gatewayCert                    = flag.String("gateway-cert", "", "Gateway crt file")
+	sysAdminAccessTokenPath        = flag.String("sys-admin-access-token", "", "System admin access token path")
+	orgOwnerDefaultAccessTokenPath = flag.String("org-owner-default-access-token", "", "Organization admin access token path")
+	orgOwnerE2EAccessTokenPath     = flag.String("org-owner-e2e-access-token", "", "Organization admin (e2e org) access token path")
+	envEditorAccessTokenPath       = flag.String("env-editor-access-token", "", "Environment editor access token path")
+	envViewerAccessTokenPath       = flag.String("env-viewer-access-token", "", "Environment viewer access token path")
+	environmentID                  = flag.String("environment-id", "", "Environment id")
+	organizationID                 = flag.String("organization-id", "", "Organization ID")
+	testID                         = flag.String("test-id", "", "test ID")
 )
 
 func TestListAndGetAuditLog(t *testing.T) {
@@ -52,7 +57,7 @@ func TestListAndGetAuditLog(t *testing.T) {
 	createFeatureNoCmd(t, featureClient, req)
 	t.Logf("Created feature with ID: %s", req.Id)
 
-	auditlogClient := newAuditLogClient(t)
+	auditlogClient := newAuditLogClient(t, *orgOwnerDefaultAccessTokenPath)
 
 	// Use time filtering to avoid scanning the entire table
 	// This dramatically improves query performance
@@ -136,24 +141,6 @@ func TestListAndGetAuditLog(t *testing.T) {
 		t.Fatal("GetAuditLog ID error")
 	}
 
-	listAdminResp, err := listAdminAuditLogsWithRetry(t, auditlogClient, &auditlog.ListAdminAuditLogsRequest{
-		EntityType:     wrapperspb.Int32(int32(eventproto.Event_FEATURE)),
-		PageSize:       10,
-		Cursor:         "0",
-		OrderBy:        auditlog.ListAdminAuditLogsRequest_TIMESTAMP,
-		OrderDirection: auditlog.ListAdminAuditLogsRequest_DESC,
-	})
-	if err != nil {
-		t.Fatal("Failed to list admin audit logs", err)
-	}
-	if len(listAdminResp.AuditLogs) > 10 {
-		t.Fatal("ListAdminAuditLogs page size error")
-	}
-	for i := 1; i < len(listAdminResp.AuditLogs); i++ {
-		if listAdminResp.AuditLogs[i].Timestamp > listAdminResp.AuditLogs[i-1].Timestamp {
-			t.Fatal("ListAdminAuditLogs order error")
-		}
-	}
 }
 
 func newFeatureID(t *testing.T) string {
@@ -174,9 +161,18 @@ func newUUID(t *testing.T) string {
 
 func createFeatureNoCmd(t *testing.T, client featureclient.Client, req *feature.CreateFeatureRequest) {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), timeout)
-	defer cancel()
-	if _, err := client.CreateFeature(ctx, req); err != nil {
+	for i := 0; i < deadlockRetryAttempts; i++ {
+		ctx, cancel := context.WithTimeout(context.Background(), timeout)
+		_, err := client.CreateFeature(ctx, req)
+		cancel()
+		if err == nil {
+			return
+		}
+		if i < deadlockRetryAttempts-1 && util.IsDeadlockError(err) {
+			t.Logf("Retrying createFeature (attempt %d/%d) for %s: %v", i+1, deadlockRetryAttempts, req.Id, err)
+			time.Sleep(time.Duration(i+1) * time.Second)
+			continue
+		}
 		t.Fatal(err)
 	}
 }
@@ -214,14 +210,14 @@ func newCreateFeatureReq(featureID string) *feature.CreateFeatureRequest {
 			"e2e-test-tag-2",
 			"e2e-test-tag-3",
 		},
-		DefaultOnVariationIndex:  &wrappers.Int32Value{Value: int32(0)},
-		DefaultOffVariationIndex: &wrappers.Int32Value{Value: int32(1)},
+		DefaultOnVariationIndex:  &wrapperspb.Int32Value{Value: int32(0)},
+		DefaultOffVariationIndex: &wrapperspb.Int32Value{Value: int32(1)},
 	}
 }
 
 func newFeatureClient(t *testing.T) featureclient.Client {
 	t.Helper()
-	creds, err := client.NewPerRPCCredentials(*serviceTokenPath)
+	creds, err := client.NewPerRPCCredentials(*orgOwnerDefaultAccessTokenPath)
 	if err != nil {
 		t.Fatal("Failed to create RPC credentials:", err)
 	}
@@ -238,9 +234,9 @@ func newFeatureClient(t *testing.T) featureclient.Client {
 	return featureClient
 }
 
-func newAuditLogClient(t *testing.T) auditlogclient.Client {
+func newAuditLogClient(t *testing.T, tokenPath string) auditlogclient.Client {
 	t.Helper()
-	creds, err := client.NewPerRPCCredentials(*serviceTokenPath)
+	creds, err := client.NewPerRPCCredentials(tokenPath)
 	if err != nil {
 		t.Fatal("Failed to create RPC credentials:", err)
 	}
@@ -320,48 +316,6 @@ func getAuditLogWithRetry(
 		}
 		if i == maxRetries-1 {
 			return nil, fmt.Errorf("Failed to get audit log after %d retries: %w", maxRetries, err)
-		}
-		st, _ := status.FromError(err)
-		if st.Code() == codes.Unavailable ||
-			st.Code() == codes.Internal ||
-			st.Code() == codes.DeadlineExceeded ||
-			st.Code() == codes.Canceled {
-			fmt.Printf("Retry %d/%d: %s (code: %s). Retrying in %.0f seconds.\n",
-				i+1,
-				maxRetries,
-				st.Message(),
-				st.Code().String(),
-				sleepTimeBetweenRequests.Seconds(),
-			)
-			time.Sleep(sleepTimeBetweenRequests)
-			continue
-		}
-		return nil, err
-	}
-	return nil, fmt.Errorf("Unexpected error: max retries reached")
-}
-
-func listAdminAuditLogsWithRetry(
-	t *testing.T,
-	client auditlogclient.Client,
-	req *auditlog.ListAdminAuditLogsRequest,
-) (*auditlog.ListAdminAuditLogsResponse, error) {
-	t.Helper()
-
-	for i := range maxRetries {
-		// Wrap in anonymous function to ensure proper defer cleanup per iteration
-		resp, err := func() (*auditlog.ListAdminAuditLogsResponse, error) {
-			ctx, cancel := context.WithTimeout(context.Background(), timeout)
-			defer cancel() // This will run at the end of this anonymous function
-
-			return client.ListAdminAuditLogs(ctx, req)
-		}()
-
-		if err == nil {
-			return resp, nil
-		}
-		if i == maxRetries-1 {
-			return nil, fmt.Errorf("Failed to list admin audit logs after %d retries: %w", maxRetries, err)
 		}
 		st, _ := status.FromError(err)
 		if st.Code() == codes.Unavailable ||

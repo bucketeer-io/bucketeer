@@ -21,16 +21,16 @@ import (
 	"fmt"
 	"strconv"
 
-	pb "github.com/golang/protobuf/proto"
 	"github.com/jinzhu/copier"
 	"go.uber.org/zap"
+	pb "google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/types/known/wrapperspb"
 
 	"github.com/bucketeer-io/bucketeer/v2/pkg/api/api"
 	domainevent "github.com/bucketeer-io/bucketeer/v2/pkg/domainevent/domain"
 	"github.com/bucketeer-io/bucketeer/v2/pkg/feature/domain"
 	v2fs "github.com/bucketeer-io/bucketeer/v2/pkg/feature/storage/v2"
 	"github.com/bucketeer-io/bucketeer/v2/pkg/log"
-	"github.com/bucketeer-io/bucketeer/v2/pkg/storage/v2/mysql"
 	accountproto "github.com/bucketeer-io/bucketeer/v2/proto/account"
 	eventproto "github.com/bucketeer-io/bucketeer/v2/proto/event/domain"
 	featureproto "github.com/bucketeer-io/bucketeer/v2/proto/feature"
@@ -84,10 +84,12 @@ func (s *FeatureService) CreateFlagTrigger(
 		return nil, err
 	}
 	var event *eventproto.Event
-	err = s.mysqlClient.RunInTransactionV2(ctx, func(contextWithTx context.Context, _ mysql.Transaction) error {
+	err = s.dbClient.RunInTransactionV2(ctx, func(contextWithTx context.Context) error {
 		if err := flagTrigger.GenerateToken(); err != nil {
 			return err
 		}
+		// The token is returned once, in the response URL. It is kept out of
+		// the event and its entity data so it never reaches the audit log.
 		event, err = domainevent.NewEvent(
 			editor,
 			eventproto.Event_FLAG_TRIGGER,
@@ -99,13 +101,12 @@ func (s *FeatureService) CreateFlagTrigger(
 				Type:          flagTrigger.Type,
 				Action:        flagTrigger.Action,
 				Description:   flagTrigger.Description,
-				Token:         flagTrigger.Token,
 				CreatedAt:     flagTrigger.CreatedAt,
 				UpdatedAt:     flagTrigger.UpdatedAt,
 				EnvironmentId: flagTrigger.EnvironmentId,
 			},
 			request.EnvironmentId,
-			flagTrigger,
+			flagTrigger.WithoutToken(),
 			nil,
 		)
 		if err != nil {
@@ -156,7 +157,7 @@ func (s *FeatureService) UpdateFlagTrigger(
 	}
 	var event *eventproto.Event
 	var resetURL string
-	err = s.mysqlClient.RunInTransactionV2(ctx, func(contextWithTx context.Context, _ mysql.Transaction) error {
+	err = s.dbClient.RunInTransactionV2(ctx, func(contextWithTx context.Context) error {
 		flagTrigger, err := s.flagTriggerStorage.GetFlagTrigger(
 			contextWithTx,
 			request.Id,
@@ -189,8 +190,8 @@ func (s *FeatureService) UpdateFlagTrigger(
 				Disabled:    request.Disabled,
 			},
 			request.EnvironmentId,
-			updated,
-			flagTrigger,
+			updated.WithoutToken(),
+			flagTrigger.WithoutToken(),
 		)
 		if err != nil {
 			return err
@@ -239,7 +240,7 @@ func (s *FeatureService) DeleteFlagTrigger(
 		return nil, err
 	}
 	var event *eventproto.Event
-	err = s.mysqlClient.RunInTransactionV2(ctx, func(contextWithTx context.Context, _ mysql.Transaction) error {
+	err = s.dbClient.RunInTransactionV2(ctx, func(contextWithTx context.Context) error {
 		flagTrigger, err := s.flagTriggerStorage.GetFlagTrigger(
 			contextWithTx,
 			request.Id,
@@ -266,8 +267,8 @@ func (s *FeatureService) DeleteFlagTrigger(
 				EnvironmentId: flagTrigger.EnvironmentId,
 			},
 			request.EnvironmentId,
-			nil,         // Current state: entity no longer exists
-			flagTrigger, // Previous state: what was deleted
+			nil,                        // Current state: entity no longer exists
+			flagTrigger.WithoutToken(), // Previous state: what was deleted
 		)
 		if err != nil {
 			return err
@@ -355,46 +356,31 @@ func (s *FeatureService) ListFlagTriggers(
 		)
 		return nil, err
 	}
-	filters := []*mysql.FilterV2{
-		{
-			Column:   "feature_id",
-			Operator: mysql.OperatorEqual,
-			Value:    request.FeatureId,
-		},
-		{
-			Column:   "environment_id",
-			Operator: mysql.OperatorEqual,
-			Value:    request.EnvironmentId,
-		},
-	}
-	orders, err := s.newListFlagTriggerOrders(request.OrderBy, request.OrderDirection)
-	if err != nil {
-		s.logger.Error(
-			"Failed to create order",
-			log.FieldsFromIncomingContext(ctx).AddFields(zap.Error(err))...,
-		)
-		return nil, err
-	}
-	limit := int(request.PageSize)
 	cursor := request.Cursor
 	if cursor == "" {
 		cursor = "0"
 	}
-	offset, err := strconv.Atoi(cursor)
+	flagTriggers, nextOffset, totalCount, err := s.flagTriggerStorage.ListFlagTriggers(ctx, v2fs.ListFlagTriggersParams{
+		FeatureID:      request.FeatureId,
+		EnvironmentID:  request.EnvironmentId,
+		OrderBy:        request.OrderBy,
+		OrderDirection: request.OrderDirection,
+		PageSize:       int(request.PageSize),
+		Cursor:         cursor,
+	})
 	if err != nil {
-		return nil, statusInvalidCursor.Err()
+		s.logger.Error(
+			"Failed to list flag triggers",
+			log.FieldsFromIncomingContext(ctx).AddFields(
+				zap.Error(err),
+				zap.String("environmentId", request.EnvironmentId),
+			)...,
+		)
+		if errors.Is(err, v2fs.ErrInvalidListFlagTriggersOrderBy) {
+			return nil, statusInvalidOrderBy.Err()
+		}
+		return nil, s.reportInternalServerError(ctx, err, request.EnvironmentId)
 	}
-	options := &mysql.ListOptions{
-		Limit:       limit,
-		Offset:      offset,
-		Orders:      orders,
-		Filters:     filters,
-		NullFilters: nil,
-		JSONFilters: nil,
-		InFilters:   nil,
-		SearchQuery: nil,
-	}
-	flagTriggers, nextOffset, totalCount, _ := s.flagTriggerStorage.ListFlagTriggers(ctx, options)
 	triggerWithUrls := make([]*featureproto.ListFlagTriggersResponse_FlagTriggerWithUrl, 0, len(flagTriggers))
 	for _, trigger := range flagTriggers {
 		triggerURL := s.generateTriggerURL(ctx, trigger.Token, true)
@@ -408,28 +394,6 @@ func (s *FeatureService) ListFlagTriggers(
 		FlagTriggers: triggerWithUrls,
 		Cursor:       strconv.Itoa(nextOffset),
 		TotalCount:   totalCount,
-	}, nil
-}
-
-func (s *FeatureService) newListFlagTriggerOrders(
-	orderBy featureproto.ListFlagTriggersRequest_OrderBy,
-	orderDirection featureproto.ListFlagTriggersRequest_OrderDirection,
-) ([]*mysql.Order, error) {
-	var column string
-	switch orderBy {
-	case featureproto.ListFlagTriggersRequest_DEFAULT, featureproto.ListFlagTriggersRequest_CREATED_AT:
-		column = "created_at"
-	case featureproto.ListFlagTriggersRequest_UPDATED_AT:
-		column = "updated_at"
-	default:
-		return nil, statusInvalidOrderBy.Err()
-	}
-	direction := mysql.OrderDirectionAsc
-	if orderDirection == featureproto.ListFlagTriggersRequest_DESC {
-		direction = mysql.OrderDirectionDesc
-	}
-	return []*mysql.Order{
-		mysql.NewOrder(column, direction),
 	}, nil
 }
 
@@ -512,7 +476,7 @@ func (s *FeatureService) updateTriggerUsageInfo(
 	flagTrigger *domain.FlagTrigger,
 ) error {
 	var event *eventproto.Event
-	err := s.mysqlClient.RunInTransactionV2(ctx, func(contextWithTx context.Context, _ mysql.Transaction) error {
+	err := s.dbClient.RunInTransactionV2(ctx, func(contextWithTx context.Context) error {
 		prev := &domain.FlagTrigger{}
 		if err := copier.Copy(prev, flagTrigger); err != nil {
 			return err
@@ -534,8 +498,8 @@ func (s *FeatureService) updateTriggerUsageInfo(
 				EnvironmentId:   flagTrigger.EnvironmentId,
 			},
 			flagTrigger.EnvironmentId,
-			flagTrigger,
-			prev,
+			flagTrigger.WithoutToken(),
+			prev.WithoutToken(),
 		)
 		if err != nil {
 			return err
@@ -577,23 +541,38 @@ func (s *FeatureService) updateEnableFeature(
 	enabled bool,
 ) error {
 	var event *eventproto.Event
-	err := s.mysqlClient.RunInTransactionV2(ctx, func(contextWithTx context.Context, _ mysql.Transaction) error {
-		feature, err := s.featureStorage.GetFeature(contextWithTx, featureId, environmentId)
+	err := s.dbClient.RunInTransactionV2(ctx, func(contextWithTx context.Context) error {
+		// Enable and disable write the whole flag row. Lock the row on read so
+		// this save cannot replace a variation enrolled after the snapshot.
+		feature, err := s.featureStorage.GetFeatureForUpdate(contextWithTx, featureId, environmentId)
 		if err != nil {
 			return err
 		}
 
-		if enabled {
-			err = feature.Enable()
-		} else {
-			err = feature.Disable()
-		}
+		updated, err := feature.Update(
+			nil,                      // name
+			nil,                      // description
+			nil,                      // tags
+			wrapperspb.Bool(enabled), // enabled
+			nil,                      // archived
+			nil,                      // defaultStrategy
+			nil,                      // offVariation
+			false,                    // resetSamplingSeed
+			nil,                      // prerequisiteChanges
+			nil,                      // targetChanges
+			nil,                      // ruleChanges
+			nil,                      // variationChanges
+			nil,                      // tagChanges
+			nil,                      // maintainer
+			nil,                      // ruleOrder
+			nil,                      // variationValueSchemaUpdate
+		)
 		if err != nil {
 			return err
 		}
-		prev := &domain.Feature{}
-		if err := copier.Copy(prev, feature); err != nil {
-			return err
+		// Only update storage if there were actual changes
+		if updated.Version == feature.Version {
+			return nil
 		}
 		eventType := eventproto.Event_FEATURE_DISABLED
 		var eventData pb.Message = &eventproto.FeatureDisabledEvent{Id: featureId}
@@ -608,8 +587,9 @@ func (s *FeatureService) updateEnableFeature(
 			eventType,
 			eventData,
 			environmentId,
+			updated.Feature,
 			feature.Feature,
-			prev,
+			domainevent.WithNewVersion(updated.Version),
 		)
 		if err != nil {
 			s.logger.Error(
@@ -618,7 +598,7 @@ func (s *FeatureService) updateEnableFeature(
 			)
 			return err
 		}
-		return s.featureStorage.UpdateFeature(contextWithTx, feature, environmentId)
+		return s.featureStorage.UpdateFeature(contextWithTx, updated, environmentId)
 	})
 	if err != nil {
 		s.logger.Error(
@@ -629,6 +609,9 @@ func (s *FeatureService) updateEnableFeature(
 			)...,
 		)
 		return err
+	}
+	if event == nil {
+		return nil
 	}
 	err = s.domainPublisher.Publish(ctx, event)
 	if err != nil {

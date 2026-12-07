@@ -1136,16 +1136,356 @@ paths:
             $ref: '#/definitions/accountUpdateSearchFilterRequest'
       tags:
         - Account
-  /v1/admin_audit_logs:
-    get:
-      summary: List Admin Audit Logs
-      description: List admin audit logs
-      operationId: web.v1.audit_log.admin.list
+  /v1/admin_notification:
+    delete:
+      summary: Delete
+      description: Delete system admin notification.
+      operationId: web.v1.notification.admin.delete
       responses:
         "200":
           description: A successful response.
           schema:
-            $ref: '#/definitions/auditlogListAdminAuditLogsResponse'
+            $ref: '#/definitions/notificationDeleteAdminNotificationResponse'
+        "400":
+          description: Returned for bad requests that may have failed validation.
+          schema:
+            $ref: '#/definitions/googlerpcStatus'
+          examples:
+            application/json:
+              code: 3
+              details: []
+              message: invalid arguments error
+        "401":
+          description: Request could not be authenticated (authentication required).
+          schema:
+            $ref: '#/definitions/googlerpcStatus'
+          examples:
+            application/json:
+              code: 16
+              details: []
+              message: not authenticated
+        "403":
+          description: Returned when the user is not a system admin.
+          schema:
+            $ref: '#/definitions/googlerpcStatus'
+          examples:
+            application/json:
+              code: 7
+              details: []
+              message: permission denied
+        "404":
+          description: Returned when the notification is not found.
+          schema:
+            $ref: '#/definitions/googlerpcStatus'
+          examples:
+            application/json:
+              code: 5
+              details: []
+              message: not found
+        "503":
+          description: Returned for internal errors.
+          schema:
+            $ref: '#/definitions/googlerpcStatus'
+          examples:
+            application/json:
+              code: 13
+              details: []
+              message: internal
+        default:
+          description: An unexpected error response.
+          schema:
+            $ref: '#/definitions/googlerpcStatus'
+      parameters:
+        - name: id
+          in: query
+          required: true
+          type: string
+      tags:
+        - notification
+    post:
+      summary: Create
+      description: Create a draft notification. System admin only.
+      operationId: web.v1.notification.admin.create
+      responses:
+        "200":
+          description: A successful response.
+          schema:
+            $ref: '#/definitions/notificationCreateAdminNotificationResponse'
+        "400":
+          description: Returned for bad requests that may have failed validation.
+          schema:
+            $ref: '#/definitions/googlerpcStatus'
+          examples:
+            application/json:
+              code: 3
+              details: []
+              message: invalid arguments error
+        "401":
+          description: Request could not be authenticated (authentication required).
+          schema:
+            $ref: '#/definitions/googlerpcStatus'
+          examples:
+            application/json:
+              code: 16
+              details: []
+              message: not authenticated
+        "403":
+          description: Returned when the user is not a system admin.
+          schema:
+            $ref: '#/definitions/googlerpcStatus'
+          examples:
+            application/json:
+              code: 7
+              details: []
+              message: permission denied
+        "503":
+          description: Returned for internal errors.
+          schema:
+            $ref: '#/definitions/googlerpcStatus'
+          examples:
+            application/json:
+              code: 13
+              details: []
+              message: internal
+        default:
+          description: An unexpected error response.
+          schema:
+            $ref: '#/definitions/googlerpcStatus'
+      parameters:
+        - name: body
+          in: body
+          required: true
+          schema:
+            $ref: '#/definitions/notificationCreateAdminNotificationRequest'
+      tags:
+        - notification
+    patch:
+      summary: Update
+      description: Update a draft notification's localizations. Published notifications cannot be edited. System admin only.
+      operationId: web.v1.notification.admin.update
+      responses:
+        "200":
+          description: A successful response.
+          schema:
+            $ref: '#/definitions/notificationUpdateAdminNotificationResponse'
+        "400":
+          description: Returned for bad requests that may have failed validation.
+          schema:
+            $ref: '#/definitions/googlerpcStatus'
+          examples:
+            application/json:
+              code: 3
+              details: []
+              message: invalid arguments error
+        "401":
+          description: Request could not be authenticated (authentication required).
+          schema:
+            $ref: '#/definitions/googlerpcStatus'
+          examples:
+            application/json:
+              code: 16
+              details: []
+              message: not authenticated
+        "403":
+          description: Returned when the user is not a system admin.
+          schema:
+            $ref: '#/definitions/googlerpcStatus'
+          examples:
+            application/json:
+              code: 7
+              details: []
+              message: permission denied
+        "404":
+          description: Returned when the notification is not found.
+          schema:
+            $ref: '#/definitions/googlerpcStatus'
+          examples:
+            application/json:
+              code: 5
+              details: []
+              message: not found
+        "503":
+          description: Returned for internal errors.
+          schema:
+            $ref: '#/definitions/googlerpcStatus'
+          examples:
+            application/json:
+              code: 13
+              details: []
+              message: internal
+        default:
+          description: An unexpected error response.
+          schema:
+            $ref: '#/definitions/googlerpcStatus'
+      parameters:
+        - name: body
+          in: body
+          required: true
+          schema:
+            $ref: '#/definitions/notificationUpdateAdminNotificationRequest'
+      tags:
+        - notification
+  /v1/admin_notification/publish:
+    post:
+      summary: Publish
+      description: Publish a draft notification. Requires at least one localization. System admin only.
+      operationId: web.v1.notification.admin.publish
+      responses:
+        "200":
+          description: A successful response.
+          schema:
+            $ref: '#/definitions/notificationPublishAdminNotificationResponse'
+        "400":
+          description: Returned for bad requests that may have failed validation.
+          schema:
+            $ref: '#/definitions/googlerpcStatus'
+          examples:
+            application/json:
+              code: 3
+              details: []
+              message: invalid arguments error
+        "401":
+          description: Request could not be authenticated (authentication required).
+          schema:
+            $ref: '#/definitions/googlerpcStatus'
+          examples:
+            application/json:
+              code: 16
+              details: []
+              message: not authenticated
+        "403":
+          description: Returned when the user is not a system admin.
+          schema:
+            $ref: '#/definitions/googlerpcStatus'
+          examples:
+            application/json:
+              code: 7
+              details: []
+              message: permission denied
+        "404":
+          description: Returned when the notification is not found.
+          schema:
+            $ref: '#/definitions/googlerpcStatus'
+          examples:
+            application/json:
+              code: 5
+              details: []
+              message: not found
+        "503":
+          description: Returned for internal errors.
+          schema:
+            $ref: '#/definitions/googlerpcStatus'
+          examples:
+            application/json:
+              code: 13
+              details: []
+              message: internal
+        default:
+          description: An unexpected error response.
+          schema:
+            $ref: '#/definitions/googlerpcStatus'
+      parameters:
+        - name: body
+          in: body
+          required: true
+          schema:
+            $ref: '#/definitions/notificationPublishAdminNotificationRequest'
+      tags:
+        - notification
+  /v1/admin_notifications/drafts:
+    get:
+      summary: List Drafts
+      description: List draft notifications with keyword search, sorting, and pagination. System admin only.
+      operationId: web.v1.notification.admin.list_drafts
+      responses:
+        "200":
+          description: A successful response.
+          schema:
+            $ref: '#/definitions/notificationListDraftAdminNotificationsResponse'
+        "400":
+          description: Returned for bad requests that may have failed validation.
+          schema:
+            $ref: '#/definitions/googlerpcStatus'
+          examples:
+            application/json:
+              code: 3
+              details: []
+              message: invalid arguments error
+        "401":
+          description: Request could not be authenticated (authentication required).
+          schema:
+            $ref: '#/definitions/googlerpcStatus'
+          examples:
+            application/json:
+              code: 16
+              details: []
+              message: not authenticated
+        "403":
+          description: Returned when the user is not a system admin.
+          schema:
+            $ref: '#/definitions/googlerpcStatus'
+          examples:
+            application/json:
+              code: 7
+              details: []
+              message: permission denied
+        "503":
+          description: Returned for internal errors.
+          schema:
+            $ref: '#/definitions/googlerpcStatus'
+          examples:
+            application/json:
+              code: 13
+              details: []
+              message: internal
+        default:
+          description: An unexpected error response.
+          schema:
+            $ref: '#/definitions/googlerpcStatus'
+      parameters:
+        - name: pageSize
+          in: query
+          required: false
+          type: string
+          format: int64
+        - name: cursor
+          in: query
+          required: false
+          type: string
+        - name: orderBy
+          in: query
+          required: false
+          type: string
+          enum:
+            - DEFAULT
+            - CREATED_AT
+            - UPDATED_AT
+          default: DEFAULT
+        - name: orderDirection
+          in: query
+          required: false
+          type: string
+          enum:
+            - ASC
+            - DESC
+          default: ASC
+        - name: searchKeyword
+          description: Keyword matched against localization titles and contents.
+          in: query
+          required: false
+          type: string
+      tags:
+        - notification
+  /v1/aichat/suggestions:
+    get:
+      summary: Get Suggestions
+      description: Get proactive AI suggestions based on page context.
+      operationId: web.v1.aichat.get_suggestions
+      responses:
+        "200":
+          description: A successful response.
+          schema:
+            $ref: '#/definitions/aichatGetSuggestionsResponse'
         "400":
           description: Returned for bad requests that may have failed validation.
           schema:
@@ -1178,55 +1518,33 @@ paths:
           schema:
             $ref: '#/definitions/googlerpcStatus'
       parameters:
-        - name: pageSize
-          description: |-
-            Page size for pagination. If not set, 0, or exceeds 200, defaults to 200.
-            Maximum allowed value is 200.
+        - name: environmentId
           in: query
-          required: false
+          required: true
           type: string
-          format: int64
-        - name: cursor
-          in: query
-          required: false
-          type: string
-        - name: orderBy
+        - name: pageContext.pageType
           in: query
           required: false
           type: string
           enum:
-            - DEFAULT
-            - TIMESTAMP
-          default: DEFAULT
-        - name: orderDirection
+            - PAGE_TYPE_UNSPECIFIED
+            - PAGE_TYPE_FEATURE_FLAGS
+            - PAGE_TYPE_TARGETING
+            - PAGE_TYPE_EXPERIMENTS
+            - PAGE_TYPE_SEGMENTS
+            - PAGE_TYPE_AUTOOPS
+          default: PAGE_TYPE_UNSPECIFIED
+        - name: pageContext.featureId
           in: query
           required: false
           type: string
-          enum:
-            - DESC
-            - ASC
-          default: DESC
-        - name: searchKeyword
+        - name: pageContext.metadata
+          description: This is a request variable of the map type. The query format is "map_name[key]=value", e.g. If the map name is Age, the key type is string, and the value type is integer, the query parameter is expressed as Age["bob"]=18
           in: query
           required: false
           type: string
-        - name: from
-          in: query
-          required: false
-          type: string
-          format: int64
-        - name: to
-          in: query
-          required: false
-          type: string
-          format: int64
-        - name: entityType
-          in: query
-          required: false
-          type: integer
-          format: int32
       tags:
-        - audit_log
+        - AI Chat
   /v1/audit_log:
     get:
       summary: Get Audit Log
@@ -1283,8 +1601,16 @@ paths:
           required: true
           type: string
         - name: environmentId
+          description: Required for environment-scoped logs.
           in: query
-          required: true
+          required: false
+          type: string
+        - name: organizationId
+          description: |-
+            Requires the organization admin role. Matches an organization-level log;
+            combined with environment_id, matches either scope.
+          in: query
+          required: false
           type: string
       tags:
         - audit_log
@@ -1378,6 +1704,16 @@ paths:
           type: integer
           format: int32
         - name: environmentId
+          description: Scopes the list to one environment; requires an environment role.
+          in: query
+          required: false
+          type: string
+        - name: organizationId
+          description: |-
+            Requires the organization admin role. Alone, lists the organization's
+            organization-level logs (environment_id is empty on those); combined with
+            environment_id, lists that environment's logs plus the organization-level
+            logs in one timeline.
           in: query
           required: false
           type: string
@@ -1577,7 +1913,7 @@ paths:
   /v1/auth/switch_organization:
     post:
       summary: Switch Organization
-      description: Switch to a different organization.
+      description: 'Deprecated: send the selected organization with each request and call GetMe for it instead. This RPC is removed once no calls are observed.'
       operationId: web.v1.auth.switch_organization
       responses:
         "200":
@@ -1632,6 +1968,7 @@ paths:
             $ref: '#/definitions/authSwitchOrganizationRequest'
       tags:
         - Authentication
+      deprecated: true
   /v1/auto_ops_rule:
     get:
       summary: Get
@@ -4270,6 +4607,9 @@ paths:
             - SEVEN_DAYS
             - FOURTEEN_DAYS
             - THIRTY_DAYS
+            - ONE_HOUR
+            - SIXTY_DAYS
+            - NINETY_DAYS
           default: UNKNOWN
         - name: environmentId
           in: query
@@ -4953,6 +5293,24 @@ paths:
           in: query
           required: true
           type: string
+        - name: kinds
+          description: |-
+            The experiment kinds to return. Empty means no filter. The summary in the
+            response counts the same kinds.
+
+             - KIND_EXPERIMENT: An experiment on a feature flag, created through the experiment API.
+             - HOLDOUT: An internal experiment that measures a holdout group. Its feature_id is
+            the holdout group ID, not a feature flag ID. Only the holdout service
+            writes it.
+          in: query
+          required: false
+          type: array
+          items:
+            type: string
+            enum:
+              - KIND_EXPERIMENT
+              - HOLDOUT
+          collectionFormat: multi
       tags:
         - experiment
   /v1/feature:
@@ -5134,6 +5492,64 @@ paths:
           required: true
           schema:
             $ref: '#/definitions/featureUpdateFeatureRequest'
+      tags:
+        - Feature
+  /v1/feature/bulk_clone:
+    post:
+      summary: Bulk Clone Feature Flag
+      description: Clone a feature flag to multiple target environments in a single operation. To call this API, you need an EDITOR role in all specified target environments.
+      operationId: web.v1.feature.bulk_clone
+      responses:
+        "200":
+          description: A successful response.
+          schema:
+            $ref: '#/definitions/featureBulkCloneFeatureResponse'
+        "400":
+          description: Returned for bad requests that may have failed validation.
+          schema:
+            $ref: '#/definitions/googlerpcStatus'
+          examples:
+            application/json:
+              code: 3
+              details: []
+              message: invalid arguments error
+        "401":
+          description: Request could not be authenticated (authentication required).
+          schema:
+            $ref: '#/definitions/googlerpcStatus'
+          examples:
+            application/json:
+              code: 16
+              details: []
+              message: not authenticated
+        "404":
+          description: Returned when the resource is not found.
+          schema:
+            $ref: '#/definitions/googlerpcStatus'
+          examples:
+            application/json:
+              code: 5
+              details: []
+              message: not found
+        "503":
+          description: Returned for internal errors.
+          schema:
+            $ref: '#/definitions/googlerpcStatus'
+          examples:
+            application/json:
+              code: 13
+              details: []
+              message: internal
+        default:
+          description: An unexpected error response.
+          schema:
+            $ref: '#/definitions/googlerpcStatus'
+      parameters:
+        - name: body
+          in: body
+          required: true
+          schema:
+            $ref: '#/definitions/featureBulkCloneFeatureRequest'
       tags:
         - Feature
   /v1/feature/clone:
@@ -5481,6 +5897,20 @@ paths:
             - NO_ACTIVITY
           default: UNKNOWN
         - name: hasFeatureFlagAsRule
+          in: query
+          required: false
+          type: boolean
+        - name: hasActiveAutoOps
+          description: |-
+            Matches flags that have at least one auto ops rule or progressive rollout
+            with status WAITING or RUNNING.
+          in: query
+          required: false
+          type: boolean
+        - name: hasFinishedAutoOps
+          description: |-
+            Matches flags that have at least one auto ops rule or progressive rollout
+            with status FINISHED or STOPPED.
           in: query
           required: false
           type: boolean
@@ -6095,6 +6525,511 @@ paths:
           default: UNKNOWN
       tags:
         - goal
+  /v1/holdout_group:
+    get:
+      summary: Get Holdout Group
+      description: Get a holdout group. Requires Environment Viewer.
+      operationId: web.v1.holdout_group.get
+      responses:
+        "200":
+          description: A successful response.
+          schema:
+            $ref: '#/definitions/featureGetHoldoutGroupResponse'
+        "503":
+          description: Returned for internal errors.
+          schema:
+            $ref: '#/definitions/googlerpcStatus'
+          examples:
+            application/json:
+              code: 13
+              details: []
+              message: internal
+        default:
+          description: An unexpected error response.
+          schema:
+            $ref: '#/definitions/googlerpcStatus'
+      parameters:
+        - name: id
+          in: query
+          required: true
+          type: string
+        - name: environmentId
+          in: query
+          required: true
+          type: string
+      tags:
+        - Holdout Group
+    delete:
+      summary: Delete Holdout Group
+      description: Delete a holdout group that has never served. Requires Organization Admin.
+      operationId: web.v1.holdout_group.delete
+      responses:
+        "200":
+          description: A successful response.
+          schema:
+            $ref: '#/definitions/featureDeleteHoldoutGroupResponse'
+        "503":
+          description: Returned for internal errors.
+          schema:
+            $ref: '#/definitions/googlerpcStatus'
+          examples:
+            application/json:
+              code: 13
+              details: []
+              message: internal
+        default:
+          description: An unexpected error response.
+          schema:
+            $ref: '#/definitions/googlerpcStatus'
+      parameters:
+        - name: id
+          in: query
+          required: true
+          type: string
+        - name: environmentId
+          in: query
+          required: true
+          type: string
+      tags:
+        - Holdout Group
+    post:
+      summary: Create Holdout Group
+      description: Create a holdout group. Requires Organization Admin.
+      operationId: web.v1.holdout_group.create
+      responses:
+        "200":
+          description: A successful response.
+          schema:
+            $ref: '#/definitions/featureCreateHoldoutGroupResponse'
+        "503":
+          description: Returned for internal errors.
+          schema:
+            $ref: '#/definitions/googlerpcStatus'
+          examples:
+            application/json:
+              code: 13
+              details: []
+              message: internal
+        default:
+          description: An unexpected error response.
+          schema:
+            $ref: '#/definitions/googlerpcStatus'
+      parameters:
+        - name: body
+          in: body
+          required: true
+          schema:
+            $ref: '#/definitions/featureCreateHoldoutGroupRequest'
+      tags:
+        - Holdout Group
+    patch:
+      summary: Update Holdout Group
+      description: Update a holdout group. Requires Organization Admin. Assignment fields are immutable.
+      operationId: web.v1.holdout_group.update
+      responses:
+        "200":
+          description: A successful response.
+          schema:
+            $ref: '#/definitions/featureUpdateHoldoutGroupResponse'
+        "503":
+          description: Returned for internal errors.
+          schema:
+            $ref: '#/definitions/googlerpcStatus'
+          examples:
+            application/json:
+              code: 13
+              details: []
+              message: internal
+        default:
+          description: An unexpected error response.
+          schema:
+            $ref: '#/definitions/googlerpcStatus'
+      parameters:
+        - name: body
+          in: body
+          required: true
+          schema:
+            $ref: '#/definitions/featureUpdateHoldoutGroupRequest'
+      tags:
+        - Holdout Group
+  /v1/holdout_group/archive:
+    post:
+      summary: Archive Holdout Group
+      description: Archive a stopped holdout group. Requires Organization Admin.
+      operationId: web.v1.holdout_group.archive
+      responses:
+        "200":
+          description: A successful response.
+          schema:
+            $ref: '#/definitions/featureArchiveHoldoutGroupResponse'
+        "503":
+          description: Returned for internal errors.
+          schema:
+            $ref: '#/definitions/googlerpcStatus'
+          examples:
+            application/json:
+              code: 13
+              details: []
+              message: internal
+        default:
+          description: An unexpected error response.
+          schema:
+            $ref: '#/definitions/googlerpcStatus'
+      parameters:
+        - name: body
+          in: body
+          required: true
+          schema:
+            $ref: '#/definitions/featureArchiveHoldoutGroupRequest'
+      tags:
+        - Holdout Group
+  /v1/holdout_group/coverage_report:
+    get:
+      summary: Get Holdout Group Coverage Report
+      description: List the flags created during the period of a holdout group that are not targets of the group. Requires Environment Viewer.
+      operationId: web.v1.holdout_group.coverage_report.get
+      responses:
+        "200":
+          description: A successful response.
+          schema:
+            $ref: '#/definitions/featureGetHoldoutGroupCoverageReportResponse'
+        "503":
+          description: Returned for internal errors.
+          schema:
+            $ref: '#/definitions/googlerpcStatus'
+          examples:
+            application/json:
+              code: 13
+              details: []
+              message: internal
+        default:
+          description: An unexpected error response.
+          schema:
+            $ref: '#/definitions/googlerpcStatus'
+      parameters:
+        - name: id
+          in: query
+          required: true
+          type: string
+        - name: environmentId
+          in: query
+          required: true
+          type: string
+        - name: pageSize
+          description: 0 returns the maximum page size.
+          in: query
+          required: false
+          type: string
+          format: int64
+        - name: cursor
+          in: query
+          required: false
+          type: string
+        - name: dismissed
+          description: |-
+            Unset returns every entry, true the dismissed entries, and false the
+            entries that are not dismissed.
+          in: query
+          required: false
+          type: boolean
+      tags:
+        - Holdout Group
+  /v1/holdout_group/coverage_report/dismiss:
+    post:
+      summary: Dismiss Holdout Group Coverage Entry
+      description: Dismiss an entry of the coverage report of a holdout group with a note. Requires Organization Admin.
+      operationId: web.v1.holdout_group.coverage_report.dismiss
+      responses:
+        "200":
+          description: A successful response.
+          schema:
+            $ref: '#/definitions/featureDismissHoldoutGroupCoverageEntryResponse'
+        "503":
+          description: Returned for internal errors.
+          schema:
+            $ref: '#/definitions/googlerpcStatus'
+          examples:
+            application/json:
+              code: 13
+              details: []
+              message: internal
+        default:
+          description: An unexpected error response.
+          schema:
+            $ref: '#/definitions/googlerpcStatus'
+      parameters:
+        - name: body
+          in: body
+          required: true
+          schema:
+            $ref: '#/definitions/featureDismissHoldoutGroupCoverageEntryRequest'
+      tags:
+        - Holdout Group
+  /v1/holdout_group/coverage_report/restore:
+    post:
+      summary: Restore Holdout Group Coverage Entry
+      description: Undo the dismissal of an entry of the coverage report of a holdout group. Requires Organization Admin.
+      operationId: web.v1.holdout_group.coverage_report.restore
+      responses:
+        "200":
+          description: A successful response.
+          schema:
+            $ref: '#/definitions/featureRestoreHoldoutGroupCoverageEntryResponse'
+        "503":
+          description: Returned for internal errors.
+          schema:
+            $ref: '#/definitions/googlerpcStatus'
+          examples:
+            application/json:
+              code: 13
+              details: []
+              message: internal
+        default:
+          description: An unexpected error response.
+          schema:
+            $ref: '#/definitions/googlerpcStatus'
+      parameters:
+        - name: body
+          in: body
+          required: true
+          schema:
+            $ref: '#/definitions/featureRestoreHoldoutGroupCoverageEntryRequest'
+      tags:
+        - Holdout Group
+  /v1/holdout_group/features:
+    post:
+      summary: Add Holdout Group Features
+      description: Add target flags to a waiting or running holdout group. Requires Organization Admin.
+      operationId: web.v1.holdout_group.add_features
+      responses:
+        "200":
+          description: A successful response.
+          schema:
+            $ref: '#/definitions/featureAddHoldoutGroupFeaturesResponse'
+        "503":
+          description: Returned for internal errors.
+          schema:
+            $ref: '#/definitions/googlerpcStatus'
+          examples:
+            application/json:
+              code: 13
+              details: []
+              message: internal
+        default:
+          description: An unexpected error response.
+          schema:
+            $ref: '#/definitions/googlerpcStatus'
+      parameters:
+        - name: body
+          in: body
+          required: true
+          schema:
+            $ref: '#/definitions/featureAddHoldoutGroupFeaturesRequest'
+      tags:
+        - Holdout Group
+  /v1/holdout_group/remove_features:
+    post:
+      summary: Remove Holdout Group Features
+      description: Remove target flags from a holdout group. Requires Organization Admin.
+      operationId: web.v1.holdout_group.remove_features
+      responses:
+        "200":
+          description: A successful response.
+          schema:
+            $ref: '#/definitions/featureRemoveHoldoutGroupFeaturesResponse'
+        "503":
+          description: Returned for internal errors.
+          schema:
+            $ref: '#/definitions/googlerpcStatus'
+          examples:
+            application/json:
+              code: 13
+              details: []
+              message: internal
+        default:
+          description: An unexpected error response.
+          schema:
+            $ref: '#/definitions/googlerpcStatus'
+      parameters:
+        - name: body
+          in: body
+          required: true
+          schema:
+            $ref: '#/definitions/featureRemoveHoldoutGroupFeaturesRequest'
+      tags:
+        - Holdout Group
+  /v1/holdout_group/start:
+    post:
+      summary: Start Holdout Group
+      description: Start a waiting holdout group. Requires Organization Admin.
+      operationId: web.v1.holdout_group.start
+      responses:
+        "200":
+          description: A successful response.
+          schema:
+            $ref: '#/definitions/featureStartHoldoutGroupResponse'
+        "503":
+          description: Returned for internal errors.
+          schema:
+            $ref: '#/definitions/googlerpcStatus'
+          examples:
+            application/json:
+              code: 13
+              details: []
+              message: internal
+        default:
+          description: An unexpected error response.
+          schema:
+            $ref: '#/definitions/googlerpcStatus'
+      parameters:
+        - name: body
+          in: body
+          required: true
+          schema:
+            $ref: '#/definitions/featureStartHoldoutGroupRequest'
+      tags:
+        - Holdout Group
+  /v1/holdout_group/start_analysis:
+    post:
+      summary: Start Holdout Group Analysis
+      description: Move a running holdout group into the analysis period. Requires Organization Admin.
+      operationId: web.v1.holdout_group.start_analysis
+      responses:
+        "200":
+          description: A successful response.
+          schema:
+            $ref: '#/definitions/featureStartHoldoutGroupAnalysisResponse'
+        "503":
+          description: Returned for internal errors.
+          schema:
+            $ref: '#/definitions/googlerpcStatus'
+          examples:
+            application/json:
+              code: 13
+              details: []
+              message: internal
+        default:
+          description: An unexpected error response.
+          schema:
+            $ref: '#/definitions/googlerpcStatus'
+      parameters:
+        - name: body
+          in: body
+          required: true
+          schema:
+            $ref: '#/definitions/featureStartHoldoutGroupAnalysisRequest'
+      tags:
+        - Holdout Group
+  /v1/holdout_group/stop:
+    post:
+      summary: Stop Holdout Group
+      description: Stop a serving holdout group. Requires Organization Admin.
+      operationId: web.v1.holdout_group.stop
+      responses:
+        "200":
+          description: A successful response.
+          schema:
+            $ref: '#/definitions/featureStopHoldoutGroupResponse'
+        "503":
+          description: Returned for internal errors.
+          schema:
+            $ref: '#/definitions/googlerpcStatus'
+          examples:
+            application/json:
+              code: 13
+              details: []
+              message: internal
+        default:
+          description: An unexpected error response.
+          schema:
+            $ref: '#/definitions/googlerpcStatus'
+      parameters:
+        - name: body
+          in: body
+          required: true
+          schema:
+            $ref: '#/definitions/featureStopHoldoutGroupRequest'
+      tags:
+        - Holdout Group
+  /v1/holdout_groups:
+    get:
+      summary: List Holdout Groups
+      description: List holdout groups. Requires Environment Viewer.
+      operationId: web.v1.holdout_group.list
+      responses:
+        "200":
+          description: A successful response.
+          schema:
+            $ref: '#/definitions/featureListHoldoutGroupsResponse'
+        "503":
+          description: Returned for internal errors.
+          schema:
+            $ref: '#/definitions/googlerpcStatus'
+          examples:
+            application/json:
+              code: 13
+              details: []
+              message: internal
+        default:
+          description: An unexpected error response.
+          schema:
+            $ref: '#/definitions/googlerpcStatus'
+      parameters:
+        - name: environmentId
+          in: query
+          required: true
+          type: string
+        - name: pageSize
+          in: query
+          required: false
+          type: string
+          format: int64
+        - name: cursor
+          in: query
+          required: false
+          type: string
+        - name: orderBy
+          in: query
+          required: false
+          type: string
+          enum:
+            - DEFAULT
+            - NAME
+            - CREATED_AT
+            - UPDATED_AT
+            - STATUS
+          default: DEFAULT
+        - name: orderDirection
+          in: query
+          required: false
+          type: string
+          enum:
+            - ASC
+            - DESC
+          default: ASC
+        - name: statuses
+          in: query
+          required: false
+          type: array
+          items:
+            type: string
+            enum:
+              - WAITING
+              - RUNNING
+              - STOPPED
+              - FORCE_STOPPED
+              - ANALYSIS
+          collectionFormat: multi
+        - name: archived
+          in: query
+          required: false
+          type: boolean
+        - name: searchKeyword
+          in: query
+          required: false
+          type: string
+      tags:
+        - Holdout Group
   /v1/insights/error_rates:
     get:
       summary: Get Insights Error Rates
@@ -6575,16 +7510,16 @@ paths:
           format: int64
       tags:
         - insights
-  /v1/mau_count:
+  /v1/notification:
     get:
-      summary: Get MAU Count
-      description: Get MAU count
-      operationId: web.v1.event_counter.mau_count.get
+      summary: Get
+      description: Get a notification. Drafts are visible to system admins only; system admins receive all localizations.
+      operationId: web.v1.notification.get
       responses:
         "200":
           description: A successful response.
           schema:
-            $ref: '#/definitions/eventcounterGetMAUCountResponse'
+            $ref: '#/definitions/notificationGetNotificationResponse'
         "400":
           description: Returned for bad requests that may have failed validation.
           schema:
@@ -6604,7 +7539,7 @@ paths:
               details: []
               message: not authenticated
         "404":
-          description: Returned when the requested resource is not found.
+          description: Returned when the notification is not found.
           schema:
             $ref: '#/definitions/googlerpcStatus'
           examples:
@@ -6626,16 +7561,244 @@ paths:
           schema:
             $ref: '#/definitions/googlerpcStatus'
       parameters:
-        - name: yearMonth
+        - name: id
           in: query
           required: true
           type: string
-        - name: environmentId
+        - name: language
           in: query
-          required: true
+          required: false
           type: string
       tags:
-        - mau_count
+        - notification
+  /v1/notifications:
+    get:
+      summary: List
+      description: List published notifications with keyword search, read/unread filter, published date range filter, sorting, and pagination.
+      operationId: web.v1.notification.list
+      responses:
+        "200":
+          description: A successful response.
+          schema:
+            $ref: '#/definitions/notificationListNotificationsResponse'
+        "400":
+          description: Returned for bad requests that may have failed validation.
+          schema:
+            $ref: '#/definitions/googlerpcStatus'
+          examples:
+            application/json:
+              code: 3
+              details: []
+              message: invalid arguments error
+        "401":
+          description: Request could not be authenticated (authentication required).
+          schema:
+            $ref: '#/definitions/googlerpcStatus'
+          examples:
+            application/json:
+              code: 16
+              details: []
+              message: not authenticated
+        "503":
+          description: Returned for internal errors.
+          schema:
+            $ref: '#/definitions/googlerpcStatus'
+          examples:
+            application/json:
+              code: 13
+              details: []
+              message: internal
+        default:
+          description: An unexpected error response.
+          schema:
+            $ref: '#/definitions/googlerpcStatus'
+      parameters:
+        - name: pageSize
+          in: query
+          required: false
+          type: string
+          format: int64
+        - name: cursor
+          in: query
+          required: false
+          type: string
+        - name: orderBy
+          in: query
+          required: false
+          type: string
+          enum:
+            - DEFAULT
+            - PUBLISHED_AT
+          default: DEFAULT
+        - name: orderDirection
+          in: query
+          required: false
+          type: string
+          enum:
+            - ASC
+            - DESC
+          default: ASC
+        - name: searchKeyword
+          description: Keyword matched against localization titles and contents.
+          in: query
+          required: false
+          type: string
+        - name: readStatus
+          description: |-
+            Filter by the requesting user's read state. UNREAD only considers
+            notifications published after the user's account was created.
+          in: query
+          required: false
+          type: string
+          enum:
+            - ALL
+            - UNREAD
+            - READ
+          default: ALL
+        - name: publishedAtFrom
+          description: Published date range in epoch seconds; 0 means unbounded.
+          in: query
+          required: false
+          type: string
+          format: int64
+        - name: publishedAtTo
+          in: query
+          required: false
+          type: string
+          format: int64
+        - name: language
+          description: |-
+            BCP 47 console language (e.g. "en", "ja"). Tags, titles, and contents
+            resolve to it, falling back to English, then to whichever localization
+            exists.
+          in: query
+          required: false
+          type: string
+      tags:
+        - notification
+  /v1/notifications/mark_all_as_read:
+    post:
+      summary: Mark All As Read
+      description: Mark all published notifications as read for the requesting user.
+      operationId: web.v1.notification.mark_all_as_read
+      responses:
+        "200":
+          description: A successful response.
+          schema:
+            $ref: '#/definitions/notificationMarkAllNotificationsAsReadResponse'
+        "401":
+          description: Request could not be authenticated (authentication required).
+          schema:
+            $ref: '#/definitions/googlerpcStatus'
+          examples:
+            application/json:
+              code: 16
+              details: []
+              message: not authenticated
+        "503":
+          description: Returned for internal errors.
+          schema:
+            $ref: '#/definitions/googlerpcStatus'
+          examples:
+            application/json:
+              code: 13
+              details: []
+              message: internal
+        default:
+          description: An unexpected error response.
+          schema:
+            $ref: '#/definitions/googlerpcStatus'
+      parameters:
+        - name: body
+          in: body
+          required: true
+          schema:
+            $ref: '#/definitions/notificationMarkAllNotificationsAsReadRequest'
+      tags:
+        - notification
+  /v1/notifications/mark_as_read:
+    post:
+      summary: Mark As Read
+      description: Mark the given notifications as read for the requesting user. Idempotent.
+      operationId: web.v1.notification.mark_as_read
+      responses:
+        "200":
+          description: A successful response.
+          schema:
+            $ref: '#/definitions/notificationMarkNotificationsAsReadResponse'
+        "400":
+          description: Returned for bad requests that may have failed validation.
+          schema:
+            $ref: '#/definitions/googlerpcStatus'
+          examples:
+            application/json:
+              code: 3
+              details: []
+              message: invalid arguments error
+        "401":
+          description: Request could not be authenticated (authentication required).
+          schema:
+            $ref: '#/definitions/googlerpcStatus'
+          examples:
+            application/json:
+              code: 16
+              details: []
+              message: not authenticated
+        "503":
+          description: Returned for internal errors.
+          schema:
+            $ref: '#/definitions/googlerpcStatus'
+          examples:
+            application/json:
+              code: 13
+              details: []
+              message: internal
+        default:
+          description: An unexpected error response.
+          schema:
+            $ref: '#/definitions/googlerpcStatus'
+      parameters:
+        - name: body
+          in: body
+          required: true
+          schema:
+            $ref: '#/definitions/notificationMarkNotificationsAsReadRequest'
+      tags:
+        - notification
+  /v1/notifications/unread_count:
+    get:
+      summary: Get Unread Count
+      description: Get the requesting user's unread notification count.
+      operationId: web.v1.notification.unread_count
+      responses:
+        "200":
+          description: A successful response.
+          schema:
+            $ref: '#/definitions/notificationGetNotificationUnreadCountResponse'
+        "401":
+          description: Request could not be authenticated (authentication required).
+          schema:
+            $ref: '#/definitions/googlerpcStatus'
+          examples:
+            application/json:
+              code: 16
+              details: []
+              message: not authenticated
+        "503":
+          description: Returned for internal errors.
+          schema:
+            $ref: '#/definitions/googlerpcStatus'
+          examples:
+            application/json:
+              code: 13
+              details: []
+              message: internal
+        default:
+          description: An unexpected error response.
+          schema:
+            $ref: '#/definitions/googlerpcStatus'
+      tags:
+        - notification
   /v1/ops_evaluation_user_count:
     get:
       summary: Get Ops Evaluation User Count
@@ -8344,7 +9507,7 @@ paths:
         "200":
           description: A successful response.
           schema:
-            $ref: '#/definitions/notificationGetSubscriptionResponse'
+            $ref: '#/definitions/subscriptionGetSubscriptionResponse'
         "400":
           description: Returned for bad requests that may have failed validation.
           schema:
@@ -8395,7 +9558,7 @@ paths:
         "200":
           description: A successful response.
           schema:
-            $ref: '#/definitions/notificationDeleteSubscriptionResponse'
+            $ref: '#/definitions/subscriptionDeleteSubscriptionResponse'
         "400":
           description: Returned for bad requests that may have failed validation.
           schema:
@@ -8455,7 +9618,7 @@ paths:
         "200":
           description: A successful response.
           schema:
-            $ref: '#/definitions/notificationCreateSubscriptionResponse'
+            $ref: '#/definitions/subscriptionCreateSubscriptionResponse'
         "400":
           description: Returned for bad requests that may have failed validation.
           schema:
@@ -8492,7 +9655,7 @@ paths:
           in: body
           required: true
           schema:
-            $ref: '#/definitions/notificationCreateSubscriptionRequest'
+            $ref: '#/definitions/subscriptionCreateSubscriptionRequest'
       tags:
         - subscription
     patch:
@@ -8503,7 +9666,7 @@ paths:
         "200":
           description: A successful response.
           schema:
-            $ref: '#/definitions/notificationUpdateSubscriptionResponse'
+            $ref: '#/definitions/subscriptionUpdateSubscriptionResponse'
         "400":
           description: Returned for bad requests that may have failed validation.
           schema:
@@ -8540,7 +9703,7 @@ paths:
           in: body
           required: true
           schema:
-            $ref: '#/definitions/notificationUpdateSubscriptionRequest'
+            $ref: '#/definitions/subscriptionUpdateSubscriptionRequest'
       tags:
         - subscription
   /v1/subscriptions:
@@ -8552,7 +9715,7 @@ paths:
         "200":
           description: A successful response.
           schema:
-            $ref: '#/definitions/notificationListSubscriptionsResponse'
+            $ref: '#/definitions/subscriptionListSubscriptionsResponse'
         "400":
           description: Returned for bad requests that may have failed validation.
           schema:
@@ -8623,6 +9786,7 @@ paths:
               - DOMAIN_EVENT_TEAM
               - DOMAIN_EVENT_DEMO_ORGANIZATION
               - DOMAIN_EVENT_SCHEDULED_FLAG_CHANGE
+              - DOMAIN_EVENT_HOLDOUT_GROUP
               - FEATURE_STALE
               - EXPERIMENT_RUNNING
               - MAU_COUNT
@@ -8672,67 +9836,6 @@ paths:
           collectionFormat: multi
       tags:
         - subscription
-  /v1/summarize_mau_counts:
-    get:
-      summary: Summarize MAU Counts
-      description: Summarize MAU counts
-      operationId: web.v1.event_counter.summarize_mau_counts.get
-      responses:
-        "200":
-          description: A successful response.
-          schema:
-            $ref: '#/definitions/eventcounterSummarizeMAUCountsResponse'
-        "400":
-          description: Returned for bad requests that may have failed validation.
-          schema:
-            $ref: '#/definitions/googlerpcStatus'
-          examples:
-            application/json:
-              code: 3
-              details: []
-              message: invalid arguments error
-        "401":
-          description: Request could not be authenticated (authentication required).
-          schema:
-            $ref: '#/definitions/googlerpcStatus'
-          examples:
-            application/json:
-              code: 16
-              details: []
-              message: not authenticated
-        "404":
-          description: Returned when the requested resource is not found.
-          schema:
-            $ref: '#/definitions/googlerpcStatus'
-          examples:
-            application/json:
-              code: 5
-              details: []
-              message: not found
-        "503":
-          description: Returned for internal errors.
-          schema:
-            $ref: '#/definitions/googlerpcStatus'
-          examples:
-            application/json:
-              code: 13
-              details: []
-              message: internal
-        default:
-          description: An unexpected error response.
-          schema:
-            $ref: '#/definitions/googlerpcStatus'
-      parameters:
-        - name: yearMonth
-          in: query
-          required: true
-          type: string
-        - name: isFinished
-          in: query
-          required: false
-          type: boolean
-      tags:
-        - mau_count
   /v1/tag:
     delete:
       summary: Delete
@@ -9219,6 +10322,20 @@ definitions:
         type: string
       name:
         type: string
+  ExperimentKind:
+    type: string
+    enum:
+      - KIND_EXPERIMENT
+      - HOLDOUT
+    default: KIND_EXPERIMENT
+    description: |-
+      Kind tells an experiment created by a user from one that the holdout
+      service owns.
+
+       - KIND_EXPERIMENT: An experiment on a feature flag, created through the experiment API.
+       - HOLDOUT: An internal experiment that measures a holdout group. Its feature_id is
+      the holdout group ID, not a feature flag ID. Only the holdout service
+      writes it.
   FeatureVariationType:
     type: string
     enum:
@@ -9243,6 +10360,9 @@ definitions:
       - SEVEN_DAYS
       - FOURTEEN_DAYS
       - THIRTY_DAYS
+      - ONE_HOUR
+      - SIXTY_DAYS
+      - NINETY_DAYS
     default: UNKNOWN
   GoalAutoOpsRuleReference:
     type: object
@@ -9275,6 +10395,47 @@ definitions:
         type: string
       status:
         $ref: '#/definitions/experimentExperimentStatus'
+  HoldoutGroupAssignmentType:
+    type: string
+    enum:
+      - HASH
+      - SEGMENT
+    default: HASH
+  HoldoutGroupScheduledTransitionFailureFailureReason:
+    type: string
+    enum:
+      - INTERNAL
+      - SEGMENT_NOT_FOUND
+      - SEGMENT_UPLOADING
+      - SEGMENT_TOO_LARGE
+      - SERVING_GROUP_EXISTS
+      - PERIOD_OVERLAP
+      - TIMED_OUT
+    default: INTERNAL
+    description: |2-
+       - INTERNAL: An error that is none of the reasons below. The error itself is in the
+      log of the service, not here.
+       - SEGMENT_NOT_FOUND: The segment of a SEGMENT group does not exist.
+       - SEGMENT_UPLOADING: Users are being uploaded to the segment of a SEGMENT group.
+       - SEGMENT_TOO_LARGE: The segment of a SEGMENT group includes more users than a holdout
+      group accepts.
+       - SERVING_GROUP_EXISTS: Another holdout group of the environment is serving.
+       - PERIOD_OVERLAP: The period of the group overlaps the period of another waiting or
+      serving group of the environment.
+       - TIMED_OUT: The request of the transition ended before the transition finished:
+      it timed out or was cancelled.
+  HoldoutGroupScheduledTransitionFailureTransition:
+    type: string
+    enum:
+      - TRANSITION_UNSPECIFIED
+      - START
+      - START_ANALYSIS
+      - STOP
+    default: TRANSITION_UNSPECIFIED
+    description: |2-
+       - START: WAITING to RUNNING at start_at.
+       - START_ANALYSIS: RUNNING to ANALYSIS at start_analysis_at.
+       - STOP: WAITING, RUNNING or ANALYSIS to STOPPED at stop_at.
   ListFlagTriggersResponseFlagTriggerWithUrl:
     type: object
     properties:
@@ -9282,6 +10443,23 @@ definitions:
         $ref: '#/definitions/featureFlagTrigger'
       url:
         type: string
+  ListNotificationsRequestReadStatus:
+    type: string
+    enum:
+      - ALL
+      - UNREAD
+      - READ
+    default: ALL
+  PageContextPageType:
+    type: string
+    enum:
+      - PAGE_TYPE_UNSPECIFIED
+      - PAGE_TYPE_FEATURE_FLAGS
+      - PAGE_TYPE_TARGETING
+      - PAGE_TYPE_EXPERIMENTS
+      - PAGE_TYPE_SEGMENTS
+      - PAGE_TYPE_AUTOOPS
+    default: PAGE_TYPE_UNSPECIFIED
   ProgressiveRolloutStoppedBy:
     type: string
     enum:
@@ -9304,6 +10482,15 @@ definitions:
       - ENGLISH
       - JAPANESE
     default: ENGLISH
+  RecurrenceRuleFrequency:
+    type: string
+    enum:
+      - FREQUENCY_UNSPECIFIED
+      - ONCE
+      - DAILY
+      - WEEKLY
+      - MONTHLY
+    default: FREQUENCY_UNSPECIFIED
   RoleEnvironment:
     type: string
     enum:
@@ -9350,6 +10537,7 @@ definitions:
       - DOMAIN_EVENT_TEAM
       - DOMAIN_EVENT_DEMO_ORGANIZATION
       - DOMAIN_EVENT_SCHEDULED_FLAG_CHANGE
+      - DOMAIN_EVENT_HOLDOUT_GROUP
       - FEATURE_STALE
       - EXPERIMENT_RUNNING
       - MAU_COUNT
@@ -9359,6 +10547,7 @@ definitions:
     enum:
       - HOUR
       - DAY
+      - MINUTE
     default: HOUR
   UpdateAccountV2RequestAccountV2Avatar:
     type: object
@@ -9385,6 +10574,23 @@ definitions:
         type: object
         additionalProperties:
           type: string
+  VariationValueSchemaEnumValidator:
+    type: object
+    properties:
+      values:
+        type: array
+        items:
+          type: string
+  VariationValueSchemaJsonSchemaValidator:
+    type: object
+    properties:
+      schema:
+        type: string
+  VariationValueSchemaRegexValidator:
+    type: object
+    properties:
+      pattern:
+        type: string
   accountAPIKey:
     type: object
     properties:
@@ -9413,6 +10619,11 @@ definitions:
       lastUsedAt:
         type: string
         format: int64
+      apiKeyPrefix:
+        type: string
+        description: |-
+          First characters of the key, kept for display only. Empty for keys created
+          before the prefix was stored.
   accountAPIKeyRole:
     type: string
     enum:
@@ -9908,6 +11119,76 @@ definitions:
         $ref: '#/definitions/accountChangeDefaultSearchFilterCommand'
   accountUpdateSearchFilterResponse:
     type: object
+  aichatChatMessage:
+    type: object
+    properties:
+      role:
+        $ref: '#/definitions/aichatChatMessageRole'
+      content:
+        type: string
+    description: ChatMessage represents a single message in the conversation.
+  aichatChatMessageRole:
+    type: string
+    enum:
+      - ROLE_UNSPECIFIED
+      - ROLE_USER
+      - ROLE_ASSISTANT
+    default: ROLE_UNSPECIFIED
+  aichatChatStreamResponse:
+    type: object
+    properties:
+      content:
+        type: string
+      done:
+        type: boolean
+      finishReason:
+        type: string
+    description: ChatStreamResponse is a single chunk of the streaming response.
+  aichatGetSuggestionsResponse:
+    type: object
+    properties:
+      suggestions:
+        type: array
+        items:
+          type: object
+          $ref: '#/definitions/aichatSuggestion'
+    description: GetSuggestionsResponse contains the list of suggestions.
+  aichatPageContext:
+    type: object
+    properties:
+      pageType:
+        $ref: '#/definitions/PageContextPageType'
+      featureId:
+        type: string
+      metadata:
+        type: object
+        additionalProperties:
+          type: string
+    description: PageContext represents the current page context in the dashboard.
+  aichatSuggestion:
+    type: object
+    properties:
+      id:
+        type: string
+      title:
+        type: string
+      description:
+        type: string
+      docUrl:
+        type: string
+      type:
+        $ref: '#/definitions/aichatSuggestionType'
+    description: Suggestion represents a proactive suggestion for the user.
+  aichatSuggestionType:
+    type: string
+    enum:
+      - SUGGESTION_TYPE_UNSPECIFIED
+      - SUGGESTION_TYPE_FEATURE_DISCOVERY
+      - SUGGESTION_TYPE_BEST_PRACTICE
+      - SUGGESTION_TYPE_OPTIMIZATION
+      - SUGGESTION_TYPE_WARNING
+    default: SUGGESTION_TYPE_UNSPECIFIED
+    description: SuggestionType represents the type of a proactive suggestion.
   auditlogAuditLog:
     type: object
     properties:
@@ -9941,31 +11222,6 @@ definitions:
     properties:
       auditLog:
         $ref: '#/definitions/auditlogAuditLog'
-  auditlogListAdminAuditLogsRequestOrderBy:
-    type: string
-    enum:
-      - DEFAULT
-      - TIMESTAMP
-    default: DEFAULT
-  auditlogListAdminAuditLogsRequestOrderDirection:
-    type: string
-    enum:
-      - DESC
-      - ASC
-    default: DESC
-  auditlogListAdminAuditLogsResponse:
-    type: object
-    properties:
-      auditLogs:
-        type: array
-        items:
-          type: object
-          $ref: '#/definitions/auditlogAuditLog'
-      cursor:
-        type: string
-      totalCount:
-        type: string
-        format: int64
   auditlogListAuditLogsRequestOrderBy:
     type: string
     enum:
@@ -10197,8 +11453,29 @@ definitions:
       time:
         type: string
         format: int64
+        description: |-
+          Semantics depend on recurrence:
+            - One-time (recurrence is null or ONCE): Unix timestamp (UTC) of when to
+            execute.
+            - Recurring (DAILY/WEEKLY/MONTHLY): Time of day in seconds since midnight
+            (0-86399).
+              For recurring schedules, the actual execution timestamps are determined
+              by `next_execution_at` (pre-calculated) and the `recurrence` rule.
+          IMPORTANT: Consumers MUST check `Clause.is_recurring` before interpreting
+          this field.
       actionType:
         $ref: '#/definitions/autoopsActionType'
+      recurrence:
+        $ref: '#/definitions/autoopsRecurrenceRule'
+      lastExecutedAt:
+        type: string
+        format: int64
+      nextExecutionAt:
+        type: string
+        format: int64
+      executionCount:
+        type: integer
+        format: int32
   autoopsDatetimeClauseChange:
     type: object
     properties:
@@ -10397,6 +11674,11 @@ definitions:
           $ref: '#/definitions/autoopsProgressiveRolloutSchedule'
       variationId:
         type: string
+        description: 'Deprecated: Use control_variation_id and target_variation_id instead.'
+      controlVariationId:
+        type: string
+      targetVariationId:
+        type: string
   autoopsProgressiveRolloutSchedule:
     type: object
     properties:
@@ -10437,12 +11719,47 @@ definitions:
         format: int64
       variationId:
         type: string
+        description: 'Deprecated: Use control_variation_id and target_variation_id instead.'
+      controlVariationId:
+        type: string
+      targetVariationId:
+        type: string
   autoopsProgressiveRolloutType:
     type: string
     enum:
       - MANUAL_SCHEDULE
       - TEMPLATE_SCHEDULE
     default: MANUAL_SCHEDULE
+  autoopsRecurrenceRule:
+    type: object
+    properties:
+      frequency:
+        $ref: '#/definitions/RecurrenceRuleFrequency'
+      daysOfWeek:
+        type: array
+        items:
+          type: integer
+          format: int32
+        title: 'For WEEKLY: 0=Sunday, 1=Monday, ..., 6=Saturday'
+      dayOfMonth:
+        type: integer
+        format: int32
+        title: 'For MONTHLY: day of month (1-31)'
+      startDate:
+        type: string
+        format: int64
+        title: When to start recurring (Unix timestamp in UTC)
+      endDate:
+        type: string
+        format: int64
+        title: When to stop recurring (Unix timestamp in UTC, 0 = no end)
+      maxOccurrences:
+        type: integer
+        format: int32
+        title: Max times to execute (0 = unlimited)
+      timezone:
+        type: string
+        title: IANA timezone name (e.g., "Asia/Tokyo", "America/New_York")
   autoopsStopAutoOpsRuleRequest:
     type: object
     properties:
@@ -10516,6 +11833,12 @@ definitions:
       executedAt:
         type: string
         format: int64
+      isRecurring:
+        type: boolean
+        description: |-
+          Indicates if this is a recurring schedule.
+          Only applicable when clause contains DatetimeClause with RecurrenceRule.
+          This flag enables quick checks without deserializing the Any.
   bucketeerenvironmentOrganization:
     type: object
     properties:
@@ -10564,6 +11887,30 @@ definitions:
       goalUserCount:
         type: string
         format: int64
+      bestVariationsValue:
+        type: array
+        items:
+          type: object
+          $ref: '#/definitions/eventcounterSummaryVariation'
+        description: |-
+          Best variations derived from the value-per-user metric posterior, so the
+          confidence banner can stay metric-aware when the user is viewing a value
+          chart (Value/User or Value/Total). best_variations (field 1) remains the
+          conversion-rate list.
+      cvrSafeToStop:
+        type: boolean
+        description: |-
+          cvr_safe_to_stop is true when at least one treatment variation's
+          cvr_sequential_bayes_factor >= 20.0 (default threshold). When true the
+          sequential evidence criterion is met for CVR: the result is robust to
+          the optional-stopping / peeking pattern.
+          False does NOT mean the experiment is inconclusive — it means more data
+          are needed before a reliable CVR verdict can be made.
+      valueSafeToStop:
+        type: boolean
+        description: |-
+          value_safe_to_stop is the value-per-user analogue of cvr_safe_to_stop,
+          using value_sequential_bayes_factor >= 20.0 as the threshold.
   bucketeerfeatureChangeType:
     type: string
     enum:
@@ -10933,6 +12280,7 @@ definitions:
       - CODEREF
       - TEAM
       - SCHEDULED_FLAG_CHANGE
+      - HOLDOUT_GROUP
     default: FEATURE
   domainEventType:
     type: string
@@ -11136,8 +12484,21 @@ definitions:
       - SCHEDULED_FLAG_CHANGE_FAILED
       - SCHEDULED_FLAG_CHANGE_SKIPPED
       - SCHEDULED_FLAG_CHANGE_APPLIED_NOW
+      - HOLDOUT_GROUP_CREATED
+      - HOLDOUT_GROUP_UPDATED
+      - HOLDOUT_GROUP_FEATURE_ADDED
+      - HOLDOUT_GROUP_FEATURE_REMOVED
+      - HOLDOUT_GROUP_STARTED
+      - HOLDOUT_GROUP_ANALYSIS_STARTED
+      - HOLDOUT_GROUP_STOPPED
+      - HOLDOUT_GROUP_ARCHIVED
+      - HOLDOUT_GROUP_DELETED
+      - HOLDOUT_GROUP_COVERAGE_ENTRY_DISMISSED
+      - HOLDOUT_GROUP_COVERAGE_ENTRY_RESTORED
     default: UNKNOWN
-    title: '- SCHEDULED_FLAG_CHANGE_CREATED: Scheduled Flag Changes (2000-2010)'
+    title: |-
+      - SCHEDULED_FLAG_CHANGE_CREATED: Scheduled Flag Changes (2000-2010)
+       - HOLDOUT_GROUP_CREATED: Holdout groups (2100-2110)
   domainLocalizedMessage:
     type: object
     properties:
@@ -11774,6 +13135,14 @@ definitions:
       totalEvaluationUserCount:
         type: string
         format: int64
+      srmResult:
+        $ref: '#/definitions/eventcounterSrmResult'
+        description: |-
+          Sample Ratio Mismatch (SRM) check over the experiment's evaluation
+          user counts vs the feature's intended rollout weights. Computed once
+          per calculation cycle; status SKIPPED with a reason when the inputs
+          are not usable. See proto/eventcounter/srm_result.proto for the
+          status semantics.
   eventcounterGetEvaluationTimeseriesCountResponse:
     type: object
     properties:
@@ -11815,15 +13184,6 @@ definitions:
     properties:
       experimentResult:
         $ref: '#/definitions/eventcounterExperimentResult'
-  eventcounterGetMAUCountResponse:
-    type: object
-    properties:
-      eventCount:
-        type: string
-        format: int64
-      userCount:
-        type: string
-        format: int64
   eventcounterGetOpsEvaluationUserCountResponse:
     type: object
     properties:
@@ -11876,8 +13236,90 @@ definitions:
         type: object
         additionalProperties:
           $ref: '#/definitions/eventcounterExperimentResult'
-  eventcounterSummarizeMAUCountsResponse:
+  eventcounterSrmResult:
     type: object
+    properties:
+      status:
+        $ref: '#/definitions/eventcounterSrmResultStatus'
+      pValue:
+        type: number
+        format: double
+        description: |-
+          Right-tail p-value of the chi-square goodness-of-fit statistic:
+          p = P(X >= chi_square) where X ~ ChiSquared(degrees_of_freedom).
+      chiSquare:
+        type: number
+        format: double
+        description: 'Chi-square test statistic: Σ (observed - expected)² / expected.'
+      degreesOfFreedom:
+        type: string
+        format: int64
+        description: |-
+          Degrees of freedom (K - 1 where K = number of variations with
+          expected_user_count > 0).
+      threshold:
+        type: number
+        format: double
+        description: p_value threshold below which the status flips to MISMATCH.
+      skipReason:
+        type: string
+        description: Human-readable reason this check was SKIPPED. Empty otherwise.
+      variations:
+        type: array
+        items:
+          type: object
+          $ref: '#/definitions/eventcounterSrmVariation'
+        description: Per-variation observed vs expected breakdown.
+    description: |-
+      SrmResult reports the outcome of a Sample Ratio Mismatch (SRM) check: a
+      chi-square goodness-of-fit test comparing each variation's observed user
+      count against the intended traffic split (the feature's default rollout
+      strategy weights). An SRM silently invalidates A/B test conclusions, so
+      the calculator computes this once per experiment-calculation cycle and
+      surfaces a warning when p_value < threshold. Status SKIPPED is returned
+      when the inputs are unusable (no rollout strategy, weights all zero,
+      total observed sample below the chi-square reliability floor, smallest
+      expected cell below the reliability floor, etc.); skip_reason explains
+      the specific cause.
+  eventcounterSrmResultStatus:
+    type: string
+    enum:
+      - UNKNOWN
+      - OK
+      - MISMATCH
+      - SKIPPED
+    default: UNKNOWN
+    description: |2-
+       - OK: p_value >= threshold; observed split matches intended split.
+       - MISMATCH: p_value < threshold; observed split differs from intended.
+       - SKIPPED: Check could not be computed; see skip_reason for the cause.
+  eventcounterSrmVariation:
+    type: object
+    properties:
+      variationId:
+        type: string
+      observedUserCount:
+        type: string
+        format: int64
+        description: |-
+          Number of unique users assigned to this variation during the experiment
+          window (VariationResult.evaluation_count.user_count).
+      expectedUserCount:
+        type: number
+        format: double
+        description: |-
+          Expected number of users under the intended split:
+          total_observed_users * expected_weight.
+      expectedWeight:
+        type: number
+        format: double
+        description: |-
+          Audience-aware expected fraction of total traffic for this variation,
+          in [0, 1]. Sums to 1 across the rollout's variations. Accounts for the
+          rollout strategy's Audience Traffic Allocation: when audience.percentage
+          is in 1-99 and audience.default_variation is set, the default variation
+          receives (1 - audience_fraction) extra share to credit the
+          out-of-audience users that the SDK routes to it.
   eventcounterSummaryVariation:
     type: object
     properties:
@@ -11989,6 +13431,25 @@ definitions:
         items:
           type: number
           format: double
+      cvrSequentialBayesFactor:
+        type: number
+        format: double
+        description: |-
+          Sequential Bayes Factor for CVR vs baseline at the current look.
+          Always 1.0 for the baseline variation. Reaches 20.0 (the default
+          stopping threshold) when there is strong evidence that the CVR of
+          this variation differs from the baseline. See Summary.cvr_safe_to_stop.
+      valueSequentialBayesFactor:
+        type: number
+        format: double
+        description: |-
+          Sequential Bayes Factor for value-per-user vs baseline at the current
+          look. Always 1.0 for the baseline variation, when value analysis is
+          skipped (e.g. zero mean/variance for any variation in the goal), or
+          until both arms have >= 30 goal users (users who fired the goal event;
+          the minimum sample size for a reliable approximation). Reaches 20.0 (the
+          default stopping threshold) when there is strong evidence of a
+          value-per-user difference. See Summary.value_safe_to_stop.
   eventcounterVariationTimeseries:
     type: object
     properties:
@@ -12115,6 +13576,8 @@ definitions:
         items:
           type: object
           $ref: '#/definitions/ExperimentGoalReference'
+      kind:
+        $ref: '#/definitions/ExperimentKind'
   experimentExperimentStatus:
     type: string
     enum:
@@ -12292,6 +13755,42 @@ definitions:
     properties:
       goal:
         $ref: '#/definitions/experimentGoal'
+  featureAddHoldoutGroupFeaturesRequest:
+    type: object
+    properties:
+      id:
+        type: string
+      environmentId:
+        type: string
+      features:
+        type: array
+        items:
+          type: object
+          $ref: '#/definitions/featureHoldoutGroupFeatureInput'
+    required:
+      - id
+      - environmentId
+      - features
+  featureAddHoldoutGroupFeaturesResponse:
+    type: object
+    properties:
+      holdoutGroup:
+        $ref: '#/definitions/featureHoldoutGroup'
+  featureArchiveHoldoutGroupRequest:
+    type: object
+    properties:
+      id:
+        type: string
+      environmentId:
+        type: string
+    required:
+      - id
+      - environmentId
+  featureArchiveHoldoutGroupResponse:
+    type: object
+    properties:
+      holdoutGroup:
+        $ref: '#/definitions/featureHoldoutGroup'
   featureAudience:
     type: object
     properties:
@@ -12314,6 +13813,42 @@ definitions:
       killSwitchCount:
         type: integer
         format: int32
+  featureBulkCloneFeatureRequest:
+    type: object
+    properties:
+      id:
+        type: string
+      environmentId:
+        type: string
+      targetEnvironmentIds:
+        type: array
+        items:
+          type: string
+  featureBulkCloneFeatureResponse:
+    type: object
+    properties:
+      results:
+        type: array
+        items:
+          type: object
+          $ref: '#/definitions/featureBulkCloneFeatureResult'
+  featureBulkCloneFeatureResult:
+    type: object
+    properties:
+      environmentId:
+        type: string
+      status:
+        $ref: '#/definitions/featureBulkCloneFeatureStatus'
+      error:
+        type: string
+  featureBulkCloneFeatureStatus:
+    type: string
+    enum:
+      - BULK_CLONE_FEATURE_STATUS_UNSPECIFIED
+      - BULK_CLONE_FEATURE_STATUS_SUCCESS
+      - BULK_CLONE_FEATURE_STATUS_ALREADY_EXISTS
+      - BULK_CLONE_FEATURE_STATUS_FAILED
+    default: BULK_CLONE_FEATURE_STATUS_UNSPECIFIED
   featureBulkDownloadSegmentUsersResponse:
     type: object
     properties:
@@ -12412,6 +13947,8 @@ definitions:
         format: int32
       variationType:
         $ref: '#/definitions/FeatureVariationType'
+      variationValueSchema:
+        $ref: '#/definitions/featureVariationValueSchema'
     required:
       - environmentId
       - id
@@ -12447,6 +13984,52 @@ definitions:
         $ref: '#/definitions/featureFlagTrigger'
       url:
         type: string
+  featureCreateHoldoutGroupRequest:
+    type: object
+    properties:
+      environmentId:
+        type: string
+      name:
+        type: string
+      description:
+        type: string
+      assignmentType:
+        $ref: '#/definitions/HoldoutGroupAssignmentType'
+      percentage:
+        type: number
+        format: double
+      segmentId:
+        type: string
+      startAt:
+        type: string
+        format: int64
+      stopAt:
+        type: string
+        format: int64
+      startAnalysisAt:
+        type: string
+        format: int64
+      goalIds:
+        type: array
+        items:
+          type: string
+      bucketStart:
+        type: number
+        format: double
+        description: Rejected when set. The server assigns bucket_start.
+      samplingSeed:
+        type: string
+        description: Rejected when set. The server assigns sampling_seed.
+    required:
+      - environmentId
+      - name
+      - startAt
+      - stopAt
+  featureCreateHoldoutGroupResponse:
+    type: object
+    properties:
+      holdoutGroup:
+        $ref: '#/definitions/featureHoldoutGroup'
   featureCreateScheduledFlagChangeRequest:
     type: object
     properties:
@@ -12492,6 +14075,14 @@ definitions:
         type: string
       description:
         type: string
+      rules:
+        type: array
+        items:
+          type: object
+          $ref: '#/definitions/featureRule'
+        description: |-
+          Rule-based membership definition. A user belongs to the segment when it
+          is in the included-user list OR matches any of the rules.
     required:
       - name
       - environmentId
@@ -12534,10 +14125,36 @@ definitions:
     type: object
   featureDeleteFlagTriggerResponse:
     type: object
+  featureDeleteHoldoutGroupResponse:
+    type: object
   featureDeleteScheduledFlagChangeResponse:
     type: object
   featureDeleteSegmentResponse:
     type: object
+  featureDismissHoldoutGroupCoverageEntryRequest:
+    type: object
+    properties:
+      id:
+        type: string
+      environmentId:
+        type: string
+      featureId:
+        type: string
+      note:
+        type: string
+        description: |-
+          Why the flag is left out of the group. Dismissing an entry that is
+          already dismissed replaces its note.
+    required:
+      - id
+      - environmentId
+      - featureId
+      - note
+  featureDismissHoldoutGroupCoverageEntryResponse:
+    type: object
+    properties:
+      dismissal:
+        $ref: '#/definitions/featureHoldoutGroupCoverageDismissal'
   featureEvaluateFeaturesResponse:
     type: object
     properties:
@@ -12648,6 +14265,8 @@ definitions:
         type: string
       autoOpsSummary:
         $ref: '#/definitions/featureAutoOpsSummary'
+      variationValueSchema:
+        $ref: '#/definitions/featureVariationValueSchema'
   featureFeatureLastUsedInfo:
     type: object
     properties:
@@ -12750,6 +14369,34 @@ definitions:
         $ref: '#/definitions/featureFlagTrigger'
       url:
         type: string
+  featureGetHoldoutGroupCoverageReportResponse:
+    type: object
+    properties:
+      periodStartAt:
+        type: string
+        format: int64
+        description: |-
+          The report covers the flags created in [period_start_at, period_end_at).
+          The two are equal when the period has not begun.
+      periodEndAt:
+        type: string
+        format: int64
+      entries:
+        type: array
+        items:
+          type: object
+          $ref: '#/definitions/featureHoldoutGroupCoverageEntry'
+        description: Newest flag first.
+      cursor:
+        type: string
+      totalCount:
+        type: string
+        format: int64
+  featureGetHoldoutGroupResponse:
+    type: object
+    properties:
+      holdoutGroup:
+        $ref: '#/definitions/featureHoldoutGroup'
   featureGetScheduledFlagChangeResponse:
     type: object
     properties:
@@ -12772,6 +14419,218 @@ definitions:
         type: array
         items:
           type: string
+  featureHoldoutGroup:
+    type: object
+    properties:
+      id:
+        type: string
+      environmentId:
+        type: string
+      name:
+        type: string
+      description:
+        type: string
+      assignmentType:
+        $ref: '#/definitions/HoldoutGroupAssignmentType'
+      samplingSeed:
+        type: string
+        description: HASH only. Environment holdout hash key, assigned by the server.
+      bucketStart:
+        type: number
+        format: double
+        description: HASH only. Start of the bucket range on [0, 100), assigned by the server.
+      percentage:
+        type: number
+        format: double
+        description: HASH only. 0 < percentage <= 50.
+      segmentId:
+        type: string
+        description: SEGMENT only. Fixed at creation.
+      status:
+        $ref: '#/definitions/featureHoldoutGroupStatus'
+      startAt:
+        type: string
+        format: int64
+      stopAt:
+        type: string
+        format: int64
+      startAnalysisAt:
+        type: string
+        format: int64
+        description: Scheduled entry into ANALYSIS. 0 means no analysis period.
+      analysisStartedAt:
+        type: string
+        format: int64
+        description: When ANALYSIS actually began. 0 means not started.
+      stoppedAt:
+        type: string
+        format: int64
+        description: When the group was stopped. 0 means not stopped.
+      goalIds:
+        type: array
+        items:
+          type: string
+      experimentId:
+        type: string
+        description: Empty until measurement creates an internal experiment (Phase 4).
+      analysisExperimentId:
+        type: string
+        description: Empty until the group enters ANALYSIS (Phase 4).
+      createdBy:
+        type: string
+      updatedBy:
+        type: string
+      createdAt:
+        type: string
+        format: int64
+      updatedAt:
+        type: string
+        format: int64
+      archived:
+        type: boolean
+      deleted:
+        type: boolean
+      features:
+        type: array
+        items:
+          type: object
+          $ref: '#/definitions/featureHoldoutGroupFeature'
+        description: |-
+          The target flags. Populated on read; not a column. The API and the
+          serving snapshot carry the current targets (removed_at = 0). The list
+          of measured groups carries every target row, removed ones included.
+      lastScheduledTransitionFailure:
+        $ref: '#/definitions/featureHoldoutGroupScheduledTransitionFailure'
+        description: |-
+          The last failed scheduled transition of the group. It is set while the
+          group is still in a status that transition starts from and still has
+          the time the transition failed at, and on a STOPPED group that was
+          stopped without ever starting, where it is the failure of the start.
+          Populated on read by the holdout group RPCs of the web API; not a
+          column of the group. It is never set in the serving snapshot, in the
+          list of measured groups, in what the gateway sends to an SDK, or in the
+          group an audit log entry carries.
+    description: |-
+      HoldoutGroup is an environment-scoped control group. Membership is fixed at
+      creation. Phase 1 stores and manages the group; evaluation does not read it.
+  featureHoldoutGroupCoverageDismissal:
+    type: object
+    properties:
+      holdoutGroupId:
+        type: string
+      featureId:
+        type: string
+      environmentId:
+        type: string
+      note:
+        type: string
+      dismissedBy:
+        type: string
+      dismissedAt:
+        type: string
+        format: int64
+  featureHoldoutGroupCoverageEntry:
+    type: object
+    properties:
+      featureId:
+        type: string
+      featureName:
+        type: string
+      featureCreatedAt:
+        type: string
+        format: int64
+      featureEnabled:
+        type: boolean
+        description: Whether the flag is enabled now. When it was enabled is not stored.
+      featureMaintainer:
+        type: string
+      removedAt:
+        type: string
+        format: int64
+        description: |-
+          When the flag was last removed from the group. 0 means the flag has
+          never been a target of the group.
+      otherHoldoutGroupId:
+        type: string
+        description: |-
+          Another WAITING, RUNNING or ANALYSIS group that has the flag as a
+          current target. Empty when there is none. AddHoldoutGroupFeatures
+          rejects the flag while it is set.
+      otherHoldoutGroupName:
+        type: string
+      dismissal:
+        $ref: '#/definitions/featureHoldoutGroupCoverageDismissal'
+        description: Unset when the entry is not dismissed.
+    description: |-
+      HoldoutGroupCoverageEntry is a flag in the coverage report of a holdout
+      group: a flag created in the environment during the period of the group
+      that is not archived or deleted and is not a current target of the group.
+  featureHoldoutGroupFeature:
+    type: object
+    properties:
+      id:
+        type: string
+      holdoutGroupId:
+        type: string
+      featureId:
+        type: string
+      environmentId:
+        type: string
+      holdoutVariationId:
+        type: string
+      addedAt:
+        type: string
+        format: int64
+      removedAt:
+        type: string
+        format: int64
+        description: 0 means the flag is still a current target.
+  featureHoldoutGroupFeatureInput:
+    type: object
+    properties:
+      featureId:
+        type: string
+      holdoutVariationId:
+        type: string
+    required:
+      - featureId
+      - holdoutVariationId
+  featureHoldoutGroupScheduledTransitionFailure:
+    type: object
+    properties:
+      transition:
+        $ref: '#/definitions/HoldoutGroupScheduledTransitionFailureTransition'
+      reason:
+        $ref: '#/definitions/HoldoutGroupScheduledTransitionFailureFailureReason'
+        description: Why the last attempt failed.
+      firstFailedAt:
+        type: string
+        format: int64
+        description: |-
+          When the transition first failed for the time it is scheduled at.
+          Unix seconds.
+      lastFailedAt:
+        type: string
+        format: int64
+        description: When the transition last failed. Unix seconds.
+      count:
+        type: integer
+        format: int32
+        description: How many times the transition has failed since first_failed_at.
+    description: |-
+      HoldoutGroupScheduledTransitionFailure tells which scheduled transition of
+      a holdout group failed, when, and why. Only a transition requested in
+      SCHEDULED mode leaves one: the caller of a MANUAL transition gets the
+      error itself.
+  featureHoldoutGroupStatus:
+    type: string
+    enum:
+      - WAITING
+      - RUNNING
+      - STOPPED
+      - FORCE_STOPPED
+      - ANALYSIS
+    default: WAITING
   featureListEnabledFeaturesResponse:
     type: object
     properties:
@@ -12835,6 +14694,34 @@ definitions:
         items:
           type: object
           $ref: '#/definitions/ListFlagTriggersResponseFlagTriggerWithUrl'
+      cursor:
+        type: string
+      totalCount:
+        type: string
+        format: int64
+  featureListHoldoutGroupsRequestOrderBy:
+    type: string
+    enum:
+      - DEFAULT
+      - NAME
+      - CREATED_AT
+      - UPDATED_AT
+      - STATUS
+    default: DEFAULT
+  featureListHoldoutGroupsRequestOrderDirection:
+    type: string
+    enum:
+      - ASC
+      - DESC
+    default: ASC
+  featureListHoldoutGroupsResponse:
+    type: object
+    properties:
+      holdoutGroups:
+        type: array
+        items:
+          type: object
+          $ref: '#/definitions/featureHoldoutGroup'
       cursor:
         type: string
       totalCount:
@@ -12926,6 +14813,9 @@ definitions:
         $ref: '#/definitions/featureReasonType'
       ruleId:
         type: string
+      holdoutGroupId:
+        type: string
+        description: Set when type is HOLDOUT. Identifies the serving group.
   featureReasonType:
     type: string
     enum:
@@ -12935,6 +14825,7 @@ definitions:
       - CLIENT
       - OFF_VARIATION
       - PREREQUISITE
+      - HOLDOUT
       - ERROR_NO_EVALUATIONS
       - ERROR_FLAG_NOT_FOUND
       - ERROR_WRONG_TYPE
@@ -12943,6 +14834,46 @@ definitions:
       - ERROR_EXCEPTION
       - ERROR_CACHE_NOT_FOUND
     default: TARGET
+    description: |2-
+       - HOLDOUT: HOLDOUT is assigned before any flag state is consulted. An SDK that
+      does not know this value does not always pass it through: depending on
+      the SDK and its version it reports HOLDOUT, replaces it with another
+      reason, or fails to decode the whole GetEvaluations response.
+  featureRemoveHoldoutGroupFeaturesRequest:
+    type: object
+    properties:
+      id:
+        type: string
+      environmentId:
+        type: string
+      featureIds:
+        type: array
+        items:
+          type: string
+    required:
+      - id
+      - environmentId
+      - featureIds
+  featureRemoveHoldoutGroupFeaturesResponse:
+    type: object
+    properties:
+      holdoutGroup:
+        $ref: '#/definitions/featureHoldoutGroup'
+  featureRestoreHoldoutGroupCoverageEntryRequest:
+    type: object
+    properties:
+      id:
+        type: string
+      environmentId:
+        type: string
+      featureId:
+        type: string
+    required:
+      - id
+      - environmentId
+      - featureId
+  featureRestoreHoldoutGroupCoverageEntryResponse:
+    type: object
   featureRolloutStrategy:
     type: object
     properties:
@@ -12981,6 +14912,18 @@ definitions:
         $ref: '#/definitions/bucketeerfeatureChangeType'
       rule:
         $ref: '#/definitions/featureRule'
+  featureRuleListValue:
+    type: object
+    properties:
+      values:
+        type: array
+        items:
+          type: object
+          $ref: '#/definitions/featureRule'
+    description: |-
+      RuleListValue is a wrapper for a repeated Rule field so that update
+      requests can distinguish "not set" (field is absent) from
+      "replace with an empty list" (field is present with no values).
   featureScheduledChangeCategory:
     type: string
     enum:
@@ -13061,6 +15004,10 @@ definitions:
         type: boolean
       maintainer:
         type: string
+      orderedRuleIds:
+        type: array
+        items:
+          type: string
     title: The payload of scheduled changes - structured to use existing change types
   featureScheduledFlagChange:
     type: object
@@ -13231,6 +15178,87 @@ definitions:
       - INCLUDED
       - EXCLUDED
     default: INCLUDED
+  featureStartHoldoutGroupAnalysisRequest:
+    type: object
+    properties:
+      id:
+        type: string
+      environmentId:
+        type: string
+      mode:
+        $ref: '#/definitions/featureStartHoldoutGroupAnalysisRequestMode'
+    required:
+      - id
+      - environmentId
+  featureStartHoldoutGroupAnalysisRequestMode:
+    type: string
+    enum:
+      - MANUAL
+      - SCHEDULED
+    default: MANUAL
+    description: |2-
+       - MANUAL: Enter analysis immediately, including before start_analysis_at.
+       - SCHEDULED: Enter analysis only when start_analysis_at has passed and stop_at has
+      not. Used by the status batch job.
+  featureStartHoldoutGroupAnalysisResponse:
+    type: object
+    properties:
+      holdoutGroup:
+        $ref: '#/definitions/featureHoldoutGroup'
+  featureStartHoldoutGroupRequest:
+    type: object
+    properties:
+      id:
+        type: string
+      environmentId:
+        type: string
+      mode:
+        $ref: '#/definitions/featureStartHoldoutGroupRequestMode'
+    required:
+      - id
+      - environmentId
+  featureStartHoldoutGroupRequestMode:
+    type: string
+    enum:
+      - MANUAL
+      - SCHEDULED
+    default: MANUAL
+    description: |2-
+       - MANUAL: Start immediately. A future start_at is clamped to now.
+       - SCHEDULED: Start a waiting group whose start_at has passed and whose stop_at has
+      not. The saved start_at is left unchanged. Used by the status batch job.
+  featureStartHoldoutGroupResponse:
+    type: object
+    properties:
+      holdoutGroup:
+        $ref: '#/definitions/featureHoldoutGroup'
+  featureStopHoldoutGroupRequest:
+    type: object
+    properties:
+      id:
+        type: string
+      environmentId:
+        type: string
+      mode:
+        $ref: '#/definitions/featureStopHoldoutGroupRequestMode'
+    required:
+      - id
+      - environmentId
+  featureStopHoldoutGroupRequestMode:
+    type: string
+    enum:
+      - MANUAL
+      - SCHEDULED
+    default: MANUAL
+    description: |2-
+       - MANUAL: Stop immediately. Status becomes FORCE_STOPPED.
+       - SCHEDULED: Complete a serving group whose stop_at has passed. Status becomes
+      STOPPED. Used by the status batch job.
+  featureStopHoldoutGroupResponse:
+    type: object
+    properties:
+      holdoutGroup:
+        $ref: '#/definitions/featureHoldoutGroup'
   featureStrategy:
     type: object
     properties:
@@ -13316,6 +15344,14 @@ definitions:
           $ref: '#/definitions/bucketeerfeatureTagChange'
       maintainer:
         type: string
+      orderedRuleIds:
+        type: array
+        items:
+          type: string
+      variationValueSchema:
+        $ref: '#/definitions/featureVariationValueSchema'
+      clearVariationValueSchema:
+        type: boolean
     required:
       - environmentId
       - id
@@ -13356,6 +15392,37 @@ definitions:
       url:
         type: string
         description: If reset is true, new generated trigger hook URL will be returned.
+  featureUpdateHoldoutGroupRequest:
+    type: object
+    properties:
+      id:
+        type: string
+      environmentId:
+        type: string
+      name:
+        type: string
+      description:
+        type: string
+      startAt:
+        type: string
+        format: int64
+      stopAt:
+        type: string
+        format: int64
+      startAnalysisAt:
+        type: string
+        format: int64
+      goalIds:
+        $ref: '#/definitions/commonStringListValue'
+        description: When set, replaces goal_ids. Omitted leaves them unchanged.
+    required:
+      - id
+      - environmentId
+  featureUpdateHoldoutGroupResponse:
+    type: object
+    properties:
+      holdoutGroup:
+        $ref: '#/definitions/featureHoldoutGroup'
   featureUpdateScheduledFlagChangeRequest:
     type: object
     properties:
@@ -13399,6 +15466,11 @@ definitions:
         type: string
       description:
         type: string
+      rules:
+        $ref: '#/definitions/featureRuleListValue'
+        description: |-
+          Rule-based membership definition.
+          Absent = unchanged, present = full replacement of the rules list.
     required:
       - environmentId
   featureUpdateSegmentResponse:
@@ -13432,6 +15504,27 @@ definitions:
         $ref: '#/definitions/bucketeerfeatureChangeType'
       variation:
         $ref: '#/definitions/bucketeerfeatureVariation'
+  featureVariationValueSchema:
+    type: object
+    properties:
+      type:
+        $ref: '#/definitions/featureVariationValueSchemaType'
+      enumValidator:
+        $ref: '#/definitions/VariationValueSchemaEnumValidator'
+      regexValidator:
+        $ref: '#/definitions/VariationValueSchemaRegexValidator'
+      jsonSchemaValidator:
+        $ref: '#/definitions/VariationValueSchemaJsonSchemaValidator'
+      description:
+        type: string
+  featureVariationValueSchemaType:
+    type: string
+    enum:
+      - TYPE_UNSPECIFIED
+      - ENUM
+      - REGEX
+      - JSON_SCHEMA
+    default: TYPE_UNSPECIFIED
   googlerpcStatus:
     type: object
     properties:
@@ -13519,244 +15612,204 @@ definitions:
           type: object
           $ref: '#/definitions/insightsMonthlySummaryDataPoint'
         title: Sorted by yearmonth ascending
-  notificationAddAdminSubscriptionSourceTypesCommand:
+  notificationCreateAdminNotificationRequest:
     type: object
     properties:
-      sourceTypes:
+      localizations:
         type: array
         items:
-          $ref: '#/definitions/SubscriptionSourceType'
-  notificationCreateAdminSubscriptionCommand:
+          type: object
+          $ref: '#/definitions/notificationNotificationLocalization'
+        description: At least one localization is required; languages must be unique.
+  notificationCreateAdminNotificationResponse:
     type: object
     properties:
-      sourceTypes:
-        type: array
-        items:
-          $ref: '#/definitions/SubscriptionSourceType'
-      recipient:
-        $ref: '#/definitions/notificationRecipient'
-      name:
-        type: string
-  notificationCreateAdminSubscriptionResponse:
+      notification:
+        $ref: '#/definitions/notificationNotification'
+  notificationDeleteAdminNotificationResponse:
     type: object
-  notificationCreateSubscriptionRequest:
+  notificationGetNotificationResponse:
     type: object
     properties:
-      environmentId:
+      notification:
+        $ref: '#/definitions/notificationNotification'
+  notificationGetNotificationUnreadCountResponse:
+    type: object
+    properties:
+      count:
         type: string
-      name:
-        type: string
-      sourceTypes:
+        format: int64
+  notificationListDraftAdminNotificationsRequestOrderBy:
+    type: string
+    enum:
+      - DEFAULT
+      - CREATED_AT
+      - UPDATED_AT
+    default: DEFAULT
+  notificationListDraftAdminNotificationsRequestOrderDirection:
+    type: string
+    enum:
+      - ASC
+      - DESC
+    default: ASC
+  notificationListDraftAdminNotificationsResponse:
+    type: object
+    properties:
+      notifications:
         type: array
         items:
-          $ref: '#/definitions/SubscriptionSourceType'
-      recipient:
-        $ref: '#/definitions/notificationRecipient'
-      featureFlagTags:
+          type: object
+          $ref: '#/definitions/notificationNotification'
+        description: Drafts with all localizations attached (editor view).
+      nextCursor:
+        type: string
+      totalCount:
+        type: string
+        format: int64
+  notificationListNotificationsRequestOrderBy:
+    type: string
+    enum:
+      - DEFAULT
+      - PUBLISHED_AT
+    default: DEFAULT
+  notificationListNotificationsRequestOrderDirection:
+    type: string
+    enum:
+      - ASC
+      - DESC
+    default: ASC
+  notificationListNotificationsResponse:
+    type: object
+    properties:
+      notifications:
+        type: array
+        items:
+          type: object
+          $ref: '#/definitions/notificationNotification'
+        description: |-
+          Published notifications with the localization resolved to the requested
+          language and the requesting user's read flag attached.
+      nextCursor:
+        type: string
+      totalCount:
+        type: string
+        format: int64
+  notificationMarkAllNotificationsAsReadRequest:
+    type: object
+  notificationMarkAllNotificationsAsReadResponse:
+    type: object
+  notificationMarkNotificationsAsReadRequest:
+    type: object
+    properties:
+      ids:
         type: array
         items:
           type: string
+        description: |-
+          Notification ids to mark as read for the requesting user; 1 to 200 ids
+          per request. Unknown, draft, and deleted ids are ignored.
+        maxItems: 200
+        minItems: 1
     required:
-      - environmentId
-      - name
-      - sourceTypes
-      - recipient
-  notificationCreateSubscriptionResponse:
+      - ids
+  notificationMarkNotificationsAsReadResponse:
     type: object
-    properties:
-      subscription:
-        $ref: '#/definitions/notificationSubscription'
-  notificationDeleteAdminSubscriptionCommand:
-    type: object
-  notificationDeleteAdminSubscriptionResponse:
-    type: object
-  notificationDeleteAdminSubscriptionSourceTypesCommand:
-    type: object
-    properties:
-      sourceTypes:
-        type: array
-        items:
-          $ref: '#/definitions/SubscriptionSourceType'
-  notificationDeleteSubscriptionResponse:
-    type: object
-  notificationDisableAdminSubscriptionCommand:
-    type: object
-  notificationDisableAdminSubscriptionResponse:
-    type: object
-  notificationEnableAdminSubscriptionCommand:
-    type: object
-  notificationEnableAdminSubscriptionResponse:
-    type: object
-  notificationGetAdminSubscriptionResponse:
-    type: object
-    properties:
-      subscription:
-        $ref: '#/definitions/notificationSubscription'
-  notificationGetSubscriptionResponse:
-    type: object
-    properties:
-      subscription:
-        $ref: '#/definitions/notificationSubscription'
-  notificationListAdminSubscriptionsRequestOrderBy:
-    type: string
-    enum:
-      - DEFAULT
-      - NAME
-      - CREATED_AT
-      - UPDATED_AT
-    default: DEFAULT
-  notificationListAdminSubscriptionsRequestOrderDirection:
-    type: string
-    enum:
-      - ASC
-      - DESC
-    default: ASC
-  notificationListAdminSubscriptionsResponse:
-    type: object
-    properties:
-      subscriptions:
-        type: array
-        items:
-          type: object
-          $ref: '#/definitions/notificationSubscription'
-      cursor:
-        type: string
-      totalCount:
-        type: string
-        format: int64
-  notificationListEnabledAdminSubscriptionsResponse:
-    type: object
-    properties:
-      subscriptions:
-        type: array
-        items:
-          type: object
-          $ref: '#/definitions/notificationSubscription'
-      cursor:
-        type: string
-  notificationListEnabledSubscriptionsResponse:
-    type: object
-    properties:
-      subscriptions:
-        type: array
-        items:
-          type: object
-          $ref: '#/definitions/notificationSubscription'
-      cursor:
-        type: string
-  notificationListSubscriptionsRequestOrderBy:
-    type: string
-    enum:
-      - DEFAULT
-      - NAME
-      - CREATED_AT
-      - UPDATED_AT
-      - ENVIRONMENT
-      - STATE
-    default: DEFAULT
-  notificationListSubscriptionsRequestOrderDirection:
-    type: string
-    enum:
-      - ASC
-      - DESC
-    default: ASC
-  notificationListSubscriptionsResponse:
-    type: object
-    properties:
-      subscriptions:
-        type: array
-        items:
-          type: object
-          $ref: '#/definitions/notificationSubscription'
-      cursor:
-        type: string
-      totalCount:
-        type: string
-        format: int64
-  notificationRecipient:
-    type: object
-    properties:
-      type:
-        $ref: '#/definitions/notificationRecipientType'
-      slackChannelRecipient:
-        $ref: '#/definitions/notificationSlackChannelRecipient'
-      language:
-        $ref: '#/definitions/RecipientLanguage'
-  notificationRecipientType:
-    type: string
-    enum:
-      - SlackChannel
-    default: SlackChannel
-  notificationRenameAdminSubscriptionCommand:
-    type: object
-    properties:
-      name:
-        type: string
-  notificationSlackChannelRecipient:
-    type: object
-    properties:
-      webhookUrl:
-        type: string
-  notificationSubscription:
+  notificationNotification:
     type: object
     properties:
       id:
         type: string
+      status:
+        $ref: '#/definitions/notificationNotificationStatus'
+      createdBy:
+        type: string
+      lastEditedBy:
+        type: string
+      publishedBy:
+        type: string
+      publishedAt:
+        type: string
+        format: int64
+        description: Epoch seconds; 0 while draft.
       createdAt:
         type: string
         format: int64
       updatedAt:
         type: string
         format: int64
-      disabled:
-        type: boolean
-      sourceTypes:
+      localization:
+        $ref: '#/definitions/notificationNotificationLocalization'
+        description: |-
+          Localization resolved to the requested language, falling back to
+          English, then to whichever localization exists.
+      localizations:
         type: array
         items:
-          $ref: '#/definitions/SubscriptionSourceType'
-      recipient:
-        $ref: '#/definitions/notificationRecipient'
+          type: object
+          $ref: '#/definitions/notificationNotificationLocalization'
+        description: All localizations; populated only for system admins (editor).
+      read:
+        type: boolean
+        description: Whether the requesting user has read this notification.
+  notificationNotificationLocalization:
+    type: object
+    properties:
+      language:
+        type: string
+        description: BCP 47 language code, e.g. "en", "ja".
+      tags:
+        type: array
+        items:
+          type: object
+          $ref: '#/definitions/notificationNotificationTag'
+      title:
+        type: string
+      content:
+        type: string
+        description: Markdown source.
+  notificationNotificationStatus:
+    type: string
+    enum:
+      - DRAFT
+      - PUBLISHED
+    default: DRAFT
+  notificationNotificationTag:
+    type: object
+    properties:
       name:
         type: string
-      environmentId:
+      color:
         type: string
-      environmentName:
-        type: string
-      featureFlagTags:
-        type: array
-        items:
-          type: string
-  notificationUpdateAdminSubscriptionResponse:
-    type: object
-  notificationUpdateSubscriptionRequest:
+  notificationPublishAdminNotificationRequest:
     type: object
     properties:
       id:
         type: string
-      environmentId:
-        type: string
-      sourceTypes:
-        type: array
-        items:
-          $ref: '#/definitions/SubscriptionSourceType'
-      name:
-        type: string
-      disabled:
-        type: boolean
-        description: if true, the subscription is disabled, otherwise enabled.
-        title: disabled
-      featureFlagTags:
-        type: array
-        items:
-          type: string
     required:
       - id
-      - environmentId
-  notificationUpdateSubscriptionResponse:
+  notificationPublishAdminNotificationResponse:
     type: object
     properties:
-      subscription:
-        $ref: '#/definitions/notificationSubscription'
+      notification:
+        $ref: '#/definitions/notificationNotification'
+  notificationUpdateAdminNotificationRequest:
+    type: object
+    properties:
+      id:
+        type: string
+      localizations:
+        type: array
+        items:
+          type: object
+          $ref: '#/definitions/notificationNotificationLocalization'
+        description: |-
+          Full replacement of the draft's localizations. At least one localization
+          is required; languages must be unique.
+  notificationUpdateAdminNotificationResponse:
+    type: object
+    properties:
+      notification:
+        $ref: '#/definitions/notificationNotification'
   protobufAny:
     type: object
     properties:
@@ -13987,6 +16040,244 @@ definitions:
     properties:
       push:
         $ref: '#/definitions/pushPush'
+  subscriptionAddAdminSubscriptionSourceTypesCommand:
+    type: object
+    properties:
+      sourceTypes:
+        type: array
+        items:
+          $ref: '#/definitions/SubscriptionSourceType'
+  subscriptionCreateAdminSubscriptionCommand:
+    type: object
+    properties:
+      sourceTypes:
+        type: array
+        items:
+          $ref: '#/definitions/SubscriptionSourceType'
+      recipient:
+        $ref: '#/definitions/subscriptionRecipient'
+      name:
+        type: string
+  subscriptionCreateAdminSubscriptionResponse:
+    type: object
+  subscriptionCreateSubscriptionRequest:
+    type: object
+    properties:
+      environmentId:
+        type: string
+      name:
+        type: string
+      sourceTypes:
+        type: array
+        items:
+          $ref: '#/definitions/SubscriptionSourceType'
+      recipient:
+        $ref: '#/definitions/subscriptionRecipient'
+      featureFlagTags:
+        type: array
+        items:
+          type: string
+    required:
+      - environmentId
+      - name
+      - sourceTypes
+      - recipient
+  subscriptionCreateSubscriptionResponse:
+    type: object
+    properties:
+      subscription:
+        $ref: '#/definitions/subscriptionSubscription'
+  subscriptionDeleteAdminSubscriptionCommand:
+    type: object
+  subscriptionDeleteAdminSubscriptionResponse:
+    type: object
+  subscriptionDeleteAdminSubscriptionSourceTypesCommand:
+    type: object
+    properties:
+      sourceTypes:
+        type: array
+        items:
+          $ref: '#/definitions/SubscriptionSourceType'
+  subscriptionDeleteSubscriptionResponse:
+    type: object
+  subscriptionDisableAdminSubscriptionCommand:
+    type: object
+  subscriptionDisableAdminSubscriptionResponse:
+    type: object
+  subscriptionEnableAdminSubscriptionCommand:
+    type: object
+  subscriptionEnableAdminSubscriptionResponse:
+    type: object
+  subscriptionGetAdminSubscriptionResponse:
+    type: object
+    properties:
+      subscription:
+        $ref: '#/definitions/subscriptionSubscription'
+  subscriptionGetSubscriptionResponse:
+    type: object
+    properties:
+      subscription:
+        $ref: '#/definitions/subscriptionSubscription'
+  subscriptionListAdminSubscriptionsRequestOrderBy:
+    type: string
+    enum:
+      - DEFAULT
+      - NAME
+      - CREATED_AT
+      - UPDATED_AT
+    default: DEFAULT
+  subscriptionListAdminSubscriptionsRequestOrderDirection:
+    type: string
+    enum:
+      - ASC
+      - DESC
+    default: ASC
+  subscriptionListAdminSubscriptionsResponse:
+    type: object
+    properties:
+      subscriptions:
+        type: array
+        items:
+          type: object
+          $ref: '#/definitions/subscriptionSubscription'
+      cursor:
+        type: string
+      totalCount:
+        type: string
+        format: int64
+  subscriptionListEnabledAdminSubscriptionsResponse:
+    type: object
+    properties:
+      subscriptions:
+        type: array
+        items:
+          type: object
+          $ref: '#/definitions/subscriptionSubscription'
+      cursor:
+        type: string
+  subscriptionListEnabledSubscriptionsResponse:
+    type: object
+    properties:
+      subscriptions:
+        type: array
+        items:
+          type: object
+          $ref: '#/definitions/subscriptionSubscription'
+      cursor:
+        type: string
+  subscriptionListSubscriptionsRequestOrderBy:
+    type: string
+    enum:
+      - DEFAULT
+      - NAME
+      - CREATED_AT
+      - UPDATED_AT
+      - ENVIRONMENT
+      - STATE
+    default: DEFAULT
+  subscriptionListSubscriptionsRequestOrderDirection:
+    type: string
+    enum:
+      - ASC
+      - DESC
+    default: ASC
+  subscriptionListSubscriptionsResponse:
+    type: object
+    properties:
+      subscriptions:
+        type: array
+        items:
+          type: object
+          $ref: '#/definitions/subscriptionSubscription'
+      cursor:
+        type: string
+      totalCount:
+        type: string
+        format: int64
+  subscriptionRecipient:
+    type: object
+    properties:
+      type:
+        $ref: '#/definitions/subscriptionRecipientType'
+      slackChannelRecipient:
+        $ref: '#/definitions/subscriptionSlackChannelRecipient'
+      language:
+        $ref: '#/definitions/RecipientLanguage'
+  subscriptionRecipientType:
+    type: string
+    enum:
+      - SlackChannel
+    default: SlackChannel
+  subscriptionRenameAdminSubscriptionCommand:
+    type: object
+    properties:
+      name:
+        type: string
+  subscriptionSlackChannelRecipient:
+    type: object
+    properties:
+      webhookUrl:
+        type: string
+  subscriptionSubscription:
+    type: object
+    properties:
+      id:
+        type: string
+      createdAt:
+        type: string
+        format: int64
+      updatedAt:
+        type: string
+        format: int64
+      disabled:
+        type: boolean
+      sourceTypes:
+        type: array
+        items:
+          $ref: '#/definitions/SubscriptionSourceType'
+      recipient:
+        $ref: '#/definitions/subscriptionRecipient'
+      name:
+        type: string
+      environmentId:
+        type: string
+      environmentName:
+        type: string
+      featureFlagTags:
+        type: array
+        items:
+          type: string
+  subscriptionUpdateAdminSubscriptionResponse:
+    type: object
+  subscriptionUpdateSubscriptionRequest:
+    type: object
+    properties:
+      id:
+        type: string
+      environmentId:
+        type: string
+      sourceTypes:
+        type: array
+        items:
+          $ref: '#/definitions/SubscriptionSourceType'
+      name:
+        type: string
+      disabled:
+        type: boolean
+        description: if true, the subscription is disabled, otherwise enabled.
+        title: disabled
+      featureFlagTags:
+        type: array
+        items:
+          type: string
+    required:
+      - id
+      - environmentId
+  subscriptionUpdateSubscriptionResponse:
+    type: object
+    properties:
+      subscription:
+        $ref: '#/definitions/subscriptionSubscription'
   tagCreateTagRequest:
     type: object
     properties:

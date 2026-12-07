@@ -17,29 +17,90 @@ syntax = "proto3";
 package bucketeer.notification;
 option go_package = "github.com/bucketeer-io/bucketeer/v2/proto/notification";
 
-import "google/protobuf/wrappers.proto";
 import "google/api/annotations.proto";
 import "google/api/field_behavior.proto";
 import "protoc-gen-openapiv2/options/annotations.proto";
 
-import "proto/notification/subscription.proto";
-import "proto/notification/recipient.proto";
-import "proto/notification/command.proto";
+import "proto/notification/notification.proto";
 
-message GetAdminSubscriptionRequest {
-  string id = 1;
-}
-
-message GetAdminSubscriptionResponse {
-  Subscription subscription = 1;
-}
-
-message ListAdminSubscriptionsRequest {
+message ListNotificationsRequest {
   enum OrderBy {
     DEFAULT = 0;
-    NAME = 1;
-    CREATED_AT = 2;
-    UPDATED_AT = 3;
+    PUBLISHED_AT = 1;
+  }
+  enum OrderDirection {
+    ASC = 0;
+    DESC = 1;
+  }
+  enum ReadStatus {
+    ALL = 0;
+    UNREAD = 1;
+    READ = 2;
+  }
+  int64 page_size = 1;
+  string cursor = 2;
+  OrderBy order_by = 3;
+  OrderDirection order_direction = 4;
+  // Keyword matched against localization titles and contents.
+  string search_keyword = 5;
+  // Filter by the requesting user's read state. UNREAD only considers
+  // notifications published after the user's account was created.
+  ReadStatus read_status = 6;
+  // Published date range in epoch seconds; 0 means unbounded.
+  int64 published_at_from = 7;
+  int64 published_at_to = 8;
+  // BCP 47 console language (e.g. "en", "ja"). Tags, titles, and contents
+  // resolve to it, falling back to English, then to whichever localization
+  // exists.
+  string language = 9;
+}
+
+message ListNotificationsResponse {
+  // Published notifications with the localization resolved to the requested
+  // language and the requesting user's read flag attached.
+  repeated Notification notifications = 1;
+  string next_cursor = 2;
+  int64 total_count = 3;
+}
+
+message GetNotificationRequest {
+  string id = 1 [(google.api.field_behavior) = REQUIRED];
+  string language = 2;
+}
+
+message GetNotificationResponse {
+  Notification notification = 1;
+}
+
+message GetNotificationUnreadCountRequest {}
+
+message GetNotificationUnreadCountResponse {
+  int64 count = 1;
+}
+
+message MarkNotificationsAsReadRequest {
+  // Notification ids to mark as read for the requesting user; 1 to 200 ids
+  // per request. Unknown, draft, and deleted ids are ignored.
+  repeated string ids = 1 [
+    (google.api.field_behavior) = REQUIRED,
+    (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_field) = {
+      min_items: 1,
+      max_items: 200
+    }
+  ];
+}
+
+message MarkNotificationsAsReadResponse {}
+
+message MarkAllNotificationsAsReadRequest {}
+
+message MarkAllNotificationsAsReadResponse {}
+
+message ListDraftAdminNotificationsRequest {
+  enum OrderBy {
+    DEFAULT = 0;
+    CREATED_AT = 1;
+    UPDATED_AT = 2;
   }
   enum OrderDirection {
     ASC = 0;
@@ -47,229 +108,64 @@ message ListAdminSubscriptionsRequest {
   }
   int64 page_size = 1;
   string cursor = 2;
-  repeated Subscription.SourceType source_types = 3;
-  OrderBy order_by = 4;
-  OrderDirection order_direction = 5;
-  string search_keyword = 6;
-  google.protobuf.BoolValue disabled = 7;
+  OrderBy order_by = 3;
+  OrderDirection order_direction = 4;
+  // Keyword matched against localization titles and contents.
+  string search_keyword = 5;
 }
 
-message ListAdminSubscriptionsResponse {
-  repeated Subscription subscriptions = 1;
-  string cursor = 2;
+message ListDraftAdminNotificationsResponse {
+  // Drafts with all localizations attached (editor view).
+  repeated Notification notifications = 1;
+  string next_cursor = 2;
   int64 total_count = 3;
 }
 
-message ListEnabledAdminSubscriptionsRequest {
-  int64 page_size = 1;
-  string cursor = 2;
-  repeated Subscription.SourceType source_types = 3;
+message CreateAdminNotificationRequest {
+  // At least one localization is required; languages must be unique.
+  repeated NotificationLocalization localizations = 1;
 }
 
-message ListEnabledAdminSubscriptionsResponse {
-  repeated Subscription subscriptions = 1;
-  string cursor = 2;
+message CreateAdminNotificationResponse {
+  Notification notification = 1;
 }
 
-message CreateAdminSubscriptionRequest {
-  CreateAdminSubscriptionCommand command = 1;
-}
-
-message CreateAdminSubscriptionResponse {}
-
-message DeleteAdminSubscriptionRequest {
+message UpdateAdminNotificationRequest {
   string id = 1;
-  DeleteAdminSubscriptionCommand command = 2;
+  // Full replacement of the draft's localizations. At least one localization
+  // is required; languages must be unique.
+  repeated NotificationLocalization localizations = 2;
 }
 
-message DeleteAdminSubscriptionResponse {}
-
-message EnableAdminSubscriptionRequest {
-  string id = 1;
-  EnableAdminSubscriptionCommand command = 2;
+message UpdateAdminNotificationResponse {
+  Notification notification = 1;
 }
 
-message EnableAdminSubscriptionResponse {}
-
-message DisableAdminSubscriptionRequest {
-  string id = 1;
-  DisableAdminSubscriptionCommand command = 2;
+message PublishAdminNotificationRequest {
+  string id = 1 [(google.api.field_behavior) = REQUIRED];
 }
 
-message DisableAdminSubscriptionResponse {}
-
-message UpdateAdminSubscriptionRequest {
-  string id = 1;
-  AddAdminSubscriptionSourceTypesCommand add_source_types_command = 2;
-  DeleteAdminSubscriptionSourceTypesCommand delete_source_types_command = 3;
-  RenameAdminSubscriptionCommand rename_subscription_command = 4;
+message PublishAdminNotificationResponse {
+  Notification notification = 1;
 }
 
-message UpdateAdminSubscriptionResponse {}
-
-message GetSubscriptionRequest {
-  reserved 1;
-  string id = 2 [(google.api.field_behavior) = REQUIRED];
-  string environment_id = 3 [(google.api.field_behavior) = REQUIRED];
+message DeleteAdminNotificationRequest {
+  string id = 1 [(google.api.field_behavior) = REQUIRED];
 }
 
-message GetSubscriptionResponse {
-  Subscription subscription = 1;
-}
-
-message ListSubscriptionsRequest {
-  enum OrderBy {
-    DEFAULT = 0;
-    NAME = 1;
-    CREATED_AT = 2;
-    UPDATED_AT = 3;
-    ENVIRONMENT = 4;
-    STATE = 5;
-  }
-  enum OrderDirection {
-    ASC = 0;
-    DESC = 1;
-  }
-  reserved 1;
-  int64 page_size = 2;
-  string cursor = 3;
-  repeated Subscription.SourceType source_types = 4;
-  OrderBy order_by = 5;
-  OrderDirection order_direction = 6;
-  string search_keyword = 7;
-  google.protobuf.BoolValue disabled = 8;
-  string environment_id = 9 [deprecated = true];
-  string organization_id = 10 [(google.api.field_behavior) = REQUIRED];
-  repeated string environment_ids = 11;
-}
-
-message ListSubscriptionsResponse {
-  repeated Subscription subscriptions = 1;
-  string cursor = 2;
-  int64 total_count = 3;
-}
-
-message ListEnabledSubscriptionsRequest {
-  reserved 1;
-  int64 page_size = 2;
-  string cursor = 3;
-  repeated Subscription.SourceType source_types = 4;
-  string environment_id = 5;
-}
-
-message ListEnabledSubscriptionsResponse {
-  repeated Subscription subscriptions = 1;
-  string cursor = 2;
-}
-
-message CreateSubscriptionRequest {
-  reserved 1;
-  reserved 2;  // CreateSubscriptionCommand command
-  string environment_id = 3 [(google.api.field_behavior) = REQUIRED];
-  string name = 4 [(google.api.field_behavior) = REQUIRED];
-  repeated Subscription.SourceType source_types = 5
-      [(google.api.field_behavior) = REQUIRED];
-  Recipient recipient = 6 [(google.api.field_behavior) = REQUIRED];
-  repeated string feature_flag_tags = 7;
-}
-
-message CreateSubscriptionResponse {
-  Subscription subscription = 1;
-}
-
-message DeleteSubscriptionRequest {
-  reserved 1;
-  string id = 2;
-  reserved 3;  // DeleteSubscriptionCommand
-  string environment_id = 4;
-}
-
-message DeleteSubscriptionResponse {}
-
-message UpdateSubscriptionRequest {
-  reserved 1;
-  string id = 2 [(google.api.field_behavior) = REQUIRED];
-  reserved 3;  // AddSourceTypesCommand add_source_types_command
-  reserved 4;  // DeleteSourceTypesCommand delete_source_types_command
-  reserved 5;  // RenameSubscriptionCommand rename_subscription_command
-  string environment_id = 6 [(google.api.field_behavior) = REQUIRED];
-  repeated Subscription.SourceType source_types = 7;
-  google.protobuf.StringValue name = 8;
-  google.protobuf.BoolValue disabled = 9
-      [(grpc.gateway.protoc_gen_openapiv2.options.openapiv2_field) = {
-        title: "disabled"
-        description: "if true, the subscription is disabled, otherwise enabled."
-      }];
-  repeated string feature_flag_tags = 10;
-  reserved 11;  // UpdateSubscriptionFeatureFlagTagsCommand
-                // update_subscription_feature_tags_command
-}
-
-message UpdateSubscriptionResponse {
-  Subscription subscription = 1;
-}
+message DeleteAdminNotificationResponse {}
 
 service NotificationService {
-  rpc GetAdminSubscription(GetAdminSubscriptionRequest)
-      returns (GetAdminSubscriptionResponse) {}
-  rpc ListAdminSubscriptions(ListAdminSubscriptionsRequest)
-      returns (ListAdminSubscriptionsResponse) {}
-  rpc ListEnabledAdminSubscriptions(ListEnabledAdminSubscriptionsRequest)
-      returns (ListEnabledAdminSubscriptionsResponse) {}
-  rpc CreateAdminSubscription(CreateAdminSubscriptionRequest)
-      returns (CreateAdminSubscriptionResponse) {}
-  rpc DeleteAdminSubscription(DeleteAdminSubscriptionRequest)
-      returns (DeleteAdminSubscriptionResponse) {}
-  rpc EnableAdminSubscription(EnableAdminSubscriptionRequest)
-      returns (EnableAdminSubscriptionResponse) {}
-  rpc DisableAdminSubscription(DisableAdminSubscriptionRequest)
-      returns (DisableAdminSubscriptionResponse) {}
-  rpc UpdateAdminSubscription(UpdateAdminSubscriptionRequest)
-      returns (UpdateAdminSubscriptionResponse) {}
-  rpc GetSubscription(GetSubscriptionRequest)
-      returns (GetSubscriptionResponse) {
+  rpc ListNotifications(ListNotificationsRequest)
+      returns (ListNotificationsResponse) {
     option (google.api.http) = {
-      get: "/v1/subscription"
-    };
-    option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
-      summary: "Get",
-      description: "Get subscription."
-      tags: "subscription"
-      operation_id: "web.v1.subscription.get"
-      responses: {
-        key: "400"
-        value: {
-          description: "Returned for bad requests that may have failed validation."
-          schema: { json_schema: { ref: ".google.rpc.Status" } }
-          examples: {
-            key: "application/json"
-            value: '{ "code": 3, "message": "invalid arguments error", "details": [] }'
-          }
-        }
-      }
-      responses: {
-        key: "401"
-        value: {
-          description: "Request could not be authenticated (authentication required)."
-          schema: { json_schema: { ref: ".google.rpc.Status" } }
-          examples: {
-            key: "application/json"
-            value: '{ "code": 16, "message": "not authenticated", "details": [] }'
-          }
-        }
-      }
-    };
-  }
-  rpc ListSubscriptions(ListSubscriptionsRequest)
-      returns (ListSubscriptionsResponse) {
-    option (google.api.http) = {
-      get: "/v1/subscriptions"
+      get: "/v1/notifications"
     };
     option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
       summary: "List",
-      description: "List subscriptions."
-      tags: "subscription"
-      operation_id: "web.v1.subscription.list"
+      description: "List published notifications with keyword search, read/unread filter, published date range filter, sorting, and pagination.",
+      tags: "notification",
+      operation_id: "web.v1.notification.list",
       responses: {
         key: "400"
         value: {
@@ -280,7 +176,7 @@ service NotificationService {
             value: '{ "code": 3, "message": "invalid arguments error", "details": [] }'
           }
         }
-      }
+      },
       responses: {
         key: "401"
         value: {
@@ -294,19 +190,17 @@ service NotificationService {
       }
     };
   }
-  rpc ListEnabledSubscriptions(ListEnabledSubscriptionsRequest)
-      returns (ListEnabledSubscriptionsResponse) {}
-  rpc CreateSubscription(CreateSubscriptionRequest)
-      returns (CreateSubscriptionResponse) {
+
+  rpc GetNotification(GetNotificationRequest)
+      returns (GetNotificationResponse) {
     option (google.api.http) = {
-      post: "/v1/subscription"
-      body: "*"
+      get: "/v1/notification"
     };
     option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
-      summary: "Create",
-      description: "Create subscription."
-      tags: "subscription"
-      operation_id: "web.v1.subscription.create"
+      summary: "Get",
+      description: "Get a notification. Drafts are visible to system admins only; system admins receive all localizations.",
+      tags: "notification",
+      operation_id: "web.v1.notification.get",
       responses: {
         key: "400"
         value: {
@@ -317,7 +211,7 @@ service NotificationService {
             value: '{ "code": 3, "message": "invalid arguments error", "details": [] }'
           }
         }
-      }
+      },
       responses: {
         key: "401"
         value: {
@@ -328,45 +222,11 @@ service NotificationService {
             value: '{ "code": 16, "message": "not authenticated", "details": [] }'
           }
         }
-      }
-    };
-  }
-  rpc DeleteSubscription(DeleteSubscriptionRequest)
-      returns (DeleteSubscriptionResponse) {
-    option (google.api.http) = {
-      delete: "/v1/subscription"
-    };
-    option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
-      summary: "Delete",
-      description: "Delete a subscription."
-      tags: "subscription"
-      operation_id: "web.v1.subscription.delete"
-      responses: {
-        key: "400"
-        value: {
-          description: "Returned for bad requests that may have failed validation."
-          schema: { json_schema: { ref: ".google.rpc.Status" } }
-          examples: {
-            key: "application/json"
-            value: '{ "code": 3, "message": "invalid arguments error", "details": [] }'
-          }
-        }
-      }
-      responses: {
-        key: "401"
-        value: {
-          description: "Request could not be authenticated (authentication required)."
-          schema: { json_schema: { ref: ".google.rpc.Status" } }
-          examples: {
-            key: "application/json"
-            value: '{ "code": 16, "message": "not authenticated", "details": [] }'
-          }
-        }
-      }
+      },
       responses: {
         key: "404"
         value: {
-          description: "Returned when the subscription is not found."
+          description: "Returned when the notification is not found."
           schema: { json_schema: { ref: ".google.rpc.Status" } }
           examples: {
             key: "application/json"
@@ -376,17 +236,42 @@ service NotificationService {
       }
     };
   }
-  rpc UpdateSubscription(UpdateSubscriptionRequest)
-      returns (UpdateSubscriptionResponse) {
+
+  rpc GetNotificationUnreadCount(GetNotificationUnreadCountRequest)
+      returns (GetNotificationUnreadCountResponse) {
     option (google.api.http) = {
-      patch: "/v1/subscription"
+      get: "/v1/notifications/unread_count"
+    };
+    option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
+      summary: "Get Unread Count",
+      description: "Get the requesting user's unread notification count.",
+      tags: "notification",
+      operation_id: "web.v1.notification.unread_count",
+      responses: {
+        key: "401"
+        value: {
+          description: "Request could not be authenticated (authentication required)."
+          schema: { json_schema: { ref: ".google.rpc.Status" } }
+          examples: {
+            key: "application/json"
+            value: '{ "code": 16, "message": "not authenticated", "details": [] }'
+          }
+        }
+      }
+    };
+  }
+
+  rpc MarkNotificationsAsRead(MarkNotificationsAsReadRequest)
+      returns (MarkNotificationsAsReadResponse) {
+    option (google.api.http) = {
+      post: "/v1/notifications/mark_as_read"
       body: "*"
     };
     option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
-      summary: "Update",
-      description: "Update subscription."
-      tags: "subscription"
-      operation_id: "web.v1.subscription.update"
+      summary: "Mark As Read",
+      description: "Mark the given notifications as read for the requesting user. Idempotent.",
+      tags: "notification",
+      operation_id: "web.v1.notification.mark_as_read",
       responses: {
         key: "400"
         value: {
@@ -397,7 +282,7 @@ service NotificationService {
             value: '{ "code": 3, "message": "invalid arguments error", "details": [] }'
           }
         }
-      }
+      },
       responses: {
         key: "401"
         value: {
@@ -406,6 +291,297 @@ service NotificationService {
           examples: {
             key: "application/json"
             value: '{ "code": 16, "message": "not authenticated", "details": [] }'
+          }
+        }
+      }
+    };
+  }
+
+  rpc MarkAllNotificationsAsRead(MarkAllNotificationsAsReadRequest)
+      returns (MarkAllNotificationsAsReadResponse) {
+    option (google.api.http) = {
+      post: "/v1/notifications/mark_all_as_read"
+      body: "*"
+    };
+    option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
+      summary: "Mark All As Read",
+      description: "Mark all published notifications as read for the requesting user.",
+      tags: "notification",
+      operation_id: "web.v1.notification.mark_all_as_read",
+      responses: {
+        key: "401"
+        value: {
+          description: "Request could not be authenticated (authentication required)."
+          schema: { json_schema: { ref: ".google.rpc.Status" } }
+          examples: {
+            key: "application/json"
+            value: '{ "code": 16, "message": "not authenticated", "details": [] }'
+          }
+        }
+      }
+    };
+  }
+
+  rpc ListDraftAdminNotifications(ListDraftAdminNotificationsRequest)
+      returns (ListDraftAdminNotificationsResponse) {
+    option (google.api.http) = {
+      get: "/v1/admin_notifications/drafts"
+    };
+    option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
+      summary: "List Drafts",
+      description: "List draft notifications with keyword search, sorting, and pagination. System admin only.",
+      tags: "notification",
+      operation_id: "web.v1.notification.admin.list_drafts",
+      responses: {
+        key: "400"
+        value: {
+          description: "Returned for bad requests that may have failed validation."
+          schema: { json_schema: { ref: ".google.rpc.Status" } }
+          examples: {
+            key: "application/json"
+            value: '{ "code": 3, "message": "invalid arguments error", "details": [] }'
+          }
+        }
+      },
+      responses: {
+        key: "401"
+        value: {
+          description: "Request could not be authenticated (authentication required)."
+          schema: { json_schema: { ref: ".google.rpc.Status" } }
+          examples: {
+            key: "application/json"
+            value: '{ "code": 16, "message": "not authenticated", "details": [] }'
+          }
+        }
+      },
+      responses: {
+        key: "403"
+        value: {
+          description: "Returned when the user is not a system admin."
+          schema: { json_schema: { ref: ".google.rpc.Status" } }
+          examples: {
+            key: "application/json"
+            value: '{ "code": 7, "message": "permission denied", "details": [] }'
+          }
+        }
+      }
+    };
+  }
+
+  rpc CreateAdminNotification(CreateAdminNotificationRequest)
+      returns (CreateAdminNotificationResponse) {
+    option (google.api.http) = {
+      post: "/v1/admin_notification"
+      body: "*"
+    };
+    option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
+      summary: "Create",
+      description: "Create a draft notification. System admin only.",
+      tags: "notification",
+      operation_id: "web.v1.notification.admin.create",
+      responses: {
+        key: "400"
+        value: {
+          description: "Returned for bad requests that may have failed validation."
+          schema: { json_schema: { ref: ".google.rpc.Status" } }
+          examples: {
+            key: "application/json"
+            value: '{ "code": 3, "message": "invalid arguments error", "details": [] }'
+          }
+        }
+      },
+      responses: {
+        key: "401"
+        value: {
+          description: "Request could not be authenticated (authentication required)."
+          schema: { json_schema: { ref: ".google.rpc.Status" } }
+          examples: {
+            key: "application/json"
+            value: '{ "code": 16, "message": "not authenticated", "details": [] }'
+          }
+        }
+      },
+      responses: {
+        key: "403"
+        value: {
+          description: "Returned when the user is not a system admin."
+          schema: { json_schema: { ref: ".google.rpc.Status" } }
+          examples: {
+            key: "application/json"
+            value: '{ "code": 7, "message": "permission denied", "details": [] }'
+          }
+        }
+      }
+    };
+  }
+
+  rpc UpdateAdminNotification(UpdateAdminNotificationRequest)
+      returns (UpdateAdminNotificationResponse) {
+    option (google.api.http) = {
+      patch: "/v1/admin_notification"
+      body: "*"
+    };
+    option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
+      summary: "Update",
+      description: "Update a draft notification's localizations. Published notifications cannot be edited. System admin only.",
+      tags: "notification",
+      operation_id: "web.v1.notification.admin.update",
+      responses: {
+        key: "400"
+        value: {
+          description: "Returned for bad requests that may have failed validation."
+          schema: { json_schema: { ref: ".google.rpc.Status" } }
+          examples: {
+            key: "application/json"
+            value: '{ "code": 3, "message": "invalid arguments error", "details": [] }'
+          }
+        }
+      },
+      responses: {
+        key: "401"
+        value: {
+          description: "Request could not be authenticated (authentication required)."
+          schema: { json_schema: { ref: ".google.rpc.Status" } }
+          examples: {
+            key: "application/json"
+            value: '{ "code": 16, "message": "not authenticated", "details": [] }'
+          }
+        }
+      },
+      responses: {
+        key: "403"
+        value: {
+          description: "Returned when the user is not a system admin."
+          schema: { json_schema: { ref: ".google.rpc.Status" } }
+          examples: {
+            key: "application/json"
+            value: '{ "code": 7, "message": "permission denied", "details": [] }'
+          }
+        }
+      },
+      responses: {
+        key: "404"
+        value: {
+          description: "Returned when the notification is not found."
+          schema: { json_schema: { ref: ".google.rpc.Status" } }
+          examples: {
+            key: "application/json"
+            value: '{ "code": 5, "message": "not found", "details": [] }'
+          }
+        }
+      }
+    };
+  }
+
+  rpc PublishAdminNotification(PublishAdminNotificationRequest)
+      returns (PublishAdminNotificationResponse) {
+    option (google.api.http) = {
+      post: "/v1/admin_notification/publish"
+      body: "*"
+    };
+    option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
+      summary: "Publish",
+      description: "Publish a draft notification. Requires at least one localization. System admin only.",
+      tags: "notification",
+      operation_id: "web.v1.notification.admin.publish",
+      responses: {
+        key: "400"
+        value: {
+          description: "Returned for bad requests that may have failed validation."
+          schema: { json_schema: { ref: ".google.rpc.Status" } }
+          examples: {
+            key: "application/json"
+            value: '{ "code": 3, "message": "invalid arguments error", "details": [] }'
+          }
+        }
+      },
+      responses: {
+        key: "401"
+        value: {
+          description: "Request could not be authenticated (authentication required)."
+          schema: { json_schema: { ref: ".google.rpc.Status" } }
+          examples: {
+            key: "application/json"
+            value: '{ "code": 16, "message": "not authenticated", "details": [] }'
+          }
+        }
+      },
+      responses: {
+        key: "403"
+        value: {
+          description: "Returned when the user is not a system admin."
+          schema: { json_schema: { ref: ".google.rpc.Status" } }
+          examples: {
+            key: "application/json"
+            value: '{ "code": 7, "message": "permission denied", "details": [] }'
+          }
+        }
+      },
+      responses: {
+        key: "404"
+        value: {
+          description: "Returned when the notification is not found."
+          schema: { json_schema: { ref: ".google.rpc.Status" } }
+          examples: {
+            key: "application/json"
+            value: '{ "code": 5, "message": "not found", "details": [] }'
+          }
+        }
+      }
+    };
+  }
+
+  rpc DeleteAdminNotification(DeleteAdminNotificationRequest)
+      returns (DeleteAdminNotificationResponse) {
+    option (google.api.http) = {
+      delete: "/v1/admin_notification"
+    };
+    option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
+      summary: "Delete",
+      description: "Delete system admin notification.",
+      tags: "notification",
+      operation_id: "web.v1.notification.admin.delete",
+      responses: {
+        key: "400"
+        value: {
+          description: "Returned for bad requests that may have failed validation."
+          schema: { json_schema: { ref: ".google.rpc.Status" } }
+          examples: {
+            key: "application/json"
+            value: '{ "code": 3, "message": "invalid arguments error", "details": [] }'
+          }
+        }
+      },
+      responses: {
+        key: "401"
+        value: {
+          description: "Request could not be authenticated (authentication required)."
+          schema: { json_schema: { ref: ".google.rpc.Status" } }
+          examples: {
+            key: "application/json"
+            value: '{ "code": 16, "message": "not authenticated", "details": [] }'
+          }
+        }
+      },
+      responses: {
+        key: "403"
+        value: {
+          description: "Returned when the user is not a system admin."
+          schema: { json_schema: { ref: ".google.rpc.Status" } }
+          examples: {
+            key: "application/json"
+            value: '{ "code": 7, "message": "permission denied", "details": [] }'
+          }
+        }
+      },
+      responses: {
+        key: "404"
+        value: {
+          description: "Returned when the notification is not found."
+          schema: { json_schema: { ref: ".google.rpc.Status" } }
+          examples: {
+            key: "application/json"
+            value: '{ "code": 5, "message": "not found", "details": [] }'
           }
         }
       }

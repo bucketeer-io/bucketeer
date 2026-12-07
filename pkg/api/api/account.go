@@ -21,8 +21,8 @@ import (
 	"google.golang.org/grpc/metadata"
 
 	"github.com/bucketeer-io/bucketeer/v2/pkg/log"
-	"github.com/bucketeer-io/bucketeer/v2/pkg/role"
 	accountproto "github.com/bucketeer-io/bucketeer/v2/proto/account"
+	environmentproto "github.com/bucketeer-io/bucketeer/v2/proto/environment"
 	gwproto "github.com/bucketeer-io/bucketeer/v2/proto/gateway"
 )
 
@@ -30,8 +30,9 @@ func (s *grpcGatewayService) CreateAccountV2(
 	ctx context.Context,
 	request *gwproto.CreateAccountV2Request,
 ) (*gwproto.CreateAccountV2Response, error) {
+	// Accounts carry organization roles and personal data, so only the key
+	// role meant for sensitive data may manage them.
 	envAPIKey, err := s.checkRequest(ctx, []accountproto.APIKey_Role{
-		accountproto.APIKey_PUBLIC_API_WRITE,
 		accountproto.APIKey_PUBLIC_API_ADMIN,
 	})
 	if err != nil {
@@ -49,16 +50,18 @@ func (s *grpcGatewayService) CreateAccountV2(
 		envAPIKey.Environment.OrganizationId, envAPIKey.ProjectId, envAPIKey.ProjectUrlCode,
 		envAPIKey.Environment.Id, envAPIKey.Environment.UrlCode, methodCreateAccountV2, "").Inc()
 
-	headerMetaData := metadata.New(map[string]string{
-		role.APIKeyTokenMDKey:      envAPIKey.ApiKey.ApiKey,
-		role.APIKeyMaintainerMDKey: envAPIKey.ApiKey.Maintainer,
-		role.APIKeyNameMDKey:       envAPIKey.ApiKey.Name,
-	})
+	if envAPIKey.Environment.OrganizationId == "" {
+		return nil, ErrInvalidAPIKey
+	}
+	if request.OrganizationId != "" && request.OrganizationId != envAPIKey.Environment.OrganizationId {
+		return nil, ErrNotFound
+	}
+	headerMetaData := publicAPIEditorMetadata(envAPIKey)
 	ctx = metadata.NewOutgoingContext(ctx, headerMetaData)
 	res, err := s.accountClient.CreateAccountV2(
 		ctx,
 		&accountproto.CreateAccountV2Request{
-			OrganizationId:   request.OrganizationId,
+			OrganizationId:   envAPIKey.Environment.OrganizationId,
 			Email:            request.Email,
 			Name:             request.Name,
 			AvatarImageUrl:   request.AvatarImageUrl,
@@ -94,7 +97,6 @@ func (s *grpcGatewayService) UpdateAccountV2(
 	request *gwproto.UpdateAccountV2Request,
 ) (*gwproto.UpdateAccountV2Response, error) {
 	envAPIKey, err := s.checkRequest(ctx, []accountproto.APIKey_Role{
-		accountproto.APIKey_PUBLIC_API_WRITE,
 		accountproto.APIKey_PUBLIC_API_ADMIN,
 	})
 	if err != nil {
@@ -112,11 +114,13 @@ func (s *grpcGatewayService) UpdateAccountV2(
 		envAPIKey.Environment.OrganizationId, envAPIKey.ProjectId, envAPIKey.ProjectUrlCode,
 		envAPIKey.Environment.Id, envAPIKey.Environment.UrlCode, methodUpdateAccountV2, "").Inc()
 
-	headerMetaData := metadata.New(map[string]string{
-		role.APIKeyTokenMDKey:      envAPIKey.ApiKey.ApiKey,
-		role.APIKeyMaintainerMDKey: envAPIKey.ApiKey.Maintainer,
-		role.APIKeyNameMDKey:       envAPIKey.ApiKey.Name,
-	})
+	if envAPIKey.Environment.OrganizationId == "" {
+		return nil, ErrInvalidAPIKey
+	}
+	if request.OrganizationId != "" && request.OrganizationId != envAPIKey.Environment.OrganizationId {
+		return nil, ErrNotFound
+	}
+	headerMetaData := publicAPIEditorMetadata(envAPIKey)
 	ctx = metadata.NewOutgoingContext(ctx, headerMetaData)
 
 	// delete account
@@ -125,7 +129,7 @@ func (s *grpcGatewayService) UpdateAccountV2(
 			ctx,
 			&accountproto.DeleteAccountV2Request{
 				Email:          request.Email,
-				OrganizationId: request.OrganizationId,
+				OrganizationId: envAPIKey.Environment.OrganizationId,
 			},
 		)
 		if err != nil {
@@ -138,7 +142,7 @@ func (s *grpcGatewayService) UpdateAccountV2(
 	res, err := s.accountClient.UpdateAccountV2(
 		ctx,
 		&accountproto.UpdateAccountV2Request{
-			OrganizationId:   request.OrganizationId,
+			OrganizationId:   envAPIKey.Environment.OrganizationId,
 			Email:            request.Email,
 			Name:             request.Name,
 			AvatarImageUrl:   request.AvatarImageUrl,
@@ -195,11 +199,18 @@ func (s *grpcGatewayService) GetAccountV2(
 		envAPIKey.Environment.OrganizationId, envAPIKey.ProjectId, envAPIKey.ProjectUrlCode,
 		envAPIKey.Environment.Id, envAPIKey.Environment.UrlCode, methodGetAccountV2, "").Inc()
 
+	if envAPIKey.Environment.OrganizationId == "" {
+		return nil, ErrInvalidAPIKey
+	}
+	if request.OrganizationId != "" && request.OrganizationId != envAPIKey.Environment.OrganizationId {
+		return nil, ErrNotFound
+	}
+	ctx = metadata.NewOutgoingContext(ctx, publicAPIEditorMetadata(envAPIKey))
 	res, err := s.accountClient.GetAccountV2(
 		ctx,
 		&accountproto.GetAccountV2Request{
 			Email:          request.Email,
-			OrganizationId: request.OrganizationId,
+			OrganizationId: envAPIKey.Environment.OrganizationId,
 		},
 	)
 	if err != nil {
@@ -244,6 +255,31 @@ func (s *grpcGatewayService) GetAccountV2ByEnvironmentID(
 		envAPIKey.Environment.OrganizationId, envAPIKey.ProjectId, envAPIKey.ProjectUrlCode,
 		envAPIKey.Environment.Id, envAPIKey.Environment.UrlCode, methodGetAccountV2ByEnvironmentID, "").Inc()
 
+	if envAPIKey.Environment.OrganizationId == "" {
+		return nil, ErrInvalidAPIKey
+	}
+	if request.EnvironmentId != envAPIKey.Environment.Id {
+		// The environment is looked up with the gateway's own access, without
+		// the maintainer metadata, because the lookup only serves the
+		// organization check below. As the maintainer, the environment service
+		// would answer an unknown environment with an authentication error but
+		// a foreign one the maintainer can read with the environment itself,
+		// and the two would stay distinguishable after masking.
+		environment, err := s.environmentClient.GetEnvironmentV2(
+			metadata.NewOutgoingContext(ctx, metadata.MD{}),
+			&environmentproto.GetEnvironmentV2Request{Id: request.EnvironmentId},
+		)
+		if err != nil {
+			return nil, maskNotFound(err)
+		}
+		if environment == nil || environment.Environment == nil {
+			return nil, ErrInternal
+		}
+		if environment.Environment.OrganizationId != envAPIKey.Environment.OrganizationId {
+			return nil, ErrNotFound
+		}
+	}
+	ctx = metadata.NewOutgoingContext(ctx, publicAPIEditorMetadata(envAPIKey))
 	res, err := s.accountClient.GetAccountV2ByEnvironmentID(
 		ctx,
 		&accountproto.GetAccountV2ByEnvironmentIDRequest{
@@ -291,10 +327,19 @@ func (s *grpcGatewayService) GetMe(
 		envAPIKey.Environment.OrganizationId, envAPIKey.ProjectId, envAPIKey.ProjectUrlCode,
 		envAPIKey.Environment.Id, envAPIKey.Environment.UrlCode, methodGetMe, "").Inc()
 
+	// The account service lists every project and environment of the requested
+	// organization, so the request must stay within the key's organization.
+	if envAPIKey.Environment.OrganizationId == "" {
+		return nil, ErrInvalidAPIKey
+	}
+	if request.OrganizationId != "" && request.OrganizationId != envAPIKey.Environment.OrganizationId {
+		return nil, ErrNotFound
+	}
+	ctx = metadata.NewOutgoingContext(ctx, publicAPIEditorMetadata(envAPIKey))
 	res, err := s.accountClient.GetMe(
 		ctx,
 		&accountproto.GetMeRequest{
-			OrganizationId: request.OrganizationId,
+			OrganizationId: envAPIKey.Environment.OrganizationId,
 		},
 	)
 	if err != nil {
@@ -336,12 +381,19 @@ func (s *grpcGatewayService) ListAccountsV2(
 		envAPIKey.Environment.OrganizationId, envAPIKey.ProjectId, envAPIKey.ProjectUrlCode,
 		envAPIKey.Environment.Id, envAPIKey.Environment.UrlCode, methodListAccountsV2, "").Inc()
 
+	if envAPIKey.Environment.OrganizationId == "" {
+		return nil, ErrInvalidAPIKey
+	}
+	if request.OrganizationId != "" && request.OrganizationId != envAPIKey.Environment.OrganizationId {
+		return nil, ErrNotFound
+	}
+	ctx = metadata.NewOutgoingContext(ctx, publicAPIEditorMetadata(envAPIKey))
 	res, err := s.accountClient.ListAccountsV2(
 		ctx,
 		&accountproto.ListAccountsV2Request{
 			PageSize:         request.PageSize,
 			Cursor:           request.Cursor,
-			OrganizationId:   request.OrganizationId,
+			OrganizationId:   envAPIKey.Environment.OrganizationId,
 			OrderBy:          request.OrderBy,
 			OrderDirection:   request.OrderDirection,
 			SearchKeyword:    request.SearchKeyword,

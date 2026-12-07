@@ -16,11 +16,12 @@ package api
 
 import (
 	"context"
-	"errors"
 	"regexp"
+	"strconv"
 
 	"github.com/bucketeer-io/bucketeer/v2/pkg/api/api"
 	featuredomain "github.com/bucketeer-io/bucketeer/v2/pkg/feature/domain"
+	"github.com/bucketeer-io/bucketeer/v2/pkg/uuid"
 	envproto "github.com/bucketeer-io/bucketeer/v2/proto/environment"
 	featureproto "github.com/bucketeer-io/bucketeer/v2/proto/feature"
 )
@@ -28,6 +29,9 @@ import (
 const (
 	maxPageSizePerRequest   = 100
 	maxSegmentUsersDataSize = 2000000 // 2MB
+	// Segment rule limits
+	maxSegmentRules       = 20
+	maxSegmentRuleClauses = 10
 	// Scheduled flag change limits
 	maxSchedulesPerFlag          = 50
 	maxChangesPerSchedule        = 50
@@ -77,6 +81,65 @@ func validateCreateSegmentRequest(
 	if req.Name == "" {
 		return statusMissingName.Err()
 	}
+	return validateSegmentRules(req.Rules)
+}
+
+// validateSegmentRules enforces the segment rule constraints:
+// no strategy, no SEGMENT/FEATURE_FLAG operators (no nesting, no flag cycles),
+// at least one clause per rule with attribute and values set,
+// unique uuid rule/clause ids, and rule/clause count limits.
+// Rule and clause ids must be generated before calling this function.
+func validateSegmentRules(rules []*featureproto.Rule) error {
+	if len(rules) > maxSegmentRules {
+		return statusExceededMaxSegmentRules.Err()
+	}
+	ruleIDs := make(map[string]struct{}, len(rules))
+	for _, rule := range rules {
+		if rule == nil {
+			return statusSegmentRuleRequired.Err()
+		}
+		if err := uuid.ValidateUUID(rule.Id); err != nil {
+			return statusInvalidSegmentRuleID.Err()
+		}
+		if _, ok := ruleIDs[rule.Id]; ok {
+			return statusDuplicateSegmentRuleID.Err()
+		}
+		ruleIDs[rule.Id] = struct{}{}
+		if rule.Strategy != nil {
+			return statusSegmentRuleStrategyNotAllowed.Err()
+		}
+		if len(rule.Clauses) == 0 {
+			return statusSegmentRuleClauseRequired.Err()
+		}
+		if len(rule.Clauses) > maxSegmentRuleClauses {
+			return statusExceededMaxSegmentRuleClauses.Err()
+		}
+		clauseIDs := make(map[string]struct{}, len(rule.Clauses))
+		for _, clause := range rule.Clauses {
+			if clause == nil {
+				return statusSegmentRuleClauseRequired.Err()
+			}
+			if err := uuid.ValidateUUID(clause.Id); err != nil {
+				return statusInvalidSegmentRuleClauseID.Err()
+			}
+			if _, ok := clauseIDs[clause.Id]; ok {
+				return statusDuplicateSegmentRuleClauseID.Err()
+			}
+			clauseIDs[clause.Id] = struct{}{}
+			// No nesting in phase 1: SEGMENT is rejected to avoid segment cycles,
+			// and FEATURE_FLAG to avoid flag -> segment -> flag cycles.
+			if clause.Operator == featureproto.Clause_SEGMENT ||
+				clause.Operator == featureproto.Clause_FEATURE_FLAG {
+				return statusSegmentRuleOperatorNotAllowed.Err()
+			}
+			if clause.Attribute == "" {
+				return statusSegmentRuleClauseAttributeRequired.Err()
+			}
+			if len(clause.Values) == 0 {
+				return statusSegmentRuleClauseValuesRequired.Err()
+			}
+		}
+	}
 	return nil
 }
 
@@ -87,11 +150,28 @@ func validateGetSegmentRequest(req *featureproto.GetSegmentRequest) error {
 	return nil
 }
 
+// validateListPagination checks the page_size and cursor of a list request.
+// Both become the LIMIT and OFFSET of the list query, which the database
+// rejects when negative, so a negative page size or a cursor that is not a
+// non-negative integer is reported as an invalid argument.
+func validateListPagination(pageSize int64, cursor string) error {
+	if pageSize < 0 {
+		return statusInvalidPageSize.Err()
+	}
+	if cursor == "" {
+		return nil
+	}
+	if offset, err := strconv.Atoi(cursor); err != nil || offset < 0 {
+		return statusInvalidCursor.Err()
+	}
+	return nil
+}
+
 func validateListSegmentsRequest(req *featureproto.ListSegmentsRequest) error {
 	if req.PageSize > maxPageSizePerRequest {
 		return statusExceededMaxPageSizePerRequest.Err()
 	}
-	return nil
+	return validateListPagination(req.PageSize, req.Cursor)
 }
 
 func validateDeleteSegmentRequest(req *featureproto.DeleteSegmentRequest) error {
@@ -109,6 +189,9 @@ func validateUpdateSegmentRequest(
 	}
 	if req.Name != nil && req.Name.Value == "" {
 		return statusMissingName.Err()
+	}
+	if req.Rules != nil {
+		return validateSegmentRules(req.Rules.Values)
 	}
 	return nil
 }
@@ -129,7 +212,7 @@ func validateListSegmentUsersRequest(req *featureproto.ListSegmentUsersRequest) 
 	if req.PageSize > maxPageSizePerRequest {
 		return statusExceededMaxPageSizePerRequest.Err()
 	}
-	return nil
+	return validateListPagination(req.PageSize, req.Cursor)
 }
 
 func validateBulkUploadSegmentUsersRequest(
@@ -220,6 +303,32 @@ func validateCloneFeatureRequest(req *featureproto.CloneFeatureRequest) error {
 	return nil
 }
 
+func validateBulkCloneFeatureRequest(req *featureproto.BulkCloneFeatureRequest) error {
+	if req.Id == "" {
+		return statusMissingID.Err()
+	}
+	if req.EnvironmentId == "" {
+		return statusMissingEnvironmentID.Err()
+	}
+	if len(req.TargetEnvironmentIds) == 0 {
+		return statusMissingTargetEnvironments.Err()
+	}
+	seen := make(map[string]struct{}, len(req.TargetEnvironmentIds))
+	for _, targetEnvID := range req.TargetEnvironmentIds {
+		if targetEnvID == "" {
+			return statusMissingTargetEnvironments.Err()
+		}
+		if targetEnvID == req.EnvironmentId {
+			return statusIncorrectDestinationEnvironment.Err()
+		}
+		if _, ok := seen[targetEnvID]; ok {
+			return statusDuplicateTargetEnvironments.Err()
+		}
+		seen[targetEnvID] = struct{}{}
+	}
+	return nil
+}
+
 func (s *FeatureService) validateFeatureStatus(
 	ctx context.Context,
 	id, environmentId string,
@@ -277,7 +386,7 @@ func validateListFlagTriggersRequest(req *featureproto.ListFlagTriggersRequest) 
 	if req.FeatureId == "" {
 		return statusMissingTriggerFeatureID.Err()
 	}
-	return nil
+	return validateListPagination(int64(req.PageSize), req.Cursor)
 }
 
 // validateVariationDeletion validates that variations being deleted are not used as cross-feature dependencies.
@@ -336,17 +445,11 @@ func validateVariationDeletion(
 		dependentFeaturesSlice = append(dependentFeaturesSlice, f)
 	}
 
-	// Check if the deleted variation is used as a prerequisite or rule in other features
-	if err := featuredomain.ValidateVariationUsage(
+	// Check if the deleted variation is used as a prerequisite or rule in other features.
+	// The error already names the reference, so it is returned as-is.
+	return featuredomain.ValidateVariationUsage(
 		dependentFeaturesSlice,
 		targetFeatureID,
 		deletedVariations,
-	); err != nil {
-		if errors.Is(err, featuredomain.ErrVariationInUse) {
-			return statusVariationInUseByOtherFeatures.Err()
-		}
-		return err
-	}
-
-	return nil
+	)
 }

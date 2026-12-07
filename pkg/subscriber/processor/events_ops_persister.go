@@ -19,9 +19,8 @@ import (
 	"encoding/json"
 	"time"
 
-	"github.com/golang/protobuf/proto"
-	"github.com/golang/protobuf/ptypes"
 	"go.uber.org/zap"
+	"google.golang.org/protobuf/proto"
 
 	autoopsclient "github.com/bucketeer-io/bucketeer/v2/pkg/autoops/client"
 	cachev3 "github.com/bucketeer-io/bucketeer/v2/pkg/cache/v3"
@@ -29,9 +28,8 @@ import (
 	"github.com/bucketeer-io/bucketeer/v2/pkg/pubsub/puller"
 	"github.com/bucketeer-io/bucketeer/v2/pkg/pubsub/puller/codes"
 	redisv3 "github.com/bucketeer-io/bucketeer/v2/pkg/redis/v3"
-	"github.com/bucketeer-io/bucketeer/v2/pkg/storage/v2/mysql"
 	"github.com/bucketeer-io/bucketeer/v2/pkg/subscriber"
-	storage "github.com/bucketeer-io/bucketeer/v2/pkg/subscriber/storage/v2"
+	operationalstorage "github.com/bucketeer-io/bucketeer/v2/pkg/subscriber/storage/operationalstorage"
 	eventproto "github.com/bucketeer-io/bucketeer/v2/proto/event/client"
 )
 
@@ -43,7 +41,7 @@ type eventsOPSPersisterConfig struct {
 
 type eventsOPSPersister struct {
 	eventsOPSPersisterConfig eventsOPSPersisterConfig
-	mysqlClient              mysql.Client
+	autoOpsRuleStorage       operationalstorage.AutoOpsRuleStorage
 	updater                  Updater
 	subscriberType           string
 	logger                   *zap.Logger
@@ -52,7 +50,7 @@ type eventsOPSPersister struct {
 func NewEventsOPSPersister(
 	ctx context.Context,
 	config interface{},
-	mysqlClient mysql.Client,
+	autoOpsRuleStorage operationalstorage.AutoOpsRuleStorage,
 	redisClient redisv3.Client,
 	opsClient autoopsclient.Client,
 	ftClient featureclient.Client,
@@ -77,28 +75,36 @@ func NewEventsOPSPersister(
 	}
 	e := &eventsOPSPersister{
 		eventsOPSPersisterConfig: persisterConfig,
-		mysqlClient:              mysqlClient,
+		autoOpsRuleStorage:       autoOpsRuleStorage,
 		logger:                   logger,
 	}
 	switch persisterName {
-	case EvaluationCountEventOPSPersisterName:
+	case EvaluationCountEventOPSPersisterName, EvaluationEventOPSPersisterName:
 		e.subscriberType = subscriberEvaluationEventOPS
+		if persisterName == EvaluationEventOPSPersisterName {
+			e.subscriberType = subscriberDedicatedEvaluationEventOPS
+		}
 		e.updater = NewEvalUserCountUpdater(
 			ctx,
 			ftClient,
 			opsClient,
 			cachev3.NewEventCountCache(cachev3.NewRedisCache(redisClient)),
-			cachev3.NewAutoOpsRulesCache(cachev3.NewRedisCache(redisClient)),
+			cachev3.NewAutoOpsRulesCache(cachev3.NewRedisCache(redisClient), 0),
+			e.subscriberType,
 			logger,
 		)
-	case GoalCountEventOPSPersisterName:
+	case GoalCountEventOPSPersisterName, GoalEventOPSPersisterName:
 		e.subscriberType = subscriberGoalEventOPS
+		if persisterName == GoalEventOPSPersisterName {
+			e.subscriberType = subscriberDedicatedGoalEventOPS
+		}
 		e.updater = NewGoalUserCountUpdater(
 			ctx,
 			ftClient,
 			opsClient,
 			cachev3.NewEventCountCache(cachev3.NewRedisCache(redisClient)),
-			cachev3.NewAutoOpsRulesCache(cachev3.NewRedisCache(redisClient)),
+			cachev3.NewAutoOpsRulesCache(cachev3.NewRedisCache(redisClient), 0),
+			e.subscriberType,
 			logger,
 		)
 	}
@@ -151,8 +157,7 @@ func (e eventsOPSPersister) Process(ctx context.Context, msgChan <-chan *puller.
 }
 
 func (e eventsOPSPersister) Switch(ctx context.Context) (bool, error) {
-	autoOpsRuleStorage := storage.NewAutoOpsRuleStorage(e.mysqlClient)
-	autoOpsRuleCount, err := autoOpsRuleStorage.CountOpsEventRate(ctx)
+	autoOpsRuleCount, err := e.autoOpsRuleStorage.CountOpsEventRate(ctx)
 	if err != nil {
 		return false, err
 	}
@@ -200,16 +205,16 @@ func (e eventsOPSPersister) extractEvents(messages map[string]*puller.Message) e
 			handleBadMessage(m, err)
 			continue
 		}
-		var innerEvent ptypes.DynamicAny
-		if err := ptypes.UnmarshalAny(event.Event, &innerEvent); err != nil {
+		innerEvent, err := event.Event.UnmarshalNew()
+		if err != nil {
 			handleBadMessage(m, err)
 			continue
 		}
 		if innerEvents, ok := envEvents[event.EnvironmentId]; ok {
-			innerEvents[event.Id] = innerEvent.Message
+			innerEvents[event.Id] = innerEvent
 			continue
 		}
-		envEvents[event.EnvironmentId] = eventOPSMap{event.Id: innerEvent.Message}
+		envEvents[event.EnvironmentId] = eventOPSMap{event.Id: innerEvent}
 	}
 	return envEvents
 }

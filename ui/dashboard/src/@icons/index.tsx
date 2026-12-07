@@ -18,6 +18,8 @@ import IconCollapse from './customized-icons/collapse.svg?react';
 import IconCopy from './customized-icons/copy.svg?react';
 import IconDisable from './customized-icons/disable.svg?react';
 import IconDocument from './customized-icons/document.svg?react';
+import IconDownload from './customized-icons/download.svg?react';
+import IconDropZone from './customized-icons/drop-zone-icon.svg?react';
 import IconEmail from './customized-icons/email.svg?react';
 import IconEnglishFlag from './customized-icons/english-flag.svg?react';
 import IconExpandSquar from './customized-icons/expand-squar.svg?react';
@@ -77,7 +79,9 @@ import IconLogout from './sidebar-icons/logout.svg?react';
 import IconLogs from './sidebar-icons/logs.svg?react';
 import IconMember from './sidebar-icons/member.svg?react';
 import IconNote from './sidebar-icons/note.svg?react';
+import IconNotifications from './sidebar-icons/notifications.svg?react';
 import IconProton from './sidebar-icons/proton.svg?react';
+import IconRocket from './sidebar-icons/rocket.svg?react';
 import IconSetting from './sidebar-icons/setting.svg?react';
 import IconSwitch from './sidebar-icons/switch.svg?react';
 import IconUsage from './sidebar-icons/usage.svg?react';
@@ -97,7 +101,6 @@ import IconLogoutConfirm from './special-icons/logout.svg?react';
 import IconNoData from './special-icons/no-data.svg?react';
 import IconNotInUse from './special-icons/not-in-use.svg?react';
 import IconNotStartedExperiment from './special-icons/not-started-experiment.svg?react';
-import IconNotifications from './special-icons/notifications.svg?react';
 import IconOperation from './special-icons/operation.svg?react';
 import IconOperationsConnected from './special-icons/operations-connected.svg?react';
 import IconSlack from './special-icons/slack.svg?react';
@@ -114,6 +117,7 @@ export {
   IconDebugger,
   IconNote,
   IconProton,
+  IconRocket,
   IconKey,
   IconMember,
   IconUsage,
@@ -192,6 +196,8 @@ export {
   IconFlagNoTraffic,
   IconBucketWhite,
   IconArrowUpDown,
+  IconDownload,
+  IconDropZone,
   // Special icons
   IconGoal,
   IconGoogle,

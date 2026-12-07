@@ -348,11 +348,10 @@ export const handleCheckSegmentRules = (
   segmentRules?.forEach(item => {
     const currentRule = featureRules?.find(rule => rule.id === item.id);
     if (!currentRule) ruleChanges.push(getRuleItem(item, 'CREATE'));
-
     const formattedRule = {
       ...currentRule,
-      clauses: currentRule?.clauses,
-      strategy: handleGetStrategy(currentRule?.strategy)
+      clauses: currentRule?.clauses?.map(item => omit(item, 'type')),
+      strategy: handleGetStrategy(currentRule?.strategy, 1)
     } as FeatureRuleChange;
 
     const formattedItem = {
@@ -481,7 +480,8 @@ export const isEquallyVariations = (
   const remainder = Math.round((100 - base * count) * 100);
 
   return variations.every((item, index) => {
-    const expected = index < remainder ? base + 0.01 : base;
+    const expected =
+      Math.round((index < remainder ? base + 0.01 : base) * 100) / 100;
     return Math.abs(item.weight - expected) < 0.0001;
   });
 };
@@ -638,7 +638,11 @@ const getValueLabel = (
 ) => {
   const { SEGMENT, FEATURE_FLAG, BEFORE, AFTER } = FeatureRuleClauseOperator;
   if (operator === SEGMENT && segmentUsers) {
-    return segmentUsers.find(item => values.includes(item.id))?.name || '';
+    // Map in values order so names render in the user's selection order.
+    return values
+      .map(value => segmentUsers.find(item => item.id === value)?.name)
+      .filter(name => !!name)
+      .join(', ');
   }
   if ([BEFORE, AFTER].includes(operator as FeatureRuleClauseOperator)) {
     return values[0]
@@ -854,6 +858,80 @@ export const handleSwapRuleFeature = (
   return { ...feature, rules: newRules };
 };
 
+export const hasRulePositionChanged = (
+  ruleId: string,
+  originFeatures: Feature,
+  currentFeature: Feature
+) => {
+  const originIds = originFeatures.rules.map(r => r.id);
+  const currentIds = currentFeature.rules.map(r => r.id);
+
+  if (!originIds.includes(ruleId)) return false; // new rule itself
+
+  // Filter deleted rules from origin so deletions don't cause false positives.
+  // Keep new rules in currentIds so insertions before an existing rule are detected.
+  const survivingOriginIds = originIds.filter(id => currentIds.includes(id));
+
+  const originIndex = survivingOriginIds.indexOf(ruleId);
+  const currentIndex = currentIds.indexOf(ruleId);
+
+  return originIndex !== currentIndex;
+};
+
+export function normalizeSegmentRules(
+  featureRefRules: FeatureRule[],
+  segmentRules?: TargetingSchema['segmentRules'] | undefined
+) {
+  if (!segmentRules) return [];
+  return segmentRules.map(segRule => {
+    const originalRule = segRule.id
+      ? featureRefRules.find(rule => rule.id === segRule.id)
+      : undefined;
+    return {
+      ...segRule,
+      id: segRule.id ?? originalRule?.id,
+      clauses: segRule.clauses.map(clause => {
+        const originalClause =
+          clause.id && originalRule
+            ? originalRule.clauses.find(original => original.id === clause.id)
+            : undefined;
+        return {
+          ...clause,
+          id: clause.id ?? originalClause?.id
+        };
+      })
+    };
+  });
+}
+
+export function reorderWithReset(
+  originRules: FeatureRule[],
+  currentRules: FeatureRule[],
+  resetRuleId: string,
+  resetRule: FeatureRule
+): { reordered: FeatureRule[]; resetIndex: number } {
+  const withoutReset = currentRules.filter(r => r.id !== resetRuleId);
+  const currentIds = new Set(currentRules.map(r => r.id));
+
+  // Find the reset rule's target position among rules that survive in both
+  // origin and current (excluding deleted rules so they don't shift the index).
+  const survivingOriginIds = originRules
+    .map(r => r.id)
+    .filter(id => currentIds.has(id) || id === resetRuleId);
+
+  const resetIndex = survivingOriginIds.indexOf(resetRuleId);
+  if (resetIndex < 0) return { reordered: withoutReset, resetIndex };
+
+  // Map surviving-origin index back to an insertion point in withoutReset:
+  // count how many rules before resetRuleId in survivingOriginIds are present in withoutReset.
+  const precedingIds = survivingOriginIds.slice(0, resetIndex);
+  const insertAt = withoutReset.filter(r => precedingIds.includes(r.id)).length;
+
+  const reordered = [...withoutReset];
+  reordered.splice(insertAt, 0, resetRule);
+  return { reordered, resetIndex: insertAt };
+}
+
 const getAudienceChangeData = (
   strategy: FeatureRuleStrategy,
   variationFeatures: FeatureVariation[]
@@ -966,7 +1044,8 @@ const diffClauses = (
 
     const isCompare =
       currentClause.operator === FeatureRuleClauseOperator.EQUALS ||
-      currentClause.type === RuleClauseType.COMPARE;
+      currentClause.type === RuleClauseType.COMPARE ||
+      currentClause.type === RuleClauseType.SEGMENT;
 
     const removedValue = preValues.filter(v => !currentValues.includes(v));
     const addValue = currentValues.filter(v => !preValues.includes(v));
@@ -1269,4 +1348,21 @@ export const handleCheckRuleDeleted = (
   });
 
   return deletes;
+};
+
+/**
+ * Computes the ordered_rule_ids to send to the backend.
+ * Returns the ordered list of rule IDs from the current form state if the order
+ * has changed from the server state (or if rules were added/removed), otherwise
+ * returns undefined (no reorder needed).
+ */
+export const computeRuleOrder = (
+  serverRules: FeatureRule[],
+  formRules?: { id: string }[]
+): string[] | undefined => {
+  if (!formRules || formRules.length === 0) return undefined;
+  const serverIDs = serverRules.map(r => r.id);
+  const formIDs = formRules.map(r => r.id);
+  if (isEqual(serverIDs, formIDs)) return undefined;
+  return formIDs;
 };

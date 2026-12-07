@@ -26,14 +26,9 @@ import (
 	"github.com/bucketeer-io/bucketeer/v2/pkg/api/api"
 	domainevent "github.com/bucketeer-io/bucketeer/v2/pkg/domainevent/domain"
 	"github.com/bucketeer-io/bucketeer/v2/pkg/log"
-	"github.com/bucketeer-io/bucketeer/v2/pkg/storage/v2/mysql"
+	"github.com/bucketeer-io/bucketeer/v2/pkg/role"
 	proto "github.com/bucketeer-io/bucketeer/v2/proto/account"
 	eventproto "github.com/bucketeer-io/bucketeer/v2/proto/event/domain"
-)
-
-const (
-	// TODO: after implement the obfuscation on the console, set to 0.75 to mask most of the key
-	apiKeyShadowPercentage = 0 // hide a part of the api key
 )
 
 func (s *AccountService) CreateAPIKey(
@@ -71,7 +66,7 @@ func (s *AccountService) CreateAPIKey(
 		return nil, api.NewGRPCStatus(err).Err()
 	}
 
-	err = s.mysqlClient.RunInTransactionV2(ctx, func(contextWithTx context.Context, _ mysql.Transaction) error {
+	err = s.dbClient.RunInTransactionV2(ctx, func(contextWithTx context.Context) error {
 		return s.accountStorage.CreateAPIKey(contextWithTx, key, req.EnvironmentId)
 	})
 	if err != nil {
@@ -107,6 +102,8 @@ func (s *AccountService) CreateAPIKey(
 			ApiKey:     key.ApiKey,
 		},
 		req.EnvironmentId,
+		// The domain event keeps the raw key: it is where the api key cache pipeline resolves the
+		// cache key from. It is obfuscated when the audit log is created.
 		key.APIKey,
 		nil,
 	)
@@ -168,9 +165,8 @@ func (s *AccountService) GetAPIKey(ctx context.Context, req *proto.GetAPIKeyRequ
 		return nil, statusAPIKeyNotFound.Err()
 	}
 
-	// for security, obfuscate the returned key
-	shadowLen := int(float64(len(apiKey.ApiKey)) * apiKeyShadowPercentage)
-	apiKey.ApiKey = apiKey.ApiKey[shadowLen:]
+	// for security, obfuscate the returned key: show first and last N characters
+	apiKey.ApiKey = domain.ObfuscateAPIKey(apiKey.ApiKey)
 
 	return &proto.GetAPIKeyResponse{ApiKey: apiKey.APIKey}, nil
 }
@@ -185,55 +181,11 @@ func (s *AccountService) ListAPIKeys(
 	if err != nil {
 		return nil, err
 	}
-	filterEnvironmentIDs := s.getAllowedEnvironments(req.EnvironmentIds, editor)
+	filterEnvironmentIDs, hasAllowedEnvironment := s.getAllowedEnvironments(req.EnvironmentIds, editor)
 	if req.OrganizationId == "" {
 		return nil, statusInvalidListAPIKeyRequest.Err()
 	}
-	filters := []*mysql.FilterV2{
-		{
-			Column:   "environment_v2.organization_id",
-			Operator: mysql.OperatorEqual,
-			Value:    req.OrganizationId,
-		},
-	}
-	var inFilters []*mysql.InFilter
-	if len(filterEnvironmentIDs) > 0 {
-		environmentIds := make([]interface{}, 0, len(filterEnvironmentIDs))
-		for _, id := range filterEnvironmentIDs {
-			environmentIds = append(environmentIds, id)
-		}
-		inFilters = append(inFilters, &mysql.InFilter{
-			Column: "api_key.environment_id",
-			Values: environmentIds,
-		})
-	}
-	if req.Disabled != nil {
-		filters = append(filters, &mysql.FilterV2{
-			Column:   "api_key.disabled",
-			Operator: mysql.OperatorEqual,
-			Value:    req.Disabled.Value,
-		})
-	}
-	var searchQuery *mysql.SearchQuery
-	if req.SearchKeyword != "" {
-		searchQuery = &mysql.SearchQuery{
-			Columns: []string{"api_key.name"},
-			Keyword: req.SearchKeyword,
-		}
-	}
-	if req.MaintainerEmail != "" {
-		filters = append(filters, &mysql.FilterV2{
-			Column:   "api_key.maintainer",
-			Operator: mysql.OperatorEqual,
-			Value:    req.MaintainerEmail,
-		})
-	}
-	orders, err := s.newAPIKeyListOrders(req.OrderBy, req.OrderDirection)
-	if err != nil {
-		s.logger.Error(
-			"Invalid argument",
-			log.FieldsFromIncomingContext(ctx).AddFields(zap.Error(err))...,
-		)
+	if err := validateListPagination(req.PageSize, req.Cursor); err != nil {
 		return nil, err
 	}
 	limit := int(req.PageSize)
@@ -241,22 +193,38 @@ func (s *AccountService) ListAPIKeys(
 	if cursor == "" {
 		cursor = "0"
 	}
-	offset, err := strconv.Atoi(cursor)
-	if err != nil {
-		return nil, statusInvalidCursor.Err()
+	if !hasAllowedEnvironment {
+		// The member has no role in any of the requested environments, so there
+		// is nothing to list. The storage treats an empty environment filter as
+		// no filter, which would return every API key in the organization.
+		// The storage is not queried, so apply the order validation it would
+		// have performed to keep rejecting invalid requests.
+		if _, ok := proto.ListAPIKeysRequest_OrderBy_name[int32(req.OrderBy)]; !ok {
+			return nil, statusInvalidOrderBy.Err()
+		}
+		return &proto.ListAPIKeysResponse{ApiKeys: []*proto.APIKey{}, Cursor: cursor}, nil
 	}
-	listOptions := &mysql.ListOptions{
-		Filters:     filters,
-		InFilters:   inFilters,
-		SearchQuery: searchQuery,
-		Limit:       limit,
-		Offset:      offset,
-		Orders:      orders,
-		NullFilters: nil,
-		JSONFilters: nil,
+
+	params := v2as.ListAPIKeysParams{
+		OrganizationID:  req.OrganizationId,
+		EnvironmentIDs:  filterEnvironmentIDs,
+		SearchKeyword:   req.SearchKeyword,
+		OrderBy:         req.OrderBy,
+		OrderDirection:  req.OrderDirection,
+		PageSize:        limit,
+		Cursor:          cursor,
+		MaintainerEmail: req.MaintainerEmail,
 	}
-	apiKeys, nextCursor, totalCount, err := s.accountStorage.ListAPIKeys(ctx, listOptions)
+	if req.Disabled != nil {
+		disabled := req.Disabled.Value
+		params.Disabled = &disabled
+	}
+
+	apiKeys, nextCursor, totalCount, err := s.accountStorage.ListAPIKeys(ctx, params)
 	if err != nil {
+		if errors.Is(err, v2as.ErrInvalidOrderBy) {
+			return nil, statusInvalidOrderBy.Err()
+		}
 		s.logger.Error(
 			"Failed to list api keys",
 			log.FieldsFromIncomingContext(ctx).AddFields(
@@ -267,10 +235,9 @@ func (s *AccountService) ListAPIKeys(
 		return nil, api.NewGRPCStatus(err).Err()
 	}
 
-	// for security, obfuscate the returned key
+	// for security, obfuscate the returned key: show first and last N characters
 	for i := 0; i < len(apiKeys); i++ {
-		shadowLen := int(float64(len(apiKeys[i].ApiKey)) * apiKeyShadowPercentage)
-		apiKeys[i].ApiKey = apiKeys[i].ApiKey[shadowLen:]
+		apiKeys[i].ApiKey = domain.ObfuscateAPIKey(apiKeys[i].ApiKey)
 	}
 
 	return &proto.ListAPIKeysResponse{
@@ -280,63 +247,34 @@ func (s *AccountService) ListAPIKeys(
 	}, nil
 }
 
+// getAllowedEnvironments returns the environment IDs a list request is scoped
+// to. Admins and owners are not restricted, so the requested IDs are returned
+// as they are and an empty result means no environment filter. Members only
+// get the requested environments they have a role in, or all of their
+// environments when none is requested. The second value is false when a
+// member has no role in any of the requested environments: the empty filter
+// must then not be passed to the storage, which would treat it as no filter.
 func (s *AccountService) getAllowedEnvironments(
 	reqEnvironmentIDs []string,
 	editor *eventproto.Editor,
-) []string {
+) ([]string, bool) {
 	filterEnvironmentIDs := make([]string, 0)
 	if editor.OrganizationRole == proto.AccountV2_Role_Organization_MEMBER {
 		// only show API keys in allowed environments for member.
 		if len(reqEnvironmentIDs) > 0 {
 			for _, id := range reqEnvironmentIDs {
-				for _, e := range editor.EnvironmentRoles {
-					if e.EnvironmentId == id {
-						filterEnvironmentIDs = append(filterEnvironmentIDs, id)
-						break
-					}
+				if role.HasEnvironmentAccess(editor, id) {
+					filterEnvironmentIDs = append(filterEnvironmentIDs, id)
 				}
 			}
 		} else {
-			for _, e := range editor.EnvironmentRoles {
-				filterEnvironmentIDs = append(filterEnvironmentIDs, e.EnvironmentId)
-			}
+			filterEnvironmentIDs = append(filterEnvironmentIDs, role.AccessibleEnvironmentIDs(editor)...)
 		}
-	} else {
-		// if the user is an admin or owner, no need to filter environments.
-		filterEnvironmentIDs = append(filterEnvironmentIDs, reqEnvironmentIDs...)
+		return filterEnvironmentIDs, len(filterEnvironmentIDs) > 0
 	}
-	return filterEnvironmentIDs
-}
-
-func (s *AccountService) newAPIKeyListOrders(
-	orderBy proto.ListAPIKeysRequest_OrderBy,
-	orderDirection proto.ListAPIKeysRequest_OrderDirection,
-) ([]*mysql.Order, error) {
-	var column string
-	switch orderBy {
-	case proto.ListAPIKeysRequest_DEFAULT,
-		proto.ListAPIKeysRequest_NAME:
-		column = "api_key.name"
-	case proto.ListAPIKeysRequest_CREATED_AT:
-		column = "api_key.created_at"
-	case proto.ListAPIKeysRequest_UPDATED_AT:
-		column = "api_key.updated_at"
-	case proto.ListAPIKeysRequest_ROLE:
-		column = "api_key.role"
-	case proto.ListAPIKeysRequest_ENVIRONMENT:
-		column = "environment_v2.name"
-	case proto.ListAPIKeysRequest_STATE:
-		column = "api_key.disabled"
-	case proto.ListAPIKeysRequest_LAST_USED_AT:
-		column = "api_key.last_used_at"
-	default:
-		return nil, statusInvalidOrderBy.Err()
-	}
-	direction := mysql.OrderDirectionAsc
-	if orderDirection == proto.ListAPIKeysRequest_DESC {
-		direction = mysql.OrderDirectionDesc
-	}
-	return []*mysql.Order{mysql.NewOrder(column, direction)}, nil
+	// if the user is an admin or owner, no need to filter environments.
+	filterEnvironmentIDs = append(filterEnvironmentIDs, reqEnvironmentIDs...)
+	return filterEnvironmentIDs, true
 }
 
 func (s *AccountService) GetEnvironmentAPIKey(
@@ -359,14 +297,13 @@ func (s *AccountService) GetEnvironmentAPIKey(
 			"Failed to get environment api key",
 			log.FieldsFromIncomingContext(ctx).AddFields(
 				zap.Error(err),
-				zap.String("apiKey", req.ApiKey),
+				zap.String("apiKey", domain.ObfuscateAPIKey(req.ApiKey)),
 			)...,
 		)
 		return nil, api.NewGRPCStatus(err).Err()
 	}
-	// for security, obfuscate the returned key
-	shadowLen := int(float64(len(envAPIKey.ApiKey.ApiKey)) * apiKeyShadowPercentage)
-	envAPIKey.ApiKey.ApiKey = envAPIKey.ApiKey.ApiKey[shadowLen:]
+	// for security, obfuscate the returned key: show first and last N characters
+	envAPIKey.ApiKey.ApiKey = domain.ObfuscateAPIKey(envAPIKey.ApiKey.ApiKey)
 
 	return &proto.GetEnvironmentAPIKeyResponse{
 		EnvironmentApiKey: envAPIKey.EnvironmentAPIKey,
@@ -391,7 +328,7 @@ func (s *AccountService) UpdateAPIKey(
 	}
 
 	var prev, current *proto.APIKey
-	err = s.mysqlClient.RunInTransactionV2(ctx, func(contextWithTx context.Context, _ mysql.Transaction) error {
+	err = s.dbClient.RunInTransactionV2(ctx, func(contextWithTx context.Context) error {
 		apiKey, err := s.accountStorage.GetAPIKey(contextWithTx, req.Id, req.EnvironmentId)
 		if err != nil {
 			return err

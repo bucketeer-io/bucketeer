@@ -40,6 +40,20 @@ func (m *MockExperimentsCache) EXPECT() *MockExperimentsCacheMockRecorder {
 	return m.recorder
 }
 
+// Evict mocks base method.
+func (m *MockExperimentsCache) Evict(environmentId string) error {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "Evict", environmentId)
+	ret0, _ := ret[0].(error)
+	return ret0
+}
+
+// Evict indicates an expected call of Evict.
+func (mr *MockExperimentsCacheMockRecorder) Evict(environmentId any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Evict", reflect.TypeOf((*MockExperimentsCache)(nil).Evict), environmentId)
+}
+
 // Get mocks base method.
 func (m *MockExperimentsCache) Get(environmentId string) (*experiment.Experiments, error) {
 	m.ctrl.T.Helper()
@@ -67,4 +81,19 @@ func (m *MockExperimentsCache) Put(experiments *experiment.Experiments, environm
 func (mr *MockExperimentsCacheMockRecorder) Put(experiments, environmentId any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Put", reflect.TypeOf((*MockExperimentsCache)(nil).Put), experiments, environmentId)
+}
+
+// PutIfNewer mocks base method.
+func (m *MockExperimentsCache) PutIfNewer(experiments *experiment.Experiments, environmentId string, generation int64) (bool, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "PutIfNewer", experiments, environmentId, generation)
+	ret0, _ := ret[0].(bool)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// PutIfNewer indicates an expected call of PutIfNewer.
+func (mr *MockExperimentsCacheMockRecorder) PutIfNewer(experiments, environmentId, generation any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "PutIfNewer", reflect.TypeOf((*MockExperimentsCache)(nil).PutIfNewer), experiments, environmentId, generation)
 }

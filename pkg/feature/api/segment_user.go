@@ -30,7 +30,6 @@ import (
 	"github.com/bucketeer-io/bucketeer/v2/pkg/feature/domain"
 	v2fs "github.com/bucketeer-io/bucketeer/v2/pkg/feature/storage/v2"
 	"github.com/bucketeer-io/bucketeer/v2/pkg/log"
-	"github.com/bucketeer-io/bucketeer/v2/pkg/storage/v2/mysql"
 	"github.com/bucketeer-io/bucketeer/v2/pkg/uuid"
 	accountproto "github.com/bucketeer-io/bucketeer/v2/proto/account"
 	eventproto "github.com/bucketeer-io/bucketeer/v2/proto/event/domain"
@@ -58,34 +57,24 @@ func (s *FeatureService) ListSegmentUsers(
 		)
 		return nil, err
 	}
-	whereParts := []mysql.WherePart{
-		mysql.NewFilter("segment_id", "=", req.SegmentId),
-		mysql.NewFilter("deleted", "=", false),
-		mysql.NewFilter("environment_id", "=", req.EnvironmentId),
-	}
+	var state *int32
 	if req.State != nil {
-		whereParts = append(whereParts, mysql.NewFilter("state", "=", req.State.GetValue()))
+		v := req.State.GetValue()
+		state = &v
 	}
-	if req.UserId != "" {
-		whereParts = append(whereParts, mysql.NewFilter("user_id", "=", req.UserId))
+	p := v2fs.ListSegmentUsersParams{
+		SegmentID:     req.SegmentId,
+		EnvironmentID: req.EnvironmentId,
+		State:         state,
+		UserID:        req.UserId,
+		PageSize:      int(req.PageSize),
+		Cursor:        req.Cursor,
 	}
-	limit := int(req.PageSize)
-	cursor := req.Cursor
-	if cursor == "" {
-		cursor = "0"
-	}
-	offset, err := strconv.Atoi(cursor)
+	users, nextCursor, err := s.segmentUserStorage.ListSegmentUsers(ctx, p)
 	if err != nil {
-		return nil, statusInvalidCursor.Err()
-	}
-	users, nextCursor, err := s.segmentUserStorage.ListSegmentUsers(
-		ctx,
-		whereParts,
-		nil,
-		limit,
-		offset,
-	)
-	if err != nil {
+		if errors.Is(err, v2fs.ErrInvalidListSegmentUsersCursor) {
+			return nil, statusInvalidCursor.Err()
+		}
 		s.logger.Error(
 			"Failed to list segment users",
 			log.FieldsFromIncomingContext(ctx).AddFields(
@@ -121,9 +110,15 @@ func (s *FeatureService) BulkUploadSegmentUsers(
 		)
 		return nil, err
 	}
-	err = s.mysqlClient.RunInTransactionV2(ctx, func(contextWithTx context.Context, _ mysql.Transaction) error {
-		segment, _, err := s.segmentStorage.GetSegment(contextWithTx, req.SegmentId, req.EnvironmentId)
+	var eventPb *eventproto.Event
+	err = s.dbClient.RunInTransactionV2(ctx, func(contextWithTx context.Context) error {
+		// Lock the segment row before any other read, then check that no
+		// serving holdout group references it.
+		segment, _, err := s.segmentStorage.GetSegmentForUpdate(contextWithTx, req.SegmentId, req.EnvironmentId)
 		if err != nil {
+			return err
+		}
+		if err := s.ensureSegmentNotLockedByHoldout(contextWithTx, segment.Id, req.EnvironmentId); err != nil {
 			return err
 		}
 		if segment.Status == featureproto.Segment_UPLOADING {
@@ -137,7 +132,7 @@ func (s *FeatureService) BulkUploadSegmentUsers(
 		if err := s.segmentStorage.UpdateSegment(contextWithTx, segment, req.EnvironmentId); err != nil {
 			return err
 		}
-		e, err := domainevent.NewEvent(
+		eventPb, err = domainevent.NewEvent(
 			editor,
 			eventproto.Event_SEGMENT,
 			segment.Id,
@@ -154,10 +149,11 @@ func (s *FeatureService) BulkUploadSegmentUsers(
 		if err != nil {
 			return err
 		}
-		err = s.domainPublisher.Publish(ctx, e)
-		if err != nil {
-			return err
-		}
+		// The received event stays inside the transaction on purpose: it is
+		// what triggers the segment-user persister to process the upload and
+		// eventually resolve the UPLOADING status. If it cannot be published,
+		// the status change must roll back, otherwise the segment would be
+		// stuck in UPLOADING forever and block future uploads.
 		return s.publishBulkSegmentUsersReceivedEvent(
 			ctx,
 			editor,
@@ -179,6 +175,20 @@ func (s *FeatureService) BulkUploadSegmentUsers(
 			log.FieldsFromIncomingContext(ctx).AddFields(
 				zap.Error(err),
 				zap.String("environmentId", req.EnvironmentId),
+			)...,
+		)
+		return nil, api.NewGRPCStatus(err).Err()
+	}
+	// Publish the domain event only after the transaction commits: consumers
+	// such as the cache refresher re-read MySQL on each event, so publishing
+	// inside the transaction would let them read (and cache) pre-commit state.
+	if err := s.domainPublisher.Publish(ctx, eventPb); err != nil {
+		s.logger.Error(
+			"Failed to publish domain event",
+			log.FieldsFromIncomingContext(ctx).AddFields(
+				zap.Error(err),
+				zap.String("environmentId", req.EnvironmentId),
+				zap.Any("event", eventPb),
 			)...,
 		)
 		return nil, api.NewGRPCStatus(err).Err()
@@ -244,20 +254,16 @@ func (s *FeatureService) BulkDownloadSegmentUsers(
 		return nil, api.NewGRPCStatus(err).Err()
 	}
 	if segment.Status != featureproto.Segment_SUCEEDED {
-		return nil, statusSegmentStatusNotSuceeded.Err()
+		return nil, statusSegmentStatusNotSucceeded.Err()
 	}
-	whereParts := []mysql.WherePart{
-		mysql.NewFilter("segment_id", "=", req.SegmentId),
-		mysql.NewFilter("state", "=", int32(req.State)),
-		mysql.NewFilter("deleted", "=", false),
-		mysql.NewFilter("environment_id", "=", req.EnvironmentId),
-	}
+	stateVal := int32(req.State)
 	users, _, err := s.segmentUserStorage.ListSegmentUsers(
 		ctx,
-		whereParts,
-		nil,
-		mysql.QueryNoLimit,
-		mysql.QueryNoOffset,
+		v2fs.ListSegmentUsersParams{
+			SegmentID:     req.SegmentId,
+			EnvironmentID: req.EnvironmentId,
+			State:         &stateVal,
+		},
 	)
 	if err != nil {
 		s.logger.Error(

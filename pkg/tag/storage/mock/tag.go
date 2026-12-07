@@ -15,8 +15,8 @@ import (
 
 	gomock "go.uber.org/mock/gomock"
 
-	mysql "github.com/bucketeer-io/bucketeer/v2/pkg/storage/v2/mysql"
 	domain "github.com/bucketeer-io/bucketeer/v2/pkg/tag/domain"
+	storage "github.com/bucketeer-io/bucketeer/v2/pkg/tag/storage"
 	tag "github.com/bucketeer-io/bucketeer/v2/proto/tag"
 )
 
@@ -44,17 +44,17 @@ func (m *MockTagStorage) EXPECT() *MockTagStorageMockRecorder {
 }
 
 // DeleteTag mocks base method.
-func (m *MockTagStorage) DeleteTag(ctx context.Context, id string) error {
+func (m *MockTagStorage) DeleteTag(ctx context.Context, id, environmentID string) error {
 	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "DeleteTag", ctx, id)
+	ret := m.ctrl.Call(m, "DeleteTag", ctx, id, environmentID)
 	ret0, _ := ret[0].(error)
 	return ret0
 }
 
 // DeleteTag indicates an expected call of DeleteTag.
-func (mr *MockTagStorageMockRecorder) DeleteTag(ctx, id any) *gomock.Call {
+func (mr *MockTagStorageMockRecorder) DeleteTag(ctx, id, environmentID any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "DeleteTag", reflect.TypeOf((*MockTagStorage)(nil).DeleteTag), ctx, id)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "DeleteTag", reflect.TypeOf((*MockTagStorage)(nil).DeleteTag), ctx, id, environmentID)
 }
 
 // GetTag mocks base method.
@@ -103,9 +103,9 @@ func (mr *MockTagStorageMockRecorder) ListAllEnvironmentTags(ctx any) *gomock.Ca
 }
 
 // ListTags mocks base method.
-func (m *MockTagStorage) ListTags(ctx context.Context, options *mysql.ListOptions) ([]*tag.Tag, int, int64, error) {
+func (m *MockTagStorage) ListTags(ctx context.Context, params storage.ListTagsParams) ([]*tag.Tag, int, int64, error) {
 	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "ListTags", ctx, options)
+	ret := m.ctrl.Call(m, "ListTags", ctx, params)
 	ret0, _ := ret[0].([]*tag.Tag)
 	ret1, _ := ret[1].(int)
 	ret2, _ := ret[2].(int64)
@@ -114,9 +114,9 @@ func (m *MockTagStorage) ListTags(ctx context.Context, options *mysql.ListOption
 }
 
 // ListTags indicates an expected call of ListTags.
-func (mr *MockTagStorageMockRecorder) ListTags(ctx, options any) *gomock.Call {
+func (mr *MockTagStorageMockRecorder) ListTags(ctx, params any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ListTags", reflect.TypeOf((*MockTagStorage)(nil).ListTags), ctx, options)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ListTags", reflect.TypeOf((*MockTagStorage)(nil).ListTags), ctx, params)
 }
 
 // UpsertTag mocks base method.

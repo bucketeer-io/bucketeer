@@ -18,6 +18,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"sort"
 	"testing"
 	"time"
 
@@ -26,6 +27,7 @@ import (
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/wrapperspb"
 
+	pkgErr "github.com/bucketeer-io/bucketeer/v2/pkg/error"
 	"github.com/bucketeer-io/bucketeer/v2/pkg/uuid"
 	"github.com/bucketeer-io/bucketeer/v2/proto/common"
 	ftproto "github.com/bucketeer-io/bucketeer/v2/proto/feature"
@@ -140,6 +142,7 @@ func TestNewFeature(t *testing.T) {
 		name                     string
 		description              string
 		variationType            ftproto.Feature_VariationType
+		variationValueSchema     *ftproto.VariationValueSchema
 		variations               []*ftproto.Variation
 		tags                     []string
 		defaultOnVariationIndex  int
@@ -219,7 +222,18 @@ func TestNewFeature(t *testing.T) {
 			id:            "test-feature",
 			name:          "test feature",
 			description:   "test feature description",
-			variationType: ftproto.Feature_BOOLEAN,
+			variationType: ftproto.Feature_STRING,
+			variationValueSchema: &ftproto.VariationValueSchema{
+				Type: ftproto.VariationValueSchema_ENUM,
+				Validator: &ftproto.VariationValueSchema_EnumValidator_{
+					EnumValidator: &ftproto.VariationValueSchema_EnumValidator{
+						Values: []string{
+							"true",
+							"false",
+						},
+					},
+				},
+			},
 			variations: []*ftproto.Variation{
 				{
 					Value:       "true",
@@ -247,6 +261,7 @@ func TestNewFeature(t *testing.T) {
 				p.name,
 				p.description,
 				p.variationType,
+				p.variationValueSchema,
 				p.variations,
 				p.tags,
 				p.defaultOnVariationIndex,
@@ -259,6 +274,7 @@ func TestNewFeature(t *testing.T) {
 				assert.Equal(t, p.name, f.Name)
 				assert.Equal(t, p.description, f.Description)
 				assert.Equal(t, p.variationType, f.VariationType)
+				assert.Equal(t, p.variationValueSchema, f.VariationValueSchema)
 				assert.Equal(t, p.tags, f.Tags)
 				assert.Equal(t, p.maintainer, f.Maintainer)
 				assert.Equal(t, int32(1), f.Version)
@@ -398,70 +414,6 @@ func TestRemoveTag(t *testing.T) {
 	if len(f.Tags) != 0 {
 		t.Fatalf("Failed to remove tag. It should remove: %s. Actual: %v", tag2, f.Tags)
 	}
-}
-
-func TestEnable(t *testing.T) {
-	t.Parallel()
-	patterns := []struct {
-		origin      bool
-		expectedErr error
-	}{
-		{
-			origin:      true,
-			expectedErr: nil,
-		},
-		{
-			origin:      false,
-			expectedErr: nil,
-		},
-	}
-	for _, p := range patterns {
-		f := makeFeature("test-feature")
-		f.Enabled = p.origin
-		err := f.Enable()
-		assert.Equal(t, p.expectedErr, err)
-		assert.True(t, f.Enabled)
-	}
-}
-
-func TestDisable(t *testing.T) {
-	t.Parallel()
-	patterns := []struct {
-		origin      bool
-		expectedErr error
-	}{
-		{
-			origin:      false,
-			expectedErr: nil,
-		},
-		{
-			origin:      true,
-			expectedErr: nil,
-		},
-	}
-	for _, p := range patterns {
-		f := makeFeature("test-feature")
-		f.Enabled = p.origin
-		err := f.Disable()
-		assert.Equal(t, p.expectedErr, err)
-		assert.False(t, f.Enabled)
-	}
-}
-
-func TestArchive(t *testing.T) {
-	f := makeFeature("test-feature")
-	f.Archived = false
-	f.Archive()
-	assert.True(t, f.Archived)
-}
-
-func TestUnarchive(t *testing.T) {
-	t.Parallel()
-	f := makeFeature("test-feature")
-	f.Archive()
-	assert.True(t, f.Archived)
-	f.Unarchive()
-	assert.False(t, f.Archived)
 }
 
 func TestDelete(t *testing.T) {
@@ -770,40 +722,40 @@ func TestChangeRulesOrder(t *testing.T) {
 	t.Helper()
 	f := makeFeature("test-feature")
 	patterns := []*struct {
-		ruleIDs          []string
-		expected         []string
-		expectedUpdateAt int64
-		expectedError    error
+		ruleIDs       []string
+		expected      []string
+		expectedError error
 	}{
 		{
-			ruleIDs:          []string{f.Rules[0].Id, "not-found-id"},
-			expected:         []string{f.Rules[0].Id, f.Rules[1].Id},
-			expectedUpdateAt: f.UpdatedAt,
-			expectedError:    errRuleNotFound,
+			ruleIDs:       []string{f.Rules[0].Id, "not-found-id"},
+			expected:      []string{f.Rules[0].Id, f.Rules[1].Id},
+			expectedError: errRuleNotFound,
 		},
 		{
-			ruleIDs:          []string{f.Rules[0].Id},
-			expected:         []string{f.Rules[0].Id, f.Rules[1].Id},
-			expectedUpdateAt: f.UpdatedAt,
-			expectedError:    errRulesOrderSizeNotEqual,
+			ruleIDs:       []string{f.Rules[0].Id},
+			expected:      []string{f.Rules[0].Id, f.Rules[1].Id},
+			expectedError: errRulesOrderSizeNotEqual,
 		},
 		{
-			ruleIDs:          []string{f.Rules[1].Id, f.Rules[1].Id},
-			expected:         []string{f.Rules[0].Id, f.Rules[1].Id},
-			expectedUpdateAt: f.UpdatedAt,
-			expectedError:    errRulesOrderDuplicateIDs,
+			ruleIDs:       []string{f.Rules[1].Id, f.Rules[1].Id},
+			expected:      []string{f.Rules[0].Id, f.Rules[1].Id},
+			expectedError: errRulesOrderDuplicateIDs,
 		},
 		{
-			ruleIDs:          []string{f.Rules[1].Id, f.Rules[0].Id},
-			expected:         []string{f.Rules[1].Id, f.Rules[0].Id},
-			expectedUpdateAt: time.Now().Unix(),
-			expectedError:    nil,
+			ruleIDs:       []string{f.Rules[1].Id, f.Rules[0].Id},
+			expected:      []string{f.Rules[1].Id, f.Rules[0].Id},
+			expectedError: nil,
 		},
 	}
 	for _, p := range patterns {
+		updatedAtBefore := f.UpdatedAt
 		err := f.ChangeRulesOrder(p.ruleIDs)
 		assert.Equal(t, p.expectedError, err)
-		assert.Equal(t, p.expectedUpdateAt, f.UpdatedAt)
+		if p.expectedError == nil {
+			assert.InDelta(t, time.Now().Unix(), f.UpdatedAt, 5)
+		} else {
+			assert.Equal(t, updatedAtBefore, f.UpdatedAt)
+		}
 		for i := range f.Rules {
 			if p.expected[i] != f.Rules[i].Id {
 				t.Fatalf("Incorrect rules order. Expected: %s, actual: %s", p.expected[i], f.Rules[i].Id)
@@ -1186,17 +1138,18 @@ func TestRemoveVariationUsingFixedStrategy(t *testing.T) {
 		id       string
 		expected error
 	}{
+		// Every makeFeature variation has target users, checked before the strategies.
 		{
 			id:       "variation-A",
-			expected: ErrVariationInUse, // Used in default strategy
+			expected: errVariationInUseByIndividualTarget,
 		},
 		{
 			id:       "variation-B",
-			expected: ErrVariationInUse, // Used in default strategy
+			expected: errVariationInUseByIndividualTarget,
 		},
 		{
 			id:       "variation-C",
-			expected: ErrVariationInUse, // Has users in target
+			expected: errVariationInUseByIndividualTarget,
 		},
 		{
 			id:       expected,
@@ -1249,17 +1202,18 @@ func TestRemoveVariationUsingRolloutStrategy(t *testing.T) {
 		id       string
 		expected error
 	}{
+		// Every makeFeature variation has target users, checked before the strategies.
 		{
 			id:       "variation-A",
-			expected: ErrVariationInUse, // Used in default strategy with weight > 0
+			expected: errVariationInUseByIndividualTarget,
 		},
 		{
 			id:       "variation-B",
-			expected: ErrVariationInUse, // Used in default strategy with weight > 0
+			expected: errVariationInUseByIndividualTarget,
 		},
 		{
 			id:       "variation-C",
-			expected: ErrVariationInUse, // Has users in target
+			expected: errVariationInUseByIndividualTarget,
 		},
 		{
 			id:       expected,
@@ -1299,7 +1253,7 @@ func TestRemoveVariationUsingOffVariation(t *testing.T) {
 		{
 			des:      "in use",
 			id:       "variation-C",
-			expected: ErrVariationInUse,
+			expected: errVariationInUseByOffVariation,
 		},
 		{
 			des:      "success",
@@ -1318,6 +1272,36 @@ func TestRemoveVariationUsingOffVariation(t *testing.T) {
 	expectedSize := 3
 	if expectedSize != actualSize {
 		t.Fatalf("Different sizes. Expected: %d, actual: %d", expectedSize, actualSize)
+	}
+}
+
+func TestRemoveVariationInUseByStrategy(t *testing.T) {
+	t.Parallel()
+	patterns := []*struct {
+		des, id  string
+		expected error
+	}{
+		{
+			des:      "in use by the default strategy",
+			id:       "variation-B", // makeFeature's default strategy points at variation-B
+			expected: errVariationInUseByDefaultStrategy,
+		},
+		{
+			des:      "in use by a targeting rule",
+			id:       "variation-A", // makeFeature's rule-1 points at variation-A
+			expected: errVariationInUseByTargetingRule,
+		},
+	}
+	for _, p := range patterns {
+		t.Run(p.des, func(t *testing.T) {
+			t.Parallel()
+			f := makeFeature("test-feature")
+			// The individual targeting is checked before the strategies, so clear it.
+			for _, target := range f.Targets {
+				target.Users = nil
+			}
+			assert.Equal(t, p.expected, f.RemoveVariation(p.id))
+		})
 	}
 }
 
@@ -1377,17 +1361,18 @@ func TestRemoveVariationComprehensiveCleanup(t *testing.T) {
 		id       string
 		expected error
 	}{
+		// Every makeFeature variation has target users, checked before the strategies.
 		{
 			id:       "variation-A",
-			expected: ErrVariationInUse, // Used in default strategy with weight > 0
+			expected: errVariationInUseByIndividualTarget,
 		},
 		{
 			id:       "variation-B",
-			expected: ErrVariationInUse, // Used in rule strategy with weight > 0
+			expected: errVariationInUseByIndividualTarget,
 		},
 		{
 			id:       "variation-C",
-			expected: ErrVariationInUse, // Has users in target
+			expected: errVariationInUseByIndividualTarget,
 		},
 		{
 			id:       expected,
@@ -2685,7 +2670,11 @@ func TestValidateVariationUsage(t *testing.T) {
 		features          []*ftproto.Feature
 		targetFeatureID   string
 		deletedVariations map[string]string // variationID -> variationValue
-		expected          error
+		// Empty means no error is expected.
+		expectedErrType pkgErr.ErrorType
+		// The flag holding the reference.
+		expectedFeatureID   string
+		expectedFeatureName string
 	}{
 		{
 			desc:            "success: no features using deleted variations",
@@ -2694,7 +2683,7 @@ func TestValidateVariationUsage(t *testing.T) {
 			deletedVariations: map[string]string{
 				variationID1: variationValue1,
 			},
-			expected: nil,
+			expectedErrType: "",
 		},
 		{
 			desc: "success: target feature uses variation (should be excluded)",
@@ -2713,13 +2702,14 @@ func TestValidateVariationUsage(t *testing.T) {
 			deletedVariations: map[string]string{
 				variationID1: variationValue1,
 			},
-			expected: nil,
+			expectedErrType: "",
 		},
 		{
 			desc: "error: other feature has prerequisite using deleted variation",
 			features: []*ftproto.Feature{
 				{
-					Id: "feature-2",
+					Id:   "feature-2",
+					Name: "Flag 2",
 					Prerequisites: []*ftproto.Prerequisite{
 						{
 							FeatureId:   "feature-1",
@@ -2732,7 +2722,9 @@ func TestValidateVariationUsage(t *testing.T) {
 			deletedVariations: map[string]string{
 				variationID1: variationValue1,
 			},
-			expected: ErrVariationInUse,
+			expectedErrType:     pkgErr.ErrorTypeVariationInUseByPrerequisite,
+			expectedFeatureID:   "feature-2",
+			expectedFeatureName: "Flag 2",
 		},
 		{
 			desc: "error: other feature has FEATURE_FLAG rule using deleted variation ID",
@@ -2756,7 +2748,8 @@ func TestValidateVariationUsage(t *testing.T) {
 			deletedVariations: map[string]string{
 				variationID1: variationValue1,
 			},
-			expected: ErrVariationInUse,
+			expectedErrType:   pkgErr.ErrorTypeVariationInUseByFeatureFlagRule,
+			expectedFeatureID: "feature-2",
 		},
 		{
 			desc: "success: no variations to delete",
@@ -2773,7 +2766,7 @@ func TestValidateVariationUsage(t *testing.T) {
 			},
 			targetFeatureID:   "feature-1",
 			deletedVariations: map[string]string{},
-			expected:          nil,
+			expectedErrType:   "",
 		},
 		{
 			desc: "success: different feature ID in prerequisite",
@@ -2792,7 +2785,7 @@ func TestValidateVariationUsage(t *testing.T) {
 			deletedVariations: map[string]string{
 				variationID1: variationValue1,
 			},
-			expected: nil,
+			expectedErrType: "",
 		},
 		{
 			desc: "success: different variation ID in FEATURE_FLAG rule",
@@ -2816,7 +2809,7 @@ func TestValidateVariationUsage(t *testing.T) {
 			deletedVariations: map[string]string{
 				variationID1: variationValue1,
 			},
-			expected: nil,
+			expectedErrType: "",
 		},
 		{
 			desc: "error: detailed FEATURE_FLAG rule test",
@@ -2849,7 +2842,8 @@ func TestValidateVariationUsage(t *testing.T) {
 			deletedVariations: map[string]string{
 				"var-true": "true", // Deleting variation with value "true"
 			},
-			expected: ErrVariationInUse,
+			expectedErrType:   pkgErr.ErrorTypeVariationInUseByFeatureFlagRule,
+			expectedFeatureID: "feature-B",
 		},
 	}
 
@@ -2857,12 +2851,15 @@ func TestValidateVariationUsage(t *testing.T) {
 		t.Run(p.desc, func(t *testing.T) {
 			t.Parallel()
 			err := ValidateVariationUsage(p.features, p.targetFeatureID, p.deletedVariations)
-			if p.expected != nil {
-				assert.Error(t, err)
-				assert.Equal(t, p.expected, err)
-			} else {
+			if p.expectedErrType == "" {
 				assert.NoError(t, err)
+				return
 			}
+			bktErr, ok := pkgErr.AsVariationInUseError(err)
+			require.True(t, ok, "expected a variation in use error, got %v", err)
+			assert.Equal(t, p.expectedErrType, bktErr.ErrorType())
+			assert.Equal(t, p.expectedFeatureID, bktErr.EmbeddedKeyValues()["featureId"])
+			assert.Equal(t, p.expectedFeatureName, bktErr.EmbeddedKeyValues()["featureName"])
 		})
 	}
 }
@@ -3304,6 +3301,8 @@ func TestUpdate(t *testing.T) {
 				p.variationChanges,
 				p.tagChanges,
 				p.maintainer,
+				nil, // ruleOrder
+				nil, // variationValueSchemaUpdate
 			)
 			if p.expectedErr != nil {
 				assert.Equal(t, p.expectedErr, err)
@@ -3496,7 +3495,8 @@ func TestUpdatePrerequisitesGranular(t *testing.T) {
 		t.Run(p.desc, func(t *testing.T) {
 			actual, err := p.inputFunc().Update(
 				nil, nil, nil, nil, nil, nil, nil, false,
-				p.prerequisiteChanges, nil, nil, nil, nil, nil,
+				p.prerequisiteChanges, nil, nil, nil, nil, nil, nil,
+				nil,
 			)
 			assert.Equal(t, p.expectedErr, err, p.desc)
 			if err == nil {
@@ -3507,87 +3507,156 @@ func TestUpdatePrerequisitesGranular(t *testing.T) {
 }
 
 func TestUpdateTargetsGranular(t *testing.T) {
-	// Generate valid UUIDs for variations.
+	t.Parallel()
+
 	v1, err := uuid.NewUUID()
 	require.NoError(t, err)
 	v2, err := uuid.NewUUID()
 	require.NoError(t, err)
 
-	genF := func() *Feature {
-		return &Feature{
-			Feature: &ftproto.Feature{
-				Id:            "i",
-				Name:          "n",
-				Description:   "d",
-				Archived:      false,
-				Enabled:       false,
-				Tags:          []string{"t1"},
-				VariationType: ftproto.Feature_BOOLEAN,
-				Variations: []*ftproto.Variation{
-					{Id: v1.String(), Value: "true", Name: "n1", Description: "d1"},
-					{Id: v2.String(), Value: "false", Name: "n2", Description: "d2"},
-				},
-				Prerequisites: []*ftproto.Prerequisite{},
-				Targets: []*ftproto.Target{
-					{Variation: v1.String(), Users: []string{"u1"}},
-					{Variation: v2.String(), Users: []string{"u2"}},
-				},
-				Rules: []*ftproto.Rule{},
-				DefaultStrategy: &ftproto.Strategy{
-					Type:          ftproto.Strategy_FIXED,
-					FixedStrategy: &ftproto.FixedStrategy{Variation: v1.String()},
-				},
-				OffVariation: v1.String(),
-			},
-		}
-	}
-
 	patterns := []struct {
 		desc          string
-		inputFunc     func() *Feature
+		setupFunc     func() *Feature
 		targetChanges []*ftproto.TargetChange
-		expectedFunc  func() *Feature
 		expectedErr   error
 	}{
 		{
-			desc:      "Target Create - error: empty target fields",
-			inputFunc: genF,
+			desc: "Target Create - error: variation not found",
+			setupFunc: func() *Feature {
+				return &Feature{
+					Feature: &ftproto.Feature{
+						Id:            "i",
+						Name:          "n",
+						Archived:      false,
+						Enabled:       false,
+						Tags:          []string{"t1"},
+						VariationType: ftproto.Feature_BOOLEAN,
+						Variations: []*ftproto.Variation{
+							{Id: v1.String(), Value: "true", Name: "n1", Description: "d1"},
+							{Id: v2.String(), Value: "false", Name: "n2", Description: "d2"},
+						},
+						Targets: []*ftproto.Target{
+							{Variation: v1.String(), Users: []string{"u1"}},
+							{Variation: v2.String(), Users: []string{"u2"}},
+						},
+						DefaultStrategy: &ftproto.Strategy{
+							Type:          ftproto.Strategy_FIXED,
+							FixedStrategy: &ftproto.FixedStrategy{Variation: v1.String()},
+						},
+						OffVariation: v1.String(),
+					},
+				}
+			},
 			targetChanges: []*ftproto.TargetChange{
 				{
 					ChangeType: ftproto.ChangeType_CREATE,
-					Target:     &ftproto.Target{Variation: "", Users: []string{}},
+					Target:     &ftproto.Target{Variation: "", Users: []string{"u3"}},
 				},
-			},
-			expectedFunc: func() *Feature {
-				return genF()
 			},
 			expectedErr: errTargetNotFound,
 		},
 		{
-			desc:      "Target Update - error: target not found",
-			inputFunc: genF,
+			desc: "Target Update - error: target not found",
+			setupFunc: func() *Feature {
+				return &Feature{
+					Feature: &ftproto.Feature{
+						Id:            "i",
+						Name:          "n",
+						Archived:      false,
+						Enabled:       false,
+						Tags:          []string{"t1"},
+						VariationType: ftproto.Feature_BOOLEAN,
+						Variations: []*ftproto.Variation{
+							{Id: v1.String(), Value: "true", Name: "n1", Description: "d1"},
+							{Id: v2.String(), Value: "false", Name: "n2", Description: "d2"},
+						},
+						Targets: []*ftproto.Target{
+							{Variation: v1.String(), Users: []string{"u1"}},
+							{Variation: v2.String(), Users: []string{"u2"}},
+						},
+						DefaultStrategy: &ftproto.Strategy{
+							Type:          ftproto.Strategy_FIXED,
+							FixedStrategy: &ftproto.FixedStrategy{Variation: v1.String()},
+						},
+						OffVariation: v1.String(),
+					},
+				}
+			},
 			targetChanges: []*ftproto.TargetChange{
 				{
 					ChangeType: ftproto.ChangeType_UPDATE,
 					Target:     &ftproto.Target{Variation: "non-existent", Users: []string{"u-new"}},
 				},
 			},
-			expectedFunc: func() *Feature {
-				return genF()
-			},
 			expectedErr: errTargetNotFound,
 		},
 		{
-			desc:      "Target Delete - error: target not found",
-			inputFunc: genF,
+			desc: "Target Delete - error: users required",
+			setupFunc: func() *Feature {
+				return &Feature{
+					Feature: &ftproto.Feature{
+						Id:            "i",
+						Name:          "n",
+						Archived:      false,
+						Enabled:       false,
+						Tags:          []string{"t1"},
+						VariationType: ftproto.Feature_BOOLEAN,
+						Variations: []*ftproto.Variation{
+							{Id: v1.String(), Value: "true", Name: "n1", Description: "d1"},
+							{Id: v2.String(), Value: "false", Name: "n2", Description: "d2"},
+						},
+						Targets: []*ftproto.Target{
+							{Variation: v1.String(), Users: []string{"u1"}},
+							{Variation: v2.String(), Users: []string{"u2"}},
+						},
+						DefaultStrategy: &ftproto.Strategy{
+							Type:          ftproto.Strategy_FIXED,
+							FixedStrategy: &ftproto.FixedStrategy{Variation: v1.String()},
+						},
+						OffVariation: v1.String(),
+					},
+				}
+			},
 			targetChanges: []*ftproto.TargetChange{
 				{
 					ChangeType: ftproto.ChangeType_DELETE,
 					Target:     &ftproto.Target{Variation: "non-existent"},
 				},
 			},
-			expectedFunc: func() *Feature {
-				return genF()
+			expectedErr: errTargetUsersRequired,
+		},
+		{
+			desc: "Target Delete - error: target not found",
+			setupFunc: func() *Feature {
+				return &Feature{
+					Feature: &ftproto.Feature{
+						Id:            "i",
+						Name:          "n",
+						Archived:      false,
+						Enabled:       false,
+						Tags:          []string{"t1"},
+						VariationType: ftproto.Feature_BOOLEAN,
+						Variations: []*ftproto.Variation{
+							{Id: v1.String(), Value: "true", Name: "n1", Description: "d1"},
+							{Id: v2.String(), Value: "false", Name: "n2", Description: "d2"},
+						},
+						Targets: []*ftproto.Target{
+							{Variation: v1.String(), Users: []string{"u1"}},
+							{Variation: v2.String(), Users: []string{"u2"}},
+						},
+						DefaultStrategy: &ftproto.Strategy{
+							Type:          ftproto.Strategy_FIXED,
+							FixedStrategy: &ftproto.FixedStrategy{Variation: v1.String()},
+						},
+						OffVariation: v1.String(),
+					},
+				}
+			},
+			targetChanges: []*ftproto.TargetChange{
+				{
+					ChangeType: ftproto.ChangeType_DELETE,
+					Target:     &ftproto.Target{Variation: "non-existent", Users: []string{"u3"}},
+				},
 			},
 			expectedErr: errTargetNotFound,
 		},
@@ -3595,14 +3664,15 @@ func TestUpdateTargetsGranular(t *testing.T) {
 
 	for _, p := range patterns {
 		t.Run(p.desc, func(t *testing.T) {
-			actual, err := p.inputFunc().Update(
+			t.Parallel()
+
+			actual, err := p.setupFunc().Update(
 				nil, nil, nil, nil, nil, nil, nil, false,
-				nil, p.targetChanges, nil, nil, nil, nil,
+				nil, p.targetChanges, nil, nil, nil, nil, nil,
+				nil,
 			)
-			assert.Equal(t, p.expectedErr, err, p.desc)
-			if err == nil {
-				assert.Equal(t, p.expectedFunc().Targets, actual.Targets, p.desc)
-			}
+			assert.Equal(t, p.expectedErr, err)
+			assert.Nil(t, actual)
 		})
 	}
 }
@@ -3893,7 +3963,8 @@ func TestUpdateRulesGranular(t *testing.T) {
 		t.Run(p.desc, func(t *testing.T) {
 			actual, err := p.inputFunc().Update(
 				nil, nil, nil, nil, nil, nil, nil, false, // basic fields
-				nil, nil, p.ruleChanges, nil, nil, nil, // granular change lists
+				nil, nil, p.ruleChanges, nil, nil, nil, nil, // granular change lists
+				nil,
 			)
 			if p.expectedErr != nil {
 				require.Error(t, err, p.desc)
@@ -4108,7 +4179,8 @@ func TestUpdateVariationsGranular(t *testing.T) {
 			t.Parallel()
 			actual, err := p.inputFunc().Update(
 				nil, nil, nil, nil, nil, nil, nil, false, // basic fields
-				nil, nil, nil, p.variationChanges, nil, nil, // granular change lists
+				nil, nil, nil, p.variationChanges, nil, nil, nil, // granular change lists
+				nil,
 			)
 			if p.expectedErr != nil {
 				require.Error(t, err, p.desc)
@@ -4207,7 +4279,8 @@ func TestUpdateTagsGranular(t *testing.T) {
 		t.Run(p.desc, func(t *testing.T) {
 			actual, err := p.inputFunc().Update(
 				nil, nil, nil, nil, nil, nil, nil, false,
-				nil, nil, nil, nil, p.tagChanges, nil,
+				nil, nil, nil, nil, p.tagChanges, nil, nil,
+				nil,
 			)
 			if p.expectedErr != nil {
 				assert.Error(t, err, p.desc)
@@ -4573,6 +4646,213 @@ func TestRemoveVariationMinimumVariationConstraint(t *testing.T) {
 	// Verify we still have 2 variations (removal should have failed)
 	if len(f.Variations) != 2 {
 		t.Fatalf("Expected 2 variations after failed removal attempts, got %d", len(f.Variations))
+	}
+}
+
+func TestGetDependentsOfTargets(t *testing.T) {
+	t.Parallel()
+	patterns := []struct {
+		desc        string
+		targets     []*ftproto.Feature
+		all         map[string]*ftproto.Feature
+		expectedIDs []string
+	}{
+		{
+			desc: "no dependents returns only target",
+			targets: []*ftproto.Feature{
+				{Id: "flag-A"},
+			},
+			all: map[string]*ftproto.Feature{
+				"flag-A": {Id: "flag-A"},
+				"flag-B": {Id: "flag-B"},
+			},
+			expectedIDs: []string{"flag-A"},
+		},
+		{
+			desc: "direct dependent: B depends on A",
+			targets: []*ftproto.Feature{
+				{Id: "flag-A"},
+			},
+			all: map[string]*ftproto.Feature{
+				"flag-A": {Id: "flag-A"},
+				"flag-B": {
+					Id: "flag-B",
+					Prerequisites: []*ftproto.Prerequisite{
+						{FeatureId: "flag-A", VariationId: "v1"},
+					},
+				},
+			},
+			expectedIDs: []string{"flag-A", "flag-B"},
+		},
+		{
+			desc: "transitive: C -> B -> A",
+			targets: []*ftproto.Feature{
+				{Id: "flag-A"},
+			},
+			all: map[string]*ftproto.Feature{
+				"flag-A": {Id: "flag-A"},
+				"flag-B": {
+					Id: "flag-B",
+					Prerequisites: []*ftproto.Prerequisite{
+						{FeatureId: "flag-A", VariationId: "v1"},
+					},
+				},
+				"flag-C": {
+					Id: "flag-C",
+					Prerequisites: []*ftproto.Prerequisite{
+						{FeatureId: "flag-B", VariationId: "v1"},
+					},
+				},
+			},
+			expectedIDs: []string{"flag-A", "flag-B", "flag-C"},
+		},
+		{
+			desc: "dependency of target is not a dependent: A depends on B",
+			targets: []*ftproto.Feature{
+				{
+					Id: "flag-A",
+					Prerequisites: []*ftproto.Prerequisite{
+						{FeatureId: "flag-B", VariationId: "v1"},
+					},
+				},
+			},
+			all: map[string]*ftproto.Feature{
+				"flag-A": {
+					Id: "flag-A",
+					Prerequisites: []*ftproto.Prerequisite{
+						{FeatureId: "flag-B", VariationId: "v1"},
+					},
+				},
+				"flag-B": {Id: "flag-B"},
+			},
+			expectedIDs: []string{"flag-A"},
+		},
+		{
+			desc: "two-node cycle: A -> B -> A",
+			targets: []*ftproto.Feature{
+				{Id: "flag-A"},
+			},
+			all: map[string]*ftproto.Feature{
+				"flag-A": {
+					Id: "flag-A",
+					Prerequisites: []*ftproto.Prerequisite{
+						{FeatureId: "flag-B", VariationId: "v1"},
+					},
+				},
+				"flag-B": {
+					Id: "flag-B",
+					Prerequisites: []*ftproto.Prerequisite{
+						{FeatureId: "flag-A", VariationId: "v1"},
+					},
+				},
+			},
+			expectedIDs: []string{"flag-A", "flag-B"},
+		},
+		{
+			desc: "three-node cycle: A -> B -> C -> A",
+			targets: []*ftproto.Feature{
+				{Id: "flag-A"},
+			},
+			all: map[string]*ftproto.Feature{
+				"flag-A": {
+					Id: "flag-A",
+					Prerequisites: []*ftproto.Prerequisite{
+						{FeatureId: "flag-C", VariationId: "v1"},
+					},
+				},
+				"flag-B": {
+					Id: "flag-B",
+					Prerequisites: []*ftproto.Prerequisite{
+						{FeatureId: "flag-A", VariationId: "v1"},
+					},
+				},
+				"flag-C": {
+					Id: "flag-C",
+					Prerequisites: []*ftproto.Prerequisite{
+						{FeatureId: "flag-B", VariationId: "v1"},
+					},
+				},
+			},
+			expectedIDs: []string{"flag-A", "flag-B", "flag-C"},
+		},
+		{
+			desc: "self-referencing prerequisite",
+			targets: []*ftproto.Feature{
+				{Id: "flag-A"},
+			},
+			all: map[string]*ftproto.Feature{
+				"flag-A": {
+					Id: "flag-A",
+					Prerequisites: []*ftproto.Prerequisite{
+						{FeatureId: "flag-A", VariationId: "v1"},
+					},
+				},
+				"flag-B": {Id: "flag-B"},
+			},
+			expectedIDs: []string{"flag-A"},
+		},
+		{
+			desc: "cycle where target is outside the cycle: A<->B, A depends on C (target)",
+			targets: []*ftproto.Feature{
+				{Id: "flag-C"},
+			},
+			all: map[string]*ftproto.Feature{
+				"flag-A": {
+					Id: "flag-A",
+					Prerequisites: []*ftproto.Prerequisite{
+						{FeatureId: "flag-B", VariationId: "v1"},
+						{FeatureId: "flag-C", VariationId: "v1"},
+					},
+				},
+				"flag-B": {
+					Id: "flag-B",
+					Prerequisites: []*ftproto.Prerequisite{
+						{FeatureId: "flag-A", VariationId: "v1"},
+					},
+				},
+				"flag-C": {Id: "flag-C"},
+			},
+			expectedIDs: []string{"flag-A", "flag-B", "flag-C"},
+		},
+		{
+			desc: "dependent via FEATURE_FLAG clause",
+			targets: []*ftproto.Feature{
+				{Id: "flag-A"},
+			},
+			all: map[string]*ftproto.Feature{
+				"flag-A": {Id: "flag-A"},
+				"flag-B": {
+					Id: "flag-B",
+					Rules: []*ftproto.Rule{
+						{
+							Id: "rule-1",
+							Clauses: []*ftproto.Clause{
+								{
+									Id:        "clause-1",
+									Attribute: "flag-A",
+									Operator:  ftproto.Clause_FEATURE_FLAG,
+									Values:    []string{"variation-1"},
+								},
+							},
+						},
+					},
+				},
+			},
+			expectedIDs: []string{"flag-A", "flag-B"},
+		},
+	}
+	for _, p := range patterns {
+		t.Run(p.desc, func(t *testing.T) {
+			t.Parallel()
+			result := GetDependentsOfTargets(p.targets, p.all)
+			gotIDs := make([]string, 0, len(result))
+			for id := range result {
+				gotIDs = append(gotIDs, id)
+			}
+			sort.Strings(gotIDs)
+			sort.Strings(p.expectedIDs)
+			assert.Equal(t, p.expectedIDs, gotIDs)
+		})
 	}
 }
 

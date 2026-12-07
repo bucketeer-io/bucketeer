@@ -43,6 +43,18 @@ enum BatchJob {
   TagDeleter = 18;
   FeatureAutoArchiver = 19;
   ScheduledFlagChangeExecutor = 20;
+  MonthlySummarizer = 21;
+  // One-shot migration job for the evaluation timeseries key redesign:
+  // materializes ec1d/uc1d daily keys from the existing hourly keys.
+  // Triggered manually via ExecuteBatchJob; safe and idempotent to re-run.
+  EvaluationDailyCountBackfiller = 22;
+  // Advances holdout groups on start_at, start_analysis_at, and stop_at.
+  HoldoutGroupStatusUpdater = 23;
+  // Refreshes the per-environment live holdout group used by evaluation.
+  HoldoutGroupCacher = 24;
+  // Deletes the users copied for a SEGMENT holdout group once the group has
+  // been stopped for the retention period.
+  HoldoutSegmentSnapshotDeleter = 25;
 }
 
 message BatchJobRequest {

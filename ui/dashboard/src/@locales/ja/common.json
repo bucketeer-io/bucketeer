@@ -43,6 +43,7 @@
   "close": "閉じる",
   "select-filter": "フィルターを選択",
   "select-value": "値を選択",
+  "select-condition": "条件を選択",
   "new-project": "新規プロジェクト",
   "update-project": "プロジェクトを更新",
   "create-project": "プロジェクトを作成",
@@ -63,17 +64,23 @@
   "navigation": {
     "my-projects": "マイプロジェクト",
     "audit-logs": "監査ログ",
+    "notifications": "通知",
     "feature-flags": "フィーチャーフラグ",
     "user-segment": "ユーザーセグメント",
     "debugger": "デバッガー",
     "goals": "ゴール",
     "experiments": "エクスペリメント",
+    "holdout-groups": "ホールドアウト",
     "user-profile": "ユーザープロフィール",
     "logout": "ログアウト",
     "back-to-main": "メインに戻る",
+    "collapse": "サイドバーを折りたたむ",
+    "expand": "サイドバーを展開",
     "no-projects": "プロジェクトが見つかりません",
-    "no-organizations": "組織が見つかりません"
+    "no-organizations": "組織が見つかりません",
+    "insights": "インサイト"
   },
+  "analytics": "アナリティクス",
   "submit": "送信",
   "type": "タイプ",
   "key-role": "キーロール",
@@ -118,6 +125,7 @@
     "feature-flag-description": "フラグが追加または更新されたときに通知されます",
     "goal": "ゴール",
     "goal-description": "ゴールが追加または更新されたときに通知されます",
+    "holdout-group": "ホールドアウトグループ",
     "mau-count": "月間アクティブユーザー数",
     "mau-count-description": "毎月1日に月間アクティブユーザー数の通知されます",
     "notification": "通知",
@@ -204,6 +212,42 @@
   "no-recent-traffic": "休止中",
   "receiving-traffic": "使用中",
   "notifications": "通知",
+  "notifications-subtitle": "プラットフォームの最新情報や重要なお知らせを確認できます。", 
+  "last-7-days": "過去7日間",
+  "last-30-days": "過去30日間",
+  "last-90-days": "過去90日間",
+  "publish-notification": "通知を公開",
+  "read": "既読",
+  "unread": "未読",
+  "sort-by-newest": "並び替え: 新しい順",
+  "sort-by-oldest": "並び替え: 古い順",
+  "drafts": "下書き",
+  "new-draft": "新しい下書き",
+  "delete-draft-title": "下書きを削除",
+  "delete-draft-desc": "下書き「<bold>{{name}}</bold>」は完全に削除されます。よろしいですか？",
+  "no-drafts": "まだ下書きはありません",
+  "no-drafts-desc": "通知を下書き保存すると、続きをここから編集できます。",
+  "no-notifications": "まだ通知はありません",
+  "no-notifications-desc": "新しい通知はここに表示されます。",
+  "no-unread-notifications": "すべて確認済みです",
+  "no-unread-notifications-desc": "現在、未読の通知はありません。",
+  "no-read-notifications": "既読の通知はありません",
+  "no-read-notifications-desc": "既読にした通知がここに表示されます。",
+  "mark-all-as-read": "すべて既読にする",
+  "view-all-notifications": "すべての通知を見る",
+  "mark-selected-as-read": "選択した項目を既読にする",
+  "selected": "{{count}} 件を選択中",
+  "clear-selection": "選択を解除",
+  "details": "詳細",
+  "draft-status": "下書き",
+  "published-status": "公開済み",
+  "publish": "公開",
+  "save-draft": "下書きを保存",
+  "tag-color": "タグの色",
+  "title": "タイトル",
+  "description": "説明",
+  "write": "編集",
+  "preview": "プレビュー",
   "create-flag": "フラグを作成",
   "clone-flag": "フラグを複製",
   "archive-flag": "フラグをアーカイブ",
@@ -214,7 +258,10 @@
   "true": "True",
   "false": "False",
   "and": "AND",
+  "or": "OR",
   "see-more": "もっと見る",
+  "show-count-user-segments_one": "ユーザーセグメントを{{count}}件選択中",
+  "show-count-user-segments_other": "ユーザーセグメントを{{count}}件選択中",
   "default": "デフォルト",
   "sort-by": "並び替え: {{sortBy}}",
   "sort-asc": "昇順",
@@ -263,6 +310,7 @@
   "need-admin-access-tooltip": "エントリーを作成または更新するには管理者アクセスが必要です。",
   "operation": "オペレーション",
   "uploading": "アップロード中",
+  "loading": "読み込み中...",
   "today": "今日",
   "yesterday": "昨日",
   "audit-log": "監査ログ",
@@ -280,6 +328,8 @@
   "profile": "プロフィール",
   "started": "開始済み",
   "has-flag-as-rule": "ルールにフィーチャーフラグあり",
+  "has-active-auto-ops": "進行中の自動オペレーションあり",
+  "has-finished-auto-ops": "終了した自動オペレーションあり",
   "editor": "編集者",
   "viewer": "閲覧者",
   "admin-account": "管理者アカウント",
@@ -295,11 +345,10 @@
   "docs": "ドキュメント",
   "new": "新規",
   "discard": "変更を破棄",
-  "add-rule": "ルールを追加",
   "continue-editing": "編集を続ける",
   "leave-page": "ページを離れる",
   "note": "メモ",
-  "full-screen-mode":"フルスクリーンモード",
+  "full-screen-mode": "フルスクリーンモード",
   "custom-individual-rule": "カスタム個別ターゲティング",
   "custom-prerequises-rule": "カスタム前提条件",
   "custom-default-rule": "カスタムデフォルトルール",
@@ -314,5 +363,128 @@
   "change": "変更する",
   "rule": "ルール",
   "rules": "ルール",
-  "rule-deleted": "({{count}}) {{tailTitle}} が削除されます："
+  "rule-deleted": "({{count}}) {{tailTitle}} が削除されます：",
+  "insights": {
+    "monthly-use": "月次利用状況",
+    "export-csv": "CSVエクスポート",
+    "estimated-mau": "推定MAU",
+    "all-sdks": "すべてのSDK",
+    "all-apis": "すべてのAPI",
+    "all-projects": "すべてのプロジェクト",
+    "all-environments": "すべての環境",
+    "last-1-hour": "過去1時間",
+    "last-6-hours": "過去6時間",
+    "last-24-hours": "過去24時間",
+    "last-7-days": "過去7日間",
+    "last-30-days": "過去30日間",
+    "this-month": "今月",
+    "date-range": "カスタム期間",
+    "date-range-limit": "日付範囲は{{days}}日以内で指定してください。",
+    "average-latency": "平均レイテンシ",
+    "latency": "レイテンシ",
+    "request-per-second": "リクエスト/秒",
+    "request-per-sec": "リクエスト/秒",
+    "evaluations-second": "評価数/秒",
+    "evaluations-per-sec": "評価数/秒",
+    "error-rate-title": "内部エラーの割合",
+    "error-rate-legend": "エラー率 (%)",
+    "mau": "MAU",
+    "requests": "リクエスト",
+    "series": "シリーズ",
+    "min": "最小",
+    "max": "最大",
+    "avg": "平均",
+    "last": "最新",
+    "current-month": "今月",
+    "vs-last-month": "先月比",
+    "subtitle": "指標の概要",
+    "description": {
+      "mau": {
+        "title": "Bucketeer にリクエストを送信したユニークユーザー数の推定値です。",
+        "notes": {
+          "first": "データ収集開始日の影響により、最初の月の値には若干の誤差が含まれる場合があります。",
+          "second": "本日のデータは含まれていません（前日までの集計結果です）。",
+          "third": "集計は UTC を基準に行われます。",
+          "fourth": "アルゴリズムの特性上、約 0.81% の誤差が生じる可能性があります。"
+        }
+      },
+      "monthlyRequests": {
+        "title": "Bucketeer が処理した SDK からの API リクエスト総数です。",
+        "notes": {
+          "first": "データ収集開始日の影響により、最初の月の値には若干の誤差が含まれる場合があります。",
+          "second": "本日のデータは含まれていません（前日までの集計結果です）。",
+          "third": "集計は UTC を基準に行われます。"
+        }
+      },
+      "latency": {
+        "title": "SDK からのリクエストを受信してからレスポンスを返すまでの時間です。"
+      },
+      "evaluations": {
+        "title": "フィーチャーフラグ評価結果の種類ごとの内訳です。",
+        "types": {
+          "diff": "<b>diff:</b> 差分評価（前回の評価以降に変更があった内容のみを返します）。",
+          "none": "<b>none:</b> 前回の評価以降、変更はありません。",
+          "all": "<b>all:</b> すべての評価結果を返し、SDK キャッシュ全体を更新します。"
+        }
+      }
+    }
+  },
+  "load-more": "もっと読み込む",
+  "walkthrough": {
+    "next": "次へ",
+    "done": "完了",
+    "feature-flags-menu": {
+      "title": "フィーチャーフラグ",
+      "description": "すべてはここから始まります。このメニューには、現在の環境のすべてのフィーチャーフラグが表示されます。"
+    },
+    "create-flag-button": {
+      "title": "最初のフラグを作成",
+      "description": "このボタンをクリックして、最初のフィーチャーフラグを作成しましょう。"
+    },
+    "flag-general-info": {
+      "title": "フラグの情報を入力",
+      "description": "フラグに名前を付けます（IDは自動生成されます）。タグを1つ以上追加してください。タグにより、SDKは必要なフラグのみを取得できます。"
+    },
+    "flag-variations": {
+      "title": "バリエーションを定義",
+      "description": "バリエーションのタイプと、フラグがON/OFFのときに配信される値を選択します。まずはブール型のフラグが最も簡単です。"
+    },
+    "submit-flag-button": {
+      "title": "フラグを作成",
+      "description": "フォームの入力が完了したら、このボタンをクリックして最初のフィーチャーフラグを作成しましょう。"
+    },
+    "connect-sdk": {
+      "title": "フラグが作成されました — SDKを接続しましょう",
+      "description": "言語を選択して、スターターコードをアプリにコピーしてください。APIキー、エンドポイント、作成したフラグがすでに含まれています。",
+      "install": "インストール",
+      "initialize": "初期化してフラグを評価",
+      "enable-note": "作成したフラグはデフォルトでOFFになっています。ターゲティングページでONにすると、ユーザーへのバリエーション配信が開始されます。",
+      "go-to-flag": "フラグへ移動"
+    },
+    "flag-created": {
+      "title": "フラグが作成されました！",
+      "description": "アプリでこのフラグを評価するには、APIキーが必要です。APIキーページで作成しましょう。"
+    },
+    "create-apikey-button": {
+      "title": "APIキーを作成",
+      "description": "このボタンをクリックして、APIキーのフォームを開きます。"
+    },
+    "apikey-form": {
+      "title": "キーの情報を入力",
+      "description": "キーに名前を付け、環境を選択し、ロールを選びます。Web・モバイルアプリにはClient SDK、バックエンドサービスにはServer SDKを選択してください。"
+    },
+    "submit-apikey-button": {
+      "title": "キーを作成",
+      "description": "フォームの入力が完了したら、送信ボタンをクリックしてAPIキーを作成しましょう。"
+    },
+    "skip": "ウォークスルーをスキップ",
+    "welcome": {
+      "title": "Bucketeerへようこそ！",
+      "description": "Bucketeerはフィーチャーフラグと実験のプラットフォームです。短いツアーで最初のフィーチャーフラグをリリースしてみましょう。数分で完了します。",
+      "start": "ツアーを開始"
+    },
+    "tutorial": "チュートリアル",
+    "previous": "前へ",
+    "progress": "{{current}} / {{total}}"
+  }
 }

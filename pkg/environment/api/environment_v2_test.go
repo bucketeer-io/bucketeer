@@ -26,6 +26,8 @@ import (
 	"google.golang.org/protobuf/types/known/wrapperspb"
 
 	acmock "github.com/bucketeer-io/bucketeer/v2/pkg/account/client/mock"
+	accdomain "github.com/bucketeer-io/bucketeer/v2/pkg/account/domain"
+	accstoragemock "github.com/bucketeer-io/bucketeer/v2/pkg/account/storage/v2/mock"
 	"github.com/bucketeer-io/bucketeer/v2/pkg/api/api"
 	"github.com/bucketeer-io/bucketeer/v2/pkg/environment/domain"
 	v2es "github.com/bucketeer-io/bucketeer/v2/pkg/environment/storage/v2"
@@ -33,12 +35,33 @@ import (
 	pkgErr "github.com/bucketeer-io/bucketeer/v2/pkg/error"
 	ftstoragemock "github.com/bucketeer-io/bucketeer/v2/pkg/feature/storage/v2/mock"
 	publishermock "github.com/bucketeer-io/bucketeer/v2/pkg/pubsub/publisher/mock"
-	"github.com/bucketeer-io/bucketeer/v2/pkg/storage/v2/mysql"
-	mysqlmock "github.com/bucketeer-io/bucketeer/v2/pkg/storage/v2/mysql/mock"
+	dbmock "github.com/bucketeer-io/bucketeer/v2/pkg/storage/v2/database/mock"
 	accountproto "github.com/bucketeer-io/bucketeer/v2/proto/account"
 	proto "github.com/bucketeer-io/bucketeer/v2/proto/environment"
 	ftproto "github.com/bucketeer-io/bucketeer/v2/proto/feature"
 )
+
+func mockAdminEnvAuth(s *EnvironmentService) {
+	s.accountStorage.(*accstoragemock.MockAccountStorage).EXPECT().GetAccountV2ByEnvironmentID(
+		gomock.Any(), gomock.Any(), gomock.Any(),
+	).Return(&accdomain.AccountV2{
+		AccountV2: &accountproto.AccountV2{
+			Email:            "email",
+			OrganizationRole: accountproto.AccountV2_Role_Organization_OWNER,
+		},
+	}, nil)
+}
+
+// errPublish is returned by the publisher mock to simulate a publish failure
+// after the transaction has committed.
+var errPublish = pkgErr.NewErrorInternal(pkgErr.EnvironmentPackageName, "publish error")
+
+// errStorage is returned by storage mocks to simulate a failed write inside
+// the transaction.
+var errStorage = pkgErr.NewErrorInternal(pkgErr.EnvironmentPackageName, "storage error")
+
+// errCommit simulates a transaction that fails to commit after the callback succeeded.
+var errCommit = pkgErr.NewErrorInternal(pkgErr.EnvironmentPackageName, "commit error")
 
 func TestGetEnvironmentV2(t *testing.T) {
 	t.Parallel()
@@ -123,7 +146,6 @@ func TestListEnvironmentsV2(t *testing.T) {
 	}{
 		{
 			desc:        "err: ErrInvalidCursor",
-			setup:       nil,
 			input:       &proto.ListEnvironmentsV2Request{Cursor: "XXX"},
 			expected:    nil,
 			expectedErr: statusInvalidCursor.Err(),
@@ -296,7 +318,8 @@ func TestCreateEnvironmentV2(t *testing.T) {
 				).Return(&domain.Project{
 					Project: &proto.Project{Id: "project-id", OrganizationId: "organization-id01"},
 				}, nil)
-				s.mysqlClient.(*mysqlmock.MockClient).EXPECT().RunInTransactionV2(
+				mockAdminOrgAuth(s)
+				s.dbClient.(*dbmock.MockClient).EXPECT().RunInTransactionV2(
 					gomock.Any(), gomock.Any(),
 				).Return(v2es.ErrEnvironmentAlreadyExists)
 			},
@@ -322,6 +345,85 @@ func TestCreateEnvironmentV2(t *testing.T) {
 			expectedErr: api.NewGRPCStatus(pkgErr.NewErrorInternal(pkgErr.EnvironmentPackageName, "error")).Err(),
 		},
 		{
+			desc: "err: storage write fails, event is not published",
+			setup: func(s *EnvironmentService) {
+				s.projectStorage.(*storagemock.MockProjectStorage).EXPECT().GetProject(
+					gomock.Any(), gomock.Any(),
+				).Return(&domain.Project{
+					Project: &proto.Project{Id: "project-id", OrganizationId: "organization-id01"},
+				}, nil)
+				mockAdminOrgAuth(s)
+				s.dbClient.(*dbmock.MockClient).EXPECT().RunInTransactionV2(
+					gomock.Any(), gomock.Any(),
+				).DoAndReturn(func(ctx context.Context, fn func(ctx context.Context) error) error {
+					return fn(ctx)
+				})
+				s.environmentStorage.(*storagemock.MockEnvironmentStorage).EXPECT().CreateEnvironmentV2(
+					gomock.Any(), gomock.Any(),
+				).Return(errStorage)
+			},
+			req: &proto.CreateEnvironmentV2Request{
+				Name:      "name",
+				UrlCode:   "url-code",
+				ProjectId: "project-id",
+			},
+			expectedErr: api.NewGRPCStatus(errStorage).Err(),
+		},
+		{
+			desc: "err: commit fails, event is not published",
+			setup: func(s *EnvironmentService) {
+				s.projectStorage.(*storagemock.MockProjectStorage).EXPECT().GetProject(
+					gomock.Any(), gomock.Any(),
+				).Return(&domain.Project{
+					Project: &proto.Project{Id: "project-id", OrganizationId: "organization-id01"},
+				}, nil)
+				mockAdminOrgAuth(s)
+				s.dbClient.(*dbmock.MockClient).EXPECT().RunInTransactionV2(
+					gomock.Any(), gomock.Any(),
+				).DoAndReturn(func(ctx context.Context, fn func(ctx context.Context) error) error {
+					if err := fn(ctx); err != nil {
+						return err
+					}
+					return errCommit
+				})
+				s.environmentStorage.(*storagemock.MockEnvironmentStorage).EXPECT().CreateEnvironmentV2(
+					gomock.Any(), gomock.Any(),
+				).Return(nil)
+			},
+			req: &proto.CreateEnvironmentV2Request{
+				Name:      "name",
+				UrlCode:   "url-code",
+				ProjectId: "project-id",
+			},
+			expectedErr: api.NewGRPCStatus(errCommit).Err(),
+		},
+		{
+			desc: "err: publish fails after commit",
+			setup: func(s *EnvironmentService) {
+				s.projectStorage.(*storagemock.MockProjectStorage).EXPECT().GetProject(
+					gomock.Any(), gomock.Any(),
+				).Return(&domain.Project{
+					Project: &proto.Project{Id: "project-id", OrganizationId: "organization-id01"},
+				}, nil)
+				mockAdminOrgAuth(s)
+				s.dbClient.(*dbmock.MockClient).EXPECT().RunInTransactionV2(
+					gomock.Any(), gomock.Any(),
+				).DoAndReturn(func(ctx context.Context, fn func(ctx context.Context) error) error {
+					return fn(ctx)
+				})
+				s.environmentStorage.(*storagemock.MockEnvironmentStorage).EXPECT().CreateEnvironmentV2(
+					gomock.Any(), gomock.Any(),
+				).Return(nil)
+				s.publisher.(*publishermock.MockPublisher).EXPECT().Publish(gomock.Any(), gomock.Any()).Return(errPublish).Times(1)
+			},
+			req: &proto.CreateEnvironmentV2Request{
+				Name:      "name",
+				UrlCode:   "url-code",
+				ProjectId: "project-id",
+			},
+			expectedErr: statusInternal.Err(),
+		},
+		{
 			desc: "success: require comment is true",
 			setup: func(s *EnvironmentService) {
 				s.projectStorage.(*storagemock.MockProjectStorage).EXPECT().GetProject(
@@ -329,10 +431,11 @@ func TestCreateEnvironmentV2(t *testing.T) {
 				).Return(&domain.Project{
 					Project: &proto.Project{Id: "project-id", OrganizationId: "organization-id01"},
 				}, nil)
-				s.mysqlClient.(*mysqlmock.MockClient).EXPECT().RunInTransactionV2(
+				mockAdminOrgAuth(s)
+				s.dbClient.(*dbmock.MockClient).EXPECT().RunInTransactionV2(
 					gomock.Any(), gomock.Any(),
-				).Do(func(ctx context.Context, fn func(ctx context.Context, tx mysql.Transaction) error) {
-					_ = fn(ctx, nil)
+				).Do(func(ctx context.Context, fn func(ctx context.Context) error) {
+					_ = fn(ctx)
 				}).Return(nil)
 				s.publisher.(*publishermock.MockPublisher).EXPECT().Publish(gomock.Any(), gomock.Any()).Return(nil)
 				s.environmentStorage.(*storagemock.MockEnvironmentStorage).EXPECT().CreateEnvironmentV2(
@@ -356,10 +459,11 @@ func TestCreateEnvironmentV2(t *testing.T) {
 				).Return(&domain.Project{
 					Project: &proto.Project{Id: "project-id", OrganizationId: "organization-id01"},
 				}, nil)
-				s.mysqlClient.(*mysqlmock.MockClient).EXPECT().RunInTransactionV2(
+				mockAdminOrgAuth(s)
+				s.dbClient.(*dbmock.MockClient).EXPECT().RunInTransactionV2(
 					gomock.Any(), gomock.Any(),
-				).Do(func(ctx context.Context, fn func(ctx context.Context, tx mysql.Transaction) error) {
-					_ = fn(ctx, nil)
+				).Do(func(ctx context.Context, fn func(ctx context.Context) error) {
+					_ = fn(ctx)
 				}).Return(nil)
 				s.publisher.(*publishermock.MockPublisher).EXPECT().Publish(gomock.Any(), gomock.Any()).Return(nil)
 				s.environmentStorage.(*storagemock.MockEnvironmentStorage).EXPECT().CreateEnvironmentV2(
@@ -417,8 +521,10 @@ func TestUpdateEnvironmentV2(t *testing.T) {
 		expectedErr error
 	}{
 		{
-			desc:  "err: ErrInvalidEnvironmentName: only space",
-			setup: nil,
+			desc: "err: ErrInvalidEnvironmentName: only space",
+			setup: func(s *EnvironmentService) {
+				mockAdminEnvAuth(s)
+			},
 			req: &proto.UpdateEnvironmentV2Request{
 				Id:          "id01",
 				Name:        wrapperspb.String("  "),
@@ -427,8 +533,10 @@ func TestUpdateEnvironmentV2(t *testing.T) {
 			expectedErr: statusEnvironmentNameRequired.Err(),
 		},
 		{
-			desc:  "err: ErrInvalidEnvironmentName: max name length exceeded",
-			setup: nil,
+			desc: "err: ErrInvalidEnvironmentName: max name length exceeded",
+			setup: func(s *EnvironmentService) {
+				mockAdminEnvAuth(s)
+			},
 			req: &proto.UpdateEnvironmentV2Request{
 				Id:          "id01",
 				Name:        wrapperspb.String(strings.Repeat("a", 51)),
@@ -439,7 +547,8 @@ func TestUpdateEnvironmentV2(t *testing.T) {
 		{
 			desc: "err: ErrEnvironmentNotFound",
 			setup: func(s *EnvironmentService) {
-				s.mysqlClient.(*mysqlmock.MockClient).EXPECT().RunInTransactionV2(
+				mockAdminEnvAuth(s)
+				s.dbClient.(*dbmock.MockClient).EXPECT().RunInTransactionV2(
 					gomock.Any(), gomock.Any(),
 				).Return(v2es.ErrEnvironmentNotFound)
 			},
@@ -452,7 +561,8 @@ func TestUpdateEnvironmentV2(t *testing.T) {
 		{
 			desc: "err: ErrInternal",
 			setup: func(s *EnvironmentService) {
-				s.mysqlClient.(*mysqlmock.MockClient).EXPECT().RunInTransactionV2(
+				mockAdminEnvAuth(s)
+				s.dbClient.(*dbmock.MockClient).EXPECT().RunInTransactionV2(
 					gomock.Any(), gomock.Any(),
 				).Return(pkgErr.NewErrorInternal(pkgErr.EnvironmentPackageName, "error"))
 			},
@@ -463,11 +573,102 @@ func TestUpdateEnvironmentV2(t *testing.T) {
 			expectedErr: api.NewGRPCStatus(pkgErr.NewErrorInternal(pkgErr.EnvironmentPackageName, "error")).Err(),
 		},
 		{
-			desc: "success",
+			desc: "err: storage write fails, event is not published",
 			setup: func(s *EnvironmentService) {
-				s.mysqlClient.(*mysqlmock.MockClient).EXPECT().RunInTransactionV2(
+				mockAdminEnvAuth(s)
+				s.environmentStorage.(*storagemock.MockEnvironmentStorage).EXPECT().GetEnvironmentV2(
+					gomock.Any(), gomock.Any(),
+				).Return(&domain.EnvironmentV2{
+					EnvironmentV2: &proto.EnvironmentV2{Id: "id01", OrganizationId: "organization-id01"},
+				}, nil)
+				s.dbClient.(*dbmock.MockClient).EXPECT().RunInTransactionV2(
+					gomock.Any(), gomock.Any(),
+				).DoAndReturn(func(ctx context.Context, fn func(ctx context.Context) error) error {
+					return fn(ctx)
+				})
+				s.environmentStorage.(*storagemock.MockEnvironmentStorage).EXPECT().UpdateEnvironmentV2(
+					gomock.Any(), gomock.Any(),
+				).Return(errStorage)
+			},
+			req: &proto.UpdateEnvironmentV2Request{
+				Id:          "id01",
+				Name:        wrapperspb.String("name-1"),
+				Description: wrapperspb.String("desc-1"),
+			},
+			expectedErr: api.NewGRPCStatus(errStorage).Err(),
+		},
+		{
+			desc: "err: commit fails, event is not published",
+			setup: func(s *EnvironmentService) {
+				mockAdminEnvAuth(s)
+				s.environmentStorage.(*storagemock.MockEnvironmentStorage).EXPECT().GetEnvironmentV2(
+					gomock.Any(), gomock.Any(),
+				).Return(&domain.EnvironmentV2{
+					EnvironmentV2: &proto.EnvironmentV2{Id: "id01", OrganizationId: "organization-id01"},
+				}, nil)
+				s.dbClient.(*dbmock.MockClient).EXPECT().RunInTransactionV2(
+					gomock.Any(), gomock.Any(),
+				).DoAndReturn(func(ctx context.Context, fn func(ctx context.Context) error) error {
+					if err := fn(ctx); err != nil {
+						return err
+					}
+					return errCommit
+				})
+				s.environmentStorage.(*storagemock.MockEnvironmentStorage).EXPECT().UpdateEnvironmentV2(
 					gomock.Any(), gomock.Any(),
 				).Return(nil)
+			},
+			req: &proto.UpdateEnvironmentV2Request{
+				Id:          "id01",
+				Name:        wrapperspb.String("name-1"),
+				Description: wrapperspb.String("desc-1"),
+			},
+			expectedErr: api.NewGRPCStatus(errCommit).Err(),
+		},
+		{
+			desc: "err: publish fails after commit",
+			setup: func(s *EnvironmentService) {
+				mockAdminEnvAuth(s)
+				s.environmentStorage.(*storagemock.MockEnvironmentStorage).EXPECT().GetEnvironmentV2(
+					gomock.Any(), gomock.Any(),
+				).Return(&domain.EnvironmentV2{
+					EnvironmentV2: &proto.EnvironmentV2{Id: "id01", OrganizationId: "organization-id01"},
+				}, nil)
+				s.dbClient.(*dbmock.MockClient).EXPECT().RunInTransactionV2(
+					gomock.Any(), gomock.Any(),
+				).DoAndReturn(func(ctx context.Context, fn func(ctx context.Context) error) error {
+					return fn(ctx)
+				})
+				s.environmentStorage.(*storagemock.MockEnvironmentStorage).EXPECT().UpdateEnvironmentV2(
+					gomock.Any(), gomock.Any(),
+				).Return(nil)
+				s.publisher.(*publishermock.MockPublisher).EXPECT().Publish(gomock.Any(), gomock.Any()).Return(errPublish).Times(1)
+			},
+			req: &proto.UpdateEnvironmentV2Request{
+				Id:          "id01",
+				Name:        wrapperspb.String("name-1"),
+				Description: wrapperspb.String("desc-1"),
+			},
+			expectedErr: statusInternal.Err(),
+		},
+		{
+			desc: "success",
+			setup: func(s *EnvironmentService) {
+				mockAdminEnvAuth(s)
+				s.environmentStorage.(*storagemock.MockEnvironmentStorage).EXPECT().GetEnvironmentV2(
+					gomock.Any(), gomock.Any(),
+				).Return(&domain.EnvironmentV2{
+					EnvironmentV2: &proto.EnvironmentV2{Id: "id01", OrganizationId: "organization-id01"},
+				}, nil)
+				s.dbClient.(*dbmock.MockClient).EXPECT().RunInTransactionV2(
+					gomock.Any(), gomock.Any(),
+				).DoAndReturn(func(ctx context.Context, fn func(ctx context.Context) error) error {
+					return fn(ctx)
+				})
+				s.environmentStorage.(*storagemock.MockEnvironmentStorage).EXPECT().UpdateEnvironmentV2(
+					gomock.Any(), gomock.Any(),
+				).Return(nil)
+				s.publisher.(*publishermock.MockPublisher).EXPECT().Publish(gomock.Any(), gomock.Any()).Return(nil).Times(1)
 			},
 			req: &proto.UpdateEnvironmentV2Request{
 				Id:             "id01",
@@ -510,7 +711,8 @@ func TestArchiveEnvironmentV2(t *testing.T) {
 		{
 			desc: "err: ErrEnvironmentNotFound",
 			setup: func(s *EnvironmentService) {
-				s.mysqlClient.(*mysqlmock.MockClient).EXPECT().RunInTransactionV2(
+				mockAdminEnvAuth(s)
+				s.dbClient.(*dbmock.MockClient).EXPECT().RunInTransactionV2(
 					gomock.Any(), gomock.Any(),
 				).Return(v2es.ErrEnvironmentNotFound)
 			},
@@ -520,7 +722,8 @@ func TestArchiveEnvironmentV2(t *testing.T) {
 		{
 			desc: "err: ErrInternal",
 			setup: func(s *EnvironmentService) {
-				s.mysqlClient.(*mysqlmock.MockClient).EXPECT().RunInTransactionV2(
+				mockAdminEnvAuth(s)
+				s.dbClient.(*dbmock.MockClient).EXPECT().RunInTransactionV2(
 					gomock.Any(), gomock.Any(),
 				).Return(pkgErr.NewErrorInternal(pkgErr.EnvironmentPackageName, "error"))
 			},
@@ -530,15 +733,16 @@ func TestArchiveEnvironmentV2(t *testing.T) {
 		{
 			desc: "success",
 			setup: func(s *EnvironmentService) {
+				mockAdminEnvAuth(s)
 				s.environmentStorage.(*storagemock.MockEnvironmentStorage).EXPECT().GetEnvironmentV2(
 					gomock.Any(), gomock.Any(),
 				).Return(&domain.EnvironmentV2{
 					EnvironmentV2: &proto.EnvironmentV2{},
 				}, nil)
-				s.mysqlClient.(*mysqlmock.MockClient).EXPECT().RunInTransactionV2(
+				s.dbClient.(*dbmock.MockClient).EXPECT().RunInTransactionV2(
 					gomock.Any(), gomock.Any(),
-				).Do(func(ctx context.Context, fn func(ctx context.Context, tx mysql.Transaction) error) {
-					_ = fn(ctx, nil)
+				).Do(func(ctx context.Context, fn func(ctx context.Context) error) {
+					_ = fn(ctx)
 				}).Return(nil)
 				s.publisher.(*publishermock.MockPublisher).EXPECT().Publish(gomock.Any(), gomock.Any()).Return(nil).AnyTimes()
 				s.environmentStorage.(*storagemock.MockEnvironmentStorage).EXPECT().UpdateEnvironmentV2(
@@ -581,7 +785,8 @@ func TestUnarchiveEnvironmentV2(t *testing.T) {
 		{
 			desc: "err: ErrEnvironmentNotFound",
 			setup: func(s *EnvironmentService) {
-				s.mysqlClient.(*mysqlmock.MockClient).EXPECT().RunInTransactionV2(
+				mockAdminEnvAuth(s)
+				s.dbClient.(*dbmock.MockClient).EXPECT().RunInTransactionV2(
 					gomock.Any(), gomock.Any(),
 				).Return(v2es.ErrEnvironmentNotFound)
 			},
@@ -591,7 +796,8 @@ func TestUnarchiveEnvironmentV2(t *testing.T) {
 		{
 			desc: "err: ErrInternal",
 			setup: func(s *EnvironmentService) {
-				s.mysqlClient.(*mysqlmock.MockClient).EXPECT().RunInTransactionV2(
+				mockAdminEnvAuth(s)
+				s.dbClient.(*dbmock.MockClient).EXPECT().RunInTransactionV2(
 					gomock.Any(), gomock.Any(),
 				).Return(pkgErr.NewErrorInternal(pkgErr.EnvironmentPackageName, "error"))
 			},
@@ -601,15 +807,16 @@ func TestUnarchiveEnvironmentV2(t *testing.T) {
 		{
 			desc: "success",
 			setup: func(s *EnvironmentService) {
+				mockAdminEnvAuth(s)
 				s.environmentStorage.(*storagemock.MockEnvironmentStorage).EXPECT().GetEnvironmentV2(
 					gomock.Any(), gomock.Any(),
 				).Return(&domain.EnvironmentV2{
 					EnvironmentV2: &proto.EnvironmentV2{},
 				}, nil)
-				s.mysqlClient.(*mysqlmock.MockClient).EXPECT().RunInTransactionV2(
+				s.dbClient.(*dbmock.MockClient).EXPECT().RunInTransactionV2(
 					gomock.Any(), gomock.Any(),
-				).Do(func(ctx context.Context, fn func(ctx context.Context, tx mysql.Transaction) error) {
-					_ = fn(ctx, nil)
+				).Do(func(ctx context.Context, fn func(ctx context.Context) error) {
+					_ = fn(ctx)
 				}).Return(nil)
 				s.publisher.(*publishermock.MockPublisher).EXPECT().Publish(gomock.Any(), gomock.Any()).Return(nil).AnyTimes()
 				s.environmentStorage.(*storagemock.MockEnvironmentStorage).EXPECT().UpdateEnvironmentV2(
@@ -776,18 +983,13 @@ func TestEnvironmentV2APIs_PermissionDenied(t *testing.T) {
 				{
 					desc: "UpdateEnvironmentV2 - permission denied",
 					setupFunc: func(s *EnvironmentService) {
-						// Mock the QueryRowContext call that GetAccountV2ByEnvironmentID will make
-						row := mysqlmock.NewMockRow(mockController)
-						row.EXPECT().Scan(gomock.Any()).DoAndReturn(func(args ...interface{}) error {
-							// Populate the account struct with the test role
-							if len(args) >= 12 {
-								*(args[11].(*int32)) = int32(rolePattern.roleValue)
-							}
-							return nil
-						})
-						s.mysqlClient.(*mysqlmock.MockClient).EXPECT().QueryRowContext(
-							gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(),
-						).Return(row)
+						s.accountStorage.(*accstoragemock.MockAccountStorage).EXPECT().GetAccountV2ByEnvironmentID(
+							gomock.Any(), gomock.Any(), gomock.Any(),
+						).Return(&accdomain.AccountV2{
+							AccountV2: &accountproto.AccountV2{
+								OrganizationRole: rolePattern.roleValue,
+							},
+						}, nil)
 					},
 					testFunc: func(s *EnvironmentService) error {
 						_, err := s.UpdateEnvironmentV2(roleTestCtx, &proto.UpdateEnvironmentV2Request{
@@ -800,18 +1002,13 @@ func TestEnvironmentV2APIs_PermissionDenied(t *testing.T) {
 				{
 					desc: "ArchiveEnvironmentV2 - permission denied",
 					setupFunc: func(s *EnvironmentService) {
-						// Mock the QueryRowContext call that GetAccountV2ByEnvironmentID will make
-						row := mysqlmock.NewMockRow(mockController)
-						row.EXPECT().Scan(gomock.Any()).DoAndReturn(func(args ...interface{}) error {
-							// Populate the account struct with the test role
-							if len(args) >= 12 {
-								*(args[11].(*int32)) = int32(rolePattern.roleValue)
-							}
-							return nil
-						})
-						s.mysqlClient.(*mysqlmock.MockClient).EXPECT().QueryRowContext(
-							gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(),
-						).Return(row)
+						s.accountStorage.(*accstoragemock.MockAccountStorage).EXPECT().GetAccountV2ByEnvironmentID(
+							gomock.Any(), gomock.Any(), gomock.Any(),
+						).Return(&accdomain.AccountV2{
+							AccountV2: &accountproto.AccountV2{
+								OrganizationRole: rolePattern.roleValue,
+							},
+						}, nil)
 					},
 					testFunc: func(s *EnvironmentService) error {
 						_, err := s.ArchiveEnvironmentV2(roleTestCtx, &proto.ArchiveEnvironmentV2Request{
@@ -823,18 +1020,13 @@ func TestEnvironmentV2APIs_PermissionDenied(t *testing.T) {
 				{
 					desc: "UnarchiveEnvironmentV2 - permission denied",
 					setupFunc: func(s *EnvironmentService) {
-						// Mock the QueryRowContext call that GetAccountV2ByEnvironmentID will make
-						row := mysqlmock.NewMockRow(mockController)
-						row.EXPECT().Scan(gomock.Any()).DoAndReturn(func(args ...interface{}) error {
-							// Populate the account struct with the test role
-							if len(args) >= 12 {
-								*(args[11].(*int32)) = int32(rolePattern.roleValue)
-							}
-							return nil
-						})
-						s.mysqlClient.(*mysqlmock.MockClient).EXPECT().QueryRowContext(
-							gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(),
-						).Return(row)
+						s.accountStorage.(*accstoragemock.MockAccountStorage).EXPECT().GetAccountV2ByEnvironmentID(
+							gomock.Any(), gomock.Any(), gomock.Any(),
+						).Return(&accdomain.AccountV2{
+							AccountV2: &accountproto.AccountV2{
+								OrganizationRole: rolePattern.roleValue,
+							},
+						}, nil)
 					},
 					testFunc: func(s *EnvironmentService) error {
 						_, err := s.UnarchiveEnvironmentV2(roleTestCtx, &proto.UnarchiveEnvironmentV2Request{
@@ -891,12 +1083,12 @@ func TestDeleteEnvironmentV2Data(t *testing.T) {
 						Return(nil)
 				}
 				s.environmentStorage.(*storagemock.MockEnvironmentStorage).EXPECT().
-					DeleteEnvironmentV2(gomock.Any(), gomock.Any()).
+					DeleteEnvironmentsV2(gomock.Any(), gomock.Any()).
 					Return(statusEnvironmentNotFound.Err())
-				s.mysqlClient.(*mysqlmock.MockClient).EXPECT().RunInTransactionV2(
+				s.dbClient.(*dbmock.MockClient).EXPECT().RunInTransactionV2(
 					gomock.Any(), gomock.Any(),
-				).Do(func(ctx context.Context, fn func(ctx context.Context, tx mysql.Transaction) error) {
-					_ = fn(ctx, nil)
+				).Do(func(ctx context.Context, fn func(ctx context.Context) error) {
+					_ = fn(ctx)
 				}).Return(statusEnvironmentNotFound.Err())
 			},
 			req: &proto.DeleteEnvironmentDataRequest{
@@ -913,10 +1105,10 @@ func TestDeleteEnvironmentV2Data(t *testing.T) {
 						CountTargetEntitiesInEnvironmentV2(gomock.Any(), gomock.Any(), gomock.Any()).
 						Return(int64(1), nil)
 				}
-				s.mysqlClient.(*mysqlmock.MockClient).EXPECT().RunInTransactionV2(
+				s.dbClient.(*dbmock.MockClient).EXPECT().RunInTransactionV2(
 					gomock.Any(), gomock.Any(),
-				).Do(func(ctx context.Context, fn func(ctx context.Context, tx mysql.Transaction) error) {
-					_ = fn(ctx, nil)
+				).Do(func(ctx context.Context, fn func(ctx context.Context) error) {
+					_ = fn(ctx)
 				}).Return(nil)
 				s.publisher.(*publishermock.MockPublisher).EXPECT().
 					Publish(gomock.Any(), gomock.Any()).Return(nil).AnyTimes()
@@ -962,12 +1154,12 @@ func TestDeleteEnvironmentV2Data(t *testing.T) {
 						Return(nil)
 				}
 				s.environmentStorage.(*storagemock.MockEnvironmentStorage).EXPECT().
-					DeleteEnvironmentV2(gomock.Any(), gomock.Any()).
+					DeleteEnvironmentsV2(gomock.Any(), gomock.Any()).
 					Return(nil)
-				s.mysqlClient.(*mysqlmock.MockClient).EXPECT().RunInTransactionV2(
+				s.dbClient.(*dbmock.MockClient).EXPECT().RunInTransactionV2(
 					gomock.Any(), gomock.Any(),
-				).Do(func(ctx context.Context, fn func(ctx context.Context, tx mysql.Transaction) error) {
-					_ = fn(ctx, nil)
+				).Do(func(ctx context.Context, fn func(ctx context.Context) error) {
+					_ = fn(ctx)
 				}).Return(nil)
 				s.publisher.(*publishermock.MockPublisher).EXPECT().
 					Publish(gomock.Any(), gomock.Any()).Return(nil).AnyTimes()
@@ -1009,12 +1201,12 @@ func TestDeleteEnvironmentV2Data(t *testing.T) {
 						Return(nil)
 				}
 				s.environmentStorage.(*storagemock.MockEnvironmentStorage).EXPECT().
-					DeleteEnvironmentV2(gomock.Any(), gomock.Any()).
+					DeleteEnvironmentsV2(gomock.Any(), gomock.Any()).
 					Return(nil)
-				s.mysqlClient.(*mysqlmock.MockClient).EXPECT().RunInTransactionV2(
+				s.dbClient.(*dbmock.MockClient).EXPECT().RunInTransactionV2(
 					gomock.Any(), gomock.Any(),
-				).Do(func(ctx context.Context, fn func(ctx context.Context, tx mysql.Transaction) error) {
-					_ = fn(ctx, nil)
+				).Do(func(ctx context.Context, fn func(ctx context.Context) error) {
+					_ = fn(ctx)
 				}).Return(nil)
 				s.publisher.(*publishermock.MockPublisher).EXPECT().
 					Publish(gomock.Any(), gomock.Any()).Return(nil).AnyTimes()

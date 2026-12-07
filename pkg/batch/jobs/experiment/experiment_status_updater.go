@@ -18,8 +18,8 @@ import (
 	"context"
 	"time"
 
-	wrappersproto "github.com/golang/protobuf/ptypes/wrappers"
 	"go.uber.org/zap"
+	"google.golang.org/protobuf/types/known/wrapperspb"
 
 	"github.com/bucketeer-io/bucketeer/v2/pkg/batch/jobs"
 	environmentclient "github.com/bucketeer-io/bucketeer/v2/pkg/environment/client"
@@ -188,6 +188,11 @@ func (u *experimentStatusUpdater) listExperiments(
 				experimentproto.Experiment_WAITING,
 				experimentproto.Experiment_RUNNING,
 			},
+			// An experiment whose kind is HOLDOUT follows its holdout group.
+			// The holdout service changes its status, not this job.
+			Kinds: []experimentproto.Experiment_Kind{
+				experimentproto.Experiment_KIND_EXPERIMENT,
+			},
 		})
 		if err != nil {
 			return nil, err
@@ -208,7 +213,7 @@ func (u *experimentStatusUpdater) listEnvironments(ctx context.Context) ([]*envi
 		resp, err := u.environmentClient.ListEnvironmentsV2(ctx, &environmentproto.ListEnvironmentsV2Request{
 			PageSize: listRequestSize,
 			Cursor:   cursor,
-			Archived: &wrappersproto.BoolValue{Value: false},
+			Archived: &wrapperspb.BoolValue{Value: false},
 		})
 		if err != nil {
 			return nil, err

@@ -5,13 +5,17 @@ import NameWithTooltip from 'elements/name-with-tooltip';
 const VariationLabel = ({
   label,
   index,
-  className
+  className,
+  asChild = true,
+  idPrefix = 'variation-label'
 }: {
   label: string;
   index: number;
   className?: string;
+  asChild?: boolean;
+  idPrefix?: string;
 }) => {
-  const id = `variation-label-${index}`;
+  const id = `${idPrefix}-${index}`;
 
   return (
     <div className={cn('flex items-center gap-x-2 pl-0.5', className)}>
@@ -26,6 +30,7 @@ const VariationLabel = ({
             <p>{label}</p>
           </div>
         }
+        asChild={asChild}
         align="start"
         trigger={
           <NameWithTooltip.Trigger

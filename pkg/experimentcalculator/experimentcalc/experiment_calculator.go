@@ -26,17 +26,20 @@ import (
 	"github.com/go-gota/gota/dataframe"
 	"go.uber.org/zap"
 
+	"google.golang.org/protobuf/types/known/wrapperspb"
+
 	envclient "github.com/bucketeer-io/bucketeer/v2/pkg/environment/client"
 	ecclient "github.com/bucketeer-io/bucketeer/v2/pkg/eventcounter/client"
 	experimentclient "github.com/bucketeer-io/bucketeer/v2/pkg/experiment/client"
 	"github.com/bucketeer-io/bucketeer/v2/pkg/experimentcalculator/domain"
 	"github.com/bucketeer-io/bucketeer/v2/pkg/experimentcalculator/stan"
 	v2es "github.com/bucketeer-io/bucketeer/v2/pkg/experimentcalculator/storage/v2"
+	featureclient "github.com/bucketeer-io/bucketeer/v2/pkg/feature/client"
 	"github.com/bucketeer-io/bucketeer/v2/pkg/log"
 	"github.com/bucketeer-io/bucketeer/v2/pkg/metrics"
-	"github.com/bucketeer-io/bucketeer/v2/pkg/storage/v2/mysql"
 	"github.com/bucketeer-io/bucketeer/v2/proto/eventcounter"
 	"github.com/bucketeer-io/bucketeer/v2/proto/experiment"
+	featureproto "github.com/bucketeer-io/bucketeer/v2/proto/feature"
 )
 
 var (
@@ -54,11 +57,12 @@ type ExperimentCalculator struct {
 	httpStan    *stan.Stan
 	stanModelID string
 
-	environmentClient  envclient.Client
-	eventCounterClient ecclient.Client
-	experimentClient   experimentclient.Client
-	mysqlClient        mysql.Client
-	metrics            metrics.Registerer
+	environmentClient       envclient.Client
+	eventCounterClient      ecclient.Client
+	experimentClient        experimentclient.Client
+	featureClient           featureclient.Client
+	experimentResultStorage v2es.ExperimentResultStorage
+	metrics                 metrics.Registerer
 
 	location *time.Location
 	logger   *zap.Logger
@@ -70,21 +74,23 @@ func NewExperimentCalculator(
 	environmentClient envclient.Client,
 	eventCounterClient ecclient.Client,
 	experimentClient experimentclient.Client,
-	mysqlClient mysql.Client,
+	featureClient featureclient.Client,
+	experimentResultStorage v2es.ExperimentResultStorage,
 	metrics metrics.Registerer,
 	loc *time.Location,
 	logger *zap.Logger,
 ) *ExperimentCalculator {
 	registerMetrics(metrics)
 	return &ExperimentCalculator{
-		httpStan:           httpStan,
-		stanModelID:        stanModelID,
-		environmentClient:  environmentClient,
-		eventCounterClient: eventCounterClient,
-		experimentClient:   experimentClient,
-		mysqlClient:        mysqlClient,
-		metrics:            metrics,
-		location:           loc,
+		httpStan:                httpStan,
+		stanModelID:             stanModelID,
+		environmentClient:       environmentClient,
+		eventCounterClient:      eventCounterClient,
+		experimentClient:        experimentClient,
+		featureClient:           featureClient,
+		experimentResultStorage: experimentResultStorage,
+		metrics:                 metrics,
+		location:                loc,
 
 		logger: logger.Named("experiment-calculator"),
 	}
@@ -103,7 +109,7 @@ func (e ExperimentCalculator) Run(ctx context.Context, request *domain.Experimen
 		)
 		return calculationErr
 	}
-	if err := v2es.NewExperimentResultStorage(e.mysqlClient).
+	if err := e.experimentResultStorage.
 		UpdateExperimentResult(ctx, request.EnvironmentId, &domain.ExperimentResult{
 			ExperimentResult: experimentResult,
 		}); err != nil {
@@ -190,7 +196,21 @@ func (e ExperimentCalculator) createExperimentResult(
 				)
 				return nil, errFailedToGetGoalEventCount
 			}
-			gr := e.calcGoalResult(ctx, evalVc, goalVc, experiment)
+			gr, err := e.calcGoalResult(ctx, evalVc, goalVc, experiment)
+			if err != nil {
+				// Keep the previous result instead of storing empty distributions.
+				e.logger.Error("ExperimentCalculator skipped updating the experiment result because the calculation failed",
+					log.FieldsFromIncomingContext(ctx).AddFields(
+						zap.String("namespace", envNamespace),
+						zap.String("featureId", experiment.FeatureId),
+						zap.String("experimentId", experiment.Id),
+						zap.String("goalId", goalID),
+						zap.Int64("endAt", timestamp),
+						zap.Error(err),
+					)...,
+				)
+				return nil, err
+			}
 			gr.GoalId = goalID
 			e.appendVariationResult(ctx, timestamp, goalResult, gr.VariationResults)
 		}
@@ -211,8 +231,12 @@ func (e ExperimentCalculator) createExperimentResult(
 			vr.CvrSamples = nil
 		}
 
+		// Compute sequential Bayes Factors using the final accumulated
+		// sufficient statistics, then derive the safe-to-stop flags.
+		fillSequentialBayesFactors(goalResult.VariationResults, experiment.BaseVariationId)
+
 		// Calculate Summary for this goal result
-		e.calculateSummary(ctx, goalResult)
+		e.calculateSummary(ctx, goalResult, experiment.BaseVariationId)
 
 		experimentResult.GoalResults = append(experimentResult.GoalResults, goalResult)
 	}
@@ -233,7 +257,136 @@ func (e ExperimentCalculator) createExperimentResult(
 
 	experimentResult.TotalEvaluationUserCount = totalEvaluationUserCount
 
+	// Compute Sample Ratio Mismatch (SRM) against the feature's intended
+	// rollout weights. SRM is naturally per-experiment, not per-goal, since
+	// evaluation user counts are shared across goals; reuse the first goal
+	// result's variation breakdown.
+	experimentResult.SrmResult = e.computeExperimentSRM(ctx, envNamespace, experiment, experimentResult.GoalResults)
+
 	return experimentResult, nil
+}
+
+// computeExperimentSRM fetches the feature definition for `experiment` and runs
+// the chi-square SRM check against the first goal's variation evaluation
+// counts. Always returns a non-nil result so the UI can render a meaningful
+// diagnostic; on a feature-fetch error or missing goal data, the result is
+// SKIPPED with an explanatory reason rather than nil.
+func (e ExperimentCalculator) computeExperimentSRM(
+	ctx context.Context,
+	environmentID string,
+	experiment *experiment.Experiment,
+	goalResults []*eventcounter.GoalResult,
+) *eventcounter.SrmResult {
+	if len(goalResults) == 0 {
+		return &eventcounter.SrmResult{
+			Status:     eventcounter.SrmResult_SKIPPED,
+			Threshold:  DefaultSRMThreshold,
+			SkipReason: "no goal results available to derive observed traffic split",
+		}
+	}
+	if isHoldoutExperiment(experiment) {
+		return e.computeHoldoutExperimentSRM(ctx, environmentID, experiment, goalResults)
+	}
+	feature, err := e.getFeatureForSRM(ctx, environmentID, experiment)
+	if err != nil {
+		// Log at warn level — the SRM check is best-effort diagnostic
+		// metadata, not the primary calculator output, and we gracefully
+		// degrade to a SKIPPED SrmResult so the failure does not block
+		// experiment results. Error would falsely inflate the calculator's
+		// error-rate metric; Info would hide a recurring misconfiguration
+		// (stale feature_version, auth/network issue, etc.) that an
+		// operator should investigate.
+		e.logger.Warn("SRM check: failed to fetch feature, marking SKIPPED",
+			log.FieldsFromIncomingContext(ctx).AddFields(
+				zap.String("environmentId", environmentID),
+				zap.String("featureId", experiment.FeatureId),
+				zap.Int32("featureVersion", experiment.FeatureVersion),
+				zap.Error(err),
+			)...,
+		)
+		// Generic message — skip_reason is exposed via the API. The
+		// underlying gRPC error can carry internal backend details (status
+		// metadata, stack hints, etc.) that we don't want to leak to API
+		// consumers; the full error is already in the Warn log above.
+		return &eventcounter.SrmResult{
+			Status:     eventcounter.SrmResult_SKIPPED,
+			Threshold:  DefaultSRMThreshold,
+			SkipReason: "could not fetch feature definition",
+		}
+	}
+	return computeSRM(goalResults[0].VariationResults, feature, DefaultSRMThreshold)
+}
+
+// isHoldoutExperiment reports whether e is the internal experiment of a
+// holdout group.
+func isHoldoutExperiment(e *experiment.Experiment) bool {
+	return e.Kind == experiment.Experiment_HOLDOUT
+}
+
+// computeHoldoutExperimentSRM is computeExperimentSRM for the internal
+// experiment of a holdout group. The feature ID of such an experiment is the
+// ID of the group and no flag has it, so the expected split is read from the
+// group. A group that cannot be fetched gives SKIPPED, like a flag that
+// cannot be fetched.
+func (e ExperimentCalculator) computeHoldoutExperimentSRM(
+	ctx context.Context,
+	environmentID string,
+	experiment *experiment.Experiment,
+	goalResults []*eventcounter.GoalResult,
+) *eventcounter.SrmResult {
+	resp, err := e.featureClient.GetHoldoutGroup(ctx, &featureproto.GetHoldoutGroupRequest{
+		Id:            experiment.FeatureId,
+		EnvironmentId: environmentID,
+	})
+	if err != nil {
+		e.logger.Warn("SRM check: failed to fetch holdout group, marking SKIPPED",
+			log.FieldsFromIncomingContext(ctx).AddFields(
+				zap.String("environmentId", environmentID),
+				zap.String("holdoutGroupId", experiment.FeatureId),
+				zap.String("experimentId", experiment.Id),
+				zap.Error(err),
+			)...,
+		)
+		// Generic message for the same reason as in computeExperimentSRM.
+		return &eventcounter.SrmResult{
+			Status:     eventcounter.SrmResult_SKIPPED,
+			Threshold:  DefaultSRMThreshold,
+			SkipReason: "could not fetch holdout group",
+		}
+	}
+	return computeHoldoutSRM(goalResults[0].VariationResults, resp.HoldoutGroup, DefaultSRMThreshold)
+}
+
+func (e ExperimentCalculator) getFeatureForSRM(
+	ctx context.Context,
+	environmentID string,
+	experiment *experiment.Experiment,
+) (*featureproto.Feature, error) {
+	resp, err := e.featureClient.GetFeature(ctx, buildGetFeatureRequestForSRM(environmentID, experiment))
+	if err != nil {
+		return nil, err
+	}
+	return resp.Feature, nil
+}
+
+// buildGetFeatureRequestForSRM constructs the GetFeature request for an SRM
+// check. FeatureVersion is left nil — meaning "the current version" — when
+// the experiment carries no explicit version (legacy / unset). Sending an
+// explicit wrapperspb.Int32(0) would force a lookup for version 0, which
+// does not exist and would NotFound the request, needlessly degrading SRM
+// to SKIPPED.
+func buildGetFeatureRequestForSRM(
+	environmentID string,
+	experiment *experiment.Experiment,
+) *featureproto.GetFeatureRequest {
+	req := &featureproto.GetFeatureRequest{
+		Id:            experiment.FeatureId,
+		EnvironmentId: environmentID,
+	}
+	if experiment.FeatureVersion > 0 {
+		req.FeatureVersion = wrapperspb.Int32(experiment.FeatureVersion)
+	}
+	return req
 }
 
 func (e ExperimentCalculator) getEvaluationCount(
@@ -271,7 +424,7 @@ func (e ExperimentCalculator) calcGoalResult(
 	evalVariationCounts,
 	goalVariationCounts map[string]*eventcounter.VariationCount,
 	experiment *experiment.Experiment,
-) *eventcounter.GoalResult {
+) (*eventcounter.GoalResult, error) {
 	goalResult := &eventcounter.GoalResult{}
 	length := len(goalVariationCounts)
 	vids := make([]string, 0, length)
@@ -289,7 +442,7 @@ func (e ExperimentCalculator) calcGoalResult(
 					zap.Any("experiment", experiment),
 				)...,
 			)
-			return goalResult
+			return goalResult, nil
 		}
 		vids = append(vids, vid)
 		evalVariationCount := evalVariationCounts[vid]
@@ -322,7 +475,7 @@ func (e ExperimentCalculator) calcGoalResult(
 					zap.Any("experiment", experiment),
 				)...,
 			)
-			return goalResult
+			return goalResult, nil
 		}
 	}
 
@@ -338,7 +491,7 @@ func (e ExperimentCalculator) calcGoalResult(
 				zap.Int64s("eval_user_counts", evalUc),
 			)...,
 		)
-		return goalResult
+		return nil, sampleErr
 	}
 	for vid, vr := range cvrResult {
 		vrs[vid].CvrProb = copyDistributionSummary(vr.CvrProb)
@@ -356,17 +509,18 @@ func (e ExperimentCalculator) calcGoalResult(
 		if goalUc[i] == 0 || valueMeans[i] == 0 || valueVars[i] == 0 {
 			calculationExceptionCounter.WithLabelValues(valuesAreZero).Inc()
 			// skip it if the value is zero
-			return goalResult
+			return goalResult, nil
 		}
 	}
-	valueResult := normalInverseGamma(ctx, vids, valueMeans, valueVars, goalUc, baseLineIdx, 25000)
+	// nil src uses the global RNG; tests inject a seeded source for determinism.
+	valueResult := normalInverseGamma(nil, vids, valueMeans, valueVars, goalUc, baseLineIdx, 25000)
 	for vid, vr := range valueResult {
 		vrs[vid].GoalValueSumPerUserProb = copyDistributionSummary(vr.GoalValueSumPerUserProb)
 		vrs[vid].GoalValueSumPerUserProbBest = copyDistributionSummary(vr.GoalValueSumPerUserProbBest)
 		vrs[vid].GoalValueSumPerUserProbBeatBaseline = copyDistributionSummary(vr.GoalValueSumPerUserProbBeatBaseline)
 	}
 	calculationCounter.WithLabelValues(calculationSuccess).Inc()
-	return goalResult
+	return goalResult, nil
 }
 
 func (e ExperimentCalculator) appendVariationResult(
@@ -787,45 +941,35 @@ func contactSamples(samples []dataframe.DataFrame) dataframe.DataFrame {
 	return df
 }
 
-// calculateSummary sets the Summary field of the GoalResult
+// calculateSummary sets the Summary field of the GoalResult, including the
+// metric-aware best-variation lists and the sequential safe-to-stop flags.
+//
+// baselineVariationID identifies the control arm so it is excluded from the
+// safe-to-stop check (the baseline's BF is 1 by construction).
 func (e ExperimentCalculator) calculateSummary(
 	ctx context.Context,
 	goalResult *eventcounter.GoalResult,
+	baselineVariationID string,
 ) {
 	if len(goalResult.VariationResults) == 0 {
 		return
 	}
 
-	// 1. Find best variations (cvr_prob_beat_baseline.mean > 95%)
-	var bestVariations []*eventcounter.Summary_Variation
-	var maxProbability float64
-	var maxProbabilityVariationID string
-
-	for _, vr := range goalResult.VariationResults {
-		if vr.CvrProbBeatBaseline != nil && vr.CvrProbBeatBaseline.Mean > 0.95 {
-			probability := vr.CvrProbBeatBaseline.Mean
-			bestVar := &eventcounter.Summary_Variation{
-				Id:          vr.VariationId,
-				Probability: probability,
-				IsBest:      false,
-			}
-
-			// Track which variation has the highest probability
-			if probability > maxProbability {
-				maxProbability = probability
-				maxProbabilityVariationID = vr.VariationId
-			}
-
-			bestVariations = append(bestVariations, bestVar)
-		}
-	}
-
-	// Mark the variation with highest probability as outperformed
-	for _, bestVar := range bestVariations {
-		if bestVar.Id == maxProbabilityVariationID {
-			bestVar.IsBest = true
-		}
-	}
+	// Build a best-variations list per metric so the confidence banner can stay
+	// metric-aware: CVR drives the conversion-rate chart, value-per-user drives
+	// the value charts (Value/User and Value/Total).
+	cvrBestVariations := pickBestVariations(
+		goalResult.VariationResults,
+		func(vr *eventcounter.VariationResult) *eventcounter.DistributionSummary {
+			return vr.CvrProbBeatBaseline
+		},
+	)
+	valueBestVariations := pickBestVariations(
+		goalResult.VariationResults,
+		func(vr *eventcounter.VariationResult) *eventcounter.DistributionSummary {
+			return vr.GoalValueSumPerUserProbBeatBaseline
+		},
+	)
 
 	// Calculate total goal user count by summing across all variations
 	var totalGoalUserCount int64
@@ -835,9 +979,70 @@ func (e ExperimentCalculator) calculateSummary(
 		}
 	}
 
+	// Derive the sequential always-valid stopping signals from the BFs
+	// computed by fillSequentialBayesFactors. A true flag means the
+	// sequential evidence criterion has been met for that metric — the
+	// result is robust to peeking. A false flag means more data are needed;
+	// it does NOT mean the experiment is inconclusive.
+	cvrSafeToStop := computeSafeToStop(
+		goalResult.VariationResults,
+		func(vr *eventcounter.VariationResult) float64 { return vr.CvrSequentialBayesFactor },
+		baselineVariationID,
+		DefaultSequentialBFThreshold,
+	)
+	valueSafeToStop := computeSafeToStop(
+		goalResult.VariationResults,
+		func(vr *eventcounter.VariationResult) float64 { return vr.ValueSequentialBayesFactor },
+		baselineVariationID,
+		DefaultSequentialBFThreshold,
+	)
+
 	// Set the summary values
-	goalResult.Summary.BestVariations = bestVariations
+	goalResult.Summary.BestVariations = cvrBestVariations
+	goalResult.Summary.BestVariationsValue = valueBestVariations
 	goalResult.Summary.GoalUserCount = totalGoalUserCount
+	goalResult.Summary.CvrSafeToStop = cvrSafeToStop
+	goalResult.Summary.ValueSafeToStop = valueSafeToStop
+}
+
+// pickBestVariations returns the variations whose probability-to-beat-baseline
+// (selected by probFn) exceeds 95%, marking the single highest-probability one
+// as the best. The per-metric probFn lets the same selection logic serve both
+// the CVR and value-per-user posteriors.
+func pickBestVariations(
+	variationResults []*eventcounter.VariationResult,
+	probFn func(*eventcounter.VariationResult) *eventcounter.DistributionSummary,
+) []*eventcounter.Summary_Variation {
+	var bestVariations []*eventcounter.Summary_Variation
+	var maxProbability float64
+	var maxProbabilityVariationID string
+
+	for _, vr := range variationResults {
+		prob := probFn(vr)
+		if prob != nil && prob.Mean > 0.95 {
+			probability := prob.Mean
+			bestVar := &eventcounter.Summary_Variation{
+				Id:          vr.VariationId,
+				Probability: probability,
+				IsBest:      false,
+			}
+
+			if probability > maxProbability {
+				maxProbability = probability
+				maxProbabilityVariationID = vr.VariationId
+			}
+
+			bestVariations = append(bestVariations, bestVar)
+		}
+	}
+
+	for _, bestVar := range bestVariations {
+		if bestVar.Id == maxProbabilityVariationID {
+			bestVar.IsBest = true
+		}
+	}
+
+	return bestVariations
 }
 
 // calculateExpectedLoss computes the posterior expected loss (regret) for each variation

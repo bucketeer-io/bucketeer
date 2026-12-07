@@ -1,5 +1,6 @@
 import { SortingState } from '@tanstack/react-table';
 import { OrderBy, OrderDirection, Account, FeatureSegmentStatus } from '@types';
+import { SegmentRuleFormValue } from './utils';
 
 export interface UserSegmentsFilters {
   pageSize?: number;
@@ -20,11 +21,7 @@ export interface CollectionProps {
 }
 
 export type UserSegmentsActionsType =
-  | 'EDIT'
-  | 'DELETE'
-  | 'DOWNLOAD'
-  | 'FLAG'
-  | 'UPLOADING';
+  'EDIT' | 'DELETE' | 'DOWNLOAD' | 'FLAG' | 'UPLOADING';
 
 export type UserSegmentForm = {
   id?: string;
@@ -32,4 +29,5 @@ export type UserSegmentForm = {
   description?: string;
   userIds?: string;
   file?: unknown;
+  rules?: SegmentRuleFormValue[];
 };

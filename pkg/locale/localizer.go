@@ -106,6 +106,9 @@ const (
 	CodeReference                = "CodeReference"
 	Team                         = "Team"
 	ScheduledFlagChange          = "ScheduledFlagChange"
+	HoldoutGroup                 = "HoldoutGroup"
+	HoldoutGroupAnalysis         = "HoldoutGroupAnalysis"
+	HoldoutGroupCoverageEntry    = "HoldoutGroupCoverageEntry"
 	// error sentence
 	RequiredFieldTemplate = "RequiredField"
 	InternalServerError   = "InternalServerError"
@@ -130,10 +133,11 @@ const (
 	DifferentVariationsSize                  = "DifferentVariationsSize"
 	WaitingOrRunningProgressiveRolloutExists = "WaitingOrRunningProgressiveRolloutExists"
 	// auto ops
-	AutoOpsInvalidScheduleSpans             = "AutoOpsInvalidScheduleSpans"
-	AutoOpsInvalidVariationSize             = "AutoOpsInvalidVariationSize"
-	AutoOpsWaitingOrRunningExperimentExists = "AutoOpsWaitingOrRunningExperimentExists"
-	AutoOpsProgressiveRolloutInProgress     = "AutoOpsProgressiveRolloutInProgress"
+	AutoOpsInvalidScheduleSpans                        = "AutoOpsInvalidScheduleSpans"
+	AutoOpsInsufficientVariations                      = "AutoOpsInsufficientVariations"
+	AutoOpsWaitingOrRunningExperimentExists            = "AutoOpsWaitingOrRunningExperimentExists"
+	AutoOpsProgressiveRolloutInProgress                = "AutoOpsProgressiveRolloutInProgress"
+	AutoOpsProgressiveRolloutVariationsMustBeDifferent = "AutoOpsProgressiveRolloutVariationsMustBeDifferent"
 )
 
 // domain events
@@ -170,6 +174,16 @@ const (
 	FailedTemplate                 = "Failed"
 	SkippedTemplate                = "Skipped"
 	AppliedNowTemplate             = "AppliedNow"
+	DismissedTemplate              = "Dismissed"
+	RestoredTemplate               = "Restored"
+)
+
+// subscription notifications
+const (
+	NotificationFeatureStaleTemplate       = "NotificationFeatureStale"
+	NotificationExperimentRunning          = "NotificationExperimentRunning"
+	NotificationExperimentDaysLeftTemplate = "NotificationExperimentDaysLeft"
+	NotificationMAUCountTemplate           = "NotificationMAUCount"
 )
 
 func init() {

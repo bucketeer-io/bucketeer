@@ -248,7 +248,7 @@ func NewGateway(restAddr string, opts ...Option) (*Gateway, error) {
 	if options.logger == nil {
 		logger, err := log.NewLogger()
 		if err != nil {
-			return nil, fmt.Errorf("failed to create logger: %v", err)
+			return nil, fmt.Errorf("failed to create logger: %w", err)
 		}
 		options.logger = logger
 	}
@@ -295,6 +295,25 @@ func (g *Gateway) customRoutingErrorHandler(
 	runtime.DefaultRoutingErrorHandler(ctx, mux, marshaler, w, r, httpStatus)
 }
 
+// maxResponseBytesInterceptor makes a call to a method that has a response
+// size limit of its own accept a response of that size. The other calls keep
+// the limit of the connection.
+func (g *Gateway) maxResponseBytesInterceptor(
+	ctx context.Context,
+	method string,
+	req, reply interface{},
+	cc *grpc.ClientConn,
+	invoker grpc.UnaryInvoker,
+	opts ...grpc.CallOption,
+) error {
+	if maxBytes, ok := g.opts.methodMaxResponseBytes[method]; ok {
+		// The full slice expression keeps append from writing into the
+		// caller's slice.
+		opts = append(opts[:len(opts):len(opts)], grpc.MaxCallRecvMsgSize(maxBytes))
+	}
+	return invoker(ctx, method, req, reply, cc, opts...)
+}
+
 func (g *Gateway) Start(ctx context.Context,
 	registerFuncs ...HandlerRegistrar,
 ) error {
@@ -331,18 +350,22 @@ func (g *Gateway) Start(ctx context.Context,
 	}
 
 	// Create a new ServeMux with our custom marshaler
-	mux := runtime.NewServeMux(
+	muxOpts := []runtime.ServeMuxOption{
 		runtime.WithErrorHandler(errorHandler),
 		runtime.WithMarshalerOption(runtime.MIMEWildcard, customMarshaler),
 		runtime.WithRoutingErrorHandler(g.customRoutingErrorHandler),
-	)
+	}
+	if g.opts.incomingHeaderMatcher != nil {
+		muxOpts = append(muxOpts, runtime.WithIncomingHeaderMatcher(g.opts.incomingHeaderMatcher))
+	}
+	mux := runtime.NewServeMux(muxOpts...)
 
 	// Create gRPC dial options with proper credentials and settings
 	var dialOpts []grpc.DialOption
 	if g.opts.certPath != "" {
 		creds, err := credentials.NewClientTLSFromFile(g.opts.certPath, "")
 		if err != nil {
-			return fmt.Errorf("failed to create grpc-gateway TLS credentials: %v", err)
+			return fmt.Errorf("failed to create grpc-gateway TLS credentials: %w", err)
 		}
 		dialOpts = append(dialOpts, grpc.WithTransportCredentials(creds))
 	} else {
@@ -363,23 +386,30 @@ func (g *Gateway) Start(ctx context.Context,
 		grpc.WithInitialConnWindowSize(g.opts.initialConnWindowSize),
 	)
 
+	if len(g.opts.methodMaxResponseBytes) > 0 {
+		dialOpts = append(dialOpts, grpc.WithChainUnaryInterceptor(g.maxResponseBytesInterceptor))
+	}
+
 	// Register all the provided handler registrars
 	// The context will be used to manage the lifecycle of gRPC client connections.
 	// When the context is cancelled (after all shutdown logic completes), the gRPC
 	// connections will be closed automatically by the generated gateway code.
 	for _, registerFunc := range registerFuncs {
 		if err := registerFunc(ctx, mux, dialOpts); err != nil {
-			return fmt.Errorf("failed to register grpc-gateway handler: %v", err)
+			return fmt.Errorf("failed to register grpc-gateway handler: %w", err)
 		}
 	}
 
-	// Create and start the HTTP server
+	// Create and start the HTTP server.
+	// The decoder buffers the whole request body before unmarshaling it, so
+	// cap the bytes any handler can read from it. A body over the limit makes
+	// the decoder fail and the connection is closed instead of being drained.
 	g.httpServer = &http.Server{
 		Addr:         g.restAddr,
-		Handler:      mux,
-		ReadTimeout:  30 * time.Second,
-		WriteTimeout: 30 * time.Second,
-		IdleTimeout:  60 * time.Second,
+		Handler:      securityHeadersMiddleware(http.MaxBytesHandler(mux, g.opts.maxRequestBodyBytes)),
+		ReadTimeout:  g.opts.httpReadTimeout,
+		WriteTimeout: g.opts.httpWriteTimeout,
+		IdleTimeout:  g.opts.httpIdleTimeout,
 		ErrorLog:     stdlog.New(noOpWriter{}, "", 0),
 	}
 
@@ -400,7 +430,7 @@ func (g *Gateway) Start(ctx context.Context,
 	// Check if there was an immediate error
 	select {
 	case err := <-errChan:
-		return fmt.Errorf("failed to start grpc-gateway: %v", err)
+		return fmt.Errorf("failed to start grpc-gateway: %w", err)
 	default:
 		// No immediate error, server is starting
 		g.logger.Debug("grpc-gateway started",

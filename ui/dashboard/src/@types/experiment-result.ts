@@ -8,6 +8,31 @@ export interface ExperimentResult {
   updatedAt: string;
   goalResults: GoalResult[];
   totalEvaluationUserCount: string;
+  srmResult?: SrmResult;
+}
+
+export enum SrmStatus {
+  Unknown = 'UNKNOWN',
+  Ok = 'OK',
+  Mismatch = 'MISMATCH',
+  Skipped = 'SKIPPED'
+}
+
+export interface SrmResult {
+  status: SrmStatus;
+  pValue: number;
+  chiSquare: number;
+  degreesOfFreedom: string;
+  threshold: number;
+  skipReason: string;
+  variations: SrmVariation[];
+}
+
+export interface SrmVariation {
+  variationId: string;
+  observedUserCount: string;
+  expectedUserCount: number;
+  expectedWeight: number;
 }
 
 export interface GoalResult {
@@ -18,7 +43,13 @@ export interface GoalResult {
 
 export interface GoalResultSummary {
   bestVariations: BestVariation[];
+  bestVariationsValue?: BestVariation[];
   totalGoalUserCount: string;
+  // Sequential Bayes Factor stopping signals.
+  // True when the always-valid evidence threshold has been met for the
+  // respective metric; false means more data are needed.
+  cvrSafeToStop?: boolean;
+  valueSafeToStop?: boolean;
 }
 
 export interface BestVariation {
@@ -54,6 +85,8 @@ export interface VariationResult {
   conversionRate: number;
   expectedLoss: number;
   cvrSamples: number[];
+  cvrSequentialBayesFactor?: number;
+  valueSequentialBayesFactor?: number;
 }
 
 export interface Timeseries {

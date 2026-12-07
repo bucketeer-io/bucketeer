@@ -21,35 +21,41 @@ import (
 	"testing"
 	"time"
 
-	"github.com/golang/protobuf/ptypes/wrappers"
 	"github.com/stretchr/testify/assert"
-
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/types/known/wrapperspb"
 
 	featureclient "github.com/bucketeer-io/bucketeer/v2/pkg/feature/client"
 	rpcclient "github.com/bucketeer-io/bucketeer/v2/pkg/rpc/client"
+	"github.com/bucketeer-io/bucketeer/v2/pkg/uuid"
 	coderefproto "github.com/bucketeer-io/bucketeer/v2/proto/coderef"
 	featureproto "github.com/bucketeer-io/bucketeer/v2/proto/feature"
+	"github.com/bucketeer-io/bucketeer/v2/test/e2e/util"
 )
 
 const (
-	timeout = 60 * time.Second
+	timeout               = 60 * time.Second
+	deadlockRetryAttempts = 3
 )
 
 var (
-	webGatewayAddr   = flag.String("web-gateway-addr", "", "Web gateway endpoint address")
-	webGatewayPort   = flag.Int("web-gateway-port", 443, "Web gateway endpoint port")
-	webGatewayCert   = flag.String("web-gateway-cert", "", "Web gateway crt file")
-	apiKeyPath       = flag.String("api-key", "", "Client SDK API key for api-gateway")
-	apiKeyServerPath = flag.String("api-key-server", "", "Server SDK API key for api-gateway")
-	gatewayAddr      = flag.String("gateway-addr", "", "Gateway endpoint address")
-	gatewayPort      = flag.Int("gateway-port", 443, "Gateway endpoint port")
-	gatewayCert      = flag.String("gateway-cert", "", "Gateway crt file")
-	serviceTokenPath = flag.String("service-token", "", "Service token path")
-	environmentID    = flag.String("environment-id", "", "Environment id")
-	testID           = flag.String("test-id", "", "test ID")
-	organizationID   = flag.String("organization-id", "", "Organization ID")
+	webGatewayAddr                 = flag.String("web-gateway-addr", "", "Web gateway endpoint address")
+	webGatewayPort                 = flag.Int("web-gateway-port", 443, "Web gateway endpoint port")
+	webGatewayCert                 = flag.String("web-gateway-cert", "", "Web gateway crt file")
+	apiKeyPath                     = flag.String("api-key", "", "Client SDK API key for api-gateway")
+	apiKeyServerPath               = flag.String("api-key-server", "", "Server SDK API key for api-gateway")
+	gatewayAddr                    = flag.String("gateway-addr", "", "Gateway endpoint address")
+	gatewayPort                    = flag.Int("gateway-port", 443, "Gateway endpoint port")
+	gatewayCert                    = flag.String("gateway-cert", "", "Gateway crt file")
+	sysAdminAccessTokenPath        = flag.String("sys-admin-access-token", "", "System admin access token path")
+	orgOwnerDefaultAccessTokenPath = flag.String("org-owner-default-access-token", "", "Organization admin access token path")
+	orgOwnerE2EAccessTokenPath     = flag.String("org-owner-e2e-access-token", "", "Organization admin (e2e org) access token path")
+	envEditorAccessTokenPath       = flag.String("env-editor-access-token", "", "Environment editor access token path")
+	envViewerAccessTokenPath       = flag.String("env-viewer-access-token", "", "Environment viewer access token path")
+	environmentID                  = flag.String("environment-id", "", "Environment id")
+	testID                         = flag.String("test-id", "", "test ID")
+	organizationID                 = flag.String("organization-id", "", "Organization ID")
 )
 
 func TestCreateCodeReference(t *testing.T) {
@@ -251,7 +257,7 @@ func TestListCodeReferencesPageSize(t *testing.T) {
 	createFeature(t, featureClient, featureID)
 
 	// Create multiple code references
-	for i := 0; i < 3; i++ {
+	for i := 0; i < deadlockRetryAttempts; i++ {
 		createReq := newCreateCodeReferenceRequest(t, featureID)
 		createCodeReference(t, client, createReq)
 		time.Sleep(time.Second) // Ensure different creation times
@@ -352,7 +358,7 @@ func getCodeReference(
 
 func newCodeRefClient(t *testing.T) coderefproto.CodeReferenceServiceClient {
 	t.Helper()
-	creds, err := rpcclient.NewPerRPCCredentials(*serviceTokenPath)
+	creds, err := rpcclient.NewPerRPCCredentials(*orgOwnerDefaultAccessTokenPath)
 	assert.NoError(t, err)
 	conn, err := rpcclient.NewClientConn(
 		fmt.Sprintf("%s:%d", *webGatewayAddr, *webGatewayPort),
@@ -367,7 +373,7 @@ func newCodeRefClient(t *testing.T) coderefproto.CodeReferenceServiceClient {
 
 func newFeatureClient(t *testing.T) featureclient.Client {
 	t.Helper()
-	creds, err := rpcclient.NewPerRPCCredentials(*serviceTokenPath)
+	creds, err := rpcclient.NewPerRPCCredentials(*orgOwnerDefaultAccessTokenPath)
 	assert.NoError(t, err)
 	featureClient, err := featureclient.NewClient(
 		fmt.Sprintf("%s:%d", *webGatewayAddr, *webGatewayPort),
@@ -382,7 +388,11 @@ func newFeatureClient(t *testing.T) featureclient.Client {
 
 func createFeatureID(t *testing.T) string {
 	t.Helper()
-	return fmt.Sprintf("feature-id-%d", time.Now().UnixNano())
+	id, err := uuid.NewUUID()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return fmt.Sprintf("e2e-coderef-feature-id-%s", id)
 }
 
 func createFeature(t *testing.T, client featureclient.Client, featureID string) {
@@ -404,12 +414,22 @@ func createFeature(t *testing.T, client featureclient.Client, featureID string) 
 				Description: "this is a false variation",
 			},
 		},
-		DefaultOnVariationIndex:  &wrappers.Int32Value{Value: int32(0)},
-		DefaultOffVariationIndex: &wrappers.Int32Value{Value: int32(1)},
+		DefaultOnVariationIndex:  &wrapperspb.Int32Value{Value: int32(0)},
+		DefaultOffVariationIndex: &wrapperspb.Int32Value{Value: int32(1)},
 		EnvironmentId:            *environmentID,
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), timeout)
-	defer cancel()
-	_, err := client.CreateFeature(ctx, req)
-	assert.NoError(t, err)
+	for i := 0; i < deadlockRetryAttempts; i++ {
+		ctx, cancel := context.WithTimeout(context.Background(), timeout)
+		_, err := client.CreateFeature(ctx, req)
+		cancel()
+		if err == nil {
+			return
+		}
+		if i < deadlockRetryAttempts-1 && util.IsDeadlockError(err) {
+			t.Logf("Retrying createFeature (attempt %d/%d) for %s: %v", i+1, deadlockRetryAttempts, featureID, err)
+			time.Sleep(time.Duration(i+1) * time.Second)
+			continue
+		}
+		t.Fatal(err)
+	}
 }

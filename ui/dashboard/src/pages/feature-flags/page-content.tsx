@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { IconAddOutlined } from 'react-icons-material-design';
-import { useLocation } from 'react-router-dom';
+import { useLocation } from 'react-router';
 import { hasEditable, useAuth } from 'auth';
 import { DOCUMENTATION_LINKS } from 'constants/documentation-links';
+import { WALKTHROUGH_TARGETS } from 'constants/walkthrough';
 import { usePartialState, useToggleOpen } from 'hooks';
 import { useTranslation } from 'i18n';
 import pickBy from 'lodash/pickBy';
@@ -21,6 +22,34 @@ import FilterFlagModal from './flags-modal/filter-flag-modal';
 import Overview from './overview';
 import SortBy from './sort-by';
 import { FlagActionType, FlagFilters, StatusFilterType } from './types';
+
+const booleanFilterKeys = [
+  'enabled',
+  'hasActiveAutoOps',
+  'hasFinishedAutoOps',
+  'hasExperiment',
+  'hasFeatureFlagAsRule',
+  'hasPrerequisites'
+] as const;
+
+const searchFiltersFromParams = (searchOptions: Record<string, unknown>) =>
+  Object.entries(searchOptions).reduce((acc, [key, value]) => {
+    if (
+      (booleanFilterKeys as readonly string[]).includes(key) &&
+      typeof value === 'string'
+    ) {
+      if (value === 'true' || value === '1') {
+        acc[key as keyof FlagFilters] = true as never;
+        return acc;
+      }
+      if (value === 'false' || value === '0') {
+        acc[key as keyof FlagFilters] = false as never;
+        return acc;
+      }
+    }
+    acc[key as keyof FlagFilters] = value as never;
+    return acc;
+  }, {} as Partial<FlagFilters>);
 
 const PageContent = ({
   onAdd,
@@ -41,7 +70,7 @@ const PageContent = ({
   const [openFilterModal, onOpenFilterModal, onCloseFilterModal] =
     useToggleOpen(false);
 
-  const searchFilters: Partial<FlagFilters> = searchOptions;
+  const searchFilters = searchFiltersFromParams(searchOptions);
 
   const defaultFilters = {
     page: 1,
@@ -61,7 +90,9 @@ const PageContent = ({
       'enabled',
       'tags',
       'status',
-      'hasFeatureFlagAsRule'
+      'hasFeatureFlagAsRule',
+      'hasActiveAutoOps',
+      'hasFinishedAutoOps'
     ];
     const count = filterKeys.reduce((acc, curr) => {
       if (isNotEmpty(filters[curr as keyof FlagFilters])) ++acc;
@@ -98,7 +129,9 @@ const PageContent = ({
       tags: undefined,
       tab: 'ACTIVE',
       status: undefined,
-      hasFeatureFlagAsRule: undefined
+      hasFeatureFlagAsRule: undefined,
+      hasActiveAutoOps: undefined,
+      hasFinishedAutoOps: undefined
     });
     onCloseFilterModal();
   }, [filters]);
@@ -129,7 +162,11 @@ const PageContent = ({
         enabled: undefined,
         archived: undefined,
         tags: undefined,
-        tab: 'ACTIVE'
+        tab: 'ACTIVE',
+        status: undefined,
+        hasFeatureFlagAsRule: undefined,
+        hasActiveAutoOps: undefined,
+        hasFinishedAutoOps: undefined
       });
     }
   }, [location]);
@@ -155,6 +192,7 @@ const PageContent = ({
                   className="flex-1 lg:flex-none"
                   onClick={onAdd}
                   disabled={!editable}
+                  data-tour={WALKTHROUGH_TARGETS.CREATE_FLAG_BUTTON}
                 >
                   <Icon icon={IconAddOutlined} size="sm" />
                   {t(`create-flag`)}

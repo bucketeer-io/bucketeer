@@ -23,13 +23,13 @@ import (
 	"go.uber.org/zap"
 	"google.golang.org/protobuf/proto"
 
-	"github.com/bucketeer-io/bucketeer/v2/pkg/notification/sender/notifier"
 	"github.com/bucketeer-io/bucketeer/v2/pkg/pubsub/puller"
 	"github.com/bucketeer-io/bucketeer/v2/pkg/pubsub/puller/codes"
 	"github.com/bucketeer-io/bucketeer/v2/pkg/subscriber"
+	"github.com/bucketeer-io/bucketeer/v2/pkg/subscription/sender/notifier"
 	domaineventproto "github.com/bucketeer-io/bucketeer/v2/proto/event/domain"
-	notificationproto "github.com/bucketeer-io/bucketeer/v2/proto/notification"
-	senderproto "github.com/bucketeer-io/bucketeer/v2/proto/notification/sender"
+	subscriptionproto "github.com/bucketeer-io/bucketeer/v2/proto/subscription"
+	senderproto "github.com/bucketeer-io/bucketeer/v2/proto/subscription/sender"
 )
 
 type DemoOrganizationCreationNotifierConfig struct {
@@ -50,9 +50,15 @@ type demoOrganizationCreationNotifier struct {
 	logger                                 *zap.Logger
 }
 
+// NewDemoOrganizationCreationNotifier creates the processor that notifies a
+// Slack channel when a demo organization is created.
+// slackWebhookURL, when not empty, takes precedence over the webhook URL in
+// config, so that the URL can be supplied separately from the processors
+// config, for example from a Kubernetes Secret.
 func NewDemoOrganizationCreationNotifier(
 	config interface{},
 	webURL string,
+	slackWebhookURL string,
 	logger *zap.Logger,
 ) subscriber.PubSubProcessor {
 	jsonConfigMap, ok := config.(map[string]interface{})
@@ -69,6 +75,9 @@ func NewDemoOrganizationCreationNotifier(
 	if err := json.Unmarshal(configBytes, &notifierConfig); err != nil {
 		logger.Error("demoOrganizationCreationNotifier: failed to unmarshal config", zap.Error(err))
 		return nil
+	}
+	if slackWebhookURL != "" {
+		notifierConfig.Notifier.Slack.WebHookURL = slackWebhookURL
 	}
 	slackNotifier := notifier.NewSlackNotifier(webURL)
 
@@ -136,10 +145,10 @@ func (d demoOrganizationCreationNotifier) handleMessage(msg *puller.Message) {
 		return
 	}
 
-	recipient := &notificationproto.Recipient{
-		Type:     notificationproto.Recipient_SlackChannel,
-		Language: notificationproto.Recipient_ENGLISH,
-		SlackChannelRecipient: &notificationproto.SlackChannelRecipient{
+	recipient := &subscriptionproto.Recipient{
+		Type:     subscriptionproto.Recipient_SlackChannel,
+		Language: subscriptionproto.Recipient_ENGLISH,
+		SlackChannelRecipient: &subscriptionproto.SlackChannelRecipient{
 			WebhookUrl: d.demoOrganizationCreationNotifierConfig.Notifier.Slack.WebHookURL,
 		},
 	}
@@ -156,7 +165,6 @@ func (d demoOrganizationCreationNotifier) handleMessage(msg *puller.Message) {
 		d.logger.Error("Failed to send notification",
 			zap.Error(err),
 			zap.String("event id", domainEvent.Id),
-			zap.String("webhookURL", d.demoOrganizationCreationNotifierConfig.Notifier.Slack.WebHookURL),
 			zap.String("organizationId", organizationCreatedEvent.Id),
 		)
 		subscriberHandledCounter.WithLabelValues(

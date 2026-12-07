@@ -22,6 +22,7 @@ import "google/protobuf/wrappers.proto";
 
 import "proto/feature/clause.proto";
 import "proto/feature/feature.proto";
+import "proto/feature/holdout.proto";
 import "proto/feature/rule.proto";
 import "proto/feature/variation.proto";
 import "proto/feature/strategy.proto";
@@ -32,8 +33,8 @@ import "proto/account/api_key.proto";
 import "proto/autoops/auto_ops_rule.proto";
 import "proto/autoops/clause.proto";
 import "proto/autoops/service.proto";
-import "proto/notification/subscription.proto";
-import "proto/notification/recipient.proto";
+import "proto/subscription/subscription.proto";
+import "proto/subscription/recipient.proto";
 import "proto/feature/prerequisite.proto";
 import "proto/autoops/progressive_rollout.proto";
 import "proto/feature/flag_trigger.proto";
@@ -67,6 +68,7 @@ message Event {
     CODEREF = 18;
     TEAM = 19;
     SCHEDULED_FLAG_CHANGE = 20;
+    HOLDOUT_GROUP = 21;
   }
   enum Type {
     UNKNOWN = 0;
@@ -275,6 +277,18 @@ message Event {
     SCHEDULED_FLAG_CHANGE_FAILED = 2004;
     SCHEDULED_FLAG_CHANGE_SKIPPED = 2005;
     SCHEDULED_FLAG_CHANGE_APPLIED_NOW = 2006;
+    // Holdout groups (2100-2110)
+    HOLDOUT_GROUP_CREATED = 2100;
+    HOLDOUT_GROUP_UPDATED = 2101;
+    HOLDOUT_GROUP_FEATURE_ADDED = 2102;
+    HOLDOUT_GROUP_FEATURE_REMOVED = 2103;
+    HOLDOUT_GROUP_STARTED = 2104;
+    HOLDOUT_GROUP_ANALYSIS_STARTED = 2105;
+    HOLDOUT_GROUP_STOPPED = 2106;
+    HOLDOUT_GROUP_ARCHIVED = 2107;
+    HOLDOUT_GROUP_DELETED = 2108;
+    HOLDOUT_GROUP_COVERAGE_ENTRY_DISMISSED = 2109;
+    HOLDOUT_GROUP_COVERAGE_ENTRY_RESTORED = 2110;
   }
   string id = 1;
   int64 timestamp = 2;
@@ -284,12 +298,14 @@ message Event {
   Editor editor = 6;
   google.protobuf.Any data = 7;
   reserved 8;
-  bool is_admin_event = 9;  // if true, it's stored in AdminDomainEvent table
-  // and AdminAuditLog table.
+  bool is_admin_event = 9;  // if true, it's an organization-level event stored
+  // in the AuditLog table with an empty environment_id, scoped by
+  // organization_id. Also used to route admin notification subscriptions.
   Options options = 10;              // optional
   string entity_data = 11;           // JSON string of the entity data
   string previous_entity_data = 12;  // JSON string of the previous entity data
   string environment_id = 13;
+  string organization_id = 14;
 }
 
 message Editor {
@@ -767,6 +783,8 @@ message SegmentUpdatedEvent {
   string id = 1;
   google.protobuf.StringValue name = 2;
   google.protobuf.StringValue description = 3;
+  // Set when the update replaced the segment's rules.
+  bucketeer.feature.RuleListValue rules = 4;
 }
 
 message SegmentNameChangedEvent {
@@ -1026,8 +1044,8 @@ message PushUpdatedEvent {
 }
 
 message SubscriptionCreatedEvent {
-  repeated bucketeer.notification.Subscription.SourceType source_types = 1;
-  bucketeer.notification.Recipient recipient = 2;
+  repeated bucketeer.subscription.Subscription.SourceType source_types = 1;
+  bucketeer.subscription.Recipient recipient = 2;
   string name = 3;
   repeated string feature_flag_tags = 4;
 }
@@ -1039,11 +1057,11 @@ message SubscriptionEnabledEvent {}
 message SubscriptionDisabledEvent {}
 
 message SubscriptionSourceTypesAddedEvent {
-  repeated bucketeer.notification.Subscription.SourceType source_types = 1;
+  repeated bucketeer.subscription.Subscription.SourceType source_types = 1;
 }
 
 message SubscriptionSourceTypesDeletedEvent {
-  repeated bucketeer.notification.Subscription.SourceType source_types = 1;
+  repeated bucketeer.subscription.Subscription.SourceType source_types = 1;
 }
 
 message SubscriptionRenamedEvent {
@@ -1057,14 +1075,14 @@ message SubscriptionFeatureFlagTagsUpdatedEvent {
 message SubscriptionUpdatedEvent {
   string id = 1;
   google.protobuf.StringValue name = 2;
-  repeated bucketeer.notification.Subscription.SourceType source_types = 3;
+  repeated bucketeer.subscription.Subscription.SourceType source_types = 3;
   google.protobuf.BoolValue disabled = 4;
   repeated string feature_flag_tags = 5;
 }
 
 message AdminSubscriptionCreatedEvent {
-  repeated bucketeer.notification.Subscription.SourceType source_types = 1;
-  bucketeer.notification.Recipient recipient = 2;
+  repeated bucketeer.subscription.Subscription.SourceType source_types = 1;
+  bucketeer.subscription.Recipient recipient = 2;
   string name = 3;
 }
 
@@ -1075,11 +1093,11 @@ message AdminSubscriptionEnabledEvent {}
 message AdminSubscriptionDisabledEvent {}
 
 message AdminSubscriptionSourceTypesAddedEvent {
-  repeated bucketeer.notification.Subscription.SourceType source_types = 1;
+  repeated bucketeer.subscription.Subscription.SourceType source_types = 1;
 }
 
 message AdminSubscriptionSourceTypesDeletedEvent {
-  repeated bucketeer.notification.Subscription.SourceType source_types = 1;
+  repeated bucketeer.subscription.Subscription.SourceType source_types = 1;
 }
 
 message AdminSubscriptionRenamedEvent {
@@ -1481,6 +1499,65 @@ message ScheduledFlagChangeSkippedEvent {
   repeated string change_summaries = 9;
   string originally_scheduled_by = 10;
   int64 originally_created_at = 11;
+}
+
+message HoldoutGroupCreatedEvent {
+  string id = 1;
+  string name = 2;
+  bucketeer.feature.HoldoutGroup.AssignmentType assignment_type = 3;
+  double percentage = 4;
+  string segment_id = 5;
+  int64 start_at = 6;
+  int64 stop_at = 7;
+  int64 start_analysis_at = 8;
+  repeated string goal_ids = 9;
+}
+
+message HoldoutGroupUpdatedEvent {
+  string id = 1;
+}
+
+message HoldoutGroupFeatureAddedEvent {
+  string id = 1;
+  string feature_id = 2;
+  string holdout_variation_id = 3;
+}
+
+message HoldoutGroupFeatureRemovedEvent {
+  string id = 1;
+  string feature_id = 2;
+}
+
+message HoldoutGroupStartedEvent {
+  string id = 1;
+}
+
+message HoldoutGroupAnalysisStartedEvent {
+  string id = 1;
+}
+
+message HoldoutGroupStoppedEvent {
+  string id = 1;
+  bucketeer.feature.HoldoutGroup.Status status = 2;
+}
+
+message HoldoutGroupArchivedEvent {
+  string id = 1;
+}
+
+message HoldoutGroupDeletedEvent {
+  string id = 1;
+}
+
+message HoldoutGroupCoverageEntryDismissedEvent {
+  string id = 1;
+  string feature_id = 2;
+  string note = 3;
+}
+
+message HoldoutGroupCoverageEntryRestoredEvent {
+  string id = 1;
+  string feature_id = 2;
 }
 
 // When user clicks "Apply Now" to execute immediately

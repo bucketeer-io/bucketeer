@@ -18,29 +18,42 @@ package v3
 import (
 	"time"
 
-	"github.com/golang/protobuf/proto" // nolint:staticcheck
+	"google.golang.org/protobuf/proto"
 
+	accountdomain "github.com/bucketeer-io/bucketeer/v2/pkg/account/domain"
 	"github.com/bucketeer-io/bucketeer/v2/pkg/cache"
-	"github.com/bucketeer-io/bucketeer/v2/pkg/storage"
 	accountproto "github.com/bucketeer-io/bucketeer/v2/proto/account"
 )
 
 const (
-	environmentAPIKeyKind = "environment_apikey"
-	environmentAPIKeyTTL  = time.Duration(0)
+	// environmentAPIKeyKind names entries addressed by the digest of the key. It is
+	// distinct from legacyEnvironmentAPIKeyKind so that an entry written by this
+	// version is never read back by a version that still addresses entries by the
+	// key itself: that version would otherwise accept the digest as a key.
+	environmentAPIKeyKind = "environment_apikey_hash"
+	// legacyEnvironmentAPIKeyKind names the entries written before key names were
+	// hashed. They have no expiry, so they are removed whenever the matching entry
+	// is written or evicted; the periodic cacher writes every key, so a single run
+	// clears them all after a rollout.
+	legacyEnvironmentAPIKeyKind = "environment_apikey"
 )
 
+// EnvironmentAPIKeyCache is keyed by the API key presented by the client. The key
+// is hashed before it is used as a cache key and the cached value only keeps its
+// obfuscated form, so neither the key names nor the values hold the key itself.
 type EnvironmentAPIKeyCache interface {
-	Get(string) (*accountproto.EnvironmentAPIKey, error)
-	Put(*accountproto.EnvironmentAPIKey) error
+	Get(apiKey string) (*accountproto.EnvironmentAPIKey, error)
+	Put(apiKey string, environmentAPIKey *accountproto.EnvironmentAPIKey) error
+	Evict(apiKey string) error
 }
 
 type environmentAPIKeyCache struct {
 	cache cache.Cache
+	ttl   time.Duration
 }
 
-func NewEnvironmentAPIKeyCache(c cache.Cache) EnvironmentAPIKeyCache {
-	return &environmentAPIKeyCache{cache: c}
+func NewEnvironmentAPIKeyCache(c cache.Cache, ttl time.Duration) EnvironmentAPIKeyCache {
+	return &environmentAPIKeyCache{cache: c, ttl: ttl}
 }
 
 func (c *environmentAPIKeyCache) Get(apiKey string) (*accountproto.EnvironmentAPIKey, error) {
@@ -60,16 +73,43 @@ func (c *environmentAPIKeyCache) Get(apiKey string) (*accountproto.EnvironmentAP
 	return environmentAPIKey, nil
 }
 
-func (c *environmentAPIKeyCache) Put(environmentAPIKey *accountproto.EnvironmentAPIKey) error {
-	buffer, err := proto.Marshal(environmentAPIKey)
+func (c *environmentAPIKeyCache) Put(apiKey string, environmentAPIKey *accountproto.EnvironmentAPIKey) error {
+	// The caller's message is left untouched: it may be shared between caches.
+	cached, ok := proto.Clone(environmentAPIKey).(*accountproto.EnvironmentAPIKey)
+	if !ok {
+		return cache.ErrInvalidType
+	}
+	if cached.ApiKey != nil {
+		// Only the obfuscated form is cached. It is what the public API relays as
+		// the editor of its changes, and it cannot be used to authenticate.
+		cached.ApiKey.ApiKey = accountdomain.ObfuscateAPIKey(cached.ApiKey.ApiKey)
+	}
+	buffer, err := proto.Marshal(cached)
 	if err != nil {
 		return err
 	}
-	key := c.key(environmentAPIKey.ApiKey.ApiKey)
-	return c.cache.Put(key, buffer, environmentAPIKeyTTL)
+	if err := c.cache.Put(c.key(apiKey), buffer, c.ttl); err != nil {
+		return err
+	}
+	return evictKey(c.cache, c.legacyKey(apiKey))
 }
 
-func (c *environmentAPIKeyCache) key(id string) string {
-	// always use AdminEnvironmentId because we'd like to get APIKey and environment_id only by id
-	return cache.MakeKey(environmentAPIKeyKind, id, storage.AdminEnvironmentID)
+func (c *environmentAPIKeyCache) Evict(apiKey string) error {
+	if err := evictKey(c.cache, c.key(apiKey)); err != nil {
+		return err
+	}
+	return evictKey(c.cache, c.legacyKey(apiKey))
+}
+
+func (c *environmentAPIKeyCache) key(apiKey string) string {
+	// Pass "" as environmentId to skip the environment prefix in the cache key.
+	// At lookup time we only have the API key string from the authorization header
+	// and don't yet know which environment it belongs to.
+	// The key is stored by its digest so the cache never holds the key itself.
+	return cache.MakeKey(environmentAPIKeyKind, accountdomain.HashAPIKey(apiKey), "")
+}
+
+// legacyKey is the name under which previous versions stored the entry for apiKey.
+func (c *environmentAPIKeyCache) legacyKey(apiKey string) string {
+	return cache.MakeKey(legacyEnvironmentAPIKeyKind, apiKey, "")
 }

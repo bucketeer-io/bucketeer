@@ -20,15 +20,13 @@ import (
 	"errors"
 	"time"
 
-	pb "github.com/golang/protobuf/proto"
 	"go.uber.org/zap"
+	pb "google.golang.org/protobuf/proto"
 
 	"github.com/bucketeer-io/bucketeer/v2/pkg/auditlog/domain"
 	v2als "github.com/bucketeer-io/bucketeer/v2/pkg/auditlog/storage/v2"
 	"github.com/bucketeer-io/bucketeer/v2/pkg/pubsub/puller"
 	"github.com/bucketeer-io/bucketeer/v2/pkg/pubsub/puller/codes"
-	"github.com/bucketeer-io/bucketeer/v2/pkg/storage"
-	"github.com/bucketeer-io/bucketeer/v2/pkg/storage/v2/mysql"
 	"github.com/bucketeer-io/bucketeer/v2/pkg/subscriber"
 	domainevent "github.com/bucketeer-io/bucketeer/v2/proto/event/domain"
 )
@@ -41,14 +39,13 @@ type auditLogPersisterConfig struct {
 
 type auditLogPersister struct {
 	auditLogPersisterConfig auditLogPersisterConfig
-	mysqlAdminStorage       v2als.AdminAuditLogStorage
-	mysqlStorage            v2als.AuditLogStorage
+	storage                 v2als.AuditLogStorage
 	logger                  *zap.Logger
 }
 
 func NewAuditLogPersister(
 	config interface{},
-	mysqlClient mysql.Client,
+	auditLogStorage v2als.AuditLogStorage,
 	logger *zap.Logger,
 ) (subscriber.PubSubProcessor, error) {
 	auditLogPersisterJsonConfig, ok := config.(map[string]interface{})
@@ -69,8 +66,7 @@ func NewAuditLogPersister(
 	}
 	return &auditLogPersister{
 		auditLogPersisterConfig: persisterConfig,
-		mysqlAdminStorage:       v2als.NewAdminAuditLogStorage(mysqlClient),
-		mysqlStorage:            v2als.NewAuditLogStorage(mysqlClient),
+		storage:                 auditLogStorage,
 		logger:                  logger,
 	}, nil
 }
@@ -115,21 +111,18 @@ func (a auditLogPersister) Process(
 }
 
 func (a auditLogPersister) flushChunk(chunk map[string]*puller.Message) {
-	auditlogs, adminAuditLogs, messages, adminMessages := a.extractAuditLogs(chunk)
+	auditlogs, messages := a.extractAuditLogs(chunk)
 	ctx, cancel := context.WithTimeout(
 		context.Background(),
 		time.Duration(a.auditLogPersisterConfig.FlushTimeout)*time.Second,
 	)
 	defer cancel()
-	// Environment audit logs
-	a.createAuditLogsMySQL(ctx, auditlogs, messages, a.mysqlStorage.CreateAuditLog)
-	// Admin audit logs
-	a.createAuditLogsMySQL(ctx, adminAuditLogs, adminMessages, a.mysqlAdminStorage.CreateAdminAuditLog)
+	a.createAuditLogs(ctx, auditlogs, messages, a.storage.CreateAuditLog)
 }
 
 func (a auditLogPersister) extractAuditLogs(
 	chunk map[string]*puller.Message,
-) (auditlogs, adminAuditLogs []*domain.AuditLog, messages, adminMessages []*puller.Message) {
+) (auditlogs []*domain.AuditLog, messages []*puller.Message) {
 	for _, msg := range chunk {
 		event := &domainevent.Event{}
 		if err := pb.Unmarshal(msg.Data, event); err != nil {
@@ -138,21 +131,13 @@ func (a auditLogPersister) extractAuditLogs(
 			msg.Ack()
 			continue
 		}
-		if event.IsAdminEvent {
-			adminAuditLogs = append(adminAuditLogs, domain.NewAuditLog(
-				event,
-				storage.AdminEnvironmentID,
-			))
-			adminMessages = append(adminMessages, msg)
-		} else {
-			auditlogs = append(auditlogs, domain.NewAuditLog(event, event.EnvironmentId))
-			messages = append(messages, msg)
-		}
+		auditlogs = append(auditlogs, domain.NewAuditLog(event, event.EnvironmentId))
+		messages = append(messages, msg)
 	}
 	return
 }
 
-func (a auditLogPersister) createAuditLogsMySQL(
+func (a auditLogPersister) createAuditLogs(
 	ctx context.Context,
 	auditlogs []*domain.AuditLog,
 	messages []*puller.Message,
@@ -160,7 +145,7 @@ func (a auditLogPersister) createAuditLogsMySQL(
 ) {
 	for i, aud := range auditlogs {
 		if err := createFunc(ctx, aud); err != nil {
-			if errors.Is(err, v2als.ErrAuditLogAlreadyExists) || errors.Is(err, v2als.ErrAdminAuditLogAlreadyExists) {
+			if errors.Is(err, v2als.ErrAuditLogAlreadyExists) {
 				subscriberHandledCounter.WithLabelValues(subscriberAuditLog, codes.NonRepeatableError.String()).Inc()
 				messages[i].Ack()
 			} else {

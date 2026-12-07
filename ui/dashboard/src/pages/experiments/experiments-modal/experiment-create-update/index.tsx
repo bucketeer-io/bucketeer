@@ -11,14 +11,9 @@ import {
   experimentUpdater
 } from '@api/experiment';
 import { yupResolver } from '@hookform/resolvers/yup';
-import {
-  invalidateExperimentDetails,
-  useQueryExperimentDetails
-} from '@queries/experiment-details';
-import { invalidateExperiments } from '@queries/experiments';
-import { useQueryFeatures } from '@queries/features';
+import { useQueryExperimentDetails } from '@queries/experiment-details';
+import { useQueryFeature } from '@queries/feature-details';
 import { useQueryGoals } from '@queries/goals';
-import { useQueryClient } from '@tanstack/react-query';
 import { getCurrentEnvironment, hasEditable, useAuth } from 'auth';
 import { PAGE_PATH_EXPERIMENTS } from 'constants/routing';
 import { useToast, useToggleOpen } from 'hooks';
@@ -26,14 +21,13 @@ import useActionWithURL from 'hooks/use-action-with-url';
 import useFormSchema from 'hooks/use-form-schema';
 import { useUnsavedLeavePage } from 'hooks/use-unsaved-leave-page';
 import { useTranslation } from 'i18n';
-import { IconInfo, IconPlus } from '@icons';
+import { IconInfo } from '@icons';
 import { createExperimentFormSchema } from 'pages/experiments/form-schema';
 import CreateFlagForm from 'pages/feature-flags/flags-modal/add-flag-modal/create-flag-form';
 import Button from 'components/button';
 import { ButtonBar } from 'components/button-bar';
 import { ReactDatePicker } from 'components/date-time-picker';
 import Divider from 'components/divider';
-import Dropdown from 'components/dropdown';
 import Form from 'components/form';
 import Icon from 'components/icon';
 import Input from 'components/input';
@@ -42,11 +36,12 @@ import SlideModal from 'components/modal/slide';
 import TextArea from 'components/textarea';
 import { Tooltip } from 'components/tooltip';
 import CreateGoalModal from 'elements/create-goal-modal';
+import CreateNewOptionButton from 'elements/create-new-option-button';
 import DisabledButtonTooltip from 'elements/disabled-button-tooltip';
 import DropdownMenuWithSearch from 'elements/dropdown-with-search';
-import FeatureFlagStatus from 'elements/feature-flag-status';
 import FormLoading from 'elements/form-loading';
-import VariationLabel from 'elements/variation-label';
+import SelectedGoalsList from 'elements/selected-goals-list';
+import FeatureFlagField from './feature-flag-field';
 
 interface ExperimentCreateUpdateModalProps {
   disabled: boolean;
@@ -80,24 +75,6 @@ export type DefineAudienceField = ControllerRenderProps<
   'audience'
 >;
 
-const CreateNewOptionButton = ({
-  text,
-  onClick
-}: {
-  text: string;
-  onClick: () => void;
-}) => (
-  <Button
-    type="button"
-    variant="text"
-    className="h-10 self-center w-full bg-white hover:bg-gray-100 sticky left-0 right-0 bottom-0 border-t border-gray-200"
-    onClick={onClick}
-  >
-    <Icon icon={IconPlus} color="primary-500" size={'xs'} />
-    {text}
-  </Button>
-);
-
 const ExperimentCreateUpdateModal = ({
   disabled,
   isOpen,
@@ -109,7 +86,6 @@ const ExperimentCreateUpdateModal = ({
   const { consoleAccount } = useAuth();
   const currentEnvironment = getCurrentEnvironment(consoleAccount!);
   const editable = hasEditable(consoleAccount!);
-  const queryClient = useQueryClient();
 
   const [
     isOpenCreateGoalModal,
@@ -152,6 +128,20 @@ const ExperimentCreateUpdateModal = ({
     [experiment]
   );
 
+  // Fetch the experiment's feature when in edit mode to ensure we have the feature name
+  const { data: experimentFeatureData } = useQueryFeature({
+    params: {
+      id: experiment?.featureId as string,
+      environmentId: currentEnvironment.id
+    },
+    enabled: Boolean(experiment?.featureId && isEdit)
+  });
+
+  const experimentFeature = useMemo(
+    () => experimentFeatureData?.feature,
+    [experimentFeatureData]
+  );
+
   const { data: goalCollection, isLoading: isLoadingGoals } = useQueryGoals({
     params: {
       cursor: String(0),
@@ -170,25 +160,15 @@ const ExperimentCreateUpdateModal = ({
     );
   }, [goalCollection]);
 
-  const { data: featureCollection, isLoading: isLoadingFeature } =
-    useQueryFeatures({
-      params: {
-        cursor: String(0),
-        environmentId: currentEnvironment.id
-      }
-    });
-
-  const featureFlagOptions = useMemo(
-    () =>
-      (featureCollection?.features || []).map(feature => {
-        return {
-          value: feature.id,
-          label: feature.name,
-          enabled: feature.enabled,
-          variations: feature.variations
-        };
-      }),
-    [featureCollection]
+  // Resolve a goal id to its display name, falling back to the experiment's
+  // own goals (covers edit mode / goals outside the first goals page) and
+  // finally the raw id so a row is never blank.
+  const getGoalName = useCallback(
+    (id: string) =>
+      goalOptions.find(goal => goal.value === id)?.label ||
+      experiment?.goals?.find(goal => goal.id === id)?.name ||
+      id,
+    [goalOptions, experiment]
   );
 
   const form = useForm({
@@ -215,28 +195,12 @@ const ExperimentCreateUpdateModal = ({
   });
 
   const {
-    watch,
     formState: { isDirty, isSubmitting }
   } = form;
 
   useUnsavedLeavePage({
     isShow: isDirty && !isSubmitting
   });
-  const featureId = watch('featureId');
-
-  const variationOptions = useMemo(
-    () =>
-      featureFlagOptions
-        ?.find(item => item.value === featureId)
-        ?.variations?.map((item, index) => ({
-          label: (
-            <VariationLabel label={item.name || item.value} index={index} />
-          ),
-          value: item.id
-        })) || [],
-    [featureFlagOptions, featureId]
-  );
-  const flagsSelected: string = watch('featureId');
 
   // const startOptions = [
   //   {
@@ -292,11 +256,6 @@ const ExperimentCreateUpdateModal = ({
               collection: t('common:source-type.experiment'),
               action: t(isEdit ? 'common:updated' : 'common:created')
             })
-          });
-          invalidateExperiments(queryClient);
-          invalidateExperimentDetails(queryClient, {
-            id: experimentId as string,
-            environmentId: currentEnvironment.id
           });
           onClose();
         }
@@ -546,80 +505,15 @@ const ExperimentCreateUpdateModal = ({
               <p className="text-gray-800 typo-head-bold-small mb-1">
                 {t('common:flag')}
               </p>
-              <Form.Field
-                control={form.control}
-                name={`featureId`}
-                render={({ field }) => (
-                  <Form.Item className="flex flex-col w-full">
-                    <Form.Label required>{t('common:flag')}</Form.Label>
-                    <Form.Control>
-                      <DropdownMenuWithSearch
-                        disabled={!!isEdit || disabled}
-                        hidden={isOpenCreateFlagModal}
-                        isLoading={isLoadingFeature}
-                        placeholder={t(`experiments.select-flag`)}
-                        label={
-                          featureFlagOptions.find(
-                            item => item.value === field.value
-                          )?.label || ''
-                        }
-                        options={featureFlagOptions?.map(flag => ({
-                          label: flag.label,
-                          value: flag.value,
-                          enabled: flag.enabled,
-                          disabled: flagsSelected.includes(flag.value)
-                        }))}
-                        selectedOptions={[field.value]}
-                        additionalElement={item => (
-                          <FeatureFlagStatus
-                            status={t(
-                              item.enabled
-                                ? 'experiments.on'
-                                : 'experiments.off'
-                            )}
-                            enabled={item.enabled as boolean}
-                          />
-                        )}
-                        createNewOption={
-                          disabled ? undefined : (
-                            <CreateNewOptionButton
-                              text={t('common:create-a-new-flag')}
-                              onClick={onOpenCreateFlagModal}
-                            />
-                          )
-                        }
-                        onSelectOption={field.onChange}
-                      />
-                    </Form.Control>
-                    <Form.Message />
-                  </Form.Item>
-                )}
+              <FeatureFlagField
+                disabled={disabled}
+                isEdit={isEdit}
+                environmentId={currentEnvironment.id}
+                experiment={experiment}
+                experimentFeature={experimentFeature}
+                isOpenCreateFlagModal={isOpenCreateFlagModal}
+                onOpenCreateFlagModal={onOpenCreateFlagModal}
               />
-              {featureId && (
-                <Form.Field
-                  control={form.control}
-                  name={`baseVariationId`}
-                  render={({ field }) => (
-                    <Form.Item className="flex flex-col w-full overflow-hidden">
-                      <Form.Label required>
-                        {t('experiments.base-variation')}
-                      </Form.Label>
-                      <Form.Control>
-                        <Dropdown
-                          disabled={!!isEdit || disabled}
-                          placeholder={t(`experiments.select-variation`)}
-                          className="w-full [&>div>p]:truncate [&>div]:max-w-[calc(100%-36px)]"
-                          contentClassName="min-w-[502px]"
-                          options={variationOptions}
-                          value={field.value}
-                          onChange={field.onChange}
-                        />
-                      </Form.Control>
-                      <Form.Message />
-                    </Form.Item>
-                  )}
-                />
-              )}
               <Divider className="mt-3 mb-4" />
               <p className="text-gray-800 typo-head-bold-small mb-1">
                 {t('common:goals')}
@@ -651,13 +545,11 @@ const ExperimentCreateUpdateModal = ({
                         isLoading={isLoadingGoals}
                         placeholder={t(`experiments.select-goal`)}
                         label={
-                          field.value
-                            ?.map(
-                              item =>
-                                goalOptions.find(goal => goal.value === item)
-                                  ?.label
-                            )
-                            ?.join(', ') || ''
+                          field.value?.length
+                            ? t('experiments.goals-selected', {
+                                count: field.value.length
+                              })
+                            : ''
                         }
                         options={goalOptions}
                         selectedOptions={field.value as string[]}
@@ -681,6 +573,16 @@ const ExperimentCreateUpdateModal = ({
                         }}
                       />
                     </Form.Control>
+                    <SelectedGoalsList
+                      goalIds={field.value as string[]}
+                      getGoalName={getGoalName}
+                      editable={!isEdit && !disabled}
+                      onRemove={id =>
+                        field.onChange(
+                          (field.value as string[])?.filter(item => item !== id)
+                        )
+                      }
+                    />
                     <Form.Message />
                   </Form.Item>
                 )}

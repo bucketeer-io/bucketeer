@@ -20,6 +20,7 @@ spec:
         release: {{ template "api.fullname" . }}
       annotations:
         checksum/config: {{ include (print $.Template.BasePath "/envoy-configmap.yaml") . | sha256sum }}
+        checksum/db-credentials: {{ include (print $.Template.BasePath "/db-credentials-secret.yaml") . | sha256sum }}
     spec:
       terminationGracePeriodSeconds: {{ .Values.terminationGracePeriodSeconds | default 30 }}
       {{- with .Values.global.image.imagePullSecrets }}
@@ -42,6 +43,16 @@ spec:
         - name: service-token-secret
           secret:
             secretName: {{ template "service-token-secret" . }}
+        {{- if .Values.global.operationalDatabase.postgres.sslSecretName }}
+        - name: postgres-cert-secret
+          secret:
+            secretName: {{ .Values.global.operationalDatabase.postgres.sslSecretName }}
+        {{- end }}
+        {{- if .Values.global.pubsub.redis.tlsSecretName }}
+        - name: redis-cert-secret
+          secret:
+            secretName: {{ .Values.global.pubsub.redis.tlsSecretName }}
+        {{- end }}
       {{- if .Values.serviceAccount.annotations }}
       serviceAccountName: {{ template "api.fullname" . }}
       {{- end }}
@@ -57,24 +68,54 @@ spec:
               value: "{{.Values.env.gcpEnabled}}"
             - name: BUCKETEER_API_PROJECT
               value: "{{ .Values.global.pubsub.project }}"
+            - name: BUCKETEER_API_STORAGE_TYPE
+              value: "{{ .Values.env.operationalDatabase.type | default .Values.global.operationalDatabase.type }}"
             - name: BUCKETEER_API_MYSQL_USER
-              value: "{{ .Values.env.database.mysql.user }}"
+              {{- include "api.db-user-env-source" (dict "root" . "engine" "mysql") | nindent 14 }}
             - name: BUCKETEER_API_MYSQL_PASS
-              value: "{{ .Values.env.database.mysql.pass }}"
+              valueFrom:
+                secretKeyRef:
+                  {{- include "api.db-password-secret-key-ref" (dict "root" . "engine" "mysql") | nindent 18 }}
             - name: BUCKETEER_API_MYSQL_HOST
-              value: "{{ .Values.env.database.mysql.host }}"
+              value: "{{ .Values.env.operationalDatabase.mysql.host | default .Values.global.operationalDatabase.mysql.host }}"
             - name: BUCKETEER_API_MYSQL_PORT
-              value: "{{ .Values.env.database.mysql.port }}"
+              value: "{{ .Values.env.operationalDatabase.mysql.port | default .Values.global.operationalDatabase.mysql.port }}"
             - name: BUCKETEER_API_MYSQL_DB_NAME
-              value: "{{ .Values.env.database.mysql.dbName }}"
+              value: "{{ .Values.env.operationalDatabase.mysql.name | default .Values.global.operationalDatabase.mysql.name }}"
+            - name: BUCKETEER_API_POSTGRES_USER
+              {{- include "api.db-user-env-source" (dict "root" . "engine" "postgres") | nindent 14 }}
+            - name: BUCKETEER_API_POSTGRES_PASS
+              valueFrom:
+                secretKeyRef:
+                  {{- include "api.db-password-secret-key-ref" (dict "root" . "engine" "postgres") | nindent 18 }}
+            - name: BUCKETEER_API_POSTGRES_HOST
+              value: "{{ .Values.env.operationalDatabase.postgres.host | default .Values.global.operationalDatabase.postgres.host }}"
+            - name: BUCKETEER_API_POSTGRES_PORT
+              value: "{{ .Values.env.operationalDatabase.postgres.port | default .Values.global.operationalDatabase.postgres.port }}"
+            - name: BUCKETEER_API_POSTGRES_DB_NAME
+              value: "{{ .Values.env.operationalDatabase.postgres.name | default .Values.global.operationalDatabase.postgres.name }}"
+            - name: BUCKETEER_API_POSTGRES_SSL_MODE
+              value: "{{ .Values.env.operationalDatabase.postgres.sslMode | default .Values.global.operationalDatabase.postgres.sslMode }}"
+            - name: BUCKETEER_API_POSTGRES_SSL_ROOT_CERT
+              value: "{{ .Values.env.operationalDatabase.postgres.sslRootCert | default .Values.global.operationalDatabase.postgres.sslRootCert }}"
+            - name: BUCKETEER_API_POSTGRES_SSL_CERT
+              value: "{{ .Values.env.operationalDatabase.postgres.sslCert | default .Values.global.operationalDatabase.postgres.sslCert }}"
+            - name: BUCKETEER_API_POSTGRES_SSL_KEY
+              value: "{{ .Values.env.operationalDatabase.postgres.sslKey | default .Values.global.operationalDatabase.postgres.sslKey }}"
             - name: PUBSUB_EMULATOR_HOST
               value: "{{ .Values.global.pubsub.emulatorHost }}"
             - name: BUCKETEER_API_GOAL_TOPIC
               value: "{{ .Values.env.goalTopic }}"
             - name: BUCKETEER_API_EVALUATION_TOPIC
               value: "{{ .Values.env.evaluationTopic }}"
-            - name: BUCKETEER_API_USER_TOPIC
-              value: "{{ .Values.env.userTopic }}"
+            - name: BUCKETEER_API_EVALUATION_DWH_TOPIC
+              value: "{{ .Values.env.evaluationDWHTopic }}"
+            - name: BUCKETEER_API_EVALUATION_OPS_TOPIC
+              value: "{{ .Values.env.evaluationOPSTopic }}"
+            - name: BUCKETEER_API_GOAL_DWH_TOPIC
+              value: "{{ .Values.env.goalDWHTopic }}"
+            - name: BUCKETEER_API_GOAL_OPS_TOPIC
+              value: "{{ .Values.env.goalOPSTopic }}"
             - name: BUCKETEER_API_METRICS_TOPIC
               value: "{{ .Values.env.metricsTopic }}"
             - name: BUCKETEER_API_PUBLISH_NUM_GOROUTINES
@@ -89,8 +130,26 @@ spec:
               value: "{{ .Values.env.redis.poolMaxIdle }}"
             - name: BUCKETEER_API_REDIS_POOL_MAX_ACTIVE
               value: "{{ .Values.env.redis.poolMaxActive }}"
+            - name: BUCKETEER_API_REDIS_MODE
+              value: "{{ .Values.env.redis.mode }}"
+            - name: BUCKETEER_API_REDIS_DB
+              value: "{{ .Values.env.redis.db }}"
+            - name: BUCKETEER_API_REDIS_TLS_ENABLED
+              value: "{{ .Values.env.redis.tlsEnabled }}"
+            - name: BUCKETEER_API_REDIS_TLS_CA_CERT
+              value: "{{ .Values.env.redis.tlsCACert }}"
+            - name: BUCKETEER_API_REDIS_TLS_CERT
+              value: "{{ .Values.env.redis.tlsCert }}"
+            - name: BUCKETEER_API_REDIS_TLS_KEY
+              value: "{{ .Values.env.redis.tlsKey }}"
+            - name: BUCKETEER_API_REDIS_TLS_INSECURE_SKIP_VERIFY
+              value: "{{ .Values.env.redis.tlsInsecureSkipVerify }}"
             - name: BUCKETEER_API_PUBSUB_REDIS_PARTITION_COUNT
               value: "{{ .Values.global.pubsub.redis.partitionCount }}"
+            {{- if hasKey .Values.global.pubsub.redis "streamMaxLen" }}
+            - name: BUCKETEER_API_PUBSUB_REDIS_STREAM_MAX_LEN
+              value: "{{ .Values.global.pubsub.redis.streamMaxLen }}"
+            {{- end }}
             - name: BUCKETEER_API_OLDEST_EVENT_TIMESTAMP
               value: "{{ .Values.env.oldestEventTimestamp }}"
             - name: BUCKETEER_API_FURTHEST_EVENT_TIMESTAMP
@@ -105,12 +164,14 @@ spec:
               value: "{{ .Values.env.codeRefService }}"
             - name: BUCKETEER_API_AUDIT_LOG_SERVICE
               value: "{{ .Values.env.auditLogService }}"
+            - name: BUCKETEER_API_AUTO_OPS_SERVICE
+              value: "{{ .Values.env.autoOpsService }}"
             - name: BUCKETEER_API_TAG_SERVICE
               value: "{{ .Values.env.tagService }}"
             - name: BUCKETEER_API_TEAM_SERVICE
               value: "{{ .Values.env.teamService }}"
-            - name: BUCKETEER_API_NOTIFICATION_SERVICE
-              value: "{{ .Values.env.notificationService }}"
+            - name: BUCKETEER_API_SUBSCRIPTION_SERVICE
+              value: "{{ .Values.env.subscriptionService }}"
             - name: BUCKETEER_API_EXPERIMENT_SERVICE
               value: "{{ .Values.env.experimentService }}"
             - name: BUCKETEER_API_EVENT_COUNTER_SERVICE
@@ -141,6 +202,56 @@ spec:
               value: "{{ .Values.global.pubsub.redis.poolSize }}"
             - name: BUCKETEER_API_PUBSUB_REDIS_MIN_IDLE
               value: "{{ .Values.global.pubsub.redis.minIdle }}"
+            - name: BUCKETEER_API_PUBSUB_REDIS_MODE
+              value: "{{ .Values.env.pubSubRedisMode }}"
+            - name: BUCKETEER_API_PUBSUB_REDIS_DB
+              value: "{{ .Values.global.pubsub.redis.db }}"
+            - name: BUCKETEER_API_PUBSUB_REDIS_TLS_ENABLED
+              value: "{{ .Values.global.pubsub.redis.tlsEnabled }}"
+            - name: BUCKETEER_API_PUBSUB_REDIS_TLS_CA_CERT
+              value: "{{ .Values.global.pubsub.redis.tlsCACert }}"
+            - name: BUCKETEER_API_PUBSUB_REDIS_TLS_CERT
+              value: "{{ .Values.global.pubsub.redis.tlsCert }}"
+            - name: BUCKETEER_API_PUBSUB_REDIS_TLS_KEY
+              value: "{{ .Values.global.pubsub.redis.tlsKey }}"
+            - name: BUCKETEER_API_PUBSUB_REDIS_TLS_INSECURE_SKIP_VERIFY
+              value: "{{ .Values.global.pubsub.redis.tlsInsecureSkipVerify }}"
+            {{- if .Values.env.featuresMemoryCacheTTL }}
+            - name: BUCKETEER_API_FEATURES_MEMORY_CACHE_TTL
+              value: "{{ .Values.env.featuresMemoryCacheTTL }}"
+            {{- end }}
+            {{- if .Values.env.metricsWorkers }}
+            - name: BUCKETEER_API_METRICS_WORKERS
+              value: "{{ .Values.env.metricsWorkers }}"
+            {{- end }}
+            {{- if .Values.env.metricsQueueSize }}
+            - name: BUCKETEER_API_METRICS_QUEUE_SIZE
+              value: "{{ .Values.env.metricsQueueSize }}"
+            {{- end }}
+            {{- if .Values.env.segmentUsersMemoryCacheTTL }}
+            - name: BUCKETEER_API_SEGMENT_USERS_MEMORY_CACHE_TTL
+              value: "{{ .Values.env.segmentUsersMemoryCacheTTL }}"
+            {{- end }}
+            {{- if .Values.env.featureFlagDiffGracePeriod }}
+            - name: BUCKETEER_API_FEATURE_FLAG_DIFF_GRACE_PERIOD
+              value: "{{ .Values.env.featureFlagDiffGracePeriod }}"
+            {{- end }}
+            {{- if .Values.env.cacheInvalidationTopic }}
+            - name: BUCKETEER_API_CACHE_INVALIDATION_TOPIC
+              value: "{{ .Values.env.cacheInvalidationTopic }}"
+            {{- end }}
+            {{- if .Values.env.sseHeartbeatInterval }}
+            - name: BUCKETEER_API_SSE_HEARTBEAT_INTERVAL
+              value: "{{ .Values.env.sseHeartbeatInterval }}"
+            {{- end }}
+            {{- if .Values.env.sseMaxConnections }}
+            - name: BUCKETEER_API_SSE_MAX_CONNECTIONS
+              value: "{{ .Values.env.sseMaxConnections }}"
+            {{- end }}
+            {{- if .Values.env.sseReadinessThreshold }}
+            - name: BUCKETEER_API_SSE_READINESS_THRESHOLD
+              value: "{{ .Values.env.sseReadinessThreshold }}"
+            {{- end }}
             - name: BUCKETEER_API_SERVICE_TOKEN
               value: /usr/local/service-token/token
             - name: BUCKETEER_API_CERT
@@ -154,6 +265,16 @@ spec:
             - name: service-token-secret
               mountPath: /usr/local/service-token
               readOnly: true
+            {{- if .Values.global.operationalDatabase.postgres.sslSecretName }}
+            - name: postgres-cert-secret
+              mountPath: /usr/local/certs/postgres
+              readOnly: true
+            {{- end }}
+            {{- if .Values.global.pubsub.redis.tlsSecretName }}
+            - name: redis-cert-secret
+              mountPath: /usr/local/certs/redis
+              readOnly: true
+            {{- end }}
           ports:
             - name: service
               containerPort: {{ .Values.env.port }}

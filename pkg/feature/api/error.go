@@ -52,6 +52,8 @@ var (
 		))
 	statusInvalidCursor = api.NewGRPCStatus(
 		pkgErr.NewErrorInvalidArgNotMatchFormat(pkgErr.FeaturePackageName, "cursor is invalid", "Cursor"))
+	statusInvalidPageSize = api.NewGRPCStatus(
+		pkgErr.NewErrorInvalidArgNotMatchFormat(pkgErr.FeaturePackageName, "page_size is invalid", "PageSize"))
 	statusInvalidOrderBy = api.NewGRPCStatus(
 		pkgErr.NewErrorInvalidArgNotMatchFormat(pkgErr.FeaturePackageName, "order_by is invalid", "OrderBy"))
 	statusMissingName = api.NewGRPCStatus(
@@ -65,7 +67,8 @@ var (
 	statusMissingFeatureTags = api.NewGRPCStatus(
 		pkgErr.NewErrorInvalidArgEmpty(pkgErr.FeaturePackageName, "feature must contain one or more tags", "Tag"))
 	statusCommentRequiredForUpdating = api.NewGRPCStatus(
-		pkgErr.NewErrorFailedPrecondition(pkgErr.FeaturePackageName, "a comment is required for updating"))
+		pkgErr.NewErrorFailedPrecondition(pkgErr.FeaturePackageName, "a comment is required for updating").
+			WithMessageKey("CommentRequiredForUpdating"))
 	statusMissingSegmentID = api.NewGRPCStatus(
 		pkgErr.NewErrorInvalidArgEmpty(pkgErr.FeaturePackageName, "missing segment id", "Segment"))
 	statusMissingSegmentUsersData = api.NewGRPCStatus(
@@ -78,12 +81,34 @@ var (
 			maxSegmentUsersDataSize,
 		))
 	statusUnknownSegmentUserState = api.NewGRPCStatus(
-		pkgErr.NewErrorInvalidArgUnknown(pkgErr.FeaturePackageName, "unknown segment user state", "SegmentUserState"))
+		pkgErr.NewErrorInvalidArgUnknown(
+			pkgErr.FeaturePackageName,
+			"unknown segment user state",
+			"SegmentUserState",
+		))
 	statusIncorrectDestinationEnvironment = api.NewGRPCStatus(
 		pkgErr.NewErrorInvalidArgNotMatchFormat(
 			pkgErr.FeaturePackageName,
 			"destination environment is the same as origin one",
 			"DestinationEnvironment",
+		))
+	statusMissingEnvironmentID = api.NewGRPCStatus(
+		pkgErr.NewErrorInvalidArgEmpty(
+			pkgErr.FeaturePackageName,
+			"environment_id is required",
+			"EnvironmentId",
+		))
+	statusMissingTargetEnvironments = api.NewGRPCStatus(
+		pkgErr.NewErrorInvalidArgEmpty(
+			pkgErr.FeaturePackageName,
+			"target_environment_ids must not be empty",
+			"TargetEnvironmentIds",
+		))
+	statusDuplicateTargetEnvironments = api.NewGRPCStatus(
+		pkgErr.NewErrorInvalidArgDuplicated(
+			pkgErr.FeaturePackageName,
+			"target_environment_ids must not contain duplicates",
+			"TargetEnvironmentIds",
 		))
 	statusExceededMaxPageSizePerRequest = api.NewGRPCStatus(
 		pkgErr.NewErrorExceededMax(
@@ -99,26 +124,97 @@ var (
 	statusAlreadyExists = api.NewGRPCStatus(
 		pkgErr.NewErrorAlreadyExists(pkgErr.FeaturePackageName, "already exists"))
 	statusSegmentUsersAlreadyUploading = api.NewGRPCStatus(
-		pkgErr.NewErrorFailedPrecondition(pkgErr.FeaturePackageName, "segment users already uploading"))
-	statusSegmentStatusNotSuceeded = api.NewGRPCStatus(
-		pkgErr.NewErrorFailedPrecondition(pkgErr.FeaturePackageName, "segment status is not suceeded"))
+		pkgErr.NewErrorFailedPrecondition(pkgErr.FeaturePackageName, "segment users already uploading").
+			WithMessageKey("SegmentUsersAlreadyUploading"))
+	statusSegmentStatusNotSucceeded = api.NewGRPCStatus(
+		pkgErr.NewErrorFailedPrecondition(pkgErr.FeaturePackageName, "segment status is not succeeded").
+			WithMessageKey("SegmentStatusNotSucceeded"))
 	statusSegmentInUse = api.NewGRPCStatus(
-		pkgErr.NewErrorFailedPrecondition(pkgErr.FeaturePackageName, "segment is in use"))
+		pkgErr.NewErrorFailedPrecondition(pkgErr.FeaturePackageName, "segment is in use").
+			WithMessageKey("SegmentInUse"))
+	// segment rules
+	statusExceededMaxSegmentRules = api.NewGRPCStatus(
+		pkgErr.NewErrorExceededMax(
+			pkgErr.FeaturePackageName,
+			"max number of segment rules exceeded",
+			"SegmentRules",
+			maxSegmentRules,
+		))
+	statusExceededMaxSegmentRuleClauses = api.NewGRPCStatus(
+		pkgErr.NewErrorExceededMax(
+			pkgErr.FeaturePackageName,
+			"max number of clauses per segment rule exceeded",
+			"SegmentRuleClauses",
+			maxSegmentRuleClauses,
+		))
+	statusSegmentRuleRequired = api.NewGRPCStatus(
+		pkgErr.NewErrorInvalidArgNil(pkgErr.FeaturePackageName, "segment rule must not be nil", "SegmentRule"))
+	statusInvalidSegmentRuleID = api.NewGRPCStatus(
+		pkgErr.NewErrorInvalidArgNotMatchFormat(
+			pkgErr.FeaturePackageName,
+			"segment rule id must be a valid uuid",
+			"SegmentRuleId",
+		))
+	statusDuplicateSegmentRuleID = api.NewGRPCStatus(
+		pkgErr.NewErrorInvalidArgDuplicated(
+			pkgErr.FeaturePackageName,
+			"segment rule ids must not contain duplicates",
+			"SegmentRuleId",
+		))
+	statusSegmentRuleStrategyNotAllowed = api.NewGRPCStatus(
+		pkgErr.NewErrorInvalidArgNotMatchFormat(
+			pkgErr.FeaturePackageName,
+			"strategy must not be set on segment rules",
+			"SegmentRuleStrategy",
+		))
+	statusSegmentRuleClauseRequired = api.NewGRPCStatus(
+		pkgErr.NewErrorInvalidArgEmpty(
+			pkgErr.FeaturePackageName,
+			"segment rule must have at least one clause",
+			"SegmentRuleClause",
+		))
+	statusInvalidSegmentRuleClauseID = api.NewGRPCStatus(
+		pkgErr.NewErrorInvalidArgNotMatchFormat(
+			pkgErr.FeaturePackageName,
+			"segment rule clause id must be a valid uuid",
+			"SegmentRuleClauseId",
+		))
+	statusDuplicateSegmentRuleClauseID = api.NewGRPCStatus(
+		pkgErr.NewErrorInvalidArgDuplicated(
+			pkgErr.FeaturePackageName,
+			"segment rule clause ids must not contain duplicates",
+			"SegmentRuleClauseId",
+		))
+	statusSegmentRuleOperatorNotAllowed = api.NewGRPCStatus(
+		pkgErr.NewErrorInvalidArgUnknown(
+			pkgErr.FeaturePackageName,
+			"segment and feature flag operators are not allowed in segment rules",
+			"SegmentRuleClauseOperator",
+		))
+	statusSegmentRuleClauseAttributeRequired = api.NewGRPCStatus(
+		pkgErr.NewErrorInvalidArgEmpty(
+			pkgErr.FeaturePackageName,
+			"segment rule clause attribute must not be empty",
+			"SegmentRuleClauseAttribute",
+		))
+	statusSegmentRuleClauseValuesRequired = api.NewGRPCStatus(
+		pkgErr.NewErrorInvalidArgEmpty(
+			pkgErr.FeaturePackageName,
+			"segment rule clause values must not be empty",
+			"SegmentRuleClauseValues",
+		))
 	statusUnauthenticated = api.NewGRPCStatus(
 		pkgErr.NewErrorUnauthenticated(pkgErr.FeaturePackageName, "unauthenticated"))
 	statusPermissionDenied = api.NewGRPCStatus(
 		pkgErr.NewErrorPermissionDenied(pkgErr.FeaturePackageName, "permission denied"))
 	statusWaitingOrRunningExperimentExists = api.NewGRPCStatus(
-		pkgErr.NewErrorFailedPrecondition(pkgErr.FeaturePackageName, "experiment in waiting or running status exists"))
+		pkgErr.NewErrorFailedPrecondition(pkgErr.FeaturePackageName, "experiment in waiting or running status exists").
+			WithMessageKey("HasWaitingOrRunningExperiment"))
 	statusInvalidArchive = api.NewGRPCStatus(
 		pkgErr.NewErrorFailedPrecondition(
 			pkgErr.FeaturePackageName,
-			"can't archive because this feature is used as a prerequsite"))
-	statusVariationInUseByOtherFeatures = api.NewGRPCStatus(
-		pkgErr.NewErrorFailedPrecondition(
-			pkgErr.FeaturePackageName,
-			"can't remove this variation because it is used as a prerequisite or rule in other features",
-		))
+			"can't archive because this feature is used as a prerequisite").
+			WithMessageKey("InvalidArchive"))
 	// flag trigger
 	statusMissingTriggerFeatureID = api.NewGRPCStatus(
 		pkgErr.NewErrorInvalidArgEmpty(pkgErr.FeaturePackageName, "missing trigger feature id", "FeatureFlagID"))
@@ -131,7 +227,8 @@ var (
 	statusSecretRequired = api.NewGRPCStatus(
 		pkgErr.NewErrorInvalidArgEmpty(pkgErr.FeaturePackageName, "trigger secret is required", "TriggerSecret"))
 	statusTriggerAlreadyDisabled = api.NewGRPCStatus(
-		pkgErr.NewErrorFailedPrecondition(pkgErr.FeaturePackageName, "trigger already disabled"))
+		pkgErr.NewErrorFailedPrecondition(pkgErr.FeaturePackageName, "trigger already disabled").
+			WithMessageKey("TriggerAlreadyDisabled"))
 	statusTriggerNotFound = api.NewGRPCStatus(
 		pkgErr.NewErrorNotFound(pkgErr.FeaturePackageName, "trigger not found", "FlagTrigger"))
 	statusTriggerDisableFailed = api.NewGRPCStatus(
@@ -190,7 +287,8 @@ var (
 	statusScheduledFlagChangeNotFound = api.NewGRPCStatus(
 		pkgErr.NewErrorNotFound(pkgErr.FeaturePackageName, "scheduled flag change not found", "ScheduledFlagChange"))
 	statusScheduledFlagChangeNotPending = api.NewGRPCStatus(
-		pkgErr.NewErrorFailedPrecondition(pkgErr.FeaturePackageName, "scheduled flag change is not pending"))
+		pkgErr.NewErrorFailedPrecondition(pkgErr.FeaturePackageName, "scheduled flag change is not pending").
+			WithMessageKey("ScheduledFlagChangeNotPending"))
 	statusEmptyPayload = api.NewGRPCStatus(
 		pkgErr.NewErrorInvalidArgEmpty(pkgErr.FeaturePackageName, "payload must contain at least one change", "Payload"))
 	statusInvalidVariationReference = api.NewGRPCStatus(
@@ -216,5 +314,11 @@ var (
 			pkgErr.FeaturePackageName,
 			"scheduling this prerequisite change would create a circular dependency",
 			"PrerequisiteId",
+		))
+	statusInvalidRuleOrder = api.NewGRPCStatus(
+		pkgErr.NewErrorInvalidArgNotMatchFormat(
+			pkgErr.FeaturePackageName,
+			"ordered_rule_ids must contain exactly one entry per rule with no duplicates",
+			"OrderedRuleIds",
 		))
 )

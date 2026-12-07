@@ -23,16 +23,18 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/golang/protobuf/ptypes"
 	"go.uber.org/zap"
 	"golang.org/x/sync/singleflight"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/types/known/anypb"
+	"google.golang.org/protobuf/types/known/durationpb"
 
 	evaluation "github.com/bucketeer-io/bucketeer/v2/evaluation/go"
 	accountclient "github.com/bucketeer-io/bucketeer/v2/pkg/account/client"
+	accstorage "github.com/bucketeer-io/bucketeer/v2/pkg/account/storage/v2"
+	"github.com/bucketeer-io/bucketeer/v2/pkg/api/stream"
 	"github.com/bucketeer-io/bucketeer/v2/pkg/cache"
 	cachev3 "github.com/bucketeer-io/bucketeer/v2/pkg/cache/v3"
 	featureclient "github.com/bucketeer-io/bucketeer/v2/pkg/feature/client"
@@ -48,19 +50,26 @@ import (
 )
 
 type gatewayService struct {
-	featureClient          featureclient.Client
-	accountClient          accountclient.Client
-	pushClient             pushclient.Client
-	goalPublisher          publisher.Publisher
-	evaluationPublisher    publisher.Publisher
-	userPublisher          publisher.Publisher
-	metricsPublisher       publisher.Publisher
-	segmentUsersCache      cachev3.SegmentUsersCache
-	featuresCache          cachev3.FeaturesCache
-	environmentAPIKeyCache cachev3.EnvironmentAPIKeyCache
-	flightgroup            singleflight.Group
-	opts                   *options
-	logger                 *zap.Logger
+	featureClient               featureclient.Client
+	accountClient               accountclient.Client
+	accountStorage              accstorage.AccountStorage
+	pushClient                  pushclient.Client
+	goalPublisher               publisher.Publisher
+	evaluationPublisher         publisher.Publisher
+	metricsPublisher            publisher.Publisher
+	segmentUsersCache           cachev3.SegmentUsersCache
+	segmentUsersRedisCache      cachev3.SegmentUsersCache
+	featuresCache               cachev3.FeaturesCache
+	featuresRedisCache          cachev3.FeaturesCache
+	holdoutGroupCache           cachev3.HoldoutGroupCache
+	holdoutGroupRedisCache      cachev3.HoldoutGroupCache
+	environmentAPIKeyCache      cachev3.EnvironmentAPIKeyCache
+	environmentAPIKeyRedisCache cachev3.EnvironmentAPIKeyCache
+	flightgroup                 singleflight.Group
+	streamDispatcher            *stream.Dispatcher
+	streamEvalHandler           *stream.EvaluationsHandler
+	opts                        *options
+	logger                      *zap.Logger
 }
 
 func NewGatewayService(
@@ -69,9 +78,11 @@ func NewGatewayService(
 	pushClient pushclient.Client,
 	gp publisher.Publisher,
 	ep publisher.Publisher,
-	up publisher.Publisher,
 	mp publisher.Publisher,
+	accountStorage accstorage.AccountStorage,
 	redisV3Cache cache.MultiGetCache,
+	dispatcher *stream.Dispatcher,
+	sseHeartbeatInterval time.Duration,
 	opts ...Option,
 ) *gatewayService {
 	options := defaultOptions
@@ -81,30 +92,52 @@ func NewGatewayService(
 	if options.metrics != nil {
 		registerMetrics(options.metrics)
 	}
-	return &gatewayService{
-		featureClient:          featureClient,
-		accountClient:          accountClient,
-		pushClient:             pushClient,
-		goalPublisher:          gp,
-		evaluationPublisher:    ep,
-		userPublisher:          up,
-		metricsPublisher:       mp,
-		featuresCache:          cachev3.NewFeaturesCache(redisV3Cache),
-		segmentUsersCache:      cachev3.NewSegmentUsersCache(redisV3Cache),
-		environmentAPIKeyCache: cachev3.NewEnvironmentAPIKeyCache(redisV3Cache),
-		opts:                   &options,
-		logger:                 options.logger.Named("api"),
+	inMemoryCache := options.inMemoryCache
+	if inMemoryCache == nil {
+		inMemoryCache = cachev3.NewInMemoryCache(
+			cachev3.WithEvictionInterval(options.apiKeyMemoryCacheEvictionInterval),
+		)
 	}
+	s := &gatewayService{
+		featureClient:               featureClient,
+		accountClient:               accountClient,
+		accountStorage:              accountStorage,
+		pushClient:                  pushClient,
+		goalPublisher:               gp,
+		evaluationPublisher:         ep,
+		metricsPublisher:            mp,
+		featuresCache:               cachev3.NewFeaturesCache(inMemoryCache, options.featuresMemoryCacheTTL),
+		featuresRedisCache:          cachev3.NewFeaturesCache(redisV3Cache, 0),
+		holdoutGroupCache:           cachev3.NewHoldoutGroupCache(inMemoryCache, options.featuresMemoryCacheTTL),
+		holdoutGroupRedisCache:      cachev3.NewHoldoutGroupCache(redisV3Cache, 0),
+		segmentUsersCache:           cachev3.NewSegmentUsersCache(inMemoryCache, options.segmentUsersMemoryCacheTTL),
+		segmentUsersRedisCache:      cachev3.NewSegmentUsersCache(redisV3Cache, 0),
+		environmentAPIKeyCache:      cachev3.NewEnvironmentAPIKeyCache(inMemoryCache, options.apiKeyMemoryCacheTTL),
+		environmentAPIKeyRedisCache: cachev3.NewEnvironmentAPIKeyCache(redisV3Cache, 0),
+		streamDispatcher:            dispatcher,
+		opts:                        &options,
+		logger:                      options.logger.Named("api"),
+	}
+	s.streamEvalHandler = stream.NewEvaluationsHandler(
+		dispatcher,
+		sseHeartbeatInterval,
+		s.evaluateFeaturesForStream,
+		s.checkRequest,
+		requestTotal,
+		options.logger,
+	)
+	return s
 }
 
 const (
-	Version          = "/v1"
-	Service          = "/gateway"
-	pingAPI          = "/ping"
-	evaluationsAPI   = "/evaluations"
-	evaluationAPI    = "/evaluation"
-	eventAPI         = "/events"
-	authorizationKey = "authorization"
+	Version              = "/v1"
+	Service              = "/gateway"
+	pingAPI              = "/ping"
+	evaluationsAPI       = "/evaluations"
+	evaluationAPI        = "/evaluation"
+	streamEvaluationsAPI = "/stream_evaluations"
+	eventAPI             = "/events"
+	authorizationKey     = "authorization"
 )
 
 var (
@@ -135,6 +168,7 @@ func (s *gatewayService) Register(mux *http.ServeMux) {
 	s.regist(mux, evaluationsAPI, s.getEvaluations)
 	s.regist(mux, evaluationAPI, s.getEvaluation)
 	s.regist(mux, eventAPI, s.registerEvents)
+	s.regist(mux, streamEvaluationsAPI, s.streamEvalHandler.Handle)
 }
 
 func (*gatewayService) regist(mux *http.ServeMux, path string, handler func(http.ResponseWriter, *http.Request)) {
@@ -267,7 +301,9 @@ func (s *gatewayService) getEvaluations(w http.ResponseWriter, req *http.Request
 		)
 		return
 	}
-	ueid := evaluation.UserEvaluationsID(reqBody.User.Id, reqBody.User.Data, features)
+	group := s.liveHoldoutGroup(req.Context(), envAPIKey.Environment.Id)
+	countHoldoutEvaluation(group, reqBody.SourceID.String())
+	ueid := evaluation.UserEvaluationsID(reqBody.User.Id, reqBody.User.Data, features, holdoutGroups(group)...)
 	if reqBody.UserEvaluationsID == ueid {
 		rest.ReturnSuccessResponse(
 			w,
@@ -284,6 +320,7 @@ func (s *gatewayService) getEvaluations(w http.ResponseWriter, req *http.Request
 		features,
 		envAPIKey.Environment.Id,
 		reqBody.Tag,
+		group,
 	)
 	if err != nil {
 		s.logger.Error(
@@ -327,6 +364,7 @@ func (s *gatewayService) getEvaluation(w http.ResponseWriter, req *http.Request)
 		return
 	}
 	fs := s.filterOutArchivedFeatures(f.([]*featureproto.Feature))
+	group := s.liveHoldoutGroup(req.Context(), envAPIKey.Environment.Id)
 	features, err := s.getTargetFeatures(fs, reqBody.FeatureID)
 	if err != nil {
 		rest.ReturnFailureResponse(w, err)
@@ -338,6 +376,7 @@ func (s *gatewayService) getEvaluation(w http.ResponseWriter, req *http.Request)
 		features,
 		envAPIKey.Environment.Id,
 		reqBody.Tag,
+		group,
 	)
 	if err != nil {
 		s.logger.Error(
@@ -363,6 +402,81 @@ func (s *gatewayService) getEvaluation(w http.ResponseWriter, req *http.Request)
 			Evaluation: eval,
 		},
 	)
+}
+
+func (s *gatewayService) evaluateFeaturesForStream(
+	ctx context.Context,
+	user *userproto.User,
+	environmentID, tag string,
+	prevUEID string,
+	evaluatedAt int64,
+	checkUserAttributes bool,
+	snapshot []*featureproto.Feature,
+) (ueid string, evals *featureproto.UserEvaluations, err error) {
+	shared := snapshot
+	if shared == nil {
+		f, e, _ := s.flightgroup.Do(environmentID, func() (interface{}, error) {
+			return s.getFeatures(ctx, environmentID)
+		})
+		if e != nil {
+			return "", nil, e
+		}
+		shared = f.([]*featureproto.Feature)
+	}
+	if len(shared) == 0 {
+		return "", s.emptyUserEvaluations(), nil
+	}
+	group := s.liveHoldoutGroup(ctx, environmentID)
+	grace := int64(0)
+	if s.opts != nil {
+		grace = int64(s.opts.featureFlagDiffGracePeriod / time.Second)
+	}
+	// singleflight and dispatched snapshots share the same slice across callers.
+	// Copy to avoid data races from in-place sort in UserEvaluationsID.
+	features := make([]*featureproto.Feature, len(shared))
+	copy(features, shared)
+
+	evaluator := evaluation.NewEvaluator(
+		evaluation.WithSecondsForAdjustment(grace),
+	)
+
+	// The same process of getting segment users as grpcGatewayService.getSegmentUsersMap()
+	mapIDs := make(map[string]struct{})
+	for _, feat := range features {
+		for _, id := range evaluator.ListSegmentIDs(feat) {
+			mapIDs[id] = struct{}{}
+		}
+	}
+	if group != nil {
+		for _, id := range evaluation.HoldoutSegmentIDs([]*featureproto.HoldoutGroup{group}) {
+			mapIDs[id] = struct{}{}
+		}
+	}
+	segmentUsersMap, segmentsMap, err := s.listSegmentUsers(ctx, user.Id, mapIDs, environmentID)
+	if err != nil {
+		if !isCallerContextErr(err) {
+			s.logger.Error(
+				"Failed to list segments",
+				log.FieldsFromIncomingContext(ctx).AddFields(
+					zap.Error(err),
+					zap.String("environmentID", environmentID),
+				)...,
+			)
+		}
+		return "", nil, err
+	}
+
+	// The stream request cannot signal a user attribute change, so rule-based
+	// flags are re-evaluated on every reconnect initial put.
+	evaluations, err := evaluator.EvaluateFeaturesByEvaluatedAt(
+		features, user, segmentUsersMap, segmentsMap,
+		prevUEID, evaluatedAt, checkUserAttributes, tag, holdoutGroups(group)...,
+	)
+	if err != nil {
+		return "", nil, err
+	}
+	ueid = evaluation.UserEvaluationsID(user.Id, user.Data, features, holdoutGroups(group)...)
+	return ueid, evaluations, nil
 }
 
 func (s *gatewayService) getTargetFeatures(fs []*featureproto.Feature, id string) ([]*featureproto.Feature, error) {
@@ -420,7 +534,7 @@ func (s *gatewayService) checkGetEvaluationsRequest(
 		s.logger.Error("Failed to check GetEvaluations request",
 			zap.Error(err),
 			zap.String("tag", body.Tag),
-			zap.Any("user", body.User),
+			zap.String("userId", body.User.GetId()),
 			zap.Any("sourceId", body.SourceID),
 		)
 		return nil, getEvaluationsRequest{}, err
@@ -429,7 +543,7 @@ func (s *gatewayService) checkGetEvaluationsRequest(
 		s.logger.Error("Failed to validate GetEvaluations request",
 			zap.Error(err),
 			zap.String("tag", body.Tag),
-			zap.Any("user", body.User),
+			zap.String("userId", body.User.GetId()),
 			zap.Any("sourceId", body.SourceID),
 		)
 		return nil, getEvaluationsRequest{}, err
@@ -458,7 +572,7 @@ func (s *gatewayService) checkGetEvaluationRequest(
 		s.logger.Error("Failed to check GetEvaluation request",
 			zap.Error(err),
 			zap.String("tag", body.Tag),
-			zap.Any("user", body.User),
+			zap.String("userId", body.User.GetId()),
 			zap.Any("sourceId", body.SourceId),
 			zap.String("featureId", body.FeatureID),
 		)
@@ -468,7 +582,7 @@ func (s *gatewayService) checkGetEvaluationRequest(
 		s.logger.Error("Failed to validate GetEvaluation request",
 			zap.Error(err),
 			zap.String("tag", body.Tag),
-			zap.Any("user", body.User),
+			zap.String("userId", body.User.GetId()),
 			zap.Any("sourceId", body.SourceId),
 			zap.String("featureId", body.FeatureID),
 		)
@@ -551,8 +665,8 @@ func (s *gatewayService) findEnvironmentAPIKey(
 	if apikey == "" {
 		return nil, errMissingAPIKey
 	}
+	// L1: in-memory cache
 	envAPIKey, err := getEnvironmentAPIKeyFromCache(
-		ctx,
 		apikey,
 		s.environmentAPIKeyCache,
 		callerGatewayService,
@@ -561,8 +675,20 @@ func (s *gatewayService) findEnvironmentAPIKey(
 	if err == nil {
 		return envAPIKey, nil
 	}
+	// L2: Redis cache (kept warm by batch cacher)
+	envAPIKey, err = getEnvironmentAPIKeyFromCache(
+		apikey,
+		s.environmentAPIKeyRedisCache,
+		callerGatewayService,
+		cacheLayerExternal,
+	)
+	if err == nil {
+		putEnvironmentAPIKeyCache(ctx, apikey, envAPIKey, s.environmentAPIKeyCache, s.logger)
+		return envAPIKey, nil
+	}
+	// L3: direct DB query
 	s.logger.Warn(
-		"API key not found in the cache",
+		"API key not found in cache",
 		log.FieldsFromIncomingContext(ctx).AddFields(
 			zap.Error(err),
 			zap.String("apiKey", obfuscateString(apikey, obfuscateAPIKeyLength)),
@@ -571,44 +697,28 @@ func (s *gatewayService) findEnvironmentAPIKey(
 	k, err, _ := s.flightgroup.Do(
 		apikey,
 		func() (interface{}, error) {
-			return s.getEnvironmentAPIKey(
-				ctx,
-				apikey,
-				s.accountClient,
-				s.environmentAPIKeyCache,
-				s.logger,
-			)
+			// Since the Get and List APIs for the API keys are obfuscated,
+			// we need to directly query the database.
+			domainEnvAPIKey, err := s.accountStorage.GetEnvironmentAPIKey(ctx, apikey)
+			if err != nil {
+				if errors.Is(err, accstorage.ErrAPIKeyNotFound) {
+					return nil, errInvalidAPIKey
+				}
+				s.logger.Error(
+					"Failed to get environment APIKey from storage",
+					log.FieldsFromIncomingContext(ctx).AddFields(zap.Error(err))...,
+				)
+				return nil, errInternal
+			}
+			return domainEnvAPIKey.EnvironmentAPIKey, nil
 		},
 	)
 	if err != nil {
 		return nil, err
 	}
 	envAPIKey = k.(*accountproto.EnvironmentAPIKey)
+	putEnvironmentAPIKeyCache(ctx, apikey, envAPIKey, s.environmentAPIKeyCache, s.logger)
 	return envAPIKey, nil
-}
-
-func (s *gatewayService) getEnvironmentAPIKey(
-	ctx context.Context,
-	apiKey string,
-	accountClient accountclient.Client,
-	environmentAPIKeyCache cachev3.EnvironmentAPIKeyCache,
-	logger *zap.Logger,
-) (*accountproto.EnvironmentAPIKey, error) {
-	resp, err := accountClient.GetEnvironmentAPIKey(
-		ctx,
-		&accountproto.GetEnvironmentAPIKeyRequest{ApiKey: apiKey},
-	)
-	if err != nil {
-		if code := status.Code(err); code == codes.NotFound {
-			return nil, errInvalidAPIKey
-		}
-		logger.Error(
-			"Failed to get environment APIKey from account service",
-			log.FieldsFromIncomingContext(ctx).AddFields(zap.Error(err))...,
-		)
-		return nil, errInternal
-	}
-	return resp.EnvironmentApiKey, nil
 }
 
 func (s *gatewayService) evaluateFeatures(
@@ -616,6 +726,7 @@ func (s *gatewayService) evaluateFeatures(
 	user *userproto.User,
 	features []*featureproto.Feature,
 	environmentId, tag string,
+	group *featureproto.HoldoutGroup,
 ) (*featureproto.UserEvaluations, error) {
 	evaluator := evaluation.NewEvaluator()
 	mapIDs := make(map[string]struct{})
@@ -624,7 +735,12 @@ func (s *gatewayService) evaluateFeatures(
 			mapIDs[id] = struct{}{}
 		}
 	}
-	mapSegmentUsers, err := s.listSegmentUsers(ctx, user.Id, mapIDs, environmentId)
+	if group != nil {
+		for _, id := range evaluation.HoldoutSegmentIDs([]*featureproto.HoldoutGroup{group}) {
+			mapIDs[id] = struct{}{}
+		}
+	}
+	mapSegmentUsers, mapSegments, err := s.listSegmentUsers(ctx, user.Id, mapIDs, environmentId)
 	if err != nil {
 		s.logger.Error(
 			"Failed to list segments",
@@ -635,7 +751,9 @@ func (s *gatewayService) evaluateFeatures(
 		)
 		return nil, err
 	}
-	userEvaluations, err := evaluator.EvaluateFeatures(features, user, mapSegmentUsers, tag)
+	userEvaluations, err := evaluator.EvaluateFeatures(
+		features, user, mapSegmentUsers, mapSegments, tag, holdoutGroups(group)...,
+	)
 	if err != nil {
 		s.logger.Error(
 			"Failed to evaluate",
@@ -653,22 +771,28 @@ func (s *gatewayService) listSegmentUsers(
 	userID string,
 	mapSegmentIDs map[string]struct{},
 	environmentId string,
-) (map[string][]*featureproto.SegmentUser, error) {
+) (map[string][]*featureproto.SegmentUser, map[string]*featureproto.Segment, error) {
 	if len(mapSegmentIDs) == 0 {
-		return nil, nil
+		return nil, nil, nil
 	}
 	users := make(map[string][]*featureproto.SegmentUser)
+	segments := make(map[string]*featureproto.Segment)
 	for segmentID := range mapSegmentIDs {
 		s, err, _ := s.flightgroup.Do(s.segmentFlightID(environmentId, segmentID), func() (interface{}, error) {
 			return s.getSegmentUsers(ctx, segmentID, environmentId)
 		})
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
-		segmentUsers := s.([]*featureproto.SegmentUser)
-		users[segmentID] = segmentUsers
+		segmentUsers := s.(*featureproto.SegmentUsers)
+		users[segmentID] = segmentUsers.Users
+		segments[segmentID] = &featureproto.Segment{
+			Id:        segmentID,
+			Rules:     segmentUsers.Rules,
+			UpdatedAt: segmentUsers.UpdatedAt,
+		}
 	}
-	return users, nil
+	return users, segments, nil
 }
 
 func (s *gatewayService) segmentFlightID(environmentId, segmentID string) string {
@@ -678,11 +802,23 @@ func (s *gatewayService) segmentFlightID(environmentId, segmentID string) string
 func (s *gatewayService) getSegmentUsers(
 	ctx context.Context,
 	segmentID, environmentId string,
-) ([]*featureproto.SegmentUser, error) {
-	segmentUsers, err := s.getSegmentUsersFromCache(segmentID, environmentId)
+) (*featureproto.SegmentUsers, error) {
+	// L1: in-memory cache
+	segment, err := s.segmentUsersCache.Get(segmentID, environmentId)
 	if err == nil {
-		return segmentUsers, nil
+		restCacheCounter.WithLabelValues(callerGatewayService, typeSegmentUsers, cacheLayerInMemory, codeHit).Inc()
+		return segment, nil
 	}
+	restCacheCounter.WithLabelValues(callerGatewayService, typeSegmentUsers, cacheLayerInMemory, codeMiss).Inc()
+	// L2: Redis cache (kept warm by batch cacher)
+	segment, err = s.segmentUsersRedisCache.Get(segmentID, environmentId)
+	if err == nil {
+		restCacheCounter.WithLabelValues(callerGatewayService, typeSegmentUsers, cacheLayerExternal, codeHit).Inc()
+		putSegmentUsersCache(ctx, segment, environmentId, s.segmentUsersCache, s.logger)
+		return segment, nil
+	}
+	restCacheCounter.WithLabelValues(callerGatewayService, typeSegmentUsers, cacheLayerExternal, codeMiss).Inc()
+	// L3: feature service (DB)
 	s.logger.Warn(
 		"No cached data for SegmentUsers",
 		log.FieldsFromIncomingContext(ctx).AddFields(
@@ -695,7 +831,7 @@ func (s *gatewayService) getSegmentUsers(
 		SegmentId:     segmentID,
 		EnvironmentId: environmentId,
 	}
-	res, err := s.featureClient.ListSegmentUsers(ctx, req)
+	res, err := s.featureClient.ListSegmentUsers(ctx, req, featureclient.WithMaxSegmentUsersResponse())
 	if err != nil {
 		s.logger.Error(
 			"Failed to retrieve segment users from storage",
@@ -707,27 +843,77 @@ func (s *gatewayService) getSegmentUsers(
 		)
 		return nil, errInternal
 	}
-	return res.Users, nil
-}
-
-func (s *gatewayService) getSegmentUsersFromCache(
-	segmentID, environmentId string,
-) ([]*featureproto.SegmentUser, error) {
-	segment, err := s.segmentUsersCache.Get(segmentID, environmentId)
-	if err == nil {
-		return segment.Users, nil
+	reqGet := &featureproto.GetSegmentRequest{
+		Id:            segmentID,
+		EnvironmentId: environmentId,
 	}
-	return nil, err
+	respGet, err := s.featureClient.GetSegment(ctx, reqGet)
+	if err != nil {
+		if status.Code(err) == codes.NotFound {
+			// Stale reference: the segment was deleted while a flag still
+			// references it. Evaluate with the user list only (no rules),
+			// matching the behavior before rules were delivered.
+			s.logger.Warn(
+				"Segment not found, evaluating without rules",
+				log.FieldsFromIncomingContext(ctx).AddFields(
+					zap.Error(err),
+					zap.String("environmentID", environmentId),
+					zap.String("segmentId", segmentID),
+				)...,
+			)
+			// UpdatedAt is stamped with the current time so the entry passes
+			// the GetSegmentUsers diff filter and long-running server SDKs
+			// converge to the users-only definition on their next poll,
+			// instead of keeping the stale pre-deletion copy (the batch
+			// cacher excludes deleted segments and never rewrites it).
+			segmentUsers := &featureproto.SegmentUsers{
+				SegmentId: segmentID,
+				Users:     res.Users,
+				UpdatedAt: time.Now().Unix(),
+			}
+			putSegmentUsersCache(ctx, segmentUsers, environmentId, s.segmentUsersCache, s.logger)
+			return segmentUsers, nil
+		}
+		s.logger.Error(
+			"Failed to retrieve segment from storage",
+			log.FieldsFromIncomingContext(ctx).AddFields(
+				zap.Error(err),
+				zap.String("environmentID", environmentId),
+				zap.String("segmentId", segmentID),
+			)...,
+		)
+		return nil, errInternal
+	}
+	segmentUsers := &featureproto.SegmentUsers{
+		SegmentId: segmentID,
+		Users:     res.Users,
+		Rules:     respGet.Segment.Rules,
+		UpdatedAt: respGet.Segment.UpdatedAt,
+	}
+	putSegmentUsersCache(ctx, segmentUsers, environmentId, s.segmentUsersCache, s.logger)
+	return segmentUsers, nil
 }
 
 func (s *gatewayService) getFeatures(
 	ctx context.Context,
 	environmentId string,
 ) ([]*featureproto.Feature, error) {
-	fs, err := s.getFeaturesFromCache(ctx, environmentId)
+	// L1: in-memory cache
+	fs, err := s.featuresCache.Get(environmentId)
 	if err == nil {
+		restCacheCounter.WithLabelValues(callerGatewayService, typeFeatures, cacheLayerInMemory, codeHit).Inc()
 		return fs.Features, nil
 	}
+	restCacheCounter.WithLabelValues(callerGatewayService, typeFeatures, cacheLayerInMemory, codeMiss).Inc()
+	// L2: Redis cache (kept warm by batch cacher)
+	fs, err = s.featuresRedisCache.Get(environmentId)
+	if err == nil {
+		restCacheCounter.WithLabelValues(callerGatewayService, typeFeatures, cacheLayerExternal, codeHit).Inc()
+		putFeaturesCache(ctx, fs, environmentId, s.featuresCache, s.logger)
+		return fs.Features, nil
+	}
+	restCacheCounter.WithLabelValues(callerGatewayService, typeFeatures, cacheLayerExternal, codeMiss).Inc()
+	// L3: feature service (DB)
 	s.logger.Warn(
 		"No cached data for Features",
 		log.FieldsFromIncomingContext(ctx).AddFields(
@@ -749,27 +935,23 @@ func (s *gatewayService) getFeatures(
 	return features, nil
 }
 
-func (s *gatewayService) getFeaturesFromCache(
-	ctx context.Context,
-	environmentId string,
-) (*featureproto.Features, error) {
-	features, err := s.featuresCache.Get(environmentId)
-	if err == nil {
-		restCacheCounter.WithLabelValues(callerGatewayService, typeFeatures, cacheLayerExternal, codeHit).Inc()
-		return features, nil
-	}
-	restCacheCounter.WithLabelValues(callerGatewayService, typeFeatures, cacheLayerExternal, codeMiss).Inc()
-	return nil, err
-}
-
 func (s *gatewayService) listFeatures(
 	ctx context.Context,
+	environmentId string,
+) ([]*featureproto.Feature, error) {
+	return ListFeatures(ctx, s.featureClient, environmentId)
+}
+
+// ListFeatures loads the environment's evaluable features from the feature service.
+func ListFeatures(
+	ctx context.Context,
+	featureClient featureclient.Client,
 	environmentId string,
 ) ([]*featureproto.Feature, error) {
 	features := []*featureproto.Feature{}
 	cursor := ""
 	for {
-		resp, err := s.featureClient.ListFeatures(ctx, &featureproto.ListFeaturesRequest{
+		resp, err := featureClient.ListFeatures(ctx, &featureproto.ListFeaturesRequest{
 			PageSize:      listRequestSize,
 			Cursor:        cursor,
 			EnvironmentId: environmentId,
@@ -855,7 +1037,7 @@ func (s *gatewayService) registerEvents(w http.ResponseWriter, req *http.Request
 				}
 				continue
 			}
-			goalAny, err := ptypes.MarshalAny(goal)
+			goalAny, err := anypb.New(goal)
 			if err != nil {
 				restEventCounter.WithLabelValues(callerGatewayService, typeGoal, codeMarshalAnyFailed).Inc()
 				errs[event.ID] = &registerEventsResponseError{
@@ -879,7 +1061,7 @@ func (s *gatewayService) registerEvents(w http.ResponseWriter, req *http.Request
 				}
 				continue
 			}
-			evalAny, err := ptypes.MarshalAny(eval)
+			evalAny, err := anypb.New(eval)
 			if err != nil {
 				restEventCounter.WithLabelValues(callerGatewayService, typeEvaluation, codeMarshalAnyFailed).Inc()
 				errs[event.ID] = &registerEventsResponseError{
@@ -903,7 +1085,7 @@ func (s *gatewayService) registerEvents(w http.ResponseWriter, req *http.Request
 				}
 				continue
 			}
-			metricsAny, err := ptypes.MarshalAny(metrics)
+			metricsAny, err := anypb.New(metrics)
 			if err != nil {
 				restEventCounter.WithLabelValues(callerGatewayService, typeMetrics, codeMarshalAnyFailed).Inc()
 				errs[event.ID] = &registerEventsResponseError{
@@ -925,6 +1107,17 @@ func (s *gatewayService) registerEvents(w http.ResponseWriter, req *http.Request
 			restEventCounter.WithLabelValues(callerGatewayService, typeUnknown, codeInvalidType).Inc()
 			continue
 		}
+	}
+	if p := s.opts.linkedEventPublisher; p != nil {
+		failed := p.Publish(req.Context(), envAPIKey.Environment.Id, goalMessages, evaluationMessages)
+		for id, err := range failed {
+			errs[id] = &registerEventsResponseError{
+				Retriable: !errors.Is(err, publisher.ErrBadMessage),
+				Message:   "Failed to publish event",
+			}
+		}
+		goalMessages = excludeFailed(goalMessages, failed)
+		evaluationMessages = excludeFailed(evaluationMessages, failed)
 	}
 	publish(s.goalPublisher, goalMessages, typeGoal)
 	publish(s.evaluationPublisher, evaluationMessages, typeEvaluation)
@@ -1044,10 +1237,10 @@ func (s *gatewayService) getMetricsEvent(
 			return nil, codeUnmarshalFailed, errUnmarshalFailed
 		}
 		apiID := getApiID(latency.ApiId)
-		eventAny, err = ptypes.MarshalAny(&eventproto.LatencyMetricsEvent{
+		eventAny, err = anypb.New(&eventproto.LatencyMetricsEvent{
 			ApiId:    apiID,
 			Labels:   latency.Labels,
-			Duration: ptypes.DurationProto(latency.Duration),
+			Duration: durationpb.New(latency.Duration),
 		})
 		if err != nil {
 			return nil, codeMarshalAnyFailed, err
@@ -1065,7 +1258,7 @@ func (s *gatewayService) getMetricsEvent(
 			return nil, codeUnmarshalFailed, errUnmarshalFailed
 		}
 		apiID := getApiID(size.ApiId)
-		eventAny, err = ptypes.MarshalAny(&eventproto.SizeMetricsEvent{
+		eventAny, err = anypb.New(&eventproto.SizeMetricsEvent{
 			ApiId:    apiID,
 			Labels:   size.Labels,
 			SizeByte: size.SizeByte,
@@ -1085,7 +1278,7 @@ func (s *gatewayService) getMetricsEvent(
 			)
 			return nil, codeUnmarshalFailed, errUnmarshalFailed
 		}
-		eventAny, err = ptypes.MarshalAny(&eventproto.TimeoutErrorMetricsEvent{
+		eventAny, err = anypb.New(&eventproto.TimeoutErrorMetricsEvent{
 			ApiId:  timeout.ApiId,
 			Labels: timeout.Labels,
 		})
@@ -1104,7 +1297,7 @@ func (s *gatewayService) getMetricsEvent(
 			)
 			return nil, codeUnmarshalFailed, errUnmarshalFailed
 		}
-		eventAny, err = ptypes.MarshalAny(&eventproto.InternalErrorMetricsEvent{
+		eventAny, err = anypb.New(&eventproto.InternalErrorMetricsEvent{
 			ApiId:  internal.ApiId,
 			Labels: internal.Labels,
 		})
@@ -1123,7 +1316,7 @@ func (s *gatewayService) getMetricsEvent(
 			)
 			return nil, codeUnmarshalFailed, errUnmarshalFailed
 		}
-		eventAny, err = ptypes.MarshalAny(&eventproto.NetworkErrorMetricsEvent{
+		eventAny, err = anypb.New(&eventproto.NetworkErrorMetricsEvent{
 			ApiId:  network.ApiId,
 			Labels: network.Labels,
 		})
@@ -1142,7 +1335,7 @@ func (s *gatewayService) getMetricsEvent(
 			)
 			return nil, codeUnmarshalFailed, errUnmarshalFailed
 		}
-		eventAny, err = ptypes.MarshalAny(&eventproto.InternalErrorMetricsEvent{
+		eventAny, err = anypb.New(&eventproto.InternalErrorMetricsEvent{
 			ApiId:  internalSdk.ApiId,
 			Labels: internalSdk.Labels,
 		})

@@ -35,32 +35,53 @@ import (
 	bkterr "github.com/bucketeer-io/bucketeer/v2/pkg/error"
 	experimentclientmock "github.com/bucketeer-io/bucketeer/v2/pkg/experiment/client/mock"
 	featureclientmock "github.com/bucketeer-io/bucketeer/v2/pkg/feature/client/mock"
+	ftdomain "github.com/bucketeer-io/bucketeer/v2/pkg/feature/domain"
 	mockFeatureStorage "github.com/bucketeer-io/bucketeer/v2/pkg/feature/storage/v2/mock"
 	mockOpsCountStorage "github.com/bucketeer-io/bucketeer/v2/pkg/opsevent/storage/v2/mock"
 	publishermock "github.com/bucketeer-io/bucketeer/v2/pkg/pubsub/publisher/mock"
 	"github.com/bucketeer-io/bucketeer/v2/pkg/rpc"
 	"github.com/bucketeer-io/bucketeer/v2/pkg/storage"
-	"github.com/bucketeer-io/bucketeer/v2/pkg/storage/v2/mysql"
-	mysqlmock "github.com/bucketeer-io/bucketeer/v2/pkg/storage/v2/mysql/mock"
+	dbmock "github.com/bucketeer-io/bucketeer/v2/pkg/storage/v2/database/mock"
 	"github.com/bucketeer-io/bucketeer/v2/pkg/token"
 	accountproto "github.com/bucketeer-io/bucketeer/v2/proto/account"
 	autoopsproto "github.com/bucketeer-io/bucketeer/v2/proto/autoops"
+	eventproto "github.com/bucketeer-io/bucketeer/v2/proto/event/domain"
 	experimentproto "github.com/bucketeer-io/bucketeer/v2/proto/experiment"
+	featureproto "github.com/bucketeer-io/bucketeer/v2/proto/feature"
 )
+
+// errPublish is returned by the publisher mock to simulate a publish failure
+// after the transaction has committed.
+var errPublish = bkterr.NewErrorInternal(bkterr.AutoopsPackageName, "publish error")
+
+// errStorage is returned by storage mocks to simulate a failed write inside
+// the transaction.
+var errStorage = bkterr.NewErrorInternal(bkterr.AutoopsPackageName, "storage error")
+
+// errCommit simulates a transaction that fails to commit after the callback succeeded.
+var errCommit = bkterr.NewErrorInternal(bkterr.AutoopsPackageName, "commit error")
 
 func TestNewAutoOpsService(t *testing.T) {
 	t.Parallel()
 	mockController := gomock.NewController(t)
 	defer mockController.Finish()
-	mysqlClientMock := mysqlmock.NewMockClient(mockController)
+	dbClientMock := dbmock.NewMockClient(mockController)
 	featureClientMock := featureclientmock.NewMockClient(mockController)
 	experimentClientMock := experimentclientmock.NewMockClient(mockController)
 	accountClientMock := accountclientmock.NewMockClient(mockController)
 	authClientMock := authclientmock.NewMockClient(mockController)
 	p := publishermock.NewMockPublisher(mockController)
 	logger := zap.NewNop()
+	featureStorageMock := mockFeatureStorage.NewMockFeatureStorage(mockController)
+	opsCountStorageMock := mockOpsCountStorage.NewMockOpsCountStorage(mockController)
+	autoOpsStorageMock := mockAutoOpsStorage.NewMockAutoOpsRuleStorage(mockController)
+	prStorageMock := mockAutoOpsStorage.NewMockProgressiveRolloutStorage(mockController)
 	s := NewAutoOpsService(
-		mysqlClientMock,
+		dbClientMock,
+		autoOpsStorageMock,
+		prStorageMock,
+		opsCountStorageMock,
+		featureStorageMock,
 		featureClientMock,
 		experimentClientMock,
 		accountClientMock,
@@ -323,15 +344,86 @@ func TestCreateAutoOpsRuleMySQL(t *testing.T) {
 			expectedErr: api.NewGRPCStatus(bkterr.NewErrorInternal(bkterr.AutoopsPackageName, "error")).Err(),
 		},
 		{
+			desc: "err: storage write fails, event is not published",
+			setup: func(s *AutoOpsService) {
+				s.dbClient.(*dbmock.MockClient).EXPECT().RunInTransactionV2(
+					gomock.Any(), gomock.Any(),
+				).DoAndReturn(func(ctx context.Context, fn func(ctx context.Context) error) error {
+					return fn(ctx)
+				})
+				s.autoOpsStorage.(*mockAutoOpsStorage.MockAutoOpsRuleStorage).EXPECT().CreateAutoOpsRule(
+					gomock.Any(), gomock.Any(), gomock.Any(),
+				).Return(errStorage)
+				// Publish must not be called because the transaction is rolled back
+			},
+			req: &autoopsproto.CreateAutoOpsRuleRequest{
+				FeatureId: "fid",
+				OpsType:   autoopsproto.OpsType_SCHEDULE,
+				DatetimeClauses: []*autoopsproto.DatetimeClause{
+					{Time: time.Now().AddDate(0, 0, 1).Unix(), ActionType: autoopsproto.ActionType_ENABLE},
+				},
+			},
+			expectedErr: api.NewGRPCStatus(errStorage).Err(),
+		},
+		{
+			desc: "err: commit fails, event is not published",
+			setup: func(s *AutoOpsService) {
+				s.dbClient.(*dbmock.MockClient).EXPECT().RunInTransactionV2(
+					gomock.Any(), gomock.Any(),
+				).DoAndReturn(func(ctx context.Context, fn func(ctx context.Context) error) error {
+					if err := fn(ctx); err != nil {
+						return err
+					}
+					return errCommit
+				})
+				s.autoOpsStorage.(*mockAutoOpsStorage.MockAutoOpsRuleStorage).EXPECT().CreateAutoOpsRule(
+					gomock.Any(), gomock.Any(), gomock.Any(),
+				).Return(nil)
+				// Publish must not be called because the commit failed
+			},
+			req: &autoopsproto.CreateAutoOpsRuleRequest{
+				FeatureId: "fid",
+				OpsType:   autoopsproto.OpsType_SCHEDULE,
+				DatetimeClauses: []*autoopsproto.DatetimeClause{
+					{Time: time.Now().AddDate(0, 0, 1).Unix(), ActionType: autoopsproto.ActionType_ENABLE},
+				},
+			},
+			expectedErr: api.NewGRPCStatus(errCommit).Err(),
+		},
+		{
+			desc: "err: publish fails after commit",
+			setup: func(s *AutoOpsService) {
+				s.dbClient.(*dbmock.MockClient).EXPECT().RunInTransactionV2(
+					gomock.Any(), gomock.Any(),
+				).DoAndReturn(func(ctx context.Context, fn func(ctx context.Context) error) error {
+					return fn(ctx)
+				})
+				s.autoOpsStorage.(*mockAutoOpsStorage.MockAutoOpsRuleStorage).EXPECT().CreateAutoOpsRule(
+					gomock.Any(), gomock.Any(), gomock.Any(),
+				).Return(nil)
+				s.publisher.(*publishermock.MockPublisher).EXPECT().Publish(
+					gomock.Any(), gomock.Any(),
+				).Return(errPublish).Times(1)
+			},
+			req: &autoopsproto.CreateAutoOpsRuleRequest{
+				FeatureId: "fid",
+				OpsType:   autoopsproto.OpsType_SCHEDULE,
+				DatetimeClauses: []*autoopsproto.DatetimeClause{
+					{Time: time.Now().AddDate(0, 0, 1).Unix(), ActionType: autoopsproto.ActionType_ENABLE},
+				},
+			},
+			expectedErr: statusInternal.Err(),
+		},
+		{
 			desc: "success event rate",
 			setup: func(s *AutoOpsService) {
 				s.experimentClient.(*experimentclientmock.MockClient).EXPECT().GetGoal(
 					gomock.Any(), gomock.Any(),
 				).Return(&experimentproto.GetGoalResponse{}, nil)
-				s.mysqlClient.(*mysqlmock.MockClient).EXPECT().RunInTransactionV2(
+				s.dbClient.(*dbmock.MockClient).EXPECT().RunInTransactionV2(
 					gomock.Any(), gomock.Any(),
-				).Do(func(ctx context.Context, fn func(ctx context.Context, tx mysql.Transaction) error) {
-					_ = fn(ctx, nil)
+				).Do(func(ctx context.Context, fn func(ctx context.Context) error) {
+					_ = fn(ctx)
 				}).Return(nil)
 				s.publisher.(*publishermock.MockPublisher).EXPECT().Publish(
 					gomock.Any(), gomock.Any(),
@@ -359,10 +451,10 @@ func TestCreateAutoOpsRuleMySQL(t *testing.T) {
 		{
 			desc: "success schedule",
 			setup: func(s *AutoOpsService) {
-				s.mysqlClient.(*mysqlmock.MockClient).EXPECT().RunInTransactionV2(
+				s.dbClient.(*dbmock.MockClient).EXPECT().RunInTransactionV2(
 					gomock.Any(), gomock.Any(),
-				).Do(func(ctx context.Context, fn func(ctx context.Context, tx mysql.Transaction) error) {
-					_ = fn(ctx, nil)
+				).Do(func(ctx context.Context, fn func(ctx context.Context) error) {
+					_ = fn(ctx)
 				}).Return(nil)
 				s.publisher.(*publishermock.MockPublisher).EXPECT().Publish(
 					gomock.Any(), gomock.Any(),
@@ -402,6 +494,7 @@ func TestUpdateAutoOpsRuleMySQL(t *testing.T) {
 	ctx = metadata.NewIncomingContext(ctx, metadata.MD{
 		"accept-language": []string{"ja"},
 	})
+	selfMatchTime := time.Date(2030, 1, 1, 0, 0, 0, 0, time.UTC).Unix()
 	patterns := []struct {
 		desc        string
 		setup       func(*AutoOpsService)
@@ -560,6 +653,149 @@ func TestUpdateAutoOpsRuleMySQL(t *testing.T) {
 			expectedErr: statusDatetimeClauseDuplicateTime.Err(),
 		},
 		{
+			desc: "err: storage write fails, event is not published",
+			setup: func(s *AutoOpsService) {
+				existingClause, _ := anypb.New(&autoopsproto.DatetimeClause{
+					Time:       selfMatchTime,
+					ActionType: autoopsproto.ActionType_ENABLE,
+				})
+				s.autoOpsStorage.(*mockAutoOpsStorage.MockAutoOpsRuleStorage).EXPECT().GetAutoOpsRule(
+					gomock.Any(), gomock.Any(), gomock.All(),
+				).Return(&domain.AutoOpsRule{
+					AutoOpsRule: &autoopsproto.AutoOpsRule{
+						Id:            "aid1",
+						OpsType:       autoopsproto.OpsType_SCHEDULE,
+						AutoOpsStatus: autoopsproto.AutoOpsStatus_RUNNING,
+						Deleted:       false,
+						Clauses: []*autoopsproto.Clause{
+							{Id: "cid1", ActionType: autoopsproto.ActionType_ENABLE, Clause: existingClause},
+						}},
+				}, nil)
+				s.dbClient.(*dbmock.MockClient).EXPECT().RunInTransactionV2(
+					gomock.Any(), gomock.Any(),
+				).DoAndReturn(func(ctx context.Context, fn func(ctx context.Context) error) error {
+					return fn(ctx)
+				})
+				s.autoOpsStorage.(*mockAutoOpsStorage.MockAutoOpsRuleStorage).EXPECT().UpdateAutoOpsRule(
+					gomock.Any(), gomock.Any(), gomock.Any(),
+				).Return(errStorage)
+				// Publish must not be called because the transaction is rolled back
+			},
+			req: &autoopsproto.UpdateAutoOpsRuleRequest{
+				Id:            "aid1",
+				EnvironmentId: "ns0",
+				DatetimeClauseChanges: []*autoopsproto.DatetimeClauseChange{
+					{
+						Id: "cid1",
+						Clause: &autoopsproto.DatetimeClause{
+							ActionType: autoopsproto.ActionType_DISABLE,
+							Time:       selfMatchTime,
+						},
+						ChangeType: autoopsproto.ChangeType_UPDATE,
+					},
+				},
+			},
+			expected:    nil,
+			expectedErr: api.NewGRPCStatus(errStorage).Err(),
+		},
+		{
+			desc: "err: commit fails, event is not published",
+			setup: func(s *AutoOpsService) {
+				existingClause, _ := anypb.New(&autoopsproto.DatetimeClause{
+					Time:       selfMatchTime,
+					ActionType: autoopsproto.ActionType_ENABLE,
+				})
+				s.autoOpsStorage.(*mockAutoOpsStorage.MockAutoOpsRuleStorage).EXPECT().GetAutoOpsRule(
+					gomock.Any(), gomock.Any(), gomock.All(),
+				).Return(&domain.AutoOpsRule{
+					AutoOpsRule: &autoopsproto.AutoOpsRule{
+						Id:            "aid1",
+						OpsType:       autoopsproto.OpsType_SCHEDULE,
+						AutoOpsStatus: autoopsproto.AutoOpsStatus_RUNNING,
+						Deleted:       false,
+						Clauses: []*autoopsproto.Clause{
+							{Id: "cid1", ActionType: autoopsproto.ActionType_ENABLE, Clause: existingClause},
+						}},
+				}, nil)
+				s.dbClient.(*dbmock.MockClient).EXPECT().RunInTransactionV2(
+					gomock.Any(), gomock.Any(),
+				).DoAndReturn(func(ctx context.Context, fn func(ctx context.Context) error) error {
+					if err := fn(ctx); err != nil {
+						return err
+					}
+					return errCommit
+				})
+				s.autoOpsStorage.(*mockAutoOpsStorage.MockAutoOpsRuleStorage).EXPECT().UpdateAutoOpsRule(
+					gomock.Any(), gomock.Any(), gomock.Any(),
+				).Return(nil)
+				// Publish must not be called because the commit failed
+			},
+			req: &autoopsproto.UpdateAutoOpsRuleRequest{
+				Id:            "aid1",
+				EnvironmentId: "ns0",
+				DatetimeClauseChanges: []*autoopsproto.DatetimeClauseChange{
+					{
+						Id: "cid1",
+						Clause: &autoopsproto.DatetimeClause{
+							ActionType: autoopsproto.ActionType_DISABLE,
+							Time:       selfMatchTime,
+						},
+						ChangeType: autoopsproto.ChangeType_UPDATE,
+					},
+				},
+			},
+			expected:    nil,
+			expectedErr: api.NewGRPCStatus(errCommit).Err(),
+		},
+		{
+			desc: "err: publish fails after commit",
+			setup: func(s *AutoOpsService) {
+				existingClause, _ := anypb.New(&autoopsproto.DatetimeClause{
+					Time:       selfMatchTime,
+					ActionType: autoopsproto.ActionType_ENABLE,
+				})
+				s.autoOpsStorage.(*mockAutoOpsStorage.MockAutoOpsRuleStorage).EXPECT().GetAutoOpsRule(
+					gomock.Any(), gomock.Any(), gomock.All(),
+				).Return(&domain.AutoOpsRule{
+					AutoOpsRule: &autoopsproto.AutoOpsRule{
+						Id:            "aid1",
+						OpsType:       autoopsproto.OpsType_SCHEDULE,
+						AutoOpsStatus: autoopsproto.AutoOpsStatus_RUNNING,
+						Deleted:       false,
+						Clauses: []*autoopsproto.Clause{
+							{Id: "cid1", ActionType: autoopsproto.ActionType_ENABLE, Clause: existingClause},
+						}},
+				}, nil)
+				s.dbClient.(*dbmock.MockClient).EXPECT().RunInTransactionV2(
+					gomock.Any(), gomock.Any(),
+				).DoAndReturn(func(ctx context.Context, fn func(ctx context.Context) error) error {
+					return fn(ctx)
+				})
+				s.autoOpsStorage.(*mockAutoOpsStorage.MockAutoOpsRuleStorage).EXPECT().UpdateAutoOpsRule(
+					gomock.Any(), gomock.Any(), gomock.Any(),
+				).Return(nil)
+				s.publisher.(*publishermock.MockPublisher).EXPECT().Publish(
+					gomock.Any(), gomock.Any(),
+				).Return(errPublish).Times(1)
+			},
+			req: &autoopsproto.UpdateAutoOpsRuleRequest{
+				Id:            "aid1",
+				EnvironmentId: "ns0",
+				DatetimeClauseChanges: []*autoopsproto.DatetimeClauseChange{
+					{
+						Id: "cid1",
+						Clause: &autoopsproto.DatetimeClause{
+							ActionType: autoopsproto.ActionType_DISABLE,
+							Time:       selfMatchTime,
+						},
+						ChangeType: autoopsproto.ChangeType_UPDATE,
+					},
+				},
+			},
+			expected:    nil,
+			expectedErr: statusInternal.Err(),
+		},
+		{
 			desc: "success",
 			setup: func(s *AutoOpsService) {
 				s.autoOpsStorage.(*mockAutoOpsStorage.MockAutoOpsRuleStorage).EXPECT().GetAutoOpsRule(
@@ -575,14 +811,14 @@ func TestUpdateAutoOpsRuleMySQL(t *testing.T) {
 							{Id: "cid2", ActionType: autoopsproto.ActionType_ENABLE, Clause: &anypb.Any{}},
 						}},
 				}, nil)
-				s.mysqlClient.(*mysqlmock.MockClient).EXPECT().RunInTransactionV2(
+				s.dbClient.(*dbmock.MockClient).EXPECT().RunInTransactionV2(
 					gomock.Any(), gomock.Any(),
-				).Do(func(ctx context.Context, fn func(ctx context.Context, tx mysql.Transaction) error) {
-					_ = fn(ctx, nil)
+				).Do(func(ctx context.Context, fn func(ctx context.Context) error) {
+					_ = fn(ctx)
 				}).Return(nil)
 				s.publisher.(*publishermock.MockPublisher).EXPECT().Publish(
 					gomock.Any(), gomock.Any(),
-				).Return(nil).AnyTimes()
+				).Return(nil).Times(1)
 				s.autoOpsStorage.(*mockAutoOpsStorage.MockAutoOpsRuleStorage).EXPECT().UpdateAutoOpsRule(
 					gomock.Any(), gomock.Any(), gomock.Any(),
 				).Return(nil)
@@ -609,6 +845,54 @@ func TestUpdateAutoOpsRuleMySQL(t *testing.T) {
 					{
 						Id:         "cid",
 						ChangeType: autoopsproto.ChangeType_DELETE,
+					},
+				},
+			},
+			expected:    &autoopsproto.UpdateAutoOpsRuleResponse{},
+			expectedErr: nil,
+		},
+		{
+			desc: "success: UPDATE clause with same time does not trigger self-duplicate",
+			setup: func(s *AutoOpsService) {
+				existingClause, _ := anypb.New(&autoopsproto.DatetimeClause{
+					Time:       selfMatchTime,
+					ActionType: autoopsproto.ActionType_ENABLE,
+				})
+				s.autoOpsStorage.(*mockAutoOpsStorage.MockAutoOpsRuleStorage).EXPECT().GetAutoOpsRule(
+					gomock.Any(), gomock.Any(), gomock.All(),
+				).Return(&domain.AutoOpsRule{
+					AutoOpsRule: &autoopsproto.AutoOpsRule{
+						Id:            "aid1",
+						OpsType:       autoopsproto.OpsType_SCHEDULE,
+						AutoOpsStatus: autoopsproto.AutoOpsStatus_RUNNING,
+						Deleted:       false,
+						Clauses: []*autoopsproto.Clause{
+							{Id: "cid1", ActionType: autoopsproto.ActionType_ENABLE, Clause: existingClause},
+						}},
+				}, nil)
+				s.dbClient.(*dbmock.MockClient).EXPECT().RunInTransactionV2(
+					gomock.Any(), gomock.Any(),
+				).Do(func(ctx context.Context, fn func(ctx context.Context) error) {
+					_ = fn(ctx)
+				}).Return(nil)
+				s.publisher.(*publishermock.MockPublisher).EXPECT().Publish(
+					gomock.Any(), gomock.Any(),
+				).Return(nil).Times(1)
+				s.autoOpsStorage.(*mockAutoOpsStorage.MockAutoOpsRuleStorage).EXPECT().UpdateAutoOpsRule(
+					gomock.Any(), gomock.Any(), gomock.Any(),
+				).Return(nil)
+			},
+			req: &autoopsproto.UpdateAutoOpsRuleRequest{
+				Id:            "aid1",
+				EnvironmentId: "ns0",
+				DatetimeClauseChanges: []*autoopsproto.DatetimeClauseChange{
+					{
+						Id: "cid1",
+						Clause: &autoopsproto.DatetimeClause{
+							ActionType: autoopsproto.ActionType_DISABLE,
+							Time:       selfMatchTime,
+						},
+						ChangeType: autoopsproto.ChangeType_UPDATE,
 					},
 				},
 			},
@@ -649,6 +933,77 @@ func TestStopAutoOpsRuleMySQL(t *testing.T) {
 			expectedErr: statusAutoOpsRuleIDRequired.Err(),
 		},
 		{
+			desc: "err: storage write fails, event is not published",
+			setup: func(s *AutoOpsService) {
+				s.autoOpsStorage.(*mockAutoOpsStorage.MockAutoOpsRuleStorage).EXPECT().GetAutoOpsRule(
+					gomock.Any(), gomock.Any(), gomock.Any(),
+				).Return(newRunningScheduleRule(), nil)
+				s.dbClient.(*dbmock.MockClient).EXPECT().RunInTransactionV2(
+					gomock.Any(), gomock.Any(),
+				).DoAndReturn(func(ctx context.Context, fn func(ctx context.Context) error) error {
+					return fn(ctx)
+				})
+				s.autoOpsStorage.(*mockAutoOpsStorage.MockAutoOpsRuleStorage).EXPECT().UpdateAutoOpsRule(
+					gomock.Any(), gomock.Any(), gomock.Any(),
+				).Return(errStorage)
+				// Publish must not be called because the transaction is rolled back
+			},
+			req: &autoopsproto.StopAutoOpsRuleRequest{
+				Id:            "aid1",
+				EnvironmentId: "ns0",
+			},
+			expectedErr: errStorage,
+		},
+		{
+			desc: "err: commit fails, event is not published",
+			setup: func(s *AutoOpsService) {
+				s.autoOpsStorage.(*mockAutoOpsStorage.MockAutoOpsRuleStorage).EXPECT().GetAutoOpsRule(
+					gomock.Any(), gomock.Any(), gomock.Any(),
+				).Return(newRunningScheduleRule(), nil)
+				s.dbClient.(*dbmock.MockClient).EXPECT().RunInTransactionV2(
+					gomock.Any(), gomock.Any(),
+				).DoAndReturn(func(ctx context.Context, fn func(ctx context.Context) error) error {
+					if err := fn(ctx); err != nil {
+						return err
+					}
+					return errCommit
+				})
+				s.autoOpsStorage.(*mockAutoOpsStorage.MockAutoOpsRuleStorage).EXPECT().UpdateAutoOpsRule(
+					gomock.Any(), gomock.Any(), gomock.Any(),
+				).Return(nil)
+				// Publish must not be called because the commit failed
+			},
+			req: &autoopsproto.StopAutoOpsRuleRequest{
+				Id:            "aid1",
+				EnvironmentId: "ns0",
+			},
+			expectedErr: errCommit,
+		},
+		{
+			desc: "err: publish fails after commit",
+			setup: func(s *AutoOpsService) {
+				s.autoOpsStorage.(*mockAutoOpsStorage.MockAutoOpsRuleStorage).EXPECT().GetAutoOpsRule(
+					gomock.Any(), gomock.Any(), gomock.Any(),
+				).Return(newRunningScheduleRule(), nil)
+				s.dbClient.(*dbmock.MockClient).EXPECT().RunInTransactionV2(
+					gomock.Any(), gomock.Any(),
+				).DoAndReturn(func(ctx context.Context, fn func(ctx context.Context) error) error {
+					return fn(ctx)
+				})
+				s.autoOpsStorage.(*mockAutoOpsStorage.MockAutoOpsRuleStorage).EXPECT().UpdateAutoOpsRule(
+					gomock.Any(), gomock.Any(), gomock.Any(),
+				).Return(nil)
+				s.publisher.(*publishermock.MockPublisher).EXPECT().Publish(
+					gomock.Any(), gomock.Any(),
+				).Return(errPublish).Times(1)
+			},
+			req: &autoopsproto.StopAutoOpsRuleRequest{
+				Id:            "aid1",
+				EnvironmentId: "ns0",
+			},
+			expectedErr: statusInternal.Err(),
+		},
+		{
 			desc: "success",
 			setup: func(s *AutoOpsService) {
 				s.autoOpsStorage.(*mockAutoOpsStorage.MockAutoOpsRuleStorage).EXPECT().GetAutoOpsRule(
@@ -659,10 +1014,10 @@ func TestStopAutoOpsRuleMySQL(t *testing.T) {
 							{Id: "cid", ActionType: autoopsproto.ActionType_ENABLE, Clause: &anypb.Any{}},
 						}},
 				}, nil)
-				s.mysqlClient.(*mysqlmock.MockClient).EXPECT().RunInTransactionV2(
+				s.dbClient.(*dbmock.MockClient).EXPECT().RunInTransactionV2(
 					gomock.Any(), gomock.Any(),
-				).Do(func(ctx context.Context, fn func(ctx context.Context, tx mysql.Transaction) error) {
-					_ = fn(ctx, nil)
+				).Do(func(ctx context.Context, fn func(ctx context.Context) error) {
+					_ = fn(ctx)
 				}).Return(nil)
 				s.publisher.(*publishermock.MockPublisher).EXPECT().Publish(
 					gomock.Any(), gomock.Any(),
@@ -711,6 +1066,77 @@ func TestDeleteAutoOpsRuleMySQL(t *testing.T) {
 			expectedErr: statusAutoOpsRuleIDRequired.Err(),
 		},
 		{
+			desc: "err: storage write fails, event is not published",
+			setup: func(s *AutoOpsService) {
+				s.autoOpsStorage.(*mockAutoOpsStorage.MockAutoOpsRuleStorage).EXPECT().GetAutoOpsRule(
+					gomock.Any(), gomock.Any(), gomock.Any(),
+				).Return(newRunningScheduleRule(), nil)
+				s.dbClient.(*dbmock.MockClient).EXPECT().RunInTransactionV2(
+					gomock.Any(), gomock.Any(),
+				).DoAndReturn(func(ctx context.Context, fn func(ctx context.Context) error) error {
+					return fn(ctx)
+				})
+				s.autoOpsStorage.(*mockAutoOpsStorage.MockAutoOpsRuleStorage).EXPECT().UpdateAutoOpsRule(
+					gomock.Any(), gomock.Any(), gomock.Any(),
+				).Return(errStorage)
+				// Publish must not be called because the transaction is rolled back
+			},
+			req: &autoopsproto.DeleteAutoOpsRuleRequest{
+				Id:            "aid1",
+				EnvironmentId: "ns0",
+			},
+			expectedErr: api.NewGRPCStatus(errStorage).Err(),
+		},
+		{
+			desc: "err: commit fails, event is not published",
+			setup: func(s *AutoOpsService) {
+				s.autoOpsStorage.(*mockAutoOpsStorage.MockAutoOpsRuleStorage).EXPECT().GetAutoOpsRule(
+					gomock.Any(), gomock.Any(), gomock.Any(),
+				).Return(newRunningScheduleRule(), nil)
+				s.dbClient.(*dbmock.MockClient).EXPECT().RunInTransactionV2(
+					gomock.Any(), gomock.Any(),
+				).DoAndReturn(func(ctx context.Context, fn func(ctx context.Context) error) error {
+					if err := fn(ctx); err != nil {
+						return err
+					}
+					return errCommit
+				})
+				s.autoOpsStorage.(*mockAutoOpsStorage.MockAutoOpsRuleStorage).EXPECT().UpdateAutoOpsRule(
+					gomock.Any(), gomock.Any(), gomock.Any(),
+				).Return(nil)
+				// Publish must not be called because the commit failed
+			},
+			req: &autoopsproto.DeleteAutoOpsRuleRequest{
+				Id:            "aid1",
+				EnvironmentId: "ns0",
+			},
+			expectedErr: api.NewGRPCStatus(errCommit).Err(),
+		},
+		{
+			desc: "err: publish fails after commit",
+			setup: func(s *AutoOpsService) {
+				s.autoOpsStorage.(*mockAutoOpsStorage.MockAutoOpsRuleStorage).EXPECT().GetAutoOpsRule(
+					gomock.Any(), gomock.Any(), gomock.Any(),
+				).Return(newRunningScheduleRule(), nil)
+				s.dbClient.(*dbmock.MockClient).EXPECT().RunInTransactionV2(
+					gomock.Any(), gomock.Any(),
+				).DoAndReturn(func(ctx context.Context, fn func(ctx context.Context) error) error {
+					return fn(ctx)
+				})
+				s.autoOpsStorage.(*mockAutoOpsStorage.MockAutoOpsRuleStorage).EXPECT().UpdateAutoOpsRule(
+					gomock.Any(), gomock.Any(), gomock.Any(),
+				).Return(nil)
+				s.publisher.(*publishermock.MockPublisher).EXPECT().Publish(
+					gomock.Any(), gomock.Any(),
+				).Return(errPublish).Times(1)
+			},
+			req: &autoopsproto.DeleteAutoOpsRuleRequest{
+				Id:            "aid1",
+				EnvironmentId: "ns0",
+			},
+			expectedErr: statusInternal.Err(),
+		},
+		{
 			desc: "success",
 			setup: func(s *AutoOpsService) {
 				s.autoOpsStorage.(*mockAutoOpsStorage.MockAutoOpsRuleStorage).EXPECT().GetAutoOpsRule(
@@ -721,10 +1147,10 @@ func TestDeleteAutoOpsRuleMySQL(t *testing.T) {
 							{Id: "cid", ActionType: autoopsproto.ActionType_ENABLE, Clause: &anypb.Any{}},
 						}},
 				}, nil)
-				s.mysqlClient.(*mysqlmock.MockClient).EXPECT().RunInTransactionV2(
+				s.dbClient.(*dbmock.MockClient).EXPECT().RunInTransactionV2(
 					gomock.Any(), gomock.Any(),
-				).Do(func(ctx context.Context, fn func(ctx context.Context, tx mysql.Transaction) error) {
-					_ = fn(ctx, nil)
+				).Do(func(ctx context.Context, fn func(ctx context.Context) error) {
+					_ = fn(ctx)
 				}).Return(nil)
 				s.publisher.(*publishermock.MockPublisher).EXPECT().Publish(
 					gomock.Any(), gomock.Any(),
@@ -872,6 +1298,17 @@ func TestListAutoOpsRulesMySQL(t *testing.T) {
 			expectedErr: statusPermissionDenied.Err(),
 		},
 		{
+			desc:    "err: InvalidCursor",
+			service: createAutoOpsService(mockController),
+			setup: func(s *AutoOpsService) {
+				s.autoOpsStorage.(*mockAutoOpsStorage.MockAutoOpsRuleStorage).EXPECT().ListAutoOpsRules(
+					gomock.Any(), gomock.Any(),
+				).Return(nil, 0, v2ao.ErrInvalidCursor)
+			},
+			req:         &autoopsproto.ListAutoOpsRulesRequest{EnvironmentId: "ns0", Cursor: "invalid"},
+			expectedErr: statusInvalidCursor.Err(),
+		},
+		{
 			desc:    "success with viewer",
 			service: createServiceWithGetAccountByEnvironmentMock(mockController, accountproto.AccountV2_Role_Organization_MEMBER, accountproto.AccountV2_Role_Environment_VIEWER),
 			setup: func(s *AutoOpsService) {
@@ -996,20 +1433,236 @@ func TestExecuteAutoOpsRuleMySQL(t *testing.T) {
 			expectedErr: statusAutoOpsRuleNotFound.Err(),
 		},
 		{
-			desc: "success",
+			desc: "err: storage write fails, events are not published",
 			setup: func(s *AutoOpsService) {
-				s.mysqlClient.(*mysqlmock.MockClient).EXPECT().RunInTransactionV2(
-					gomock.Any(), gomock.Any(),
-				).Return(nil)
-
 				s.autoOpsStorage.(*mockAutoOpsStorage.MockAutoOpsRuleStorage).EXPECT().GetAutoOpsRule(
 					gomock.Any(), gomock.Any(), gomock.Any(),
-				).Return(&domain.AutoOpsRule{
-					AutoOpsRule: &autoopsproto.AutoOpsRule{
-						Id: "aid1", OpsType: autoopsproto.OpsType_SCHEDULE, AutoOpsStatus: autoopsproto.AutoOpsStatus_RUNNING, Deleted: false, Clauses: []*autoopsproto.Clause{
-							{Id: "testClauseId", ActionType: autoopsproto.ActionType_ENABLE, Clause: &anypb.Any{}},
-						}},
-				}, nil).AnyTimes()
+				).Return(newExecutableEnableRule(), nil).AnyTimes()
+				s.dbClient.(*dbmock.MockClient).EXPECT().RunInTransactionV2(
+					gomock.Any(), gomock.Any(),
+				).DoAndReturn(func(ctx context.Context, fn func(ctx context.Context) error) error {
+					return fn(ctx)
+				})
+				s.featureStorage.(*mockFeatureStorage.MockFeatureStorage).EXPECT().GetFeatureForUpdate(
+					gomock.Any(), "fid", "ns0",
+				).Return(newDisabledFeature(), nil)
+				s.featureStorage.(*mockFeatureStorage.MockFeatureStorage).EXPECT().UpdateFeature(
+					gomock.Any(), gomock.Any(), "ns0",
+				).Return(nil)
+				s.autoOpsStorage.(*mockAutoOpsStorage.MockAutoOpsRuleStorage).EXPECT().UpdateAutoOpsRule(
+					gomock.Any(), gomock.Any(), "ns0",
+				).Return(errStorage)
+				// Publish must not be called because the transaction is rolled back
+			},
+			req: &autoopsproto.ExecuteAutoOpsRequest{
+				Id:            "aid1",
+				EnvironmentId: "ns0",
+				ClauseId:      "testClauseId",
+			},
+			expectedErr: api.NewGRPCStatus(errStorage).Err(),
+		},
+		{
+			desc: "err: commit fails, events are not published",
+			setup: func(s *AutoOpsService) {
+				s.autoOpsStorage.(*mockAutoOpsStorage.MockAutoOpsRuleStorage).EXPECT().GetAutoOpsRule(
+					gomock.Any(), gomock.Any(), gomock.Any(),
+				).Return(newExecutableEnableRule(), nil).AnyTimes()
+				s.dbClient.(*dbmock.MockClient).EXPECT().RunInTransactionV2(
+					gomock.Any(), gomock.Any(),
+				).DoAndReturn(func(ctx context.Context, fn func(ctx context.Context) error) error {
+					if err := fn(ctx); err != nil {
+						return err
+					}
+					return errCommit
+				})
+				s.featureStorage.(*mockFeatureStorage.MockFeatureStorage).EXPECT().GetFeatureForUpdate(
+					gomock.Any(), "fid", "ns0",
+				).Return(newDisabledFeature(), nil)
+				s.featureStorage.(*mockFeatureStorage.MockFeatureStorage).EXPECT().UpdateFeature(
+					gomock.Any(), gomock.Any(), "ns0",
+				).Return(nil)
+				s.autoOpsStorage.(*mockAutoOpsStorage.MockAutoOpsRuleStorage).EXPECT().UpdateAutoOpsRule(
+					gomock.Any(), gomock.Any(), "ns0",
+				).Return(nil)
+				// Publish must not be called because the commit failed
+			},
+			req: &autoopsproto.ExecuteAutoOpsRequest{
+				Id:            "aid1",
+				EnvironmentId: "ns0",
+				ClauseId:      "testClauseId",
+			},
+			expectedErr: api.NewGRPCStatus(errCommit).Err(),
+		},
+		{
+			desc: "err: publish fails after commit",
+			setup: func(s *AutoOpsService) {
+				s.autoOpsStorage.(*mockAutoOpsStorage.MockAutoOpsRuleStorage).EXPECT().GetAutoOpsRule(
+					gomock.Any(), gomock.Any(), gomock.Any(),
+				).Return(newExecutableEnableRule(), nil).AnyTimes()
+				s.dbClient.(*dbmock.MockClient).EXPECT().RunInTransactionV2(
+					gomock.Any(), gomock.Any(),
+				).DoAndReturn(func(ctx context.Context, fn func(ctx context.Context) error) error {
+					return fn(ctx)
+				})
+				s.featureStorage.(*mockFeatureStorage.MockFeatureStorage).EXPECT().GetFeatureForUpdate(
+					gomock.Any(), "fid", "ns0",
+				).Return(newDisabledFeature(), nil)
+				s.featureStorage.(*mockFeatureStorage.MockFeatureStorage).EXPECT().UpdateFeature(
+					gomock.Any(), gomock.Any(), "ns0",
+				).Return(nil)
+				s.autoOpsStorage.(*mockAutoOpsStorage.MockAutoOpsRuleStorage).EXPECT().UpdateAutoOpsRule(
+					gomock.Any(), gomock.Any(), "ns0",
+				).Return(nil)
+				// The feature publish fails, but the rule event is still attempted
+				// because both changes are already committed.
+				gomock.InOrder(
+					s.publisher.(*publishermock.MockPublisher).EXPECT().Publish(
+						gomock.Any(), eventOfType(eventproto.Event_FEATURE_ENABLED),
+					).Return(errPublish).Times(1),
+					s.publisher.(*publishermock.MockPublisher).EXPECT().Publish(
+						gomock.Any(), eventOfType(eventproto.Event_AUTOOPS_RULE_OPS_STATUS_CHANGED),
+					).Return(nil).Times(1),
+				)
+			},
+			req: &autoopsproto.ExecuteAutoOpsRequest{
+				Id:            "aid1",
+				EnvironmentId: "ns0",
+				ClauseId:      "testClauseId",
+			},
+			expectedErr: errors.Join(statusInternal.Err()),
+		},
+		{
+			desc: "err: every publish fails after commit, all errors are returned",
+			setup: func(s *AutoOpsService) {
+				s.autoOpsStorage.(*mockAutoOpsStorage.MockAutoOpsRuleStorage).EXPECT().GetAutoOpsRule(
+					gomock.Any(), gomock.Any(), gomock.Any(),
+				).Return(newExecutableEnableRule(), nil).AnyTimes()
+				s.dbClient.(*dbmock.MockClient).EXPECT().RunInTransactionV2(
+					gomock.Any(), gomock.Any(),
+				).DoAndReturn(func(ctx context.Context, fn func(ctx context.Context) error) error {
+					return fn(ctx)
+				})
+				s.featureStorage.(*mockFeatureStorage.MockFeatureStorage).EXPECT().GetFeatureForUpdate(
+					gomock.Any(), "fid", "ns0",
+				).Return(newDisabledFeature(), nil)
+				s.featureStorage.(*mockFeatureStorage.MockFeatureStorage).EXPECT().UpdateFeature(
+					gomock.Any(), gomock.Any(), "ns0",
+				).Return(nil)
+				s.autoOpsStorage.(*mockAutoOpsStorage.MockAutoOpsRuleStorage).EXPECT().UpdateAutoOpsRule(
+					gomock.Any(), gomock.Any(), "ns0",
+				).Return(nil)
+				// Both publishes fail; both errors are logged and returned together.
+				gomock.InOrder(
+					s.publisher.(*publishermock.MockPublisher).EXPECT().Publish(
+						gomock.Any(), eventOfType(eventproto.Event_FEATURE_ENABLED),
+					).Return(errPublish).Times(1),
+					s.publisher.(*publishermock.MockPublisher).EXPECT().Publish(
+						gomock.Any(), eventOfType(eventproto.Event_AUTOOPS_RULE_OPS_STATUS_CHANGED),
+					).Return(errPublish).Times(1),
+				)
+			},
+			req: &autoopsproto.ExecuteAutoOpsRequest{
+				Id:            "aid1",
+				EnvironmentId: "ns0",
+				ClauseId:      "testClauseId",
+			},
+			expectedErr: errors.Join(
+				statusInternal.Err(),
+				statusInternal.Err(),
+			),
+		},
+		{
+			desc: "success: feature event and rule event are published after commit",
+			setup: func(s *AutoOpsService) {
+				s.autoOpsStorage.(*mockAutoOpsStorage.MockAutoOpsRuleStorage).EXPECT().GetAutoOpsRule(
+					gomock.Any(), gomock.Any(), gomock.Any(),
+				).Return(newExecutableEnableRule(), nil).AnyTimes()
+				s.dbClient.(*dbmock.MockClient).EXPECT().RunInTransactionV2(
+					gomock.Any(), gomock.Any(),
+				).DoAndReturn(func(ctx context.Context, fn func(ctx context.Context) error) error {
+					return fn(ctx)
+				})
+				s.featureStorage.(*mockFeatureStorage.MockFeatureStorage).EXPECT().GetFeatureForUpdate(
+					gomock.Any(), "fid", "ns0",
+				).Return(newDisabledFeature(), nil)
+				s.featureStorage.(*mockFeatureStorage.MockFeatureStorage).EXPECT().UpdateFeature(
+					gomock.Any(), gomock.Any(), "ns0",
+				).Return(nil)
+				s.autoOpsStorage.(*mockAutoOpsStorage.MockAutoOpsRuleStorage).EXPECT().UpdateAutoOpsRule(
+					gomock.Any(), gomock.Any(), "ns0",
+				).Return(nil)
+				// Both events are published after the commit, feature event first
+				gomock.InOrder(
+					s.publisher.(*publishermock.MockPublisher).EXPECT().Publish(
+						gomock.Any(), eventOfType(eventproto.Event_FEATURE_ENABLED),
+					).Return(nil),
+					s.publisher.(*publishermock.MockPublisher).EXPECT().Publish(
+						gomock.Any(), eventOfType(eventproto.Event_AUTOOPS_RULE_OPS_STATUS_CHANGED),
+					).Return(nil),
+				)
+			},
+			req: &autoopsproto.ExecuteAutoOpsRequest{
+				Id:            "aid1",
+				EnvironmentId: "ns0",
+				ClauseId:      "testClauseId",
+			},
+			expectedErr: nil,
+		},
+		{
+			desc: "success: feature already enabled, only the rule event is published",
+			setup: func(s *AutoOpsService) {
+				s.autoOpsStorage.(*mockAutoOpsStorage.MockAutoOpsRuleStorage).EXPECT().GetAutoOpsRule(
+					gomock.Any(), gomock.Any(), gomock.Any(),
+				).Return(newExecutableEnableRule(), nil).AnyTimes()
+				s.dbClient.(*dbmock.MockClient).EXPECT().RunInTransactionV2(
+					gomock.Any(), gomock.Any(),
+				).DoAndReturn(func(ctx context.Context, fn func(ctx context.Context) error) error {
+					return fn(ctx)
+				})
+				feature := newDisabledFeature()
+				feature.Enabled = true
+				s.featureStorage.(*mockFeatureStorage.MockFeatureStorage).EXPECT().GetFeatureForUpdate(
+					gomock.Any(), "fid", "ns0",
+				).Return(feature, nil)
+				// No UpdateFeature call: the flag did not change
+				s.autoOpsStorage.(*mockAutoOpsStorage.MockAutoOpsRuleStorage).EXPECT().UpdateAutoOpsRule(
+					gomock.Any(), gomock.Any(), "ns0",
+				).Return(nil)
+				s.publisher.(*publishermock.MockPublisher).EXPECT().Publish(
+					gomock.Any(), eventOfType(eventproto.Event_AUTOOPS_RULE_OPS_STATUS_CHANGED),
+				).Return(nil).Times(1)
+			},
+			req: &autoopsproto.ExecuteAutoOpsRequest{
+				Id:            "aid1",
+				EnvironmentId: "ns0",
+				ClauseId:      "testClauseId",
+			},
+			expectedErr: nil,
+		},
+		{
+			desc: "success: no rows affected, only the feature event is published",
+			setup: func(s *AutoOpsService) {
+				s.autoOpsStorage.(*mockAutoOpsStorage.MockAutoOpsRuleStorage).EXPECT().GetAutoOpsRule(
+					gomock.Any(), gomock.Any(), gomock.Any(),
+				).Return(newExecutableEnableRule(), nil).AnyTimes()
+				s.dbClient.(*dbmock.MockClient).EXPECT().RunInTransactionV2(
+					gomock.Any(), gomock.Any(),
+				).DoAndReturn(func(ctx context.Context, fn func(ctx context.Context) error) error {
+					return fn(ctx)
+				})
+				s.featureStorage.(*mockFeatureStorage.MockFeatureStorage).EXPECT().GetFeatureForUpdate(
+					gomock.Any(), "fid", "ns0",
+				).Return(newDisabledFeature(), nil)
+				s.featureStorage.(*mockFeatureStorage.MockFeatureStorage).EXPECT().UpdateFeature(
+					gomock.Any(), gomock.Any(), "ns0",
+				).Return(nil)
+				// The rule row is not updated, but the feature change is committed
+				s.autoOpsStorage.(*mockAutoOpsStorage.MockAutoOpsRuleStorage).EXPECT().UpdateAutoOpsRule(
+					gomock.Any(), gomock.Any(), "ns0",
+				).Return(v2ao.ErrAutoOpsRuleUnexpectedAffectedRows)
+				s.publisher.(*publishermock.MockPublisher).EXPECT().Publish(
+					gomock.Any(), eventOfType(eventproto.Event_FEATURE_ENABLED),
+				).Return(nil).Times(1)
 			},
 			req: &autoopsproto.ExecuteAutoOpsRequest{
 				Id:            "aid1",
@@ -1085,7 +1738,6 @@ func TestExistGoal(t *testing.T) {
 }
 
 func createAutoOpsService(c *gomock.Controller) *AutoOpsService {
-	mysqlClientMock := mysqlmock.NewMockClient(c)
 	featureClientMock := featureclientmock.NewMockClient(c)
 	accountClientMock := accountclientmock.NewMockClient(c)
 	ar := &accountproto.GetAccountV2ByEnvironmentIDResponse{
@@ -1110,7 +1762,7 @@ func createAutoOpsService(c *gomock.Controller) *AutoOpsService {
 	p := publishermock.NewMockPublisher(c)
 	logger := zap.NewNop()
 	return &AutoOpsService{
-		mysqlClient:      mysqlClientMock,
+		dbClient:         dbmock.NewMockClient(c),
 		featureStorage:   mockFeatureStorage.NewMockFeatureStorage(c),
 		autoOpsStorage:   mockAutoOpsStorage.NewMockAutoOpsRuleStorage(c),
 		prStorage:        mockAutoOpsStorage.NewMockProgressiveRolloutStorage(c),
@@ -1127,8 +1779,73 @@ func createAutoOpsService(c *gomock.Controller) *AutoOpsService {
 	}
 }
 
+// newRunningScheduleRule returns a fresh running schedule rule for handlers
+// that read and update a rule inside the transaction.
+func newRunningScheduleRule() *domain.AutoOpsRule {
+	return &domain.AutoOpsRule{
+		AutoOpsRule: &autoopsproto.AutoOpsRule{
+			Id:            "aid1",
+			OpsType:       autoopsproto.OpsType_SCHEDULE,
+			AutoOpsStatus: autoopsproto.AutoOpsStatus_RUNNING,
+			Deleted:       false,
+			Clauses: []*autoopsproto.Clause{
+				{Id: "cid", ActionType: autoopsproto.ActionType_ENABLE, Clause: &anypb.Any{}},
+			},
+		},
+	}
+}
+
+// newExecutableEnableRule returns a fresh rule with one unexecuted ENABLE
+// clause, as expected by the ExecuteAutoOps tests.
+func newExecutableEnableRule() *domain.AutoOpsRule {
+	return &domain.AutoOpsRule{
+		AutoOpsRule: &autoopsproto.AutoOpsRule{
+			Id:            "aid1",
+			FeatureId:     "fid",
+			OpsType:       autoopsproto.OpsType_SCHEDULE,
+			AutoOpsStatus: autoopsproto.AutoOpsStatus_RUNNING,
+			Deleted:       false,
+			Clauses: []*autoopsproto.Clause{
+				{Id: "testClauseId", ActionType: autoopsproto.ActionType_ENABLE, Clause: &anypb.Any{}},
+			},
+		},
+	}
+}
+
+// newDisabledFeature returns a fresh disabled feature that an ENABLE
+// operation can turn on.
+func newDisabledFeature() *ftdomain.Feature {
+	return &ftdomain.Feature{Feature: &featureproto.Feature{
+		Id:      "fid",
+		Enabled: false,
+		Version: 1,
+		Variations: []*featureproto.Variation{
+			{Id: "vid-1", Value: "true", Name: "variation-1"},
+			{Id: "vid-2", Value: "false", Name: "variation-2"},
+		},
+		OffVariation: "vid-2",
+	}}
+}
+
+// eventTypeMatcher matches a published *eventproto.Event by its type.
+type eventTypeMatcher struct {
+	eventType eventproto.Event_Type
+}
+
+func eventOfType(eventType eventproto.Event_Type) gomock.Matcher {
+	return eventTypeMatcher{eventType: eventType}
+}
+
+func (m eventTypeMatcher) Matches(x interface{}) bool {
+	event, ok := x.(*eventproto.Event)
+	return ok && event.Type == m.eventType
+}
+
+func (m eventTypeMatcher) String() string {
+	return "is a domain event of type " + m.eventType.String()
+}
+
 func createServiceWithGetAccountByEnvironmentMock(c *gomock.Controller, ro accountproto.AccountV2_Role_Organization, re accountproto.AccountV2_Role_Environment) *AutoOpsService {
-	mysqlClientMock := mysqlmock.NewMockClient(c)
 	featureClientMock := featureclientmock.NewMockClient(c)
 	accountClientMock := accountclientmock.NewMockClient(c)
 	ar := &accountproto.GetAccountV2ByEnvironmentIDResponse{
@@ -1149,7 +1866,7 @@ func createServiceWithGetAccountByEnvironmentMock(c *gomock.Controller, ro accou
 	p := publishermock.NewMockPublisher(c)
 	logger := zap.NewNop()
 	return &AutoOpsService{
-		mysqlClient:      mysqlClientMock,
+		dbClient:         dbmock.NewMockClient(c),
 		autoOpsStorage:   mockAutoOpsStorage.NewMockAutoOpsRuleStorage(c),
 		prStorage:        mockAutoOpsStorage.NewMockProgressiveRolloutStorage(c),
 		opsCountStorage:  mockOpsCountStorage.NewMockOpsCountStorage(c),
@@ -1190,4 +1907,645 @@ func createContextWithTokenRoleOwner(t *testing.T) context.Context {
 	}
 	ctx := context.TODO()
 	return context.WithValue(ctx, rpc.AccessTokenKey, token)
+}
+
+func TestValidateDatetimeClause(t *testing.T) {
+	t.Parallel()
+	mockController := gomock.NewController(t)
+	defer mockController.Finish()
+
+	patterns := []struct {
+		desc        string
+		clause      *autoopsproto.DatetimeClause
+		expectedErr error
+	}{
+		{
+			desc: "success: one-time with future time",
+			clause: &autoopsproto.DatetimeClause{
+				Time:       time.Now().Add(24 * time.Hour).Unix(),
+				ActionType: autoopsproto.ActionType_ENABLE,
+			},
+			expectedErr: nil,
+		},
+		{
+			desc: "err: one-time with past time",
+			clause: &autoopsproto.DatetimeClause{
+				Time:       time.Now().Add(-1 * time.Hour).Unix(),
+				ActionType: autoopsproto.ActionType_ENABLE,
+			},
+			expectedErr: statusDatetimeClauseInvalidTime.Err(),
+		},
+		{
+			desc: "err: unknown action type",
+			clause: &autoopsproto.DatetimeClause{
+				Time:       time.Now().Add(24 * time.Hour).Unix(),
+				ActionType: autoopsproto.ActionType_UNKNOWN,
+			},
+			expectedErr: statusIncompatibleOpsType.Err(),
+		},
+		{
+			desc: "success: recurring with valid time-of-day",
+			clause: &autoopsproto.DatetimeClause{
+				Time:       36000, // 10:00 AM
+				ActionType: autoopsproto.ActionType_ENABLE,
+				Recurrence: &autoopsproto.RecurrenceRule{
+					Frequency:  autoopsproto.RecurrenceRule_WEEKLY,
+					DaysOfWeek: []int32{1},
+					Timezone:   "Asia/Tokyo",
+					StartDate:  time.Now().Add(24 * time.Hour).Unix(),
+				},
+			},
+			expectedErr: nil,
+		},
+		{
+			desc: "err: recurring with invalid time-of-day (>= 86400)",
+			clause: &autoopsproto.DatetimeClause{
+				Time:       86400,
+				ActionType: autoopsproto.ActionType_ENABLE,
+				Recurrence: &autoopsproto.RecurrenceRule{
+					Frequency:  autoopsproto.RecurrenceRule_WEEKLY,
+					DaysOfWeek: []int32{1},
+					Timezone:   "Asia/Tokyo",
+					StartDate:  time.Now().Add(24 * time.Hour).Unix(),
+				},
+			},
+			expectedErr: statusDatetimeClauseInvalidTimeOfDay.Err(),
+		},
+		{
+			desc: "err: recurring with negative time",
+			clause: &autoopsproto.DatetimeClause{
+				Time:       -1,
+				ActionType: autoopsproto.ActionType_ENABLE,
+				Recurrence: &autoopsproto.RecurrenceRule{
+					Frequency:  autoopsproto.RecurrenceRule_WEEKLY,
+					DaysOfWeek: []int32{1},
+					Timezone:   "Asia/Tokyo",
+					StartDate:  time.Now().Add(24 * time.Hour).Unix(),
+				},
+			},
+			expectedErr: statusDatetimeClauseInvalidTimeOfDay.Err(),
+		},
+	}
+
+	for _, p := range patterns {
+		t.Run(p.desc, func(t *testing.T) {
+			s := createAutoOpsService(mockController)
+			err := s.validateDatetimeClause(p.clause)
+			assert.Equal(t, p.expectedErr, err)
+		})
+	}
+}
+
+func TestValidateRecurrenceRule(t *testing.T) {
+	t.Parallel()
+	mockController := gomock.NewController(t)
+	defer mockController.Finish()
+
+	patterns := []struct {
+		desc        string
+		recurrence  *autoopsproto.RecurrenceRule
+		expectedErr error
+	}{
+		{
+			desc:        "success: nil recurrence",
+			recurrence:  nil,
+			expectedErr: nil,
+		},
+		{
+			desc: "success: ONCE frequency",
+			recurrence: &autoopsproto.RecurrenceRule{
+				Frequency: autoopsproto.RecurrenceRule_ONCE,
+			},
+			expectedErr: nil,
+		},
+		{
+			desc: "err: FREQUENCY_UNSPECIFIED",
+			recurrence: &autoopsproto.RecurrenceRule{
+				Frequency: autoopsproto.RecurrenceRule_FREQUENCY_UNSPECIFIED,
+			},
+			expectedErr: statusInvalidRecurrenceFrequency.Err(),
+		},
+		{
+			desc: "err: missing timezone",
+			recurrence: &autoopsproto.RecurrenceRule{
+				Frequency: autoopsproto.RecurrenceRule_DAILY,
+				StartDate: time.Now().Add(24 * time.Hour).Unix(),
+			},
+			expectedErr: statusRecurrenceTimezoneRequired.Err(),
+		},
+		{
+			desc: "err: invalid timezone",
+			recurrence: &autoopsproto.RecurrenceRule{
+				Frequency: autoopsproto.RecurrenceRule_DAILY,
+				Timezone:  "Invalid/Timezone",
+				StartDate: time.Now().Add(24 * time.Hour).Unix(),
+			},
+			expectedErr: statusInvalidRecurrenceTimezone.Err(),
+		},
+		{
+			desc: "err: missing start date",
+			recurrence: &autoopsproto.RecurrenceRule{
+				Frequency: autoopsproto.RecurrenceRule_DAILY,
+				Timezone:  "UTC",
+			},
+			expectedErr: statusRecurrenceStartDateRequired.Err(),
+		},
+		{
+			desc: "err: end date before start date",
+			recurrence: &autoopsproto.RecurrenceRule{
+				Frequency: autoopsproto.RecurrenceRule_DAILY,
+				Timezone:  "UTC",
+				StartDate: time.Now().Add(48 * time.Hour).Unix(),
+				EndDate:   time.Now().Add(24 * time.Hour).Unix(),
+			},
+			expectedErr: statusRecurrenceEndDateMustBeAfterStart.Err(),
+		},
+		{
+			desc: "err: negative max occurrences",
+			recurrence: &autoopsproto.RecurrenceRule{
+				Frequency:      autoopsproto.RecurrenceRule_DAILY,
+				Timezone:       "UTC",
+				StartDate:      time.Now().Add(24 * time.Hour).Unix(),
+				MaxOccurrences: -1,
+			},
+			expectedErr: statusRecurrenceMaxOccurrencesInvalid.Err(),
+		},
+		{
+			desc: "success: valid weekly",
+			recurrence: &autoopsproto.RecurrenceRule{
+				Frequency:  autoopsproto.RecurrenceRule_WEEKLY,
+				DaysOfWeek: []int32{1, 5},
+				Timezone:   "Asia/Tokyo",
+				StartDate:  time.Now().Add(24 * time.Hour).Unix(),
+			},
+			expectedErr: nil,
+		},
+		{
+			desc: "err: weekly without days",
+			recurrence: &autoopsproto.RecurrenceRule{
+				Frequency: autoopsproto.RecurrenceRule_WEEKLY,
+				Timezone:  "UTC",
+				StartDate: time.Now().Add(24 * time.Hour).Unix(),
+			},
+			expectedErr: statusRecurrenceDaysOfWeekRequired.Err(),
+		},
+		{
+			desc: "err: weekly with invalid day (7)",
+			recurrence: &autoopsproto.RecurrenceRule{
+				Frequency:  autoopsproto.RecurrenceRule_WEEKLY,
+				DaysOfWeek: []int32{1, 7},
+				Timezone:   "UTC",
+				StartDate:  time.Now().Add(24 * time.Hour).Unix(),
+			},
+			expectedErr: statusRecurrenceDaysOfWeekInvalid.Err(),
+		},
+		{
+			desc: "success: valid monthly",
+			recurrence: &autoopsproto.RecurrenceRule{
+				Frequency:  autoopsproto.RecurrenceRule_MONTHLY,
+				DayOfMonth: 15,
+				Timezone:   "UTC",
+				StartDate:  time.Now().Add(24 * time.Hour).Unix(),
+			},
+			expectedErr: nil,
+		},
+		{
+			desc: "err: monthly with invalid day (0)",
+			recurrence: &autoopsproto.RecurrenceRule{
+				Frequency:  autoopsproto.RecurrenceRule_MONTHLY,
+				DayOfMonth: 0,
+				Timezone:   "UTC",
+				StartDate:  time.Now().Add(24 * time.Hour).Unix(),
+			},
+			expectedErr: statusRecurrenceDayOfMonthInvalid.Err(),
+		},
+		{
+			desc: "err: monthly with invalid day (32)",
+			recurrence: &autoopsproto.RecurrenceRule{
+				Frequency:  autoopsproto.RecurrenceRule_MONTHLY,
+				DayOfMonth: 32,
+				Timezone:   "UTC",
+				StartDate:  time.Now().Add(24 * time.Hour).Unix(),
+			},
+			expectedErr: statusRecurrenceDayOfMonthInvalid.Err(),
+		},
+		{
+			desc: "success: valid daily",
+			recurrence: &autoopsproto.RecurrenceRule{
+				Frequency: autoopsproto.RecurrenceRule_DAILY,
+				Timezone:  "America/New_York",
+				StartDate: time.Now().Add(24 * time.Hour).Unix(),
+			},
+			expectedErr: nil,
+		},
+		{
+			desc: "err: unsupported frequency value",
+			recurrence: &autoopsproto.RecurrenceRule{
+				Frequency: autoopsproto.RecurrenceRule_Frequency(99),
+				Timezone:  "UTC",
+				StartDate: time.Now().Add(24 * time.Hour).Unix(),
+			},
+			expectedErr: statusInvalidRecurrenceFrequency.Err(),
+		},
+	}
+
+	for _, p := range patterns {
+		t.Run(p.desc, func(t *testing.T) {
+			s := createAutoOpsService(mockController)
+			err := s.validateRecurrenceRule(p.recurrence)
+			assert.Equal(t, p.expectedErr, err)
+		})
+	}
+}
+
+func TestValidateDatetimeClauses(t *testing.T) {
+	t.Parallel()
+	mockController := gomock.NewController(t)
+	defer mockController.Finish()
+
+	patterns := []struct {
+		desc        string
+		clauses     []*autoopsproto.DatetimeClause
+		expectedErr error
+	}{
+		{
+			desc: "success: two recurring clauses same time, different days",
+			clauses: []*autoopsproto.DatetimeClause{
+				{
+					Time:       36000,
+					ActionType: autoopsproto.ActionType_ENABLE,
+					Recurrence: &autoopsproto.RecurrenceRule{
+						Frequency:  autoopsproto.RecurrenceRule_WEEKLY,
+						DaysOfWeek: []int32{1},
+						Timezone:   "UTC",
+						StartDate:  time.Now().Add(24 * time.Hour).Unix(),
+					},
+				},
+				{
+					Time:       36000,
+					ActionType: autoopsproto.ActionType_DISABLE,
+					Recurrence: &autoopsproto.RecurrenceRule{
+						Frequency:  autoopsproto.RecurrenceRule_WEEKLY,
+						DaysOfWeek: []int32{5},
+						Timezone:   "UTC",
+						StartDate:  time.Now().Add(24 * time.Hour).Unix(),
+					},
+				},
+			},
+			expectedErr: nil,
+		},
+		{
+			desc: "err: two recurring clauses same time and same days",
+			clauses: []*autoopsproto.DatetimeClause{
+				{
+					Time:       36000,
+					ActionType: autoopsproto.ActionType_ENABLE,
+					Recurrence: &autoopsproto.RecurrenceRule{
+						Frequency:  autoopsproto.RecurrenceRule_WEEKLY,
+						DaysOfWeek: []int32{1},
+						Timezone:   "UTC",
+						StartDate:  time.Now().Add(24 * time.Hour).Unix(),
+					},
+				},
+				{
+					Time:       36000,
+					ActionType: autoopsproto.ActionType_ENABLE,
+					Recurrence: &autoopsproto.RecurrenceRule{
+						Frequency:  autoopsproto.RecurrenceRule_WEEKLY,
+						DaysOfWeek: []int32{1},
+						Timezone:   "UTC",
+						StartDate:  time.Now().Add(24 * time.Hour).Unix(),
+					},
+				},
+			},
+			expectedErr: statusDatetimeClauseDuplicateTime.Err(),
+		},
+		{
+			desc: "err: two one-time clauses same time",
+			clauses: func() []*autoopsproto.DatetimeClause {
+				sameTime := time.Date(2030, 6, 15, 12, 0, 0, 0, time.UTC).Unix()
+				return []*autoopsproto.DatetimeClause{
+					{
+						Time:       sameTime,
+						ActionType: autoopsproto.ActionType_ENABLE,
+					},
+					{
+						Time:       sameTime,
+						ActionType: autoopsproto.ActionType_DISABLE,
+					},
+				}
+			}(),
+			expectedErr: statusDatetimeClauseDuplicateTime.Err(),
+		},
+		{
+			desc: "success: two one-time clauses different times",
+			clauses: []*autoopsproto.DatetimeClause{
+				{
+					Time:       time.Now().Add(24 * time.Hour).Unix(),
+					ActionType: autoopsproto.ActionType_ENABLE,
+				},
+				{
+					Time:       time.Now().Add(48 * time.Hour).Unix(),
+					ActionType: autoopsproto.ActionType_DISABLE,
+				},
+			},
+			expectedErr: nil,
+		},
+		{
+			desc: "success: recurring daily and recurring weekly, same time",
+			clauses: []*autoopsproto.DatetimeClause{
+				{
+					Time:       36000,
+					ActionType: autoopsproto.ActionType_ENABLE,
+					Recurrence: &autoopsproto.RecurrenceRule{
+						Frequency: autoopsproto.RecurrenceRule_DAILY,
+						Timezone:  "UTC",
+						StartDate: time.Now().Add(24 * time.Hour).Unix(),
+					},
+				},
+				{
+					Time:       36000,
+					ActionType: autoopsproto.ActionType_ENABLE,
+					Recurrence: &autoopsproto.RecurrenceRule{
+						Frequency:  autoopsproto.RecurrenceRule_WEEKLY,
+						DaysOfWeek: []int32{1},
+						Timezone:   "UTC",
+						StartDate:  time.Now().Add(24 * time.Hour).Unix(),
+					},
+				},
+			},
+			expectedErr: nil,
+		},
+		{
+			desc: "err: weekly duplicates with reversed DaysOfWeek order",
+			clauses: []*autoopsproto.DatetimeClause{
+				{
+					Time:       36000,
+					ActionType: autoopsproto.ActionType_ENABLE,
+					Recurrence: &autoopsproto.RecurrenceRule{
+						Frequency:  autoopsproto.RecurrenceRule_WEEKLY,
+						DaysOfWeek: []int32{1, 5},
+						Timezone:   "UTC",
+						StartDate:  time.Now().Add(24 * time.Hour).Unix(),
+					},
+				},
+				{
+					Time:       36000,
+					ActionType: autoopsproto.ActionType_ENABLE,
+					Recurrence: &autoopsproto.RecurrenceRule{
+						Frequency:  autoopsproto.RecurrenceRule_WEEKLY,
+						DaysOfWeek: []int32{5, 1},
+						Timezone:   "UTC",
+						StartDate:  time.Now().Add(24 * time.Hour).Unix(),
+					},
+				},
+			},
+			expectedErr: statusDatetimeClauseDuplicateTime.Err(),
+		},
+		{
+			desc: "err: weekly duplicates differing only in irrelevant DayOfMonth",
+			clauses: []*autoopsproto.DatetimeClause{
+				{
+					Time:       36000,
+					ActionType: autoopsproto.ActionType_ENABLE,
+					Recurrence: &autoopsproto.RecurrenceRule{
+						Frequency:  autoopsproto.RecurrenceRule_WEEKLY,
+						DaysOfWeek: []int32{1},
+						DayOfMonth: 0,
+						Timezone:   "UTC",
+						StartDate:  time.Now().Add(24 * time.Hour).Unix(),
+					},
+				},
+				{
+					Time:       36000,
+					ActionType: autoopsproto.ActionType_ENABLE,
+					Recurrence: &autoopsproto.RecurrenceRule{
+						Frequency:  autoopsproto.RecurrenceRule_WEEKLY,
+						DaysOfWeek: []int32{1},
+						DayOfMonth: 15,
+						Timezone:   "UTC",
+						StartDate:  time.Now().Add(24 * time.Hour).Unix(),
+					},
+				},
+			},
+			expectedErr: statusDatetimeClauseDuplicateTime.Err(),
+		},
+		{
+			desc: "err: same time and pattern with different action types are duplicates",
+			clauses: []*autoopsproto.DatetimeClause{
+				{
+					Time:       36000,
+					ActionType: autoopsproto.ActionType_ENABLE,
+					Recurrence: &autoopsproto.RecurrenceRule{
+						Frequency:  autoopsproto.RecurrenceRule_WEEKLY,
+						DaysOfWeek: []int32{1},
+						Timezone:   "UTC",
+						StartDate:  time.Now().Add(24 * time.Hour).Unix(),
+					},
+				},
+				{
+					Time:       36000,
+					ActionType: autoopsproto.ActionType_DISABLE,
+					Recurrence: &autoopsproto.RecurrenceRule{
+						Frequency:  autoopsproto.RecurrenceRule_WEEKLY,
+						DaysOfWeek: []int32{1},
+						Timezone:   "UTC",
+						StartDate:  time.Now().Add(24 * time.Hour).Unix(),
+					},
+				},
+			},
+			expectedErr: statusDatetimeClauseDuplicateTime.Err(),
+		},
+		{
+			desc: "err: mixing recurring and one-time clauses",
+			clauses: []*autoopsproto.DatetimeClause{
+				{
+					Time:       36000,
+					ActionType: autoopsproto.ActionType_ENABLE,
+					Recurrence: &autoopsproto.RecurrenceRule{
+						Frequency:  autoopsproto.RecurrenceRule_WEEKLY,
+						DaysOfWeek: []int32{1},
+						Timezone:   "UTC",
+						StartDate:  time.Now().Add(24 * time.Hour).Unix(),
+					},
+				},
+				{
+					Time:       time.Now().Add(48 * time.Hour).Unix(),
+					ActionType: autoopsproto.ActionType_DISABLE,
+				},
+			},
+			expectedErr: statusCannotMixRecurringAndOneTime.Err(),
+		},
+		{
+			desc: "success: multiple recurring clauses (no mixing)",
+			clauses: []*autoopsproto.DatetimeClause{
+				{
+					Time:       36000,
+					ActionType: autoopsproto.ActionType_ENABLE,
+					Recurrence: &autoopsproto.RecurrenceRule{
+						Frequency:  autoopsproto.RecurrenceRule_WEEKLY,
+						DaysOfWeek: []int32{1},
+						Timezone:   "UTC",
+						StartDate:  time.Now().Add(24 * time.Hour).Unix(),
+					},
+				},
+				{
+					Time:       64800,
+					ActionType: autoopsproto.ActionType_DISABLE,
+					Recurrence: &autoopsproto.RecurrenceRule{
+						Frequency:  autoopsproto.RecurrenceRule_WEEKLY,
+						DaysOfWeek: []int32{1},
+						Timezone:   "UTC",
+						StartDate:  time.Now().Add(24 * time.Hour).Unix(),
+					},
+				},
+			},
+			expectedErr: nil,
+		},
+		{
+			desc: "success: multiple one-time clauses (no mixing)",
+			clauses: []*autoopsproto.DatetimeClause{
+				{
+					Time:       time.Now().Add(24 * time.Hour).Unix(),
+					ActionType: autoopsproto.ActionType_ENABLE,
+				},
+				{
+					Time:       time.Now().Add(48 * time.Hour).Unix(),
+					ActionType: autoopsproto.ActionType_DISABLE,
+				},
+			},
+			expectedErr: nil,
+		},
+	}
+
+	for _, p := range patterns {
+		t.Run(p.desc, func(t *testing.T) {
+			s := createAutoOpsService(mockController)
+			err := s.validateDatetimeClauses(p.clauses)
+			assert.Equal(t, p.expectedErr, err)
+		})
+	}
+}
+
+func TestUpdateAutoOpsRule_MixedScheduleTypes(t *testing.T) {
+	t.Parallel()
+	mockController := gomock.NewController(t)
+	defer mockController.Finish()
+
+	ctx := createContextWithTokenRoleOwner(t)
+	ctx = metadata.NewIncomingContext(ctx, metadata.MD{
+		"accept-language": []string{"ja"},
+	})
+
+	patterns := []struct {
+		desc        string
+		setup       func(*AutoOpsService)
+		req         *autoopsproto.UpdateAutoOpsRuleRequest
+		expectedErr error
+	}{
+		{
+			desc: "err: adding recurring clause to one-time operation",
+			setup: func(s *AutoOpsService) {
+				existingTime := time.Date(2030, 6, 1, 10, 0, 0, 0, time.UTC).Unix()
+				existingClause, _ := anypb.New(&autoopsproto.DatetimeClause{
+					Time:       existingTime,
+					ActionType: autoopsproto.ActionType_ENABLE,
+				})
+				s.autoOpsStorage.(*mockAutoOpsStorage.MockAutoOpsRuleStorage).EXPECT().GetAutoOpsRule(
+					gomock.Any(), gomock.Any(), gomock.All(),
+				).Return(&domain.AutoOpsRule{
+					AutoOpsRule: &autoopsproto.AutoOpsRule{
+						Id:            "aid1",
+						OpsType:       autoopsproto.OpsType_SCHEDULE,
+						AutoOpsStatus: autoopsproto.AutoOpsStatus_RUNNING,
+						Deleted:       false,
+						Clauses: []*autoopsproto.Clause{
+							{Id: "cid1", ActionType: autoopsproto.ActionType_ENABLE, Clause: existingClause},
+						}},
+				}, nil)
+				s.dbClient.(*dbmock.MockClient).EXPECT().RunInTransactionV2(
+					gomock.Any(), gomock.Any(),
+				).DoAndReturn(func(ctx context.Context, fn func(ctx context.Context) error) error {
+					return fn(ctx)
+				})
+			},
+			req: &autoopsproto.UpdateAutoOpsRuleRequest{
+				Id:            "aid1",
+				EnvironmentId: "ns0",
+				DatetimeClauseChanges: []*autoopsproto.DatetimeClauseChange{
+					{
+						Clause: &autoopsproto.DatetimeClause{
+							Time:       36000,
+							ActionType: autoopsproto.ActionType_DISABLE,
+							Recurrence: &autoopsproto.RecurrenceRule{
+								Frequency:  autoopsproto.RecurrenceRule_WEEKLY,
+								DaysOfWeek: []int32{1},
+								Timezone:   "UTC",
+								StartDate:  time.Now().Add(24 * time.Hour).Unix(),
+							},
+						},
+						ChangeType: autoopsproto.ChangeType_CREATE,
+					},
+				},
+			},
+			expectedErr: statusCannotMixRecurringAndOneTime.Err(),
+		},
+		{
+			desc: "err: adding one-time clause to recurring operation",
+			setup: func(s *AutoOpsService) {
+				existingClause, _ := anypb.New(&autoopsproto.DatetimeClause{
+					Time:       36000,
+					ActionType: autoopsproto.ActionType_ENABLE,
+					Recurrence: &autoopsproto.RecurrenceRule{
+						Frequency:  autoopsproto.RecurrenceRule_WEEKLY,
+						DaysOfWeek: []int32{1},
+						Timezone:   "UTC",
+						StartDate:  time.Now().Add(24 * time.Hour).Unix(),
+					},
+				})
+				s.autoOpsStorage.(*mockAutoOpsStorage.MockAutoOpsRuleStorage).EXPECT().GetAutoOpsRule(
+					gomock.Any(), gomock.Any(), gomock.All(),
+				).Return(&domain.AutoOpsRule{
+					AutoOpsRule: &autoopsproto.AutoOpsRule{
+						Id:            "aid1",
+						OpsType:       autoopsproto.OpsType_SCHEDULE,
+						AutoOpsStatus: autoopsproto.AutoOpsStatus_RUNNING,
+						Deleted:       false,
+						Clauses: []*autoopsproto.Clause{
+							{Id: "cid1", ActionType: autoopsproto.ActionType_ENABLE, IsRecurring: true, Clause: existingClause},
+						}},
+				}, nil)
+				s.dbClient.(*dbmock.MockClient).EXPECT().RunInTransactionV2(
+					gomock.Any(), gomock.Any(),
+				).DoAndReturn(func(ctx context.Context, fn func(ctx context.Context) error) error {
+					return fn(ctx)
+				})
+			},
+			req: &autoopsproto.UpdateAutoOpsRuleRequest{
+				Id:            "aid1",
+				EnvironmentId: "ns0",
+				DatetimeClauseChanges: []*autoopsproto.DatetimeClauseChange{
+					{
+						Clause: &autoopsproto.DatetimeClause{
+							Time:       time.Now().Add(48 * time.Hour).Unix(),
+							ActionType: autoopsproto.ActionType_DISABLE,
+						},
+						ChangeType: autoopsproto.ChangeType_CREATE,
+					},
+				},
+			},
+			expectedErr: statusCannotMixRecurringAndOneTime.Err(),
+		},
+	}
+
+	for _, p := range patterns {
+		t.Run(p.desc, func(t *testing.T) {
+			s := createAutoOpsService(mockController)
+			if p.setup != nil {
+				p.setup(s)
+			}
+			_, err := s.UpdateAutoOpsRule(ctx, p.req)
+			assert.Equal(t, p.expectedErr, err)
+		})
+	}
 }

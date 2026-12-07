@@ -23,13 +23,15 @@ import (
 )
 
 const (
-	dauTTL = 35 * 24 * time.Hour // 35 days
+	mauTTL = 65 * 24 * time.Hour // 65 days
 )
 
-// MAUCache provides DAU/MAU counting operations.
+// MAUCache provides MAU counting operations.
 type MAUCache interface {
-	// RecordDAU adds a user ID to the DAU HyperLogLog for the given date.
-	RecordDAU(envID, sourceID, userID string, date time.Time) error
+	// MergeIntoMAUBatch merges DAUs into MAUs for multiple source IDs.
+	// After merging, the source DAU keys are deleted to free memory.
+	// Returns a map of sourceID to MAU count.
+	MergeIntoMAUBatch(envID string, sourceIDs []string, date time.Time) (map[string]int64, error)
 }
 
 type mauCache struct {
@@ -40,29 +42,34 @@ func NewMAUCache(c cache.MultiGetDeleteCountCache) MAUCache {
 	return &mauCache{cache: c}
 }
 
-// dauKey builds the Redis key for DAU HyperLogLog.
-// Format: {envId:sourceId:au}:d:yyyyMMdd
-// The {envId:sourceId:au} hash tag ensures DAU and MAU keys
-// for the same env/source are in the same Redis Cluster slot,
-// enabling PFMERGE operations.
-// See: https://redis.io/topics/cluster-spec#keys-hash-tags
-func (*mauCache) dauKey(envID, sourceID string, date time.Time) string {
-	dateStr := date.Format("20060102")
-	return fmt.Sprintf("{%s:%s:au}:d:%s", envID, sourceID, dateStr)
+// mauKey builds the Redis key for MAU HyperLogLog.
+// Format: envId:mau:sourceId:yyyyMM
+func mauKey(envID, sourceID string, month time.Time) string {
+	monthStr := month.Format("200601")
+	return fmt.Sprintf("%s:mau:%s:%s", envID, sourceID, monthStr)
 }
 
-// RecordDAU adds a user ID to the DAU HyperLogLog using PFADD.
-// If the userID is empty, it will be no-op and return nil.
-func (c *mauCache) RecordDAU(envID, sourceID, userID string, date time.Time) error {
-	if len(userID) == 0 {
-		return nil
+// MergeIntoMAUBatch merges DAUs into MAUs for multiple source IDs.
+func (c *mauCache) MergeIntoMAUBatch(envID string, sourceIDs []string, date time.Time) (map[string]int64, error) {
+	if len(envID) == 0 || len(sourceIDs) == 0 {
+		return make(map[string]int64), nil
 	}
-	key := c.dauKey(envID, sourceID, date)
-	pipe := c.cache.Pipeline(false)
-	pipe.PFAdd(key, userID)
-	pipe.Expire(key, dauTTL)
-	if _, err := pipe.Exec(); err != nil {
-		return fmt.Errorf("failed to record DAU: %w", err)
+
+	result := make(map[string]int64, len(sourceIDs))
+	for _, sourceID := range sourceIDs {
+		mk := mauKey(envID, sourceID, date)
+		dk := dauKey(envID, sourceID, date)
+		if err := c.cache.PFMerge(mk, mauTTL, mk, dk); err != nil {
+			return nil, fmt.Errorf("failed to merge MAU for source %s: %w", sourceID, err)
+		}
+		count, err := c.cache.PFCount(mk)
+		if err != nil {
+			return nil, fmt.Errorf("failed to count MAU for source %s: %w", sourceID, err)
+		}
+		result[sourceID] = count
+		if err := c.cache.Delete(dk); err != nil {
+			return nil, fmt.Errorf("failed to delete DAU key for source %s: %w", sourceID, err)
+		}
 	}
-	return nil
+	return result, nil
 }

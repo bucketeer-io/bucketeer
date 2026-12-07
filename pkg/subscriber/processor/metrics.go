@@ -32,8 +32,13 @@ const (
 	subscriberMetricsEvent          = "MetricsEvent"
 	subscriberPushSender            = "PushSender"
 	subscriberSegmentUser           = "SegmentUser"
-	subscriberUserEvent             = "UserEvent"
 	subscriberDemoOrganizationEvent = "DemoOrganizationEvent"
+	subscriberCacheRefresher        = "CacheRefresher"
+	// Labels for the persisters consuming the dedicated DWH/OPS topics
+	subscriberDedicatedEvaluationEventDWH = "DedicatedEvaluationEventDWH"
+	subscriberDedicatedEvaluationEventOPS = "DedicatedEvaluationEventOPS"
+	subscriberDedicatedGoalEventDWH       = "DedicatedGoalEventDWH"
+	subscriberDedicatedGoalEventOPS       = "DedicatedGoalEventOPS"
 )
 
 const (
@@ -46,7 +51,6 @@ const (
 	codeFailedToGetUserEvaluation           = "FailedToGetUserEvaluation"
 	codeFailedToStoreRetryMessage           = "FailedToStoreRetryMessage"
 	codeRetryMessageAppendSuccess           = "RetryMessageAppendSuccess"
-	codeRetryMessageNoEvaluations           = "RetryMessageNoEvaluations"
 	codeRetryMessageNoGoalEvents            = "RetryMessageNoGoalEvents"
 	codeRetryMessageNoExperiments           = "RetryMessageNoExperiments"
 	codeGetFeaturesReturnedEmpty            = "GetFeaturesReturnedEmpty"
@@ -63,6 +67,35 @@ const (
 	codeFailedToAppendGoalEvents            = "FailedToAppendGoalEvents"
 	codeLinked                              = "Linked"
 	appVersion                              = "app_version"
+	// Codes of the evaluation event DWH persisters for holdout groups.
+	codeEvaluationEventHeldOut             = "EvaluationEventHeldOut"
+	codeHoldoutExposureLinked              = "HoldoutExposureLinked"
+	codeFailedToListMeasuredHoldoutGroups  = "FailedToListMeasuredHoldoutGroups"
+	codeFailedToDeduplicateHoldoutExposure = "FailedToDeduplicateHoldoutExposure"
+	codeExperimentsOlderThanHoldoutGroup   = "ExperimentsOlderThanHoldoutGroup"
+	// Codes of the goal event DWH persisters for holdout groups.
+	//
+	// GoalEventHeldOut: the goal event has no evaluation for the experiment
+	// of a flag because a holdout group held the user out of the flag. The
+	// event is not retried for that experiment.
+	codeGoalEventHeldOut = "GoalEventHeldOut"
+	// HoldoutGoalLinked: a goal_event row was written for a holdout group.
+	// It is counted after the write, for the rows that were not reported
+	// as failed.
+	codeHoldoutGoalLinked = "HoldoutGoalLinked"
+	// GoalEventNotMeasuredByHoldout: the user of the goal event is in
+	// neither variation of the internal experiments of a holdout group. The
+	// event is not retried for the group.
+	codeGoalEventNotMeasuredByHoldout = "GoalEventNotMeasuredByHoldout"
+	// HoldoutExposureNotFound: the user of the goal event has no row yet
+	// under the ID of a holdout group. The event is retried for the group.
+	codeHoldoutExposureNotFound = "HoldoutExposureNotFound"
+	// RetryMessageStillPending: the retry processor wrote the rows of a goal
+	// event and stored the event again for the links that have no evaluation
+	// yet.
+	codeRetryMessageStillPending       = "RetryMessageStillPending"
+	codeFailedToGetServingHoldoutGroup = "FailedToGetServingHoldoutGroup"
+	codeFailedToGetHoldoutMembership   = "FailedToGetHoldoutMembership"
 )
 
 var (
@@ -97,7 +130,7 @@ var (
 			Subsystem: "subscriber",
 			Name:      "evaluation_event_total",
 			Help:      "Total number of evaluation events",
-		}, []string{"environment_id", "sdk_version", "feature_id", "app_version", "variation_id"})
+		}, []string{"environment_id", "source_id", "feature_id", "variation_id"})
 )
 
 func registerMetrics(r metrics.Registerer) {

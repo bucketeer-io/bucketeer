@@ -3,6 +3,12 @@
 #############################
 
 LOCAL_IMPORT_PATH := github.com/bucketeer-io/bucketeer
+# Auto-detect data warehouse type from values.dev.yaml unless explicitly overridden
+DWH_TYPE := $(shell grep -A3 'dataWarehouse:' manifests/bucketeer/values.dev.yaml 2>/dev/null | grep 'type:' | head -1 | awk '{print $$2}')
+ODB_TYPE := $(shell grep -A3 'operationalDatabase:' manifests/bucketeer/values.dev.yaml 2>/dev/null | grep 'type:' | head -1 | awk '{print $$2}')
+
+POSTGRES_ENABLED ?= $(if $(filter postgres,$(DWH_TYPE) $(ODB_TYPE)),true,false)
+BIGQUERY_ENABLED ?= $(if $(filter bigquery,$(DWH_TYPE)),true,false)
 
 # go applications
 GO_APP_DIRS := $(wildcard cmd/*)
@@ -21,6 +27,41 @@ LDFLAGS_PACKAGE := github.com/bucketeer-io/bucketeer/pkg/ldflags
 LDFLAGS_VERSION := $(LDFLAGS_PACKAGE).Version
 LDFLAGS_HASH := $(LDFLAGS_PACKAGE).Hash
 LDFLAGS_BUILDDATE := $(LDFLAGS_PACKAGE).BuildDate
+
+# e2e accounts and their generated access tokens. The create-e2e-accounts
+# tool bootstraps these four accounts and writes their access tokens to
+# $(CERT_DIR); the e2e tests then authenticate with them instead of a service
+# token. All paths can be overridden by the caller (e.g. CI).
+CERT_DIR ?= tools/dev/cert
+# Local development OAuth key pair and service token (generated on demand, see
+# ensure-oauth-key / ensure-service-token). Deliberately pinned instead of using
+# $(CERT_DIR): docker-compose/compose.yml mounts and the tools/dev/Makefile secret
+# targets read this fixed directory, so an override would generate credentials
+# where nothing consumes them.
+DEV_OAUTH_CERT_DIR := tools/dev/cert
+# Only "require" by default: the dev certificate cannot name the minikube node IP.
+POSTGRES_SSL_MODE ?= require
+POSTGRES_SSL_ROOT_CERT ?= $(CERT_DIR)/postgres-tls.crt
+# Go test binary timeout for the e2e suites. Go's default of 10m is too tight
+# when parallel suites slow down the async event pipeline: it panics the whole
+# binary while slow-but-healthy waits are still within their own retry budgets,
+# killing tests that would otherwise pass.
+E2E_TIMEOUT ?= 30m
+# Lifetime of the generated e2e access tokens. They are stateless JWTs that
+# cannot be revoked once minted, so keep this short. Override for a local
+# environment where re-running the bootstrap every hour is inconvenient.
+E2E_TOKEN_TTL ?= 1h
+SYS_ADMIN_EMAIL ?= sysadmin@bucketeer.io
+# Organization with system_admin set that makes the system admin account a system admin.
+SYSTEM_ADMIN_ORGANIZATION_ID ?= system-admin
+ORG_OWNER_EMAIL ?= orgowner@bucketeer.io
+ENV_WRITE_EMAIL ?= envwrite@bucketeer.io
+ENV_READ_EMAIL ?= envread@bucketeer.io
+SYS_ADMIN_ACCESS_TOKEN_PATH ?= $(CERT_DIR)/sys-admin-token
+ORG_OWNER_DEFAULT_ACCESS_TOKEN_PATH ?= $(CERT_DIR)/org-owner-default-token
+ORG_OWNER_E2E_ACCESS_TOKEN_PATH ?= $(CERT_DIR)/org-owner-e2e-token
+ENV_EDITOR_ACCESS_TOKEN_PATH ?= $(CERT_DIR)/env-editor-token
+ENV_VIEWER_ACCESS_TOKEN_PATH ?= $(CERT_DIR)/env-viewer-token
 
 #############################
 # Go
@@ -129,9 +170,18 @@ diff-check:
 migration-validate:
 	atlas migrate validate --dir file://migration/mysql
 
+.PHONY: migration-validate-pg
+migration-validate-pg:
+	atlas migrate validate --dir file://migration/postgres
+
 .PHONY: migration-hash-check
 migration-hash-check:
 	atlas migrate hash --dir file://migration/mysql
+	make diff-check
+
+.PHONY: migration-hash-check-pg
+migration-hash-check-pg:
+	atlas migrate hash --dir file://migration/postgres
 	make diff-check
 
 .PHONY: tidy-deps
@@ -223,6 +273,55 @@ endif
 		--no-profile \
 		--no-gcp-trace-enabled
 
+.PHONY: delete-e2e-data-postgres
+delete-e2e-data-postgres:
+ifeq ($(GOOS), darwin)
+	make -C hack/delete-e2e-data-postgres clean build-darwin
+else
+	make -C hack/delete-e2e-data-postgres clean build
+endif
+	./hack/delete-e2e-data-postgres/delete-e2e-data-postgres delete \
+		--postgres-user=${POSTGRES_USER} \
+		--postgres-pass=${POSTGRES_PASS} \
+		--postgres-host=${POSTGRES_HOST} \
+		--postgres-port=${POSTGRES_PORT} \
+		--postgres-db-name=${POSTGRES_DB_NAME} \
+		--test-id=${TEST_ID} \
+		--no-profile \
+		--no-gcp-trace-enabled
+
+.PHONY: create-e2e-accounts
+create-e2e-accounts:
+ifeq ($(GOOS), darwin)
+	make -C hack/create-e2e-accounts clean build-darwin
+else
+	make -C hack/create-e2e-accounts clean build
+endif
+	./hack/create-e2e-accounts/create-e2e-accounts create \
+		--mysql-user=${MYSQL_USER} \
+		--mysql-pass=${MYSQL_PASS} \
+		--mysql-host=${MYSQL_HOST} \
+		--mysql-port=${MYSQL_PORT} \
+		--mysql-db-name=${MYSQL_DB_NAME} \
+		--sys-admin-email=${SYS_ADMIN_EMAIL} \
+		--org-owner-email=${ORG_OWNER_EMAIL} \
+		--env-write-email=${ENV_WRITE_EMAIL} \
+		--env-read-email=${ENV_READ_EMAIL} \
+		--default-organization-id=${DEFAULT_ORGANIZATION_ID} \
+		--e2e-organization-id=${E2E_ORGANIZATION_ID} \
+		--system-admin-organization-id=${SYSTEM_ADMIN_ORGANIZATION_ID} \
+		--e2e-environment-id=${E2E_ENVIRONMENT_ID} \
+		--oauth-key=${OAUTH_KEY_PATH} \
+		--issuer=${ISSUER} \
+		--token-ttl=${E2E_TOKEN_TTL} \
+		--sys-admin-token-output=${SYS_ADMIN_ACCESS_TOKEN_PATH} \
+		--org-owner-default-token-output=${ORG_OWNER_DEFAULT_ACCESS_TOKEN_PATH} \
+		--org-owner-e2e-token-output=${ORG_OWNER_E2E_ACCESS_TOKEN_PATH} \
+		--env-write-token-output=${ENV_EDITOR_ACCESS_TOKEN_PATH} \
+		--env-read-token-output=${ENV_VIEWER_ACCESS_TOKEN_PATH} \
+		--no-profile \
+		--no-gcp-trace-enabled
+
 .PHONY: create-mysql-event-tables
 create-mysql-event-tables:
 	@echo "Creating MySQL event tables for data warehouse..."
@@ -244,21 +343,113 @@ create-postgres-event-tables:
 		--postgres-user=${POSTGRES_USER} \
 		--postgres-pass=${POSTGRES_PASS} \
 		--postgres-db-name=${POSTGRES_DB_NAME} \
+		--postgres-ssl-mode=${POSTGRES_SSL_MODE} \
+		--postgres-ssl-root-cert=${POSTGRES_SSL_ROOT_CERT} \
 		--no-profile \
 		--no-gcp-trace-enabled \
 		--log-level=debug
 
+.PHONY: create-postgres-event-tables-minikube
+create-postgres-event-tables-minikube:
+	@echo "Creating Postgres event tables for minikube data warehouse..."
+	kubectl config use-context minikube
+	@echo "Waiting for PostgreSQL pod to be ready..."
+	kubectl wait --for=condition=ready pod -l app.kubernetes.io/name=postgresql --timeout=300s
+	@echo "PostgreSQL pod is ready"
+	POSTGRES_USER=bucketeer \
+	POSTGRES_PASS=bucketeer \
+	POSTGRES_HOST=$$(minikube ip) \
+	POSTGRES_PORT=32100 \
+	POSTGRES_DB_NAME=bucketeer \
+	make create-postgres-event-tables
+
+# Go version from go.mod; selects the golang image used by go_run when the host
+# has no Go toolchain.
+GO_VERSION ?= $(shell awk '/^go /{print $$2}' go.mod)
+
+# go_run runs `go run $(1)` with the host toolchain, or inside the official golang
+# image when Go is not installed (e.g. a Docker-only host starting prebuilt images
+# with `make docker-compose-up SKIP_BUILD=true`). In the container the repository
+# is mounted at /src, so file arguments must be paths relative to the repository
+# root. The container runs as the invoking user so generated files are owned by
+# the host user.
+define go_run
+	if command -v go >/dev/null 2>&1; then \
+		go run $(1); \
+	else \
+		echo "Go toolchain not found; running in a golang:$(GO_VERSION) container..."; \
+		docker run --rm \
+			--user "$$(id -u):$$(id -g)" \
+			-e HOME=/tmp -e GOCACHE=/tmp/go-build -e GOMODCACHE=/tmp/go-mod \
+			-v "$(CURDIR)":/src -w /src \
+			golang:$(GO_VERSION) go run $(1); \
+	fi
+endef
+
 .PHONY: generate-service-token
 generate-service-token:
-	go run ./hack/generate-service-token generate \
-		--issuer=${ISSUER} \
-		--audience=bucketeer \
-		--email=${EMAIL} \
-		--role=OWNER \
-		--key=${OAUTH_KEY_PATH} \
-		--output=${SERVICE_TOKEN_PATH} \
-		--no-profile \
-		--no-gcp-trace-enabled
+	@$(call go_run,./hack/generate-service-token generate \
+		--issuer=$(ISSUER) --audience=bucketeer --email=$(EMAIL) --role=OWNER \
+		--key=$(OAUTH_KEY_PATH) --output=$(SERVICE_TOKEN_PATH) \
+		--no-profile --no-gcp-trace-enabled)
+
+# ensure-oauth-key / ensure-service-token generate the local development OAuth key
+# pair and service token in $(DEV_OAUTH_CERT_DIR) if they are missing. These files
+# are gitignored (the private key can mint system-admin tokens) and are created on
+# demand by docker-compose-setup and deploy-bucketeer, so local development works
+# without committing secrets to the repository.
+.PHONY: ensure-oauth-key
+ensure-oauth-key:
+	@if [ ! -f $(DEV_OAUTH_CERT_DIR)/oauth-private.pem ] || [ ! -f $(DEV_OAUTH_CERT_DIR)/oauth-public.pem ]; then \
+		echo "Generating development OAuth key pair in $(DEV_OAUTH_CERT_DIR)..."; \
+		mkdir -p $(DEV_OAUTH_CERT_DIR) && \
+		openssl genrsa -out $(DEV_OAUTH_CERT_DIR)/oauth-private.pem 4096 && \
+		openssl rsa -in $(DEV_OAUTH_CERT_DIR)/oauth-private.pem -pubout -out $(DEV_OAUTH_CERT_DIR)/oauth-public.pem && \
+		chmod 600 $(DEV_OAUTH_CERT_DIR)/oauth-private.pem && \
+		rm -f $(DEV_OAUTH_CERT_DIR)/service-token || \
+		{ echo "Failed to generate OAuth key pair" >&2; rm -f $(DEV_OAUTH_CERT_DIR)/oauth-private.pem $(DEV_OAUTH_CERT_DIR)/oauth-public.pem; exit 1; }; \
+	else \
+		echo "Development OAuth key pair already exists"; \
+	fi
+
+.PHONY: ensure-service-token
+ensure-service-token: ensure-oauth-key
+	@if [ ! -f $(DEV_OAUTH_CERT_DIR)/service-token ]; then \
+		echo "Generating development service token in $(DEV_OAUTH_CERT_DIR)..."; \
+		make generate-service-token \
+			ISSUER=https://localhost \
+			EMAIL=localenv@bucketeer.io \
+			OAUTH_KEY_PATH=$(DEV_OAUTH_CERT_DIR)/oauth-private.pem \
+			SERVICE_TOKEN_PATH=$(DEV_OAUTH_CERT_DIR)/service-token; \
+	else \
+		echo "Development service token already exists"; \
+	fi
+
+# ensure-encryption-key generates the local development key used to encrypt
+# stored secrets (FCM service accounts and Slack webhook URLs) when
+# encryption-type is aead-local. The file is gitignored and is created on demand
+# so the docker-compose key mounts always exist, whether encryption is on or off.
+.PHONY: ensure-encryption-key
+ensure-encryption-key:
+	@if [ ! -f $(DEV_OAUTH_CERT_DIR)/encryption-key ]; then \
+		echo "Generating development encryption key in $(DEV_OAUTH_CERT_DIR)..."; \
+		mkdir -p $(DEV_OAUTH_CERT_DIR) && \
+		(umask 077 && openssl rand -base64 32 > $(DEV_OAUTH_CERT_DIR)/encryption-key) && \
+		chmod 600 $(DEV_OAUTH_CERT_DIR)/encryption-key || \
+		{ echo "Failed to generate encryption key" >&2; rm -f $(DEV_OAUTH_CERT_DIR)/encryption-key; exit 1; }; \
+	else \
+		echo "Development encryption key already exists"; \
+	fi
+
+# ensure-dev-certs generates the self-signed TLS pairs for the local services
+# (tls.key / tls.crt) and the local PostgreSQL (postgres-tls.key /
+# postgres-tls.crt) in tools/dev/cert when they are missing. Like the OAuth key,
+# they are gitignored local development material created on demand by
+# docker-compose-setup and deploy-bucketeer; the tools/dev *-cert-secret targets
+# run the same checks so make start-minikube works on a fresh clone too.
+.PHONY: ensure-dev-certs
+ensure-dev-certs:
+	@$(MAKE) -C tools/dev ensure-tls-certificate ensure-postgres-tls-certificate
 
 .PHONY: create-api-key
 create-api-key:
@@ -277,7 +468,7 @@ create-api-key:
 e2e-l4:
 	TZ=UTC CGO_ENABLED=0 go run gotest.tools/gotestsum@$(GOTESTSUM_VERSION) \
 		--format pkgname \
-		-- -v ./test/e2e/... -args \
+		-- -v -timeout $(E2E_TIMEOUT) ./test/e2e/... -args \
 		-web-gateway-addr=${WEB_GATEWAY_URL} \
 		-web-gateway-port=443 \
 		-web-gateway-cert=${WEB_GATEWAY_CERT_PATH} \
@@ -285,7 +476,11 @@ e2e-l4:
 		-gateway-addr=${GATEWAY_URL} \
 		-gateway-port=9000 \
 		-gateway-cert=${GATEWAY_CERT_PATH} \
-		-service-token=${SERVICE_TOKEN_PATH} \
+		-sys-admin-access-token=${SYS_ADMIN_ACCESS_TOKEN_PATH} \
+		-org-owner-default-access-token=${ORG_OWNER_DEFAULT_ACCESS_TOKEN_PATH} \
+		-org-owner-e2e-access-token=${ORG_OWNER_E2E_ACCESS_TOKEN_PATH} \
+		-env-editor-access-token=${ENV_EDITOR_ACCESS_TOKEN_PATH} \
+		-env-viewer-access-token=${ENV_VIEWER_ACCESS_TOKEN_PATH} \
 		-environment-id=${ENVIRONMENT_ID} \
 		-test-id=${TEST_ID}
 
@@ -293,7 +488,7 @@ e2e-l4:
 e2e:
 	TZ=UTC CGO_ENABLED=0 go run gotest.tools/gotestsum@$(GOTESTSUM_VERSION) \
 		--format pkgname \
-		-- -v ./test/e2e/... -args \
+		-- -v -timeout $(E2E_TIMEOUT) ./test/e2e/... -args \
 		-web-gateway-addr=${WEB_GATEWAY_URL} \
 		-web-gateway-port=443 \
 		-web-gateway-cert=${WEB_GATEWAY_CERT_PATH} \
@@ -302,10 +497,14 @@ e2e:
 		-gateway-addr=${GATEWAY_URL} \
 		-gateway-port=443 \
 		-gateway-cert=${GATEWAY_CERT_PATH} \
-		-service-token=${SERVICE_TOKEN_PATH} \
+		-sys-admin-access-token=${SYS_ADMIN_ACCESS_TOKEN_PATH} \
+		-org-owner-default-access-token=${ORG_OWNER_DEFAULT_ACCESS_TOKEN_PATH} \
+		-org-owner-e2e-access-token=${ORG_OWNER_E2E_ACCESS_TOKEN_PATH} \
+		-env-editor-access-token=${ENV_EDITOR_ACCESS_TOKEN_PATH} \
+		-env-viewer-access-token=${ENV_VIEWER_ACCESS_TOKEN_PATH} \
 		-environment-id=${ENVIRONMENT_ID} \
 		-organization-id=${ORGANIZATION_ID} \
-		-test-id=${TEST_ID}	
+		-test-id=${TEST_ID}
 
 .PHONY: delete-dev-container-mysql-data
 delete-dev-container-mysql-data:
@@ -315,6 +514,29 @@ delete-dev-container-mysql-data:
 	MYSQL_PORT=32000 \
 	MYSQL_DB_NAME=bucketeer \
 	make -C ./ delete-e2e-data-mysql
+
+.PHONY: delete-dev-container-postgres-data
+delete-dev-container-postgres-data:
+	POSTGRES_USER=bucketeer \
+	POSTGRES_PASS=bucketeer \
+	POSTGRES_HOST=$$(minikube ip) \
+	POSTGRES_PORT=32100 \
+	POSTGRES_DB_NAME=bucketeer \
+	make -C ./ delete-e2e-data-postgres
+
+.PHONY: create-dev-container-e2e-accounts
+create-dev-container-e2e-accounts:
+	MYSQL_USER=bucketeer \
+	MYSQL_PASS=bucketeer \
+	MYSQL_HOST=$$(minikube ip) \
+	MYSQL_PORT=32000 \
+	MYSQL_DB_NAME=bucketeer \
+	DEFAULT_ORGANIZATION_ID=default \
+	E2E_ORGANIZATION_ID=e2e \
+	E2E_ENVIRONMENT_ID=e2e \
+	OAUTH_KEY_PATH=tools/dev/cert/oauth-private.pem \
+	ISSUER=https://localhost \
+	make -C ./ create-e2e-accounts
 
 .PHONY: update-copyright
 update-copyright:
@@ -332,6 +554,14 @@ create-migration:
 		--to mysql://${USER}:${PASS}@${HOST}:${PORT}/${DB} \
 		--dev-url docker://mysql/8/${DB}
 
+.PHONY: create-migration-pg
+create-migration-pg:
+	# Example: make create-migration-pg NAME=create_table_users USER=postgres PASS=password HOST=localhost PORT=5432 DB=bucketeer
+	atlas migrate diff ${NAME} \
+		--dir file://migration/postgres \
+		--to "postgres://${USER}:${PASS}@${HOST}:${PORT}/${DB}?sslmode=disable" \
+		--dev-url docker://postgres/16/${DB}
+
 .PHONY: atlas-set-version
 atlas-set-version:
 	# Example: make atlas-set-version VERSION=20240311022556 USER=root PASS=password HOST=localhost PORT=3306 DB=bucketeer
@@ -339,12 +569,27 @@ atlas-set-version:
 		--dir file://migration/mysql \
 		--url mysql://${USER}:${PASS}@${HOST}:${PORT}/${DB}
 
+.PHONY: atlas-set-version-pg
+atlas-set-version-pg:
+	# Example: make atlas-set-version-pg VERSION=20260226174000 USER=postgres PASS=password HOST=localhost PORT=5432 DB=bucketeer
+	atlas migrate set ${VERSION} \
+		--dir file://migration/postgres \
+		--url "postgres://${USER}:${PASS}@${HOST}:${PORT}/${DB}?sslmode=disable"
+
 .PHONY: apply-migration
 check-apply-migration:
 	# Example: make check-apply-migration USER=root PASS=password HOST=localhost PORT=3306 DB=bucketeer
 	atlas migrate apply \
 		--dir file://migration/mysql \
 		--url mysql://${USER}:${PASS}@${HOST}:${PORT}/${DB} \
+		--dry-run
+
+.PHONY: check-apply-migration-pg
+check-apply-migration-pg:
+	# Example: make check-apply-migration-pg USER=postgres PASS=password HOST=localhost PORT=5432 DB=bucketeer
+	atlas migrate apply \
+		--dir file://migration/postgres \
+		--url "postgres://${USER}:${PASS}@${HOST}:${PORT}/${DB}?sslmode=disable" \
 		--dry-run
 
 #############################
@@ -371,11 +616,13 @@ start-minikube:
 	make -C ./ modify-hosts
 	make -C ./ setup-localenv
 
-# modify hosts file to access api-gateway and web-gateway
+# modify hosts file to access api-gateway and web-gateway. The local gateways
+# use the reserved .test TLD (RFC 2606) so local development never names the
+# production domain.
 modify-hosts:
 	$(eval MINIKUBE_IP := $(shell minikube ip))
-	echo "$(MINIKUBE_IP)   web-gateway.bucketeer.io" | sudo tee -a /etc/hosts
-	echo "$(MINIKUBE_IP)   api-gateway.bucketeer.io" | sudo tee -a /etc/hosts
+	echo "$(MINIKUBE_IP)   web-gateway.bucketeer.test" | sudo tee -a /etc/hosts
+	echo "$(MINIKUBE_IP)   api-gateway.bucketeer.test" | sudo tee -a /etc/hosts
 
 # enable vault transit secret engine
 enable-vault-transit:
@@ -431,6 +678,22 @@ endif
 		--no-profile \
 		--no-gcp-trace-enabled
 
+.PHONY: delete-postgres-data-warehouse-data
+delete-postgres-data-warehouse-data:
+ifeq ($(GOOS), darwin)
+	make -C hack/delete-postgres-data-warehouse clean build-darwin
+else
+	make -C hack/delete-postgres-data-warehouse clean build
+endif
+	./hack/delete-postgres-data-warehouse/delete-postgres-data-warehouse truncate \
+		--postgres-user=bucketeer \
+		--postgres-pass=bucketeer \
+		--postgres-host=$$(minikube ip) \
+		--postgres-port=32100 \
+		--postgres-db-name=bucketeer \
+		--no-profile \
+		--no-gcp-trace-enabled
+
 .PHONY: delete-redis-retry-keys
 delete-redis-retry-keys:
 ifeq ($(GOOS), darwin)
@@ -444,28 +707,43 @@ endif
 		--no-profile \
 		--no-gcp-trace-enabled
 
-POSTGRES_ENABLED ?= false
+# Update localenv Helm chart dependencies (populates manifests/localenv/charts/)
+.PHONY: localenv-dep-update
+localenv-dep-update:
+	@echo "Updating localenv Helm chart dependencies..."
+	helm dependency update manifests/localenv
+
 setup-localenv:
 	kubectl config use-context minikube
 	@echo "Ensuring localenv chart is up to date..."
-	helm list | grep -q localenv && helm upgrade localenv manifests/localenv --set postgresql.enabled=$(POSTGRES_ENABLED) || helm install localenv manifests/localenv --set postgresql.enabled=$(POSTGRES_ENABLED)
+	helm list | grep -q localenv && helm upgrade localenv manifests/localenv --set postgresql.enabled=$(POSTGRES_ENABLED) --set bigquery.enabled=$(BIGQUERY_ENABLED) || \
+	helm install localenv manifests/localenv --set postgresql.enabled=$(POSTGRES_ENABLED) --set bigquery.enabled=$(BIGQUERY_ENABLED)
 	@echo "Force restarting infrastructure pods to start fresh..."
 	kubectl delete pod -l app.kubernetes.io/name=bq --ignore-not-found=true
 	kubectl delete pod -l app.kubernetes.io/name=pubsub --ignore-not-found=true
 	kubectl delete pod -l app.kubernetes.io/name=vault --ignore-not-found=true
 	kubectl delete pod -l app.kubernetes.io/name=vault-agent-injector --ignore-not-found=true
 	kubectl delete pod -l app.kubernetes.io/name=postgresql --ignore-not-found=true
+	kubectl delete pod -l app.kubernetes.io/name=prometheus --ignore-not-found=true
 	@echo "Waiting for infrastructure pods to be ready..."
-	kubectl wait --for=condition=ready pod -l app.kubernetes.io/name=bq --timeout=300s
 	kubectl wait --for=condition=ready pod -l app.kubernetes.io/name=pubsub --timeout=300s
 	kubectl wait --for=condition=ready pod -l app.kubernetes.io/name=vault --timeout=300s
 	kubectl wait --for=condition=ready pod -l app.kubernetes.io/name=vault-agent-injector --timeout=300s
-	if [ "$(POSTGRES_ENABLED)" = "true" ]; then
-		kubectl wait --for=condition=ready pod -l app.kubernetes.io/name=postgresql --timeout=300s
+	kubectl wait --for=condition=ready pod -l app.kubernetes.io/name=prometheus --timeout=300s
+	@if [ "$(POSTGRES_ENABLED)" = "true" ]; then \
+		kubectl wait --for=condition=ready pod -l app.kubernetes.io/name=postgresql --timeout=300s; \
+	fi
+	@if [ "$(BIGQUERY_ENABLED)" = "true" ]; then \
+		kubectl wait --for=condition=ready pod -l app.kubernetes.io/name=bq --timeout=300s; \
 	fi
 	@echo "Pods are ready"
 	@echo "Setting up data warehouse tables..."
-	make create-bigquery-emulator-tables
+	@if [ "$(BIGQUERY_ENABLED)" = "true" ]; then \
+		make create-bigquery-emulator-tables; \
+	fi
+	@if [ "$(POSTGRES_ENABLED)" = "true" ]; then \
+		make create-postgres-event-tables-minikube; \
+	fi
 	make create-mysql-event-tables-minikube
 	make enable-vault-transit
 
@@ -497,12 +775,13 @@ build-docker-images:
 		docker build --platform $(PLATFORM) -f Dockerfile-app-$$APP -t ghcr.io/bucketeer-io/bucketeer-$$IMAGE:${TAG} .; \
 		rm Dockerfile-app-$$APP; \
 	done
-	docker build --platform $(PLATFORM) migration/ -t ghcr.io/bucketeer-io/bucketeer-migration:${TAG}
+	docker build --platform $(PLATFORM) -f migration/Dockerfile migration/ -t ghcr.io/bucketeer-io/bucketeer-migration:${TAG}
+	docker build --platform $(PLATFORM) -f migration/Dockerfile.postgres migration/ -t ghcr.io/bucketeer-io/bucketeer-migration-postgres:${TAG}
 
 # copy go application docker image to minikube
 # please keep the same TAG env as used in build-docker-images, eg: TAG=test make minikube-load-images
 minikube-load-images:
-	for APP in $$(ls bin) migration; do \
+	for APP in $$(ls bin) migration migration-postgres; do \
 		IMAGE=`./tools/build/show-image-name.sh $$APP`; \
 		docker save ghcr.io/bucketeer-io/bucketeer-$$IMAGE:${TAG} -o $$IMAGE.tar; \
 		docker cp $$IMAGE.tar minikube:/home/docker; \
@@ -514,18 +793,56 @@ minikube-load-images:
 delete-bucketeer-from-minikube:
 	helm uninstall bucketeer --ignore-not-found
 
+# Create the Kubernetes secret for AI Chat.
+# Usage: make setup-aichat-secret OPENAI_API_KEY=sk-...
+.PHONY: setup-aichat-secret
+setup-aichat-secret:
+	@bash -c 'read -r -s -p "Enter the AI chat API key: " API_KEY; echo; \
+		if [ -z "$$API_KEY" ]; then echo "Error: API key cannot be empty"; exit 1; fi; \
+		kubectl delete secret bucketeer-ai-chat-api-key --ignore-not-found; \
+		kubectl create secret generic bucketeer-ai-chat-api-key --from-literal=openai-api-key="$$API_KEY";'
+
 # Bucketeer deployment
 deploy-bucketeer: delete-bucketeer-from-minikube
+	make ensure-service-token
+	make ensure-encryption-key
+	make ensure-dev-certs
 	make -C tools/dev service-cert-secret
 	make -C tools/dev service-token-secret
 	make -C tools/dev oauth-key-secret
+	make -C tools/dev encryption-key-secret
+	make -C tools/dev postgres-cert-secret
 	make -C ./ build-go-embed
 	make -C ./ pull-dev-images
 	TAG=localenv make -C ./ build-docker-images
 	TAG=localenv make -C ./ minikube-load-images
+	helm list | grep -q localenv && helm upgrade localenv manifests/localenv --set postgresql.enabled=$(POSTGRES_ENABLED) --set bigquery.enabled=$(BIGQUERY_ENABLED) || \
+	helm install localenv manifests/localenv --set postgresql.enabled=$(POSTGRES_ENABLED) --set bigquery.enabled=$(BIGQUERY_ENABLED)
 	kubectl exec localenv-mysql-0 -- bash -c "mysql -u root -pbucketeer -e 'SET GLOBAL log_bin_trust_function_creators = 1;'"
-	@echo "Ensuring BigQuery tables exist (in-memory, may be lost on pod restart)..."
-	make -C ./ create-bigquery-emulator-tables
+	if [ "$(BIGQUERY_ENABLED)" = "true" ]; then \
+		echo "Ensuring BigQuery tables exist (in-memory, may be lost on pod restart)..."; \
+		created=0; \
+		for i in 1 2 3 4 5; do \
+			if make -C ./ create-bigquery-emulator-tables; then \
+				created=1; \
+				break; \
+			fi; \
+			echo "BigQuery emulator not ready yet, retrying in 5s... ($$i/5)"; \
+			sleep 5; \
+		done; \
+		if [ "$$created" -ne 1 ]; then \
+			echo "Failed to create BigQuery emulator tables after 5 attempts."; \
+			exit 1; \
+		fi; \
+	fi
+	if [ "$(POSTGRES_ENABLED)" = "true" ]; then \
+		echo "Ensuring PostgreSQL event tables exist..."; \
+		make -C ./ create-postgres-event-tables-minikube; \
+	fi
+	# The migration job reads its database URL from this Secret
+	# (migration.existingSecret in values.dev.yaml). It is built from the
+	# localenv database Secret, so it has to run after localenv is installed.
+	make -C tools/dev migration-db-url-secret OPERATIONAL_DB_TYPE=$(if $(filter postgres,$(ODB_TYPE)),postgres,mysql)
 	@echo "Installing Bucketeer services..."
 	helm install bucketeer manifests/bucketeer/ --values manifests/bucketeer/values.dev.yaml
 
@@ -554,7 +871,7 @@ define detect_docker_compose
 endef
 
 .PHONY: docker-compose-setup
-docker-compose-setup:
+docker-compose-setup: ensure-service-token ensure-encryption-key ensure-dev-certs
 	$(call detect_docker_compose)
 	@echo "Setting up Docker Compose environment..."
 	@if [ ! -d "docker-compose/init-db" ]; then \
@@ -577,7 +894,33 @@ docker-compose-setup:
 	else \
 		echo "docker-compose/secrets directory already exists"; \
 	fi
+	@$(MAKE) docker-compose-migration-db-url
 	@echo "Docker Compose setup complete"
+
+# Database URL of the Docker Compose migration service, read by the migration
+# container as the migration_db_url secret (docker-compose/config/atlas/atlas.hcl).
+# Created only when the file is missing, from the password in
+# docker-compose/secrets/mysql_password.txt, so a URL that was edited by hand is
+# kept and a checkout whose secrets directory already exists gets the file too.
+# A password with characters outside the URL unreserved set is written with every
+# byte percent-encoded. The URL is put together by printf: a literal
+# scheme://user:password@host template in this file is reported by secret
+# scanning as a connection string.
+.PHONY: docker-compose-migration-db-url
+docker-compose-migration-db-url:
+	@set -e; \
+	file=docker-compose/secrets/migration_db_url.txt; \
+	if [ -f "$$file" ]; then \
+		echo "$$file already exists"; \
+		exit 0; \
+	fi; \
+	pass=$$(cat docker-compose/secrets/mysql_password.txt); \
+	case "$$pass" in \
+		*[!A-Za-z0-9._~-]*) pass=$$(printf '%s' "$$pass" | od -An -v -tx1 | tr -d ' \n' | sed 's/../%&/g');; \
+	esac; \
+	umask 077; \
+	printf '%s://%s:%s@%s\n' mysql bucketeer "$$pass" mysql:3306/bucketeer > "$$file"; \
+	echo "Created $$file"
 
 .PHONY: docker-compose-init-env
 docker-compose-init-env:
@@ -649,6 +992,7 @@ docker-compose-regenerate-secrets:
 	@echo "bucketeer" > docker-compose/secrets/mysql_password.txt
 	@echo "bucketeer" > docker-compose/secrets/postgres_password.txt
 	@chmod 600 docker-compose/secrets/*.txt
+	@$(MAKE) docker-compose-migration-db-url
 	@echo "MySQL and Postgres secrets regenerated"
 
 .PHONY: docker-compose-delete-data
@@ -660,6 +1004,31 @@ docker-compose-delete-data:
 	MYSQL_PORT=3306 \
 	MYSQL_DB_NAME=bucketeer \
 	make -C ./ delete-e2e-data-mysql
+
+.PHONY: docker-compose-delete-data-postgres
+docker-compose-delete-data-postgres:
+	@echo "Deleting E2E test data from Docker Compose Postgres..."
+	POSTGRES_USER=bucketeer \
+	POSTGRES_PASS=bucketeer \
+	POSTGRES_HOST=localhost \
+	POSTGRES_PORT=5432 \
+	POSTGRES_DB_NAME=bucketeer \
+	make -C ./ delete-e2e-data-postgres
+
+.PHONY: docker-compose-create-e2e-accounts
+docker-compose-create-e2e-accounts:
+	@echo "Bootstrapping localenv account in Docker Compose MySQL..."
+	MYSQL_USER=bucketeer \
+	MYSQL_PASS=bucketeer \
+	MYSQL_HOST=localhost \
+	MYSQL_PORT=3306 \
+	MYSQL_DB_NAME=bucketeer \
+	DEFAULT_ORGANIZATION_ID=default \
+	E2E_ORGANIZATION_ID=e2e \
+	E2E_ENVIRONMENT_ID=e2e \
+	OAUTH_KEY_PATH=tools/dev/cert/oauth-private.pem \
+	ISSUER=https://localhost \
+	make -C ./ create-e2e-accounts
 
 .PHONY: docker-compose-create-mysql-event-tables
 docker-compose-create-mysql-event-tables:
@@ -679,6 +1048,7 @@ docker-compose-create-postgres-event-tables:
 	POSTGRES_HOST=localhost \
 	POSTGRES_PORT=5432 \
 	POSTGRES_DB_NAME=bucketeer \
+	POSTGRES_SSL_MODE=verify-full \
 	make -C ./ create-postgres-event-tables
 
 .PHONY: docker-compose-delete-mysql-data-warehouse-data
@@ -694,5 +1064,34 @@ endif
 		--mysql-host=localhost \
 		--mysql-port=3306 \
 		--mysql-db-name=bucketeer \
+		--no-profile \
+		--no-gcp-trace-enabled
+
+.PHONY: docker-compose-delete-redis-retry-keys
+docker-compose-delete-redis-retry-keys:
+ifeq ($(GOOS), darwin)
+	make -C hack/delete-redis-retry-keys clean build-darwin
+else
+	make -C hack/delete-redis-retry-keys clean build
+endif
+	./hack/delete-redis-retry-keys/delete-redis-retry-keys delete \
+		--redis-addr=localhost:6379 \
+		--environment-id=e2e \
+		--no-profile \
+		--no-gcp-trace-enabled
+
+.PHONY: docker-compose-delete-postgres-data-warehouse-data
+docker-compose-delete-postgres-data-warehouse-data:
+ifeq ($(GOOS), darwin)
+	make -C hack/delete-postgres-data-warehouse clean build-darwin
+else
+	make -C hack/delete-postgres-data-warehouse clean build
+endif
+	./hack/delete-postgres-data-warehouse/delete-postgres-data-warehouse truncate \
+		--postgres-user=bucketeer \
+		--postgres-pass=bucketeer \
+		--postgres-host=localhost \
+		--postgres-port=5432 \
+		--postgres-db-name=bucketeer \
 		--no-profile \
 		--no-gcp-trace-enabled

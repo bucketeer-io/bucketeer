@@ -17,6 +17,7 @@ package error
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"strconv"
 	"strings"
 )
@@ -24,6 +25,7 @@ import (
 const (
 	AccountPackageName      = "account"
 	FeaturePackageName      = "feature"
+	SubscriptionPackageName = "subscription"
 	NotificationPackageName = "notification"
 	PushPackageName         = "push"
 	TagPackageName          = "tag"
@@ -34,7 +36,9 @@ const (
 	CoderefPackageName      = "coderef"
 	TeamPackageName         = "team"
 	ExperimentPackageName   = "experiment"
+	HoldoutPackageName      = "holdout"
 	AuthPackageName         = "auth"
+	AIChatPackageName       = "aichat"
 
 	invalidPrefix = "Invalid"
 )
@@ -60,6 +64,15 @@ const (
 	ErrorTypeExceededMax              ErrorType = "ExceededMaxError"
 	ErrorTypeOutOfRange               ErrorType = "OutOfRangeError"
 	ErrorTypeDifferentVariationsSize  ErrorType = "DifferentVariationsSizeError"
+
+	// A variation cannot be deleted while something still references it.
+	ErrorTypeVariationInUseByOffVariation     ErrorType = "VariationInUseByOffVariationError"
+	ErrorTypeVariationInUseByDefaultStrategy  ErrorType = "VariationInUseByDefaultStrategyError"
+	ErrorTypeVariationInUseByTargetingRule    ErrorType = "VariationInUseByTargetingRuleError"
+	ErrorTypeVariationInUseByIndividualTarget ErrorType = "VariationInUseByIndividualTargetingError"
+	ErrorTypeVariationInUseByPrerequisite     ErrorType = "VariationInUseByPrerequisiteError"
+	ErrorTypeVariationInUseByFeatureFlagRule  ErrorType = "VariationInUseByFeatureFlagRuleError"
+	ErrorTypeVariationInUseByHoldout          ErrorType = "VariationInUseByHoldoutError"
 )
 
 type BktError struct {
@@ -69,13 +82,24 @@ type BktError struct {
 	wrappedError error
 	field        string // optional
 
-	embeddedKeyValues map[string]string
+	embeddedKeyValues  map[string]string
+	messageKeyOverride string
 }
 
 func (e *BktError) PackageName() string  { return e.packageName }
 func (e *BktError) ErrorType() ErrorType { return e.errorType }
 
-func (e *BktError) MessageKey() string                   { return string(e.errorType) }
+func (e *BktError) MessageKey() string {
+	if e.messageKeyOverride != "" {
+		return e.messageKeyOverride
+	}
+	return string(e.errorType)
+}
+
+func (e *BktError) WithMessageKey(key string) *BktError {
+	e.messageKeyOverride = key
+	return e
+}
 func (e *BktError) EmbeddedKeyValues() map[string]string { return e.embeddedKeyValues }
 
 func (e *BktError) Error() string {
@@ -96,6 +120,25 @@ func (e *BktError) Error() string {
 func (e *BktError) Unwrap() error { return e.wrappedError }
 func (e *BktError) Wrap(err error) {
 	e.wrappedError = errors.Join(e.wrappedError, err)
+}
+
+// AsVariationInUseError reports whether err says a variation is still referenced.
+func AsVariationInUseError(err error) (*BktError, bool) {
+	var bktErr *BktError
+	if !errors.As(err, &bktErr) {
+		return nil, false
+	}
+	switch bktErr.ErrorType() {
+	case ErrorTypeVariationInUseByOffVariation,
+		ErrorTypeVariationInUseByDefaultStrategy,
+		ErrorTypeVariationInUseByTargetingRule,
+		ErrorTypeVariationInUseByIndividualTarget,
+		ErrorTypeVariationInUseByPrerequisite,
+		ErrorTypeVariationInUseByFeatureFlagRule,
+		ErrorTypeVariationInUseByHoldout:
+		return bktErr, true
+	}
+	return nil, false
 }
 
 func newBktError(pkg string, errorType ErrorType, message string) *BktError {
@@ -203,4 +246,22 @@ func NewErrorOutOfRange(pkg string, message string, field string, min int, max i
 
 func NewErrorDifferentVariationsSize(pkg string, message string) *BktError {
 	return newBktError(pkg, ErrorTypeDifferentVariationsSize, message)
+}
+
+// NewErrorVariationInUse creates an error naming the reference that keeps a
+// variation from being deleted. keyValues may be nil.
+func NewErrorVariationInUse(
+	pkg string,
+	errorType ErrorType,
+	message string,
+	keyValues map[string]string,
+) *BktError {
+	embedded := make(map[string]string, len(keyValues))
+	maps.Copy(embedded, keyValues)
+	return &BktError{
+		packageName:       pkg,
+		errorType:         errorType,
+		message:           message,
+		embeddedKeyValues: embedded,
+	}
 }

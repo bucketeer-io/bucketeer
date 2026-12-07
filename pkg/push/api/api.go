@@ -38,7 +38,7 @@ import (
 	"github.com/bucketeer-io/bucketeer/v2/pkg/push/domain"
 	v2ps "github.com/bucketeer-io/bucketeer/v2/pkg/push/storage/v2"
 	"github.com/bucketeer-io/bucketeer/v2/pkg/role"
-	"github.com/bucketeer-io/bucketeer/v2/pkg/storage/v2/mysql"
+	"github.com/bucketeer-io/bucketeer/v2/pkg/storage/v2/database"
 	accountproto "github.com/bucketeer-io/bucketeer/v2/proto/account"
 	eventproto "github.com/bucketeer-io/bucketeer/v2/proto/event/domain"
 	pushproto "github.com/bucketeer-io/bucketeer/v2/proto/push"
@@ -59,7 +59,7 @@ func WithLogger(l *zap.Logger) Option {
 }
 
 type PushService struct {
-	mysqlClient      mysql.Client
+	dbClient         database.Client
 	pushStorage      v2ps.PushStorage
 	featureClient    featureclient.Client
 	experimentClient experimentclient.Client
@@ -70,7 +70,8 @@ type PushService struct {
 }
 
 func NewPushService(
-	mysqlClient mysql.Client,
+	dbClient database.Client,
+	pushStorage v2ps.PushStorage,
 	featureClient featureclient.Client,
 	experimentClient experimentclient.Client,
 	accountClient accountclient.Client,
@@ -84,8 +85,8 @@ func NewPushService(
 		opt(dopts)
 	}
 	return &PushService{
-		mysqlClient:      mysqlClient,
-		pushStorage:      v2ps.NewPushStorage(mysqlClient),
+		dbClient:         dbClient,
+		pushStorage:      pushStorage,
 		featureClient:    featureClient,
 		experimentClient: experimentClient,
 		accountClient:    accountClient,
@@ -154,32 +155,26 @@ func (s *PushService) CreatePush(
 	}
 
 	var event *eventproto.Event
-	err = s.mysqlClient.RunInTransactionV2(ctx, func(contextWithTx context.Context, _ mysql.Transaction) error {
+	err = s.dbClient.RunInTransactionV2(ctx, func(contextWithTx context.Context) error {
 		if err := s.pushStorage.CreatePush(contextWithTx, push, req.EnvironmentId); err != nil {
 			return err
 		}
+		// The FCM service account is kept out of the event and its entity
+		// data so it never reaches the audit log.
 		event, err = domainevent.NewEvent(
 			editor,
 			eventproto.Event_PUSH,
 			push.Id,
 			eventproto.Event_PUSH_CREATED,
 			&eventproto.PushCreatedEvent{
-				FcmServiceAccount: push.FcmServiceAccount,
-				Tags:              push.Tags,
-				Name:              push.Name,
+				Tags: push.Tags,
+				Name: push.Name,
 			},
 			req.EnvironmentId,
-			push,
+			push.WithoutFCMServiceAccount(),
 			nil,
 		)
-		if err != nil {
-			return err
-		}
-		if err = s.publisher.Publish(ctx, event); err != nil {
-			return err
-		}
-
-		return nil
+		return err
 	})
 	if err != nil {
 		if errors.Is(err, v2ps.ErrPushAlreadyExists) {
@@ -194,6 +189,9 @@ func (s *PushService) CreatePush(
 			)...,
 		)
 		return nil, api.NewGRPCStatus(err).Err()
+	}
+	if err := s.publishDomainEvent(ctx, event); err != nil {
+		return nil, err
 	}
 
 	// For security reasons we remove the service account from the API response
@@ -230,7 +228,7 @@ func (s *PushService) UpdatePush(
 	}
 	var updatedPushPb *pushproto.Push
 	var updatePushEvent *eventproto.Event
-	err = s.mysqlClient.RunInTransactionV2(ctx, func(contextWithTx context.Context, _ mysql.Transaction) error {
+	err = s.dbClient.RunInTransactionV2(ctx, func(contextWithTx context.Context) error {
 		push, err := s.pushStorage.GetPush(contextWithTx, req.Id, req.EnvironmentId)
 		if err != nil {
 			return err
@@ -250,13 +248,10 @@ func (s *PushService) UpdatePush(
 				Tags: req.Tags,
 			},
 			req.EnvironmentId,
-			updated,
-			push,
+			updated.WithoutFCMServiceAccount(),
+			push.WithoutFCMServiceAccount(),
 		)
 		if err != nil {
-			return err
-		}
-		if err = s.publisher.Publish(ctx, updatePushEvent); err != nil {
 			return err
 		}
 		updatedPushPb = updated.Push
@@ -285,6 +280,9 @@ func (s *PushService) UpdatePush(
 			)...,
 		)
 		return nil, api.NewGRPCStatus(err).Err()
+	}
+	if err := s.publishDomainEvent(ctx, updatePushEvent); err != nil {
+		return nil, err
 	}
 
 	if updatedPushPb != nil {
@@ -322,7 +320,7 @@ func (s *PushService) DeletePush(
 	}
 
 	var event *eventproto.Event
-	err = s.mysqlClient.RunInTransactionV2(ctx, func(contextWithTx context.Context, _ mysql.Transaction) error {
+	err = s.dbClient.RunInTransactionV2(ctx, func(contextWithTx context.Context) error {
 		push, err := s.pushStorage.GetPush(contextWithTx, req.Id, req.EnvironmentId)
 		if err != nil {
 			return err
@@ -333,18 +331,14 @@ func (s *PushService) DeletePush(
 			push.Id,
 			eventproto.Event_PUSH_DELETED,
 			&eventproto.PushCreatedEvent{
-				FcmServiceAccount: push.FcmServiceAccount,
-				Tags:              push.Tags,
-				Name:              push.Name,
+				Tags: push.Tags,
+				Name: push.Name,
 			},
 			req.EnvironmentId,
-			nil,  // Current state: entity no longer exists
-			push, // Previous state: what was deleted
+			nil,                             // Current state: entity no longer exists
+			push.WithoutFCMServiceAccount(), // Previous state: what was deleted
 		)
 		if err != nil {
-			return err
-		}
-		if err = s.publisher.Publish(ctx, event); err != nil {
 			return err
 		}
 		return s.pushStorage.DeletePush(contextWithTx, push.Id, req.EnvironmentId)
@@ -366,36 +360,68 @@ func (s *PushService) DeletePush(
 		)
 		return nil, api.NewGRPCStatus(err).Err()
 	}
+	if err := s.publishDomainEvent(ctx, event); err != nil {
+		return nil, err
+	}
 	return &pushproto.DeletePushResponse{}, nil
+}
+
+// publishDomainEvent publishes a domain event after the transaction that
+// produced it has committed. Publishing inside the transaction would emit the
+// event even when the transaction is rolled back afterwards.
+// On failure it logs the publisher error and returns statusInternal, so the
+// caller does not receive a success response for a committed change whose
+// event was never published, and the publisher's error text does not leak
+// into the response.
+func (s *PushService) publishDomainEvent(
+	ctx context.Context,
+	event *eventproto.Event,
+) error {
+	if err := s.publisher.Publish(ctx, event); err != nil {
+		s.logger.Error(
+			"Failed to publish domain event",
+			log.FieldsFromIncomingContext(ctx).AddFields(
+				zap.Error(err),
+				zap.String("environmentId", event.EnvironmentId),
+			)...,
+		)
+		return statusInternal.Err()
+	}
+	return nil
 }
 
 func (s *PushService) GetPush(
 	ctx context.Context,
 	req *pushproto.GetPushRequest,
 ) (*pushproto.GetPushResponse, error) {
+	_, err := s.checkEnvironmentRole(
+		ctx, accountproto.AccountV2_Role_Environment_VIEWER,
+		req.EnvironmentId)
+	if err != nil {
+		return nil, err
+	}
 	if err := s.validateGetPushRequest(req); err != nil {
 		return nil, err
 	}
 
 	push, err := s.pushStorage.GetPush(ctx, req.Id, req.EnvironmentId)
 	if err != nil {
+		s.logger.Error(
+			"Failed to get push",
+			log.FieldsFromIncomingContext(ctx).AddFields(
+				zap.Error(err),
+				zap.String("id", req.Id),
+				zap.String("environmentId", req.EnvironmentId),
+			)...,
+		)
 		if errors.Is(err, v2ps.ErrPushNotFound) {
-			s.logger.Error(
-				"Failed to get push",
-				log.FieldsFromIncomingContext(ctx).AddFields(
-					zap.Error(err),
-					zap.String("id", req.Id),
-					zap.String("environmentId", req.EnvironmentId),
-				)...,
-			)
 			return nil, statusNotFound.Err()
 		}
+		return nil, api.NewGRPCStatus(err).Err()
 	}
 
-	if push.Push != nil {
-		// For security reasons we remove the service account from the API response
-		push.FcmServiceAccount = ""
-	}
+	// For security reasons we remove the service account from the API response
+	push.FcmServiceAccount = ""
 
 	return &pushproto.GetPushResponse{
 		Push: push.Push,
@@ -439,10 +465,25 @@ func (s *PushService) checkFCMServiceAccount(
 	pushes []*pushproto.Push,
 	fcmServiceAccount []byte,
 ) error {
-	// Check if the JSON is a service account file
-	_, err := google.CredentialsFromJSON(
+	// Reject any credential JSON that is not a Google service-account key file.
+	// "external_account"/"authorized_user" style credentials carry an
+	// attacker-controlled token_uri or credential_source (a local file or an
+	// arbitrary URL); accepting them would let a push editor make the subscriber
+	// read local files or perform SSRF when the token is later exchanged.
+	if err := domain.ValidateFCMServiceAccount(fcmServiceAccount); err != nil {
+		s.logger.Error("Invalid FCM service account", zap.Error(err))
+		return statusFCMServiceAccountInvalid.Err()
+	}
+	// Load with the non-deprecated typed loader, which rejects any credential whose
+	// type is not service_account (google.CredentialsFromJSON is deprecated because
+	// it does not validate external credential configurations). ValidateFCMServiceAccount
+	// above additionally rejects web/installed OAuth client blocks, which the loader
+	// does not catch because it still prioritizes ConfigFromJSON for a service_account
+	// type that also carries such a block.
+	_, err := google.CredentialsFromJSONWithType(
 		ctx,
 		fcmServiceAccount,
+		google.ServiceAccount,
 		"https://www.googleapis.com/auth/firebase.messaging",
 	)
 	if err != nil {
@@ -504,16 +545,15 @@ func (s *PushService) listAllPushes(
 	ctx context.Context,
 	environmentId string,
 ) ([]*pushproto.Push, error) {
-	pushes, _, _, err := s.listPushes(
-		ctx,
-		mysql.QueryNoLimit,
-		"",
-		"",
-		[]string{environmentId},
-		"",
-		wrapperspb.Bool(false),
-		nil,
-	)
+	disabledFalse := false
+	pushes, _, _, err := s.listPushes(ctx, v2ps.ListPushesParams{
+		PageSize:       database.QueryNoLimit,
+		Cursor:         "",
+		EnvironmentIDs: []string{environmentId},
+		Disabled:       &disabledFalse,
+		OrderBy:        nil,
+		OrderDirection: pushproto.ListPushesRequest_ASC,
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -525,6 +565,7 @@ func (s *PushService) ListPushes(
 	req *pushproto.ListPushesRequest,
 ) (*pushproto.ListPushesResponse, error) {
 	var filterEnvironmentIDs []string
+	hasAllowedEnvironment := true
 	if req.OrganizationId != "" {
 		// console v3
 		editor, err := s.checkOrganizationRole(
@@ -534,7 +575,7 @@ func (s *PushService) ListPushes(
 		if err != nil {
 			return nil, err
 		}
-		filterEnvironmentIDs = s.getAllowedEnvironments(req.EnvironmentIds, editor)
+		filterEnvironmentIDs, hasAllowedEnvironment = s.getAllowedEnvironments(req.EnvironmentIds, editor)
 	} else {
 		// console v2
 		_, err := s.checkEnvironmentRole(
@@ -546,24 +587,37 @@ func (s *PushService) ListPushes(
 		filterEnvironmentIDs = append(filterEnvironmentIDs, req.EnvironmentId)
 	}
 
-	orders, err := s.newListOrders(req.OrderBy, req.OrderDirection)
-	if err != nil {
+	if err := validateListPushesOrder(req.OrderBy, req.OrderDirection); err != nil {
 		s.logger.Error(
 			"Invalid argument",
 			log.FieldsFromIncomingContext(ctx).AddFields(zap.Error(err))...,
 		)
 		return nil, err
 	}
-	pushes, cursor, totalCount, err := s.listPushes(
-		ctx,
-		req.PageSize,
-		req.Cursor,
-		req.OrganizationId,
-		filterEnvironmentIDs,
-		req.SearchKeyword,
-		req.Disabled,
-		orders,
-	)
+	if err := validateListPagination(req.PageSize, req.Cursor); err != nil {
+		return nil, err
+	}
+	if !hasAllowedEnvironment {
+		// The member has no role in any of the requested environments, so there
+		// is nothing to list. The storage treats an empty environment filter as
+		// no filter, which would return every push in the organization.
+		cursor := req.Cursor
+		if cursor == "" {
+			cursor = "0"
+		}
+		return &pushproto.ListPushesResponse{Pushes: []*pushproto.Push{}, Cursor: cursor}, nil
+	}
+	orderBy := req.OrderBy
+	pushes, cursor, totalCount, err := s.listPushes(ctx, v2ps.ListPushesParams{
+		PageSize:       req.PageSize,
+		Cursor:         req.Cursor,
+		OrganizationID: req.OrganizationId,
+		EnvironmentIDs: filterEnvironmentIDs,
+		SearchKeyword:  req.SearchKeyword,
+		Disabled:       boolFromWrapper(req.Disabled),
+		OrderBy:        &orderBy,
+		OrderDirection: req.OrderDirection,
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -578,143 +632,92 @@ func (s *PushService) ListPushes(
 	}, nil
 }
 
+// getAllowedEnvironments returns the environment IDs a list request is scoped
+// to. Admins and owners are not restricted, so the requested IDs are returned
+// as they are and an empty result means no environment filter. Members only
+// get the requested environments they have a role in, or all of their
+// environments when none is requested. The second value is false when a
+// member has no role in any of the requested environments: the empty filter
+// must then not be passed to the storage, which would treat it as no filter.
 func (s *PushService) getAllowedEnvironments(
 	reqEnvironmentIDs []string,
 	editor *eventproto.Editor,
-) []string {
+) ([]string, bool) {
 	filterEnvironmentIDs := make([]string, 0)
 	if editor.OrganizationRole == accountproto.AccountV2_Role_Organization_MEMBER {
 		// only show API keys in allowed environments for member.
 		if len(reqEnvironmentIDs) > 0 {
 			for _, id := range reqEnvironmentIDs {
-				for _, e := range editor.EnvironmentRoles {
-					if e.EnvironmentId == id {
-						filterEnvironmentIDs = append(filterEnvironmentIDs, id)
-						break
-					}
+				if role.HasEnvironmentAccess(editor, id) {
+					filterEnvironmentIDs = append(filterEnvironmentIDs, id)
 				}
 			}
 		} else {
-			for _, e := range editor.EnvironmentRoles {
-				filterEnvironmentIDs = append(filterEnvironmentIDs, e.EnvironmentId)
-			}
+			filterEnvironmentIDs = append(filterEnvironmentIDs, role.AccessibleEnvironmentIDs(editor)...)
 		}
-	} else {
-		// if the user is an admin or owner, no need to filter environments.
-		filterEnvironmentIDs = append(filterEnvironmentIDs, reqEnvironmentIDs...)
+		return filterEnvironmentIDs, len(filterEnvironmentIDs) > 0
 	}
-	return filterEnvironmentIDs
+	// if the user is an admin or owner, no need to filter environments.
+	filterEnvironmentIDs = append(filterEnvironmentIDs, reqEnvironmentIDs...)
+	return filterEnvironmentIDs, true
 }
 
-func (s *PushService) newListOrders(
+func validateListPushesOrder(
 	orderBy pushproto.ListPushesRequest_OrderBy,
-	orderDirection pushproto.ListPushesRequest_OrderDirection,
-) ([]*mysql.Order, error) {
-	var column string
+	_ pushproto.ListPushesRequest_OrderDirection,
+) error {
 	switch orderBy {
 	case pushproto.ListPushesRequest_DEFAULT,
-		pushproto.ListPushesRequest_NAME:
-		column = "push.name"
-	case pushproto.ListPushesRequest_CREATED_AT:
-		column = "push.created_at"
-	case pushproto.ListPushesRequest_UPDATED_AT:
-		column = "push.updated_at"
-	case pushproto.ListPushesRequest_ENVIRONMENT:
-		column = "env.name"
-	case pushproto.ListPushesRequest_STATE:
-		column = "push.disabled"
+		pushproto.ListPushesRequest_NAME,
+		pushproto.ListPushesRequest_CREATED_AT,
+		pushproto.ListPushesRequest_UPDATED_AT,
+		pushproto.ListPushesRequest_ENVIRONMENT,
+		pushproto.ListPushesRequest_STATE:
+		return nil
 	default:
-		return nil, statusInvalidOrderBy.Err()
+		return statusInvalidOrderBy.Err()
 	}
-	direction := mysql.OrderDirectionAsc
-	if orderDirection == pushproto.ListPushesRequest_DESC {
-		direction = mysql.OrderDirectionDesc
+}
+
+// validateListPagination checks the page_size and cursor of a list request.
+// Both become the LIMIT and OFFSET of the list query, which the database
+// rejects when negative, so a negative page size or a cursor that is not a
+// non-negative integer is reported as an invalid argument.
+func validateListPagination(pageSize int64, cursor string) error {
+	if pageSize < 0 {
+		return statusInvalidPageSize.Err()
 	}
-	return []*mysql.Order{mysql.NewOrder(column, direction)}, nil
+	if cursor == "" {
+		return nil
+	}
+	if offset, err := strconv.Atoi(cursor); err != nil || offset < 0 {
+		return statusInvalidCursor.Err()
+	}
+	return nil
+}
+
+func boolFromWrapper(v *wrapperspb.BoolValue) *bool {
+	if v == nil {
+		return nil
+	}
+	b := v.GetValue()
+	return &b
 }
 
 func (s *PushService) listPushes(
 	ctx context.Context,
-	pageSize int64,
-	cursor string,
-	organizationId string,
-	environmentIDs []string,
-	searchKeyword string,
-	disabled *wrapperspb.BoolValue,
-	orders []*mysql.Order,
+	p v2ps.ListPushesParams,
 ) ([]*pushproto.Push, string, int64, error) {
-	var filters []*mysql.FilterV2
-	var inFilters []*mysql.InFilter
-	if organizationId != "" {
-		// console v3
-		filters = append(filters, &mysql.FilterV2{
-			Column:   "env.organization_id",
-			Operator: mysql.OperatorEqual,
-			Value:    organizationId,
-		})
-		if len(environmentIDs) > 0 {
-			envIDs := make([]interface{}, 0, len(environmentIDs))
-			for _, id := range environmentIDs {
-				envIDs = append(envIDs, id)
-			}
-			inFilters = append(inFilters, &mysql.InFilter{
-				Column: "push.environment_id",
-				Values: envIDs,
-			})
-		}
-	} else {
-		// console v2
-		if len(environmentIDs) > 0 {
-			filters = append(filters, &mysql.FilterV2{
-				Column:   "push.environment_id",
-				Operator: mysql.OperatorEqual,
-				Value:    environmentIDs[0],
-			})
-		}
-	}
-	if disabled != nil {
-		filters = append(filters, &mysql.FilterV2{
-			Column:   "push.disabled",
-			Operator: mysql.OperatorEqual,
-			Value:    disabled.Value,
-		})
-	}
-	var searchQuery *mysql.SearchQuery
-	if searchKeyword != "" {
-		searchQuery = &mysql.SearchQuery{
-			Columns: []string{"push.name"},
-			Keyword: searchKeyword,
-		}
-	}
-	limit := int(pageSize)
-	if cursor == "" {
-		cursor = "0"
-	}
-	offset, err := strconv.Atoi(cursor)
+	pushes, nextCursor, totalCount, err := s.pushStorage.ListPushes(ctx, p)
 	if err != nil {
-		return nil, "", 0, statusInvalidCursor.Err()
-	}
-
-	options := &mysql.ListOptions{
-		Limit:       limit,
-		Offset:      offset,
-		Filters:     filters,
-		SearchQuery: searchQuery,
-		InFilters:   inFilters,
-		Orders:      orders,
-		JSONFilters: nil,
-		NullFilters: nil,
-	}
-	pushes, nextCursor, totalCount, err := s.pushStorage.ListPushes(
-		ctx,
-		options,
-	)
-	if err != nil {
+		if errors.Is(err, v2ps.ErrInvalidListPushesCursor) {
+			return nil, "", 0, statusInvalidCursor.Err()
+		}
 		s.logger.Error(
 			"Failed to list pushes",
 			log.FieldsFromIncomingContext(ctx).AddFields(
 				zap.Error(err),
-				zap.Strings("environmentId", environmentIDs),
+				zap.Strings("environmentId", p.EnvironmentIDs),
 			)...,
 		)
 		return nil, "", 0, statusInternal.Err()
@@ -727,7 +730,7 @@ func (s *PushService) checkEnvironmentRole(
 	requiredRole accountproto.AccountV2_Role_Environment,
 	environmentId string,
 ) (*eventproto.Editor, error) {
-	editor, err := role.CheckEnvironmentRole(
+	return role.CheckEnvironmentRoleWithLog(
 		ctx,
 		requiredRole,
 		environmentId,
@@ -740,39 +743,12 @@ func (s *PushService) checkEnvironmentRole(
 				return nil, err
 			}
 			return resp.Account, nil
-		})
-	if err != nil {
-		switch status.Code(err) {
-		case codes.Unauthenticated:
-			s.logger.Error(
-				"Unauthenticated",
-				log.FieldsFromIncomingContext(ctx).AddFields(
-					zap.Error(err),
-					zap.String("environmentId", environmentId),
-				)...,
-			)
-			return nil, statusUnauthenticated.Err()
-		case codes.PermissionDenied:
-			s.logger.Error(
-				"Permission denied",
-				log.FieldsFromIncomingContext(ctx).AddFields(
-					zap.Error(err),
-					zap.String("environmentId", environmentId),
-				)...,
-			)
-			return nil, statusPermissionDenied.Err()
-		default:
-			s.logger.Error(
-				"Failed to check role",
-				log.FieldsFromIncomingContext(ctx).AddFields(
-					zap.Error(err),
-					zap.String("environmentId", environmentId),
-				)...,
-			)
-			return nil, api.NewGRPCStatus(err).Err()
-		}
-	}
-	return editor, nil
+		},
+		s.logger,
+		statusUnauthenticated.Err(),
+		statusPermissionDenied.Err(),
+		func(err error) error { return api.NewGRPCStatus(err).Err() },
+	)
 }
 
 func (s *PushService) checkOrganizationRole(
@@ -780,9 +756,10 @@ func (s *PushService) checkOrganizationRole(
 	requiredRole accountproto.AccountV2_Role_Organization,
 	organizationID string,
 ) (*eventproto.Editor, error) {
-	editor, err := role.CheckOrganizationRole(
+	return role.CheckOrganizationRoleWithLog(
 		ctx,
 		requiredRole,
+		organizationID,
 		func(email string) (*accountproto.GetAccountV2Response, error) {
 			resp, err := s.accountClient.GetAccountV2(ctx, &accountproto.GetAccountV2Request{
 				Email:          email,
@@ -792,37 +769,10 @@ func (s *PushService) checkOrganizationRole(
 				return nil, err
 			}
 			return resp, nil
-		})
-	if err != nil {
-		switch status.Code(err) {
-		case codes.Unauthenticated:
-			s.logger.Error(
-				"Unauthenticated",
-				log.FieldsFromIncomingContext(ctx).AddFields(
-					zap.Error(err),
-					zap.String("organizationID", organizationID),
-				)...,
-			)
-			return nil, statusUnauthenticated.Err()
-		case codes.PermissionDenied:
-			s.logger.Error(
-				"Permission denied",
-				log.FieldsFromIncomingContext(ctx).AddFields(
-					zap.Error(err),
-					zap.String("organizationID", organizationID),
-				)...,
-			)
-			return nil, statusPermissionDenied.Err()
-		default:
-			s.logger.Error(
-				"Failed to check role",
-				log.FieldsFromIncomingContext(ctx).AddFields(
-					zap.Error(err),
-					zap.String("organizationID", organizationID),
-				)...,
-			)
-			return nil, api.NewGRPCStatus(err).Err()
-		}
-	}
-	return editor, nil
+		},
+		s.logger,
+		statusUnauthenticated.Err(),
+		statusPermissionDenied.Err(),
+		func(err error) error { return api.NewGRPCStatus(err).Err() },
+	)
 }

@@ -23,6 +23,7 @@ import (
 	"go.uber.org/mock/gomock"
 	"google.golang.org/grpc/metadata"
 
+	"github.com/bucketeer-io/bucketeer/v2/pkg/api/api"
 	"github.com/bucketeer-io/bucketeer/v2/pkg/autoops/domain"
 	v2as "github.com/bucketeer-io/bucketeer/v2/pkg/autoops/storage/v2"
 	storagemock "github.com/bucketeer-io/bucketeer/v2/pkg/autoops/storage/v2/mock"
@@ -30,10 +31,10 @@ import (
 	experimentclientmock "github.com/bucketeer-io/bucketeer/v2/pkg/experiment/client/mock"
 	featureclientmock "github.com/bucketeer-io/bucketeer/v2/pkg/feature/client/mock"
 	ftdomain "github.com/bucketeer-io/bucketeer/v2/pkg/feature/domain"
+	v2fs "github.com/bucketeer-io/bucketeer/v2/pkg/feature/storage/v2"
 	mockFeatureStorage "github.com/bucketeer-io/bucketeer/v2/pkg/feature/storage/v2/mock"
 	publishermock "github.com/bucketeer-io/bucketeer/v2/pkg/pubsub/publisher/mock"
-	"github.com/bucketeer-io/bucketeer/v2/pkg/storage/v2/mysql"
-	mysqlmock "github.com/bucketeer-io/bucketeer/v2/pkg/storage/v2/mysql/mock"
+	dbmock "github.com/bucketeer-io/bucketeer/v2/pkg/storage/v2/database/mock"
 	"github.com/bucketeer-io/bucketeer/v2/proto/autoops"
 	autoopsproto "github.com/bucketeer-io/bucketeer/v2/proto/autoops"
 	experimentproto "github.com/bucketeer-io/bucketeer/v2/proto/experiment"
@@ -117,7 +118,7 @@ func TestCreateProgressiveRolloutMySQL(t *testing.T) {
 			expectedErr: statusInternal.Err(),
 		},
 		{
-			desc: "err: InvalidVariationSize",
+			desc: "err: InsufficientVariations",
 			setup: func(aos *AutoOpsService) {
 				aos.featureClient.(*featureclientmock.MockClient).EXPECT().GetFeature(
 					gomock.Any(), gomock.Any(),
@@ -126,12 +127,6 @@ func TestCreateProgressiveRolloutMySQL(t *testing.T) {
 						{
 							Id: "vid-1",
 						},
-						{
-							Id: "vid-2",
-						},
-						{
-							Id: "vid-3",
-						},
 					},
 					Enabled: true,
 				}}, nil)
@@ -139,7 +134,7 @@ func TestCreateProgressiveRolloutMySQL(t *testing.T) {
 			req: &autoopsproto.CreateProgressiveRolloutRequest{
 				FeatureId: "fid",
 			},
-			expectedErr: statusProgressiveRolloutInvalidVariationSize.Err(),
+			expectedErr: statusProgressiveRolloutInsufficientVariations.Err(),
 		},
 		{
 			desc: "err: ErrClauseRequired",
@@ -220,7 +215,7 @@ func TestCreateProgressiveRolloutMySQL(t *testing.T) {
 				FeatureId:                              "fid",
 				ProgressiveRolloutManualScheduleClause: &autoopsproto.ProgressiveRolloutManualScheduleClause{},
 			},
-			expectedErr: statusProgressiveRolloutClauseVariationIDRequired.Err(),
+			expectedErr: statusProgressiveRolloutControlVariationRequired.Err(),
 		},
 		{
 			desc: "err: manual ErrInvalidVariationId",
@@ -246,13 +241,14 @@ func TestCreateProgressiveRolloutMySQL(t *testing.T) {
 			req: &autoopsproto.CreateProgressiveRolloutRequest{
 				FeatureId: "fid",
 				ProgressiveRolloutManualScheduleClause: &autoopsproto.ProgressiveRolloutManualScheduleClause{
-					VariationId: "invalid",
+					ControlVariationId: "vid-1",
+					TargetVariationId:  "invalid",
 				},
 			},
-			expectedErr: statusProgressiveRolloutClauseInvalidVariationID.Err(),
+			expectedErr: statusProgressiveRolloutTargetVariationNotFound.Err(),
 		},
 		{
-			desc: "err: template ErrVariationIdRequired",
+			desc: "err: template ErrControlVariationIdRequired",
 			setup: func(aos *AutoOpsService) {
 				aos.featureClient.(*featureclientmock.MockClient).EXPECT().GetFeature(
 					gomock.Any(), gomock.Any(),
@@ -276,7 +272,7 @@ func TestCreateProgressiveRolloutMySQL(t *testing.T) {
 				FeatureId:                                "fid",
 				ProgressiveRolloutTemplateScheduleClause: &autoopsproto.ProgressiveRolloutTemplateScheduleClause{},
 			},
-			expectedErr: statusProgressiveRolloutClauseVariationIDRequired.Err(),
+			expectedErr: statusProgressiveRolloutControlVariationRequired.Err(),
 		},
 		{
 			desc: "err: manual ErrSchedulesRequired",
@@ -302,7 +298,8 @@ func TestCreateProgressiveRolloutMySQL(t *testing.T) {
 			req: &autoopsproto.CreateProgressiveRolloutRequest{
 				FeatureId: "fid",
 				ProgressiveRolloutManualScheduleClause: &autoopsproto.ProgressiveRolloutManualScheduleClause{
-					VariationId: "vid-1",
+					ControlVariationId: "vid-1",
+					TargetVariationId:  "vid-2",
 				},
 			},
 			expectedErr: statusProgressiveRolloutClauseSchedulesRequired.Err(),
@@ -331,7 +328,8 @@ func TestCreateProgressiveRolloutMySQL(t *testing.T) {
 			req: &autoopsproto.CreateProgressiveRolloutRequest{
 				FeatureId: "fid",
 				ProgressiveRolloutTemplateScheduleClause: &autoopsproto.ProgressiveRolloutTemplateScheduleClause{
-					VariationId: "vid-1",
+					ControlVariationId: "vid-1",
+					TargetVariationId:  "vid-2",
 				},
 			},
 			expectedErr: statusProgressiveRolloutClauseSchedulesRequired.Err(),
@@ -360,7 +358,8 @@ func TestCreateProgressiveRolloutMySQL(t *testing.T) {
 			req: &autoopsproto.CreateProgressiveRolloutRequest{
 				FeatureId: "fid",
 				ProgressiveRolloutTemplateScheduleClause: &autoopsproto.ProgressiveRolloutTemplateScheduleClause{
-					VariationId: "vid-1",
+					ControlVariationId: "vid-1",
+					TargetVariationId:  "vid-2",
 					Schedules: []*autoopsproto.ProgressiveRolloutSchedule{
 						{
 							ScheduleId: "sid-1",
@@ -396,7 +395,8 @@ func TestCreateProgressiveRolloutMySQL(t *testing.T) {
 			req: &autoopsproto.CreateProgressiveRolloutRequest{
 				FeatureId: "fid",
 				ProgressiveRolloutTemplateScheduleClause: &autoopsproto.ProgressiveRolloutTemplateScheduleClause{
-					VariationId: "vid-1",
+					ControlVariationId: "vid-1",
+					TargetVariationId:  "vid-2",
 					Schedules: []*autoopsproto.ProgressiveRolloutSchedule{
 						{
 							ScheduleId: "sid-1",
@@ -433,10 +433,11 @@ func TestCreateProgressiveRolloutMySQL(t *testing.T) {
 			req: &autoopsproto.CreateProgressiveRolloutRequest{
 				FeatureId: "fid",
 				ProgressiveRolloutTemplateScheduleClause: &autoopsproto.ProgressiveRolloutTemplateScheduleClause{
-					VariationId: "vid-1",
-					Schedules:   executedAtRequiredSchedules,
-					Interval:    autoopsproto.ProgressiveRolloutTemplateScheduleClause_DAILY,
-					Increments:  2,
+					ControlVariationId: "vid-1",
+					TargetVariationId:  "vid-2",
+					Schedules:          executedAtRequiredSchedules,
+					Interval:           autoopsproto.ProgressiveRolloutTemplateScheduleClause_DAILY,
+					Increments:         2,
 				},
 			},
 			expectedErr: statusProgressiveRolloutScheduleExecutedAtRequired.Err(),
@@ -465,8 +466,9 @@ func TestCreateProgressiveRolloutMySQL(t *testing.T) {
 			req: &autoopsproto.CreateProgressiveRolloutRequest{
 				FeatureId: "fid",
 				ProgressiveRolloutManualScheduleClause: &autoopsproto.ProgressiveRolloutManualScheduleClause{
-					VariationId: "vid-1",
-					Schedules:   executedAtRequiredSchedules,
+					ControlVariationId: "vid-1",
+					TargetVariationId:  "vid-2",
+					Schedules:          executedAtRequiredSchedules,
 				},
 			},
 			expectedErr: statusProgressiveRolloutScheduleExecutedAtRequired.Err(),
@@ -495,10 +497,11 @@ func TestCreateProgressiveRolloutMySQL(t *testing.T) {
 			req: &autoopsproto.CreateProgressiveRolloutRequest{
 				FeatureId: "fid",
 				ProgressiveRolloutTemplateScheduleClause: &autoopsproto.ProgressiveRolloutTemplateScheduleClause{
-					VariationId: "vid-1",
-					Schedules:   invalidWeightSchedules,
-					Interval:    autoopsproto.ProgressiveRolloutTemplateScheduleClause_DAILY,
-					Increments:  2,
+					ControlVariationId: "vid-1",
+					TargetVariationId:  "vid-2",
+					Schedules:          invalidWeightSchedules,
+					Interval:           autoopsproto.ProgressiveRolloutTemplateScheduleClause_DAILY,
+					Increments:         2,
 				},
 			},
 			expectedErr: statusProgressiveRolloutScheduleInvalidWeight.Err(),
@@ -527,8 +530,9 @@ func TestCreateProgressiveRolloutMySQL(t *testing.T) {
 			req: &autoopsproto.CreateProgressiveRolloutRequest{
 				FeatureId: "fid",
 				ProgressiveRolloutManualScheduleClause: &autoopsproto.ProgressiveRolloutManualScheduleClause{
-					VariationId: "vid-1",
-					Schedules:   invalidWeightSchedules,
+					ControlVariationId: "vid-1",
+					TargetVariationId:  "vid-2",
+					Schedules:          invalidWeightSchedules,
 				},
 			},
 			expectedErr: statusProgressiveRolloutScheduleInvalidWeight.Err(),
@@ -557,10 +561,11 @@ func TestCreateProgressiveRolloutMySQL(t *testing.T) {
 			req: &autoopsproto.CreateProgressiveRolloutRequest{
 				FeatureId: "fid",
 				ProgressiveRolloutTemplateScheduleClause: &autoopsproto.ProgressiveRolloutTemplateScheduleClause{
-					VariationId: "vid-1",
-					Schedules:   invalidSpanSchedules,
-					Interval:    autoopsproto.ProgressiveRolloutTemplateScheduleClause_DAILY,
-					Increments:  2,
+					ControlVariationId: "vid-1",
+					TargetVariationId:  "vid-2",
+					Schedules:          invalidSpanSchedules,
+					Interval:           autoopsproto.ProgressiveRolloutTemplateScheduleClause_DAILY,
+					Increments:         2,
 				},
 			},
 			expectedErr: statusProgressiveRolloutInvalidScheduleSpans.Err(),
@@ -589,8 +594,9 @@ func TestCreateProgressiveRolloutMySQL(t *testing.T) {
 			req: &autoopsproto.CreateProgressiveRolloutRequest{
 				FeatureId: "fid",
 				ProgressiveRolloutManualScheduleClause: &autoopsproto.ProgressiveRolloutManualScheduleClause{
-					VariationId: "vid-1",
-					Schedules:   invalidSpanSchedules,
+					ControlVariationId: "vid-1",
+					TargetVariationId:  "vid-2",
+					Schedules:          invalidSpanSchedules,
 				},
 			},
 			expectedErr: statusProgressiveRolloutInvalidScheduleSpans.Err(),
@@ -615,17 +621,18 @@ func TestCreateProgressiveRolloutMySQL(t *testing.T) {
 					&experimentproto.ListExperimentsResponse{Experiments: []*experimentproto.Experiment{}},
 					nil,
 				)
-				aos.mysqlClient.(*mysqlmock.MockClient).EXPECT().RunInTransactionV2(
+				aos.dbClient.(*dbmock.MockClient).EXPECT().RunInTransactionV2(
 					gomock.Any(), gomock.Any(),
 				).Return(bkterr.NewErrorInternal(bkterr.AutoopsPackageName, "internal"))
 			},
 			req: &autoopsproto.CreateProgressiveRolloutRequest{
 				FeatureId: "fid",
 				ProgressiveRolloutTemplateScheduleClause: &autoopsproto.ProgressiveRolloutTemplateScheduleClause{
-					VariationId: "vid-1",
-					Schedules:   validSchedules,
-					Interval:    autoopsproto.ProgressiveRolloutTemplateScheduleClause_DAILY,
-					Increments:  2,
+					ControlVariationId: "vid-1",
+					TargetVariationId:  "vid-2",
+					Schedules:          validSchedules,
+					Interval:           autoopsproto.ProgressiveRolloutTemplateScheduleClause_DAILY,
+					Increments:         2,
 				},
 			},
 			expectedErr: statusInternal.Err(),
@@ -650,17 +657,18 @@ func TestCreateProgressiveRolloutMySQL(t *testing.T) {
 					&experimentproto.ListExperimentsResponse{Experiments: []*experimentproto.Experiment{}},
 					nil,
 				)
-				aos.mysqlClient.(*mysqlmock.MockClient).EXPECT().RunInTransactionV2(
+				aos.dbClient.(*dbmock.MockClient).EXPECT().RunInTransactionV2(
 					gomock.Any(), gomock.Any(),
 				).Return(v2as.ErrProgressiveRolloutAlreadyExists)
 			},
 			req: &autoopsproto.CreateProgressiveRolloutRequest{
 				FeatureId: "fid",
 				ProgressiveRolloutTemplateScheduleClause: &autoopsproto.ProgressiveRolloutTemplateScheduleClause{
-					VariationId: "vid-1",
-					Schedules:   validSchedules,
-					Interval:    autoopsproto.ProgressiveRolloutTemplateScheduleClause_DAILY,
-					Increments:  2,
+					ControlVariationId: "vid-1",
+					TargetVariationId:  "vid-2",
+					Schedules:          validSchedules,
+					Interval:           autoopsproto.ProgressiveRolloutTemplateScheduleClause_DAILY,
+					Increments:         2,
 				},
 			},
 			expectedErr: statusProgressiveRolloutAlreadyExists.Err(),
@@ -689,10 +697,11 @@ func TestCreateProgressiveRolloutMySQL(t *testing.T) {
 			req: &autoopsproto.CreateProgressiveRolloutRequest{
 				FeatureId: "fid",
 				ProgressiveRolloutTemplateScheduleClause: &autoopsproto.ProgressiveRolloutTemplateScheduleClause{
-					VariationId: "vid-1",
-					Schedules:   validSchedules,
-					Interval:    autoopsproto.ProgressiveRolloutTemplateScheduleClause_DAILY,
-					Increments:  2,
+					ControlVariationId: "vid-1",
+					TargetVariationId:  "vid-2",
+					Schedules:          validSchedules,
+					Interval:           autoopsproto.ProgressiveRolloutTemplateScheduleClause_DAILY,
+					Increments:         2,
 				},
 			},
 			expectedErr: statusInternal.Err(),
@@ -727,13 +736,148 @@ func TestCreateProgressiveRolloutMySQL(t *testing.T) {
 			req: &autoopsproto.CreateProgressiveRolloutRequest{
 				FeatureId: "fid",
 				ProgressiveRolloutTemplateScheduleClause: &autoopsproto.ProgressiveRolloutTemplateScheduleClause{
-					VariationId: "vid-1",
-					Schedules:   validSchedules,
-					Interval:    autoopsproto.ProgressiveRolloutTemplateScheduleClause_DAILY,
-					Increments:  2,
+					ControlVariationId: "vid-1",
+					TargetVariationId:  "vid-2",
+					Schedules:          validSchedules,
+					Interval:           autoopsproto.ProgressiveRolloutTemplateScheduleClause_DAILY,
+					Increments:         2,
 				},
 			},
 			expectedErr: statusProgressiveRolloutWaitingOrRunningExperimentExists.Err(),
+		},
+		{
+			desc: "err: storage write fails, event is not published",
+			setup: func(aos *AutoOpsService) {
+				aos.featureClient.(*featureclientmock.MockClient).EXPECT().GetFeature(
+					gomock.Any(), gomock.Any(),
+				).Return(&featureproto.GetFeatureResponse{Feature: &featureproto.Feature{
+					Variations: []*featureproto.Variation{
+						{
+							Id: "vid-1",
+						},
+						{
+							Id: "vid-2",
+						},
+					},
+					Enabled: true,
+				}}, nil)
+				aos.experimentClient.(*experimentclientmock.MockClient).EXPECT().ListExperiments(gomock.Any(), gomock.Any()).Return(
+					&experimentproto.ListExperimentsResponse{Experiments: []*experimentproto.Experiment{}},
+					nil,
+				)
+				aos.dbClient.(*dbmock.MockClient).EXPECT().RunInTransactionV2(
+					gomock.Any(), gomock.Any(),
+				).DoAndReturn(func(ctx context.Context, fn func(ctx context.Context) error) error {
+					return fn(ctx)
+				})
+				aos.prStorage.(*storagemock.MockProgressiveRolloutStorage).EXPECT().CreateProgressiveRollout(
+					gomock.Any(), gomock.Any(), "env-id",
+				).Return(errStorage)
+				// Publish must not be called because the transaction is rolled back
+			},
+			req: &autoopsproto.CreateProgressiveRolloutRequest{
+				EnvironmentId: "env-id",
+				FeatureId:     "fid",
+				ProgressiveRolloutTemplateScheduleClause: &autoopsproto.ProgressiveRolloutTemplateScheduleClause{
+					ControlVariationId: "vid-1",
+					TargetVariationId:  "vid-2",
+					Schedules:          validSchedules,
+					Interval:           autoopsproto.ProgressiveRolloutTemplateScheduleClause_DAILY,
+					Increments:         2,
+				},
+			},
+			expectedErr: api.NewGRPCStatus(errStorage).Err(),
+		},
+		{
+			desc: "err: commit fails, event is not published",
+			setup: func(aos *AutoOpsService) {
+				aos.featureClient.(*featureclientmock.MockClient).EXPECT().GetFeature(
+					gomock.Any(), gomock.Any(),
+				).Return(&featureproto.GetFeatureResponse{Feature: &featureproto.Feature{
+					Variations: []*featureproto.Variation{
+						{
+							Id: "vid-1",
+						},
+						{
+							Id: "vid-2",
+						},
+					},
+					Enabled: true,
+				}}, nil)
+				aos.experimentClient.(*experimentclientmock.MockClient).EXPECT().ListExperiments(gomock.Any(), gomock.Any()).Return(
+					&experimentproto.ListExperimentsResponse{Experiments: []*experimentproto.Experiment{}},
+					nil,
+				)
+				aos.dbClient.(*dbmock.MockClient).EXPECT().RunInTransactionV2(
+					gomock.Any(), gomock.Any(),
+				).DoAndReturn(func(ctx context.Context, fn func(ctx context.Context) error) error {
+					if err := fn(ctx); err != nil {
+						return err
+					}
+					return errCommit
+				})
+				aos.prStorage.(*storagemock.MockProgressiveRolloutStorage).EXPECT().CreateProgressiveRollout(
+					gomock.Any(), gomock.Any(), "env-id",
+				).Return(nil)
+				// Publish must not be called because the commit failed
+			},
+			req: &autoopsproto.CreateProgressiveRolloutRequest{
+				EnvironmentId: "env-id",
+				FeatureId:     "fid",
+				ProgressiveRolloutTemplateScheduleClause: &autoopsproto.ProgressiveRolloutTemplateScheduleClause{
+					ControlVariationId: "vid-1",
+					TargetVariationId:  "vid-2",
+					Schedules:          validSchedules,
+					Interval:           autoopsproto.ProgressiveRolloutTemplateScheduleClause_DAILY,
+					Increments:         2,
+				},
+			},
+			expectedErr: api.NewGRPCStatus(errCommit).Err(),
+		},
+		{
+			desc: "err: publish fails after commit",
+			setup: func(aos *AutoOpsService) {
+				aos.featureClient.(*featureclientmock.MockClient).EXPECT().GetFeature(
+					gomock.Any(), gomock.Any(),
+				).Return(&featureproto.GetFeatureResponse{Feature: &featureproto.Feature{
+					Variations: []*featureproto.Variation{
+						{
+							Id: "vid-1",
+						},
+						{
+							Id: "vid-2",
+						},
+					},
+					Enabled: true,
+				}}, nil)
+				aos.experimentClient.(*experimentclientmock.MockClient).EXPECT().ListExperiments(gomock.Any(), gomock.Any()).Return(
+					&experimentproto.ListExperimentsResponse{Experiments: []*experimentproto.Experiment{}},
+					nil,
+				)
+				aos.dbClient.(*dbmock.MockClient).EXPECT().RunInTransactionV2(
+					gomock.Any(), gomock.Any(),
+				).DoAndReturn(func(ctx context.Context, fn func(ctx context.Context) error) error {
+					return fn(ctx)
+				})
+				aos.prStorage.(*storagemock.MockProgressiveRolloutStorage).EXPECT().CreateProgressiveRollout(
+					gomock.Any(), gomock.Any(), "env-id",
+				).Return(nil)
+				aos.publisher.(*publishermock.MockPublisher).EXPECT().Publish(
+					gomock.Any(), gomock.Any(),
+				).Return(errPublish).Times(1)
+			},
+			req: &autoopsproto.CreateProgressiveRolloutRequest{
+				EnvironmentId: "env-id",
+				FeatureId:     "fid",
+				ProgressiveRolloutTemplateScheduleClause: &autoopsproto.ProgressiveRolloutTemplateScheduleClause{
+					ControlVariationId: "vid-1",
+					TargetVariationId:  "vid-2",
+					Schedules:          validSchedules,
+					Interval:           autoopsproto.ProgressiveRolloutTemplateScheduleClause_DAILY,
+					Increments:         2,
+				},
+			},
+			expectedErr: statusInternal.Err(),
 		},
 		{
 			desc: "success",
@@ -755,18 +899,27 @@ func TestCreateProgressiveRolloutMySQL(t *testing.T) {
 					&experimentproto.ListExperimentsResponse{Experiments: []*experimentproto.Experiment{}},
 					nil,
 				)
-				aos.mysqlClient.(*mysqlmock.MockClient).EXPECT().RunInTransactionV2(
+				aos.dbClient.(*dbmock.MockClient).EXPECT().RunInTransactionV2(
 					gomock.Any(), gomock.Any(),
+				).DoAndReturn(func(ctx context.Context, fn func(ctx context.Context) error) error {
+					return fn(ctx)
+				})
+				aos.prStorage.(*storagemock.MockProgressiveRolloutStorage).EXPECT().CreateProgressiveRollout(
+					gomock.Any(), gomock.Any(), "env-id",
 				).Return(nil)
+				aos.publisher.(*publishermock.MockPublisher).EXPECT().Publish(
+					gomock.Any(), gomock.Any(),
+				).Return(nil).Times(1)
 			},
 			req: &autoopsproto.CreateProgressiveRolloutRequest{
 				EnvironmentId: "env-id",
 				FeatureId:     "fid",
 				ProgressiveRolloutTemplateScheduleClause: &autoopsproto.ProgressiveRolloutTemplateScheduleClause{
-					VariationId: "vid-1",
-					Schedules:   validSchedules,
-					Interval:    autoopsproto.ProgressiveRolloutTemplateScheduleClause_DAILY,
-					Increments:  2,
+					ControlVariationId: "vid-1",
+					TargetVariationId:  "vid-2",
+					Schedules:          validSchedules,
+					Interval:           autoopsproto.ProgressiveRolloutTemplateScheduleClause_DAILY,
+					Increments:         2,
 				},
 			},
 			expectedErr: nil,
@@ -779,6 +932,52 @@ func TestCreateProgressiveRolloutMySQL(t *testing.T) {
 				p.setup(s)
 			}
 			_, err := s.CreateProgressiveRollout(ctx, p.req)
+			assert.Equal(t, p.expectedErr, err)
+		})
+	}
+}
+
+// An experiment whose kind is HOLDOUT is internal to a holdout group.
+// It must not block a progressive rollout, so it is not listed.
+func TestCheckIfHasExperimentListsOnlyExperimentsOnFeatureFlags(t *testing.T) {
+	t.Parallel()
+	mockController := gomock.NewController(t)
+	defer mockController.Finish()
+
+	patterns := []struct {
+		desc        string
+		experiments []*experimentproto.Experiment
+		expectedErr error
+	}{
+		{
+			desc:        "no experiment",
+			experiments: nil,
+			expectedErr: nil,
+		},
+		{
+			desc:        "a waiting or running experiment exists",
+			experiments: []*experimentproto.Experiment{{Id: "eid"}},
+			expectedErr: statusProgressiveRolloutWaitingOrRunningExperimentExists.Err(),
+		},
+	}
+	for _, p := range patterns {
+		t.Run(p.desc, func(t *testing.T) {
+			s := createAutoOpsService(mockController)
+			s.experimentClient.(*experimentclientmock.MockClient).EXPECT().ListExperiments(
+				gomock.Any(),
+				&experimentproto.ListExperimentsRequest{
+					FeatureId: "fid",
+					Statuses: []experimentproto.Experiment_Status{
+						experimentproto.Experiment_WAITING,
+						experimentproto.Experiment_RUNNING,
+					},
+					Kinds: []experimentproto.Experiment_Kind{
+						experimentproto.Experiment_KIND_EXPERIMENT,
+					},
+				},
+			).Return(&experimentproto.ListExperimentsResponse{Experiments: p.experiments}, nil)
+
+			err := s.checkIfHasExperiment(context.Background(), "fid")
 			assert.Equal(t, p.expectedErr, err)
 		})
 	}
@@ -860,7 +1059,7 @@ func TestStopProgressiveRolloutMySQL(t *testing.T) {
 		{
 			desc: "err: internal error during transaction",
 			setup: func(s *AutoOpsService) {
-				s.mysqlClient.(*mysqlmock.MockClient).EXPECT().RunInTransactionV2(
+				s.dbClient.(*dbmock.MockClient).EXPECT().RunInTransactionV2(
 					gomock.Any(), gomock.Any(),
 				).Return(bkterr.NewErrorInternal(bkterr.AutoopsPackageName, "internal"))
 			},
@@ -874,7 +1073,7 @@ func TestStopProgressiveRolloutMySQL(t *testing.T) {
 		{
 			desc: "err: not found",
 			setup: func(s *AutoOpsService) {
-				s.mysqlClient.(*mysqlmock.MockClient).EXPECT().RunInTransactionV2(
+				s.dbClient.(*dbmock.MockClient).EXPECT().RunInTransactionV2(
 					gomock.Any(), gomock.Any(),
 				).Return(v2as.ErrProgressiveRolloutNotFound)
 			},
@@ -888,7 +1087,7 @@ func TestStopProgressiveRolloutMySQL(t *testing.T) {
 		{
 			desc: "err: unexpected affected rows",
 			setup: func(s *AutoOpsService) {
-				s.mysqlClient.(*mysqlmock.MockClient).EXPECT().RunInTransactionV2(
+				s.dbClient.(*dbmock.MockClient).EXPECT().RunInTransactionV2(
 					gomock.Any(), gomock.Any(),
 				).Return(v2as.ErrProgressiveRolloutUnexpectedAffectedRows)
 			},
@@ -902,7 +1101,7 @@ func TestStopProgressiveRolloutMySQL(t *testing.T) {
 		{
 			desc: "success",
 			setup: func(s *AutoOpsService) {
-				s.mysqlClient.(*mysqlmock.MockClient).EXPECT().RunInTransactionV2(
+				s.dbClient.(*dbmock.MockClient).EXPECT().RunInTransactionV2(
 					gomock.Any(), gomock.Any(),
 				).Return(nil)
 				s.publisher.(*publishermock.MockPublisher).EXPECT().Publish(
@@ -952,7 +1151,7 @@ func TestDeleteProgressiveRolloutMySQL(t *testing.T) {
 		{
 			desc: "err: internal error during transaction",
 			setup: func(s *AutoOpsService) {
-				s.mysqlClient.(*mysqlmock.MockClient).EXPECT().RunInTransactionV2(
+				s.dbClient.(*dbmock.MockClient).EXPECT().RunInTransactionV2(
 					gomock.Any(), gomock.Any(),
 				).Return(bkterr.NewErrorInternal(bkterr.AutoopsPackageName, "internal"))
 			},
@@ -962,7 +1161,7 @@ func TestDeleteProgressiveRolloutMySQL(t *testing.T) {
 		{
 			desc: "err: ErrProgressiveRolloutNotFound",
 			setup: func(s *AutoOpsService) {
-				s.mysqlClient.(*mysqlmock.MockClient).EXPECT().RunInTransactionV2(
+				s.dbClient.(*dbmock.MockClient).EXPECT().RunInTransactionV2(
 					gomock.Any(), gomock.Any(),
 				).Return(v2as.ErrProgressiveRolloutNotFound)
 			},
@@ -972,7 +1171,7 @@ func TestDeleteProgressiveRolloutMySQL(t *testing.T) {
 		{
 			desc: "err: ErrProgressiveRolloutUnexpectedAffectedRows",
 			setup: func(s *AutoOpsService) {
-				s.mysqlClient.(*mysqlmock.MockClient).EXPECT().RunInTransactionV2(
+				s.dbClient.(*dbmock.MockClient).EXPECT().RunInTransactionV2(
 					gomock.Any(), gomock.Any(),
 				).Return(v2as.ErrProgressiveRolloutUnexpectedAffectedRows)
 			},
@@ -982,7 +1181,7 @@ func TestDeleteProgressiveRolloutMySQL(t *testing.T) {
 		{
 			desc: "success",
 			setup: func(s *AutoOpsService) {
-				s.mysqlClient.(*mysqlmock.MockClient).EXPECT().RunInTransactionV2(
+				s.dbClient.(*dbmock.MockClient).EXPECT().RunInTransactionV2(
 					gomock.Any(), gomock.Any(),
 				).Return(nil)
 				s.publisher.(*publishermock.MockPublisher).EXPECT().Publish(
@@ -1022,11 +1221,26 @@ func TestListProgressiveRolloutsMySQL(t *testing.T) {
 		expected      error
 	}{
 		{
-			desc:          "err: InvalidOrderBy",
-			setup:         nil,
+			desc: "err: InvalidOrderBy",
+			setup: func(s *AutoOpsService) {
+				s.prStorage.(*storagemock.MockProgressiveRolloutStorage).EXPECT().ListProgressiveRollouts(
+					gomock.Any(), gomock.Any(),
+				).Return(nil, int64(0), 0, v2as.ErrInvalidOrderBy)
+			},
 			orderBy:       autoopsproto.ListProgressiveRolloutsRequest_OrderBy(999),
 			environmentId: "ns0",
 			expected:      statusProgressiveRolloutInvalidOrderBy.Err(),
+		},
+		{
+			desc: "err: InvalidCursor",
+			setup: func(s *AutoOpsService) {
+				s.prStorage.(*storagemock.MockProgressiveRolloutStorage).EXPECT().ListProgressiveRollouts(
+					gomock.Any(), gomock.Any(),
+				).Return(nil, int64(0), 0, v2as.ErrInvalidCursor)
+			},
+			orderBy:       autoopsproto.ListProgressiveRolloutsRequest_DEFAULT,
+			environmentId: "ns0",
+			expected:      statusProgressiveRolloutInvalidCursor.Err(),
 		},
 		{
 			desc: "err: interal error",
@@ -1067,6 +1281,64 @@ func TestListProgressiveRolloutsMySQL(t *testing.T) {
 	}
 }
 
+func TestExecuteAutoOpsLocksFeatureRow(t *testing.T) {
+	t.Parallel()
+	controller := gomock.NewController(t)
+	service := createAutoOpsService(controller)
+	service.dbClient.(*dbmock.MockClient).EXPECT().RunInTransactionV2(
+		gomock.Any(), gomock.Any(),
+	).DoAndReturn(func(ctx context.Context, fn func(context.Context) error) error {
+		return fn(ctx)
+	})
+	rule := &domain.AutoOpsRule{AutoOpsRule: &autoopsproto.AutoOpsRule{
+		Id:        "rule",
+		FeatureId: "fid",
+		Clauses:   []*autoopsproto.Clause{{Id: "clause"}},
+	}}
+	gomock.InOrder(
+		service.autoOpsStorage.(*storagemock.MockAutoOpsRuleStorage).EXPECT().GetAutoOpsRule(
+			gomock.Any(), "rule", "ns0",
+		).Return(rule, nil),
+		service.autoOpsStorage.(*storagemock.MockAutoOpsRuleStorage).EXPECT().GetAutoOpsRule(
+			gomock.Any(), "rule", "ns0",
+		).Return(rule, nil),
+		// The flag is read with a row lock, never with a plain read.
+		service.featureStorage.(*mockFeatureStorage.MockFeatureStorage).EXPECT().GetFeatureForUpdate(
+			gomock.Any(), "fid", "ns0",
+		).Return(nil, v2fs.ErrFeatureNotFound),
+	)
+	_, err := service.ExecuteAutoOps(createContextWithTokenRoleOwner(t), &autoopsproto.ExecuteAutoOpsRequest{
+		Id: "rule", ClauseId: "clause", EnvironmentId: "ns0",
+	})
+	assert.Error(t, err)
+}
+
+func TestExecuteProgressiveRolloutLocksFeatureRow(t *testing.T) {
+	t.Parallel()
+	controller := gomock.NewController(t)
+	service := createAutoOpsService(controller)
+	service.dbClient.(*dbmock.MockClient).EXPECT().RunInTransactionV2(
+		gomock.Any(), gomock.Any(),
+	).DoAndReturn(func(ctx context.Context, fn func(context.Context) error) error {
+		return fn(ctx)
+	})
+	gomock.InOrder(
+		service.prStorage.(*storagemock.MockProgressiveRolloutStorage).EXPECT().GetProgressiveRollout(
+			gomock.Any(), "aid", "ns0",
+		).Return(&domain.ProgressiveRollout{ProgressiveRollout: &autoopsproto.ProgressiveRollout{
+			Id: "aid", FeatureId: "fid",
+		}}, nil),
+		// The flag is read with a row lock, never with a plain read.
+		service.featureStorage.(*mockFeatureStorage.MockFeatureStorage).EXPECT().GetFeatureForUpdate(
+			gomock.Any(), "fid", "ns0",
+		).Return(nil, v2fs.ErrFeatureNotFound),
+	)
+	_, err := service.ExecuteProgressiveRollout(createContextWithTokenRoleOwner(t), &autoopsproto.ExecuteProgressiveRolloutRequest{
+		Id: "aid", EnvironmentId: "ns0", ScheduleId: "sid",
+	})
+	assert.Error(t, err)
+}
+
 func TestExecuteProgressiveRolloutMySQL(t *testing.T) {
 	t.Parallel()
 	mockController := gomock.NewController(t)
@@ -1099,18 +1371,17 @@ func TestExecuteProgressiveRolloutMySQL(t *testing.T) {
 		{
 			desc: "success",
 			setup: func(s *AutoOpsService) {
-				tx := mysqlmock.NewMockTransaction(mockController)
-				s.mysqlClient.(*mysqlmock.MockClient).EXPECT().RunInTransactionV2(
+				s.dbClient.(*dbmock.MockClient).EXPECT().RunInTransactionV2(
 					gomock.Any(), gomock.Any(),
-				).Do(func(ctx context.Context, fn func(ctx context.Context, tx mysql.Transaction) error) {
-					_ = fn(ctx, tx)
+				).Do(func(ctx context.Context, fn func(ctx context.Context) error) {
+					_ = fn(ctx)
 				}).Return(nil)
 				s.prStorage.(*storagemock.MockProgressiveRolloutStorage).EXPECT().GetProgressiveRollout(
 					gomock.Any(), gomock.Any(), gomock.Any(),
 				).Return(&domain.ProgressiveRollout{
 					ProgressiveRollout: &autoopsproto.ProgressiveRollout{},
 				}, nil)
-				s.featureStorage.(*mockFeatureStorage.MockFeatureStorage).EXPECT().GetFeature(
+				s.featureStorage.(*mockFeatureStorage.MockFeatureStorage).EXPECT().GetFeatureForUpdate(
 					gomock.Any(), gomock.Any(), gomock.Any(),
 				).Return(&ftdomain.Feature{}, nil)
 			},

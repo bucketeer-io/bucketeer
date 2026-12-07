@@ -21,8 +21,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/golang/protobuf/ptypes"
 	"github.com/stretchr/testify/assert"
+	"google.golang.org/protobuf/types/known/anypb"
 	"google.golang.org/protobuf/types/known/wrapperspb"
 
 	btclient "github.com/bucketeer-io/bucketeer/v2/pkg/batch/client"
@@ -36,12 +36,15 @@ import (
 	featureproto "github.com/bucketeer-io/bucketeer/v2/proto/feature"
 	gatewayproto "github.com/bucketeer-io/bucketeer/v2/proto/gateway"
 	userproto "github.com/bucketeer-io/bucketeer/v2/proto/user"
+	e2eutil "github.com/bucketeer-io/bucketeer/v2/test/e2e/util"
 )
 
 const (
 	autoArchiveTimeout       = 3 * time.Minute
 	autoArchiveRetryTimes    = 30
 	autoArchiveRetryInterval = 5 * time.Second
+	// Re-send the event if it is lost, e.g. when a subscriber pod shuts down before writing it.
+	lastUsedInfoResendInterval = 30 * time.Second
 	// thresholdForArchiving is set to 1 (minimum allowed value) to archive features
 	// with LastUsedInfo older than 1 day. Tests use timestamps from yesterday.
 	thresholdForArchiving = 1
@@ -79,7 +82,7 @@ func TestFeatureAutoArchiver_BasicAutoArchive(t *testing.T) {
 	registerEvaluationEventWithTimestamp(t, f, twoDaysAgo)
 
 	// Wait for last used info to be recorded
-	waitForLastUsedInfo(t, featureClient, featureID)
+	waitForLastUsedInfo(t, featureClient, featureID, twoDaysAgo)
 
 	// Get original auto-archive settings
 	originalSettings := getAutoArchiveSettings(t, envClient)
@@ -143,8 +146,8 @@ func TestFeatureAutoArchiver_PrerequisiteDependency(t *testing.T) {
 	registerEvaluationEventWithTimestamp(t, childFeature, twoDaysAgo)
 
 	// Wait for last used info to be recorded
-	waitForLastUsedInfo(t, featureClient, parentFeatureID)
-	waitForLastUsedInfo(t, featureClient, childFeatureID)
+	waitForLastUsedInfo(t, featureClient, parentFeatureID, twoDaysAgo)
+	waitForLastUsedInfo(t, featureClient, childFeatureID, twoDaysAgo)
 
 	// Get original auto-archive settings
 	originalSettings := getAutoArchiveSettings(t, envClient)
@@ -211,7 +214,7 @@ func TestFeatureAutoArchiver_BulkArchive(t *testing.T) {
 
 	// Wait for last used info to be recorded for all features
 	for _, featureID := range featureIDs {
-		waitForLastUsedInfo(t, featureClient, featureID)
+		waitForLastUsedInfo(t, featureClient, featureID, twoDaysAgo)
 	}
 
 	// Get original auto-archive settings
@@ -266,7 +269,7 @@ func TestFeatureAutoArchiver_DisabledEnvironment(t *testing.T) {
 	registerEvaluationEventWithTimestamp(t, f, twoDaysAgo)
 
 	// Wait for last used info to be recorded
-	waitForLastUsedInfo(t, featureClient, featureID)
+	waitForLastUsedInfo(t, featureClient, featureID, twoDaysAgo)
 
 	// Get original auto-archive settings
 	originalSettings := getAutoArchiveSettings(t, envClient)
@@ -308,10 +311,11 @@ func TestFeatureAutoArchiver_RecentlyUsedNotArchived(t *testing.T) {
 	f := getFeature(t, featureID, featureClient)
 
 	// Register an evaluation event with current timestamp (just used)
-	registerEvaluationEventWithTimestamp(t, f, time.Now())
+	now := time.Now()
+	registerEvaluationEventWithTimestamp(t, f, now)
 
 	// Wait for last used info to be recorded
-	waitForLastUsedInfo(t, featureClient, featureID)
+	waitForLastUsedInfo(t, featureClient, featureID, now)
 
 	// Get original auto-archive settings
 	originalSettings := getAutoArchiveSettings(t, envClient)
@@ -342,7 +346,7 @@ type autoArchiveSettings struct {
 
 func newEnvironmentClient(t *testing.T) environmentclient.Client {
 	t.Helper()
-	creds, err := rpcclient.NewPerRPCCredentials(*serviceTokenPath)
+	creds, err := rpcclient.NewPerRPCCredentials(*orgOwnerDefaultAccessTokenPath)
 	if err != nil {
 		t.Fatal("Failed to create RPC credentials:", err)
 	}
@@ -361,7 +365,8 @@ func newEnvironmentClient(t *testing.T) environmentclient.Client {
 
 func newBatchClient(t *testing.T) btclient.Client {
 	t.Helper()
-	creds, err := rpcclient.NewPerRPCCredentials(*serviceTokenPath)
+	// Batch jobs can only be run by system admins.
+	creds, err := rpcclient.NewPerRPCCredentials(*sysAdminAccessTokenPath)
 	if err != nil {
 		t.Fatal("Failed to create RPC credentials:", err)
 	}
@@ -472,7 +477,7 @@ func executeBatchJob(t *testing.T, client btclient.Client, job btproto.BatchJob)
 		// FailedPrecondition errors are expected when the environment contains
 		// features with prerequisites that can't be archived. This is not a test failure.
 		if strings.Contains(err.Error(), "FailedPrecondition") ||
-			strings.Contains(err.Error(), "used as a prerequsite") {
+			strings.Contains(err.Error(), "used as a prerequisite") {
 			t.Logf("Batch job completed with expected prerequisite warning: %v", err)
 			return
 		}
@@ -489,22 +494,30 @@ func addPrerequisite(
 	featureID, prerequisiteFeatureID, prerequisiteVariationID string,
 ) {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), timeout)
-	defer cancel()
-	_, err := client.UpdateFeature(ctx, &featureproto.UpdateFeatureRequest{
-		EnvironmentId: *environmentID,
-		Id:            featureID,
-		PrerequisiteChanges: []*featureproto.PrerequisiteChange{
-			{
-				ChangeType: featureproto.ChangeType_CREATE,
-				Prerequisite: &featureproto.Prerequisite{
-					FeatureId:   prerequisiteFeatureID,
-					VariationId: prerequisiteVariationID,
+	for i := 0; i < deadlockRetryAttempts; i++ {
+		ctx, cancel := context.WithTimeout(context.Background(), timeout)
+		_, err := client.UpdateFeature(ctx, &featureproto.UpdateFeatureRequest{
+			EnvironmentId: *environmentID,
+			Id:            featureID,
+			PrerequisiteChanges: []*featureproto.PrerequisiteChange{
+				{
+					ChangeType: featureproto.ChangeType_CREATE,
+					Prerequisite: &featureproto.Prerequisite{
+						FeatureId:   prerequisiteFeatureID,
+						VariationId: prerequisiteVariationID,
+					},
 				},
 			},
-		},
-	})
-	if err != nil {
+		})
+		cancel()
+		if err == nil {
+			return
+		}
+		if i < deadlockRetryAttempts-1 && e2eutil.IsDeadlockError(err) {
+			t.Logf("Retrying addPrerequisite (attempt %d/%d) for %s: %v", i+1, deadlockRetryAttempts, featureID, err)
+			time.Sleep(time.Duration(i+1) * time.Second)
+			continue
+		}
 		t.Fatal("Failed to add prerequisite:", err)
 	}
 }
@@ -516,7 +529,7 @@ func registerEvaluationEventWithTimestamp(t *testing.T, f *feature.Feature, time
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 
-	evaluation, err := ptypes.MarshalAny(&eventproto.EvaluationEvent{
+	evaluation, err := anypb.New(&eventproto.EvaluationEvent{
 		Timestamp:      timestamp.Unix(),
 		FeatureId:      f.Id,
 		FeatureVersion: f.Version,
@@ -537,20 +550,28 @@ func registerEvaluationEventWithTimestamp(t *testing.T, f *feature.Feature, time
 		},
 	}
 	req := &gatewayproto.RegisterEventsRequest{Events: events}
-	_, err = c.RegisterEvents(ctx, req)
+	resp, err := c.RegisterEvents(ctx, req)
 	if err != nil {
 		t.Fatal("Failed to register events:", err)
 	}
+	if len(resp.Errors) > 0 {
+		t.Fatalf("Failed to register events: %v", resp.Errors)
+	}
 }
 
-func waitForLastUsedInfo(t *testing.T, client featureclient.Client, featureID string) {
+func waitForLastUsedInfo(t *testing.T, client featureclient.Client, featureID string, timestamp time.Time) {
 	t.Helper()
+	lastSent := time.Now()
 	for i := 0; i < featureRecorderRetryTimes; i++ {
 		f := getFeature(t, featureID, client)
 		if f.LastUsedInfo != nil {
 			return
 		}
-		time.Sleep(time.Second)
+		if time.Since(lastSent) >= lastUsedInfoResendInterval {
+			registerEvaluationEventWithTimestamp(t, f, timestamp)
+			lastSent = time.Now()
+		}
+		time.Sleep(2 * time.Second)
 	}
-	t.Logf("Warning: LastUsedInfo not recorded for feature %s after retries", featureID)
+	t.Fatalf("LastUsedInfo not recorded for feature %s after %d retries", featureID, featureRecorderRetryTimes)
 }

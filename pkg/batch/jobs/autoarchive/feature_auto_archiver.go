@@ -28,7 +28,6 @@ import (
 	featureclient "github.com/bucketeer-io/bucketeer/v2/pkg/feature/client"
 	"github.com/bucketeer-io/bucketeer/v2/pkg/feature/domain"
 	featurestorage "github.com/bucketeer-io/bucketeer/v2/pkg/feature/storage/v2"
-	"github.com/bucketeer-io/bucketeer/v2/pkg/storage/v2/mysql"
 	featureproto "github.com/bucketeer-io/bucketeer/v2/proto/feature"
 )
 
@@ -46,7 +45,9 @@ type featureAutoArchiver struct {
 
 // NewFeatureAutoArchiver creates a new feature auto-archiver batch job.
 func NewFeatureAutoArchiver(
-	mysqlClient mysql.Client,
+	envStorage environmentstorage.EnvironmentStorage,
+	ftStorage featurestorage.FeatureStorage,
+	codeRefStorage coderefstorage.CodeReferenceStorage,
 	featureClient featureclient.Client,
 	opts ...jobs.Option,
 ) jobs.Job {
@@ -57,10 +58,9 @@ func NewFeatureAutoArchiver(
 	for _, opt := range opts {
 		opt(dopts)
 	}
-	codeRefStorage := coderefstorage.NewCodeReferenceStorage(mysqlClient)
 	return &featureAutoArchiver{
-		envStorage:     environmentstorage.NewEnvironmentStorage(mysqlClient),
-		ftStorage:      featurestorage.NewFeatureStorage(mysqlClient),
+		envStorage:     envStorage,
+		ftStorage:      ftStorage,
 		codeRefStorage: codeRefStorage,
 		evaluator:      domain.NewArchivabilityEvaluator(codeRefStorage),
 		featureClient:  featureClient,
@@ -170,6 +170,17 @@ func (a *featureAutoArchiver) processEnvironment(
 		zap.Int("evaluatedCount", len(results)),
 	)
 
+	archivableIDs, err = a.excludeHoldoutTargets(ctx, env.Id, archivableIDs)
+	if err != nil {
+		return err
+	}
+	if len(archivableIDs) == 0 {
+		a.logger.Info("No archivable features remain after holdout exclusions",
+			zap.String("environmentId", env.Id),
+		)
+		return nil
+	}
+
 	// Archive features in bulk
 	bulkResult := domain.ArchiveFeaturesInBulk(ctx, archivableIDs, env.Id, a)
 
@@ -191,30 +202,72 @@ func (a *featureAutoArchiver) processEnvironment(
 	return nil
 }
 
+// ListHoldoutGroups rejects a page size above 100.
+const holdoutListPageSize int64 = 100
+
+// excludeHoldoutTargets drops flags that are current targets of a live holdout group.
+func (a *featureAutoArchiver) excludeHoldoutTargets(
+	ctx context.Context,
+	environmentID string,
+	featureIDs []string,
+) ([]string, error) {
+	protected := make(map[string]struct{})
+	cursor := ""
+	for {
+		resp, err := a.featureClient.ListHoldoutGroups(ctx, &featureproto.ListHoldoutGroupsRequest{
+			EnvironmentId: environmentID,
+			PageSize:      holdoutListPageSize,
+			Cursor:        cursor,
+			Statuses: []featureproto.HoldoutGroup_Status{
+				featureproto.HoldoutGroup_WAITING,
+				featureproto.HoldoutGroup_RUNNING,
+				featureproto.HoldoutGroup_ANALYSIS,
+			},
+		})
+		if err != nil {
+			a.logger.Error("Failed to list holdout groups",
+				zap.String("environmentId", environmentID),
+				zap.Error(err),
+			)
+			return nil, err
+		}
+		for _, group := range resp.GetHoldoutGroups() {
+			for _, feature := range group.GetFeatures() {
+				protected[feature.GetFeatureId()] = struct{}{}
+			}
+		}
+		if len(resp.GetHoldoutGroups()) == 0 || int64(len(resp.GetHoldoutGroups())) < holdoutListPageSize {
+			break
+		}
+		cursor = resp.GetCursor()
+	}
+	if len(protected) == 0 {
+		return featureIDs, nil
+	}
+	filtered := make([]string, 0, len(featureIDs))
+	for _, id := range featureIDs {
+		if _, ok := protected[id]; ok {
+			a.logger.Info("Skipping feature targeted by a live holdout group",
+				zap.String("environmentId", environmentID),
+				zap.String("featureId", id),
+			)
+			continue
+		}
+		filtered = append(filtered, id)
+	}
+	return filtered, nil
+}
+
 // listNonArchivedFeatures retrieves all non-archived features for the given environment.
 func (a *featureAutoArchiver) listNonArchivedFeatures(
 	ctx context.Context,
 	environmentID string,
 ) ([]*featureproto.Feature, error) {
 	archived := false
-	options := &mysql.ListOptions{
-		Filters: []*mysql.FilterV2{
-			{
-				Column:   "feature.archived",
-				Operator: mysql.OperatorEqual,
-				Value:    archived,
-			},
-			{
-				Column:   "feature.environment_id",
-				Operator: mysql.OperatorEqual,
-				Value:    environmentID,
-			},
-		},
-		Limit:  mysql.QueryNoLimit,
-		Offset: mysql.QueryNoOffset,
-	}
-
-	features, _, _, err := a.ftStorage.ListFeatures(ctx, options)
+	features, _, _, err := a.ftStorage.ListFeatures(ctx, featurestorage.ListFeaturesParams{
+		EnvironmentID: environmentID,
+		Archived:      &archived,
+	})
 	if err != nil {
 		a.logger.Error("Failed to list features",
 			zap.String("environmentId", environmentID),

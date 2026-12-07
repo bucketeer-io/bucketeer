@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Trans } from 'react-i18next';
-import { useParams } from 'react-router-dom';
+import { useParams } from 'react-router';
 import { useQueryAuditLogDetails } from '@queries/audit-log-details';
 import { getCurrentEnvironment, useAuth } from 'auth';
 import { useToast } from 'hooks';
@@ -12,7 +12,11 @@ import AuditLogAvatar from 'pages/audit-logs/collection-layout/audit-log-avatar'
 import AuditLogTitle from 'pages/audit-logs/collection-layout/audit-log-title';
 import ReactDiffViewer from 'pages/audit-logs/collection-layout/json-compare';
 import { AuditLogTab } from 'pages/audit-logs/types';
-import { getActionText } from 'pages/audit-logs/utils';
+import {
+  getActionText,
+  resolveAuditLogEntityId,
+  resolveAuditLogEntityName
+} from 'pages/audit-logs/utils';
 import SlideModal from 'components/modal/slide';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from 'components/tabs';
 import DateTooltip from 'elements/date-tooltip';
@@ -20,11 +24,13 @@ import FormLoading from 'elements/form-loading';
 
 const AuditLogDetailsModal = ({
   auditLogId,
+  organizationId,
   isOpen,
   title,
   onClose
 }: {
   auditLogId: string;
+  organizationId?: string;
   isOpen: boolean;
   title?: string;
   onClose: () => void;
@@ -50,6 +56,7 @@ const AuditLogDetailsModal = ({
   } = useQueryAuditLogDetails({
     params: {
       environmentId: currentEnvironment.id,
+      organizationId,
       id: auditLogId
     },
     enabled: params?.envUrlCode === currentEnvironment?.urlCode
@@ -138,13 +145,16 @@ const AuditLogDetailsModal = ({
                   {auditLog && (
                     <AuditLogTitle
                       isHaveEntityData={isHaveEntityData}
-                      entityId={parsedEntityData?.id}
+                      entityId={resolveAuditLogEntityId(
+                        auditLog,
+                        parsedEntityData
+                      )}
                       action={getActionText(auditLog.type, isLanguageJapanese)}
-                      entityName={
-                        parsedEntityData?.name ||
-                        parsedEntityData?.feature_name ||
-                        ''
-                      }
+                      entityName={resolveAuditLogEntityName(
+                        auditLog,
+                        parsedEntityData
+                      )}
+                      type={auditLog.type}
                       entityType={auditLog.entityType}
                       urlCode={currentEnvironment.urlCode}
                       username={auditLog.editor.name || auditLog.editor.email}

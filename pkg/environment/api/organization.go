@@ -24,6 +24,8 @@ import (
 
 	"github.com/jinzhu/copier"
 	"go.uber.org/zap"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 
 	accdomain "github.com/bucketeer-io/bucketeer/v2/pkg/account/domain"
 	v2acc "github.com/bucketeer-io/bucketeer/v2/pkg/account/storage/v2"
@@ -31,9 +33,10 @@ import (
 	domainevent "github.com/bucketeer-io/bucketeer/v2/pkg/domainevent/domain"
 	"github.com/bucketeer-io/bucketeer/v2/pkg/environment/domain"
 	v2es "github.com/bucketeer-io/bucketeer/v2/pkg/environment/storage/v2"
+	ftstorage "github.com/bucketeer-io/bucketeer/v2/pkg/feature/storage/v2"
 	"github.com/bucketeer-io/bucketeer/v2/pkg/log"
 	"github.com/bucketeer-io/bucketeer/v2/pkg/rpc"
-	"github.com/bucketeer-io/bucketeer/v2/pkg/storage/v2/mysql"
+	teamstorage "github.com/bucketeer-io/bucketeer/v2/pkg/team/storage"
 	accountproto "github.com/bucketeer-io/bucketeer/v2/proto/account"
 	environmentproto "github.com/bucketeer-io/bucketeer/v2/proto/environment"
 	eventproto "github.com/bucketeer-io/bucketeer/v2/proto/event/domain"
@@ -124,59 +127,36 @@ func (s *EnvironmentService) ListOrganizations(
 	if err != nil {
 		return nil, err
 	}
-	var filters []*mysql.FilterV2
-	if req.Disabled != nil {
-		filters = append(filters, &mysql.FilterV2{
-			Column:   "organization.disabled",
-			Operator: mysql.OperatorEqual,
-			Value:    req.Disabled.Value,
-		})
-	}
-	if req.Archived != nil {
-		filters = append(filters, &mysql.FilterV2{
-			Column:   "organization.archived",
-			Operator: mysql.OperatorEqual,
-			Value:    req.Archived.Value,
-		})
-	}
-	var searchQuery *mysql.SearchQuery
-	if req.SearchKeyword != "" {
-		searchQuery = &mysql.SearchQuery{
-			Columns: []string{"organization.id", "organization.name", "organization.url_code"},
-			Keyword: req.SearchKeyword,
-		}
-	}
-	orders, err := s.newOrganizationListOrders(req.OrderBy, req.OrderDirection)
-	if err != nil {
-		s.logger.Error(
-			"failed to create OrganizationListOrders",
-			log.FieldsFromIncomingContext(ctx).AddFields(
-				zap.Error(err),
-			)...,
-		)
+	if err := validateListPagination(req.PageSize, req.Cursor); err != nil {
 		return nil, err
 	}
-	limit := int(req.PageSize)
-	cursor := req.Cursor
-	if cursor == "" {
-		cursor = "0"
+	var disabled *bool
+	if req.Disabled != nil {
+		v := req.Disabled.Value
+		disabled = &v
 	}
-	offset, err := strconv.Atoi(cursor)
+	var archived *bool
+	if req.Archived != nil {
+		v := req.Archived.Value
+		archived = &v
+	}
+	params := v2es.ListOrganizationsParams{
+		Disabled:       disabled,
+		Archived:       archived,
+		SearchKeyword:  req.SearchKeyword,
+		OrderBy:        req.OrderBy,
+		OrderDirection: req.OrderDirection,
+		PageSize:       int(req.PageSize),
+		Cursor:         req.Cursor,
+	}
+	organizations, nextCursor, totalCount, err := s.orgStorage.ListOrganizations(ctx, params)
 	if err != nil {
-		return nil, statusInvalidCursor.Err()
-	}
-	options := &mysql.ListOptions{
-		Limit:       limit,
-		Offset:      offset,
-		Filters:     filters,
-		InFilters:   nil,
-		NullFilters: nil,
-		JSONFilters: nil,
-		SearchQuery: searchQuery,
-		Orders:      orders,
-	}
-	organizations, nextCursor, totalCount, err := s.orgStorage.ListOrganizations(ctx, options)
-	if err != nil {
+		if errors.Is(err, v2es.ErrInvalidOrderBy) {
+			return nil, statusInvalidOrderBy.Err()
+		}
+		if errors.Is(err, v2es.ErrInvalidCursor) {
+			return nil, statusInvalidCursor.Err()
+		}
 		s.logger.Error(
 			"failed to list organizations",
 			log.FieldsFromIncomingContext(ctx).AddFields(
@@ -217,7 +197,7 @@ func (s *EnvironmentService) CreateDemoOrganization(
 		return nil, err
 	}
 
-	organization, err := s.createOrganizationMySQL(
+	organization, err := s.createOrganization(
 		ctx,
 		req.Name,
 		req.UrlCode,
@@ -247,6 +227,7 @@ func (s *EnvironmentService) CreateDemoOrganization(
 			CreatedAt:   organization.CreatedAt,
 			UpdatedAt:   organization.UpdatedAt,
 		},
+		organization.Id,
 		organization,
 		nil,
 	)
@@ -282,40 +263,6 @@ func validateCreateDemoOrganizationRequest(
 	return nil
 }
 
-func (s *EnvironmentService) newOrganizationListOrders(
-	orderBy environmentproto.ListOrganizationsRequest_OrderBy,
-	orderDirection environmentproto.ListOrganizationsRequest_OrderDirection,
-) ([]*mysql.Order, error) {
-	var column string
-	switch orderBy {
-	case environmentproto.ListOrganizationsRequest_DEFAULT,
-		environmentproto.ListOrganizationsRequest_NAME:
-		column = "organization.name"
-	case environmentproto.ListOrganizationsRequest_URL_CODE:
-		column = "organization.url_code"
-	case environmentproto.ListOrganizationsRequest_ID:
-		column = "organization.id"
-	case environmentproto.ListOrganizationsRequest_CREATED_AT:
-		column = "organization.created_at"
-	case environmentproto.ListOrganizationsRequest_UPDATED_AT:
-		column = "organization.updated_at"
-	case environmentproto.ListOrganizationsRequest_ENVIRONMENT_COUNT:
-		column = "environments"
-	case environmentproto.ListOrganizationsRequest_PROJECT_COUNT:
-		column = "projects"
-	case environmentproto.ListOrganizationsRequest_USER_COUNT:
-		column = "users"
-
-	default:
-		return nil, statusInvalidOrderBy.Err()
-	}
-	direction := mysql.OrderDirectionAsc
-	if orderDirection == environmentproto.ListOrganizationsRequest_DESC {
-		direction = mysql.OrderDirectionDesc
-	}
-	return []*mysql.Order{mysql.NewOrder(column, direction)}, nil
-}
-
 func (s *EnvironmentService) CreateOrganization(
 	ctx context.Context,
 	req *environmentproto.CreateOrganizationRequest,
@@ -330,7 +277,7 @@ func (s *EnvironmentService) CreateOrganization(
 	// Create the organization
 	name := strings.TrimSpace(req.Name)
 	urlCode := strings.TrimSpace(req.UrlCode)
-	organization, err := s.createOrganizationMySQL(
+	organization, err := s.createOrganization(
 		ctx,
 		name,
 		urlCode,
@@ -360,6 +307,7 @@ func (s *EnvironmentService) CreateOrganization(
 			CreatedAt:   organization.CreatedAt,
 			UpdatedAt:   organization.UpdatedAt,
 		},
+		organization.Id,
 		organization,
 		nil,
 	)
@@ -394,7 +342,7 @@ func (s *EnvironmentService) validateCreateOrganizationRequest(
 	return nil
 }
 
-func (s *EnvironmentService) createOrganizationMySQL(
+func (s *EnvironmentService) createOrganization(
 	ctx context.Context,
 	name string,
 	urlCode string,
@@ -425,7 +373,7 @@ func (s *EnvironmentService) createOrganizationMySQL(
 		return nil, api.NewGRPCStatus(err).Err()
 	}
 	var envRoles []*accountproto.AccountV2_EnvironmentRole
-	err = s.mysqlClient.RunInTransactionV2(ctx, func(contextWithTx context.Context, _ mysql.Transaction) error {
+	err = s.dbClient.RunInTransactionV2(ctx, func(contextWithTx context.Context) error {
 		// Check if there is already a system admin organization
 		if organization.SystemAdmin {
 			org, err := s.orgStorage.GetSystemAdminOrganization(contextWithTx)
@@ -609,7 +557,7 @@ func (s *EnvironmentService) UpdateOrganization(
 	ctx context.Context,
 	req *environmentproto.UpdateOrganizationRequest,
 ) (*environmentproto.UpdateOrganizationResponse, error) {
-	editor, err := s.checkOrganizationRole(ctx, req.Id, accountproto.AccountV2_Role_Organization_OWNER)
+	editor, err := s.checkOrganizationOwner(ctx, req.Id)
 	if err != nil {
 		return nil, err
 	}
@@ -625,9 +573,8 @@ func (s *EnvironmentService) UpdateOrganization(
 	var prevOwnerEmail string
 	var newOwnerEmail string
 	var event *eventproto.Event
-	err = s.mysqlClient.RunInTransactionV2(ctx, func(ctxWithTx context.Context, tx mysql.Transaction) error {
-		orgStorage := v2es.NewOrganizationStorage(tx)
-		organization, err := orgStorage.GetOrganization(ctxWithTx, req.Id)
+	err = s.dbClient.RunInTransactionV2(ctx, func(ctxWithTx context.Context) error {
+		organization, err := s.orgStorage.GetOrganization(ctxWithTx, req.Id)
 		if err != nil {
 			return err
 		}
@@ -651,6 +598,7 @@ func (s *EnvironmentService) UpdateOrganization(
 				Description: req.Description,
 				OwnerEmail:  req.OwnerEmail,
 			},
+			req.Id,
 			updated,
 			organization,
 		)
@@ -661,7 +609,7 @@ func (s *EnvironmentService) UpdateOrganization(
 		if prevOwnerEmail != updated.OwnerEmail {
 			newOwnerEmail = updated.OwnerEmail
 		}
-		return orgStorage.UpdateOrganization(ctxWithTx, updated)
+		return s.orgStorage.UpdateOrganization(ctxWithTx, updated)
 	})
 	if err != nil {
 		return nil, s.reportUpdateOrganizationError(ctx, err)
@@ -691,6 +639,100 @@ func (s *EnvironmentService) UpdateOrganization(
 	}
 
 	return &environmentproto.UpdateOrganizationResponse{}, nil
+}
+
+// checkOrganizationOwner authorizes the organization owner, which is the account
+// holding the OWNER role or the account referenced by the organization's owner
+// email. The owner email account may have been demoted below OWNER before its
+// role was protected, and since that role can no longer be changed through the
+// account update, it must still be able to update the organization and transfer
+// ownership.
+func (s *EnvironmentService) checkOrganizationOwner(
+	ctx context.Context,
+	organizationID string,
+) (*eventproto.Editor, error) {
+	editor, err := s.checkOrganizationRole(ctx, organizationID, accountproto.AccountV2_Role_Organization_OWNER)
+	if status.Code(err) != codes.PermissionDenied {
+		return editor, err
+	}
+	token, ok := rpc.GetAccessToken(ctx)
+	if !ok || token.IsServiceToken {
+		return nil, err
+	}
+	organization, orgErr := s.orgStorage.GetOrganization(ctx, organizationID)
+	if orgErr != nil {
+		if errors.Is(orgErr, v2es.ErrOrganizationNotFound) {
+			return nil, err
+		}
+		return nil, s.reportCheckOrganizationOwnerError(ctx, organizationID, orgErr)
+	}
+	caller, callerErr := s.getOrganizationOwnerAccount(ctx, organization, token.Email)
+	if callerErr != nil {
+		return nil, s.reportCheckOrganizationOwnerError(ctx, organizationID, callerErr)
+	}
+	if caller == nil || caller.Disabled {
+		return nil, err
+	}
+	s.logger.Warn(
+		"Authorized the organization owner email account without the OWNER role",
+		log.FieldsFromIncomingContext(ctx).AddFields(
+			zap.String("organizationId", organizationID),
+			zap.String("email", caller.Email),
+			zap.String("organizationRole", caller.OrganizationRole.String()),
+		)...,
+	)
+	return &eventproto.Editor{
+		Email:            token.Email,
+		Name:             caller.GetAccountFullName(),
+		IsAdmin:          token.IsSystemAdmin,
+		EnvironmentRoles: caller.EnvironmentRoles,
+		OrganizationRole: caller.OrganizationRole,
+	}, nil
+}
+
+// getOrganizationOwnerAccount returns the account of email when it is the account
+// referenced by the organization's owner email, or nil otherwise.
+// The owner email is stored as it was typed when ownership was set, and account
+// lookups follow the database's matching rules (e.g. case-insensitive collation),
+// so both emails are resolved to their accounts and the stored emails are compared.
+func (s *EnvironmentService) getOrganizationOwnerAccount(
+	ctx context.Context,
+	organization *domain.Organization,
+	email string,
+) (*accdomain.AccountV2, error) {
+	owner, err := s.accountStorage.GetAccountV2(ctx, organization.OwnerEmail, organization.Id)
+	if err != nil {
+		if errors.Is(err, v2acc.ErrAccountNotFound) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	account, err := s.accountStorage.GetAccountV2(ctx, email, organization.Id)
+	if err != nil {
+		if errors.Is(err, v2acc.ErrAccountNotFound) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	if account.Email != owner.Email {
+		return nil, nil
+	}
+	return account, nil
+}
+
+func (s *EnvironmentService) reportCheckOrganizationOwnerError(
+	ctx context.Context,
+	organizationID string,
+	err error,
+) error {
+	s.logger.Error(
+		"Failed to check the organization owner",
+		log.FieldsFromIncomingContext(ctx).AddFields(
+			zap.Error(err),
+			zap.String("organizationId", organizationID),
+		)...,
+	)
+	return api.NewGRPCStatus(err).Err()
 }
 
 func (s *EnvironmentService) reportUpdateOrganizationError(
@@ -744,14 +786,27 @@ func (s *EnvironmentService) validateOwnershipTransfer(
 
 	newOwnerEmail := req.OwnerEmail.Value
 
-	// Don't allow no-op updates (setting same owner)
+	// An unchanged owner email is not an ownership transfer, so it is accepted
+	// alongside other changes and only rejected when nothing else changes.
+	// It is dropped from the update so that it cannot write back an owner that a
+	// concurrent ownership transfer has replaced.
 	if newOwnerEmail == organization.OwnerEmail {
-		return statusNoCommand.Err()
+		if req.Name == nil && req.Description == nil {
+			return statusNoCommand.Err()
+		}
+		req.OwnerEmail = nil
+		return nil
 	}
 
 	// If not system admin, ensure current user is actually the current owner
 	if !editor.IsAdmin && editor.Email != organization.OwnerEmail {
-		return statusPermissionDenied.Err()
+		owner, err := s.getOrganizationOwnerAccount(ctx, organization, editor.Email)
+		if err != nil {
+			return api.NewGRPCStatus(err).Err()
+		}
+		if owner == nil {
+			return statusPermissionDenied.Err()
+		}
 	}
 
 	// New owner must exist and be a member of the organization
@@ -813,9 +868,8 @@ func (s *EnvironmentService) EnableOrganization(
 	}
 
 	var event *eventproto.Event
-	err = s.mysqlClient.RunInTransactionV2(ctx, func(ctxWithTx context.Context, tx mysql.Transaction) error {
-		orgStorage := v2es.NewOrganizationStorage(tx)
-		organization, err := orgStorage.GetOrganization(ctxWithTx, req.Id)
+	err = s.dbClient.RunInTransactionV2(ctx, func(ctxWithTx context.Context) error {
+		organization, err := s.orgStorage.GetOrganization(ctxWithTx, req.Id)
 		if err != nil {
 			return err
 		}
@@ -832,13 +886,14 @@ func (s *EnvironmentService) EnableOrganization(
 			&eventproto.OrganizationEnabledEvent{
 				Id: organization.Id,
 			},
+			organization.Id,
 			organization,
 			prev,
 		)
 		if err != nil {
 			return err
 		}
-		return orgStorage.UpdateOrganization(ctxWithTx, organization)
+		return s.orgStorage.UpdateOrganization(ctxWithTx, organization)
 	})
 	if err != nil {
 		return nil, s.reportUpdateOrganizationError(ctx, err)
@@ -878,9 +933,8 @@ func (s *EnvironmentService) DisableOrganization(
 	}
 
 	var event *eventproto.Event
-	err = s.mysqlClient.RunInTransactionV2(ctx, func(ctxWithTx context.Context, tx mysql.Transaction) error {
-		orgStorage := v2es.NewOrganizationStorage(tx)
-		organization, err := orgStorage.GetOrganization(ctxWithTx, req.Id)
+	err = s.dbClient.RunInTransactionV2(ctx, func(ctxWithTx context.Context) error {
+		organization, err := s.orgStorage.GetOrganization(ctxWithTx, req.Id)
 		if err != nil {
 			return err
 		}
@@ -899,13 +953,14 @@ func (s *EnvironmentService) DisableOrganization(
 			&eventproto.OrganizationDisabledEvent{
 				Id: organization.Id,
 			},
+			organization.Id,
 			organization,
 			prev,
 		)
 		if err != nil {
 			return err
 		}
-		return orgStorage.UpdateOrganization(ctxWithTx, organization)
+		return s.orgStorage.UpdateOrganization(ctxWithTx, organization)
 	})
 	if err != nil {
 		return nil, s.reportUpdateOrganizationError(ctx, err)
@@ -945,9 +1000,8 @@ func (s *EnvironmentService) ArchiveOrganization(
 	}
 
 	var event *eventproto.Event
-	err = s.mysqlClient.RunInTransactionV2(ctx, func(ctxWithTx context.Context, tx mysql.Transaction) error {
-		orgStorage := v2es.NewOrganizationStorage(tx)
-		organization, err := orgStorage.GetOrganization(ctxWithTx, req.Id)
+	err = s.dbClient.RunInTransactionV2(ctx, func(ctxWithTx context.Context) error {
+		organization, err := s.orgStorage.GetOrganization(ctxWithTx, req.Id)
 		if err != nil {
 			return err
 		}
@@ -966,13 +1020,14 @@ func (s *EnvironmentService) ArchiveOrganization(
 			&eventproto.OrganizationArchivedEvent{
 				Id: organization.Id,
 			},
+			organization.Id,
 			organization,
 			prev,
 		)
 		if err != nil {
 			return err
 		}
-		return orgStorage.UpdateOrganization(ctxWithTx, organization)
+		return s.orgStorage.UpdateOrganization(ctxWithTx, organization)
 	})
 	if err != nil {
 		return nil, s.reportUpdateOrganizationError(ctx, err)
@@ -1012,9 +1067,8 @@ func (s *EnvironmentService) UnarchiveOrganization(
 	}
 
 	var event *eventproto.Event
-	err = s.mysqlClient.RunInTransactionV2(ctx, func(ctxWithTx context.Context, tx mysql.Transaction) error {
-		orgStorage := v2es.NewOrganizationStorage(tx)
-		organization, err := orgStorage.GetOrganization(ctxWithTx, req.Id)
+	err = s.dbClient.RunInTransactionV2(ctx, func(ctxWithTx context.Context) error {
+		organization, err := s.orgStorage.GetOrganization(ctxWithTx, req.Id)
 		if err != nil {
 			return err
 		}
@@ -1031,13 +1085,14 @@ func (s *EnvironmentService) UnarchiveOrganization(
 			&eventproto.OrganizationUnarchivedEvent{
 				Id: organization.Id,
 			},
+			organization.Id,
 			organization,
 			prev,
 		)
 		if err != nil {
 			return err
 		}
-		return orgStorage.UpdateOrganization(ctxWithTx, organization)
+		return s.orgStorage.UpdateOrganization(ctxWithTx, organization)
 	})
 	if err != nil {
 		return nil, s.reportUpdateOrganizationError(ctx, err)
@@ -1077,9 +1132,8 @@ func (s *EnvironmentService) ConvertTrialOrganization(
 	}
 
 	var event *eventproto.Event
-	err = s.mysqlClient.RunInTransactionV2(ctx, func(ctxWithTx context.Context, tx mysql.Transaction) error {
-		orgStorage := v2es.NewOrganizationStorage(tx)
-		organization, err := orgStorage.GetOrganization(ctxWithTx, req.Id)
+	err = s.dbClient.RunInTransactionV2(ctx, func(ctxWithTx context.Context) error {
+		organization, err := s.orgStorage.GetOrganization(ctxWithTx, req.Id)
 		if err != nil {
 			return err
 		}
@@ -1096,13 +1150,14 @@ func (s *EnvironmentService) ConvertTrialOrganization(
 			&eventproto.OrganizationTrialConvertedEvent{
 				Id: organization.Id,
 			},
+			organization.Id,
 			organization,
 			prev,
 		)
 		if err != nil {
 			return err
 		}
-		return orgStorage.UpdateOrganization(ctxWithTx, organization)
+		return s.orgStorage.UpdateOrganization(ctxWithTx, organization)
 	})
 	if err != nil {
 		return nil, s.reportUpdateOrganizationError(ctx, err)
@@ -1142,35 +1197,22 @@ func (s *EnvironmentService) DeleteOrganizationData(
 	}
 
 	// 1. Get all environments for the organization IDs
-	inFilters := []*mysql.InFilter{
-		{
-			Column: "environment_v2.organization_id",
-			Values: convToInterfaceSlice(req.OrganizationIds),
-		},
-	}
-
-	options := &mysql.ListOptions{
-		Limit:       mysql.QueryNoLimit,
-		Offset:      mysql.QueryNoOffset,
-		Filters:     nil,
-		InFilters:   inFilters,
-		NullFilters: nil,
-		JSONFilters: nil,
-		SearchQuery: nil,
-		Orders:      nil,
-	}
-	environments, _, _, err := s.environmentStorage.ListEnvironmentsV2(ctx, options)
-	if err != nil {
-		s.logger.Error("Could not list environments", zap.Error(err))
-		return nil, err
-	}
-	environmentIDs := make([]string, 0, len(environments))
-	for _, environment := range environments {
-		environmentIDs = append(environmentIDs, environment.Id)
+	environmentIDs := make([]string, 0)
+	for _, organizationID := range req.OrganizationIds {
+		environments, _, _, err := s.environmentStorage.ListEnvironmentsV2(ctx, v2es.ListEnvironmentsV2Params{
+			OrganizationID: organizationID,
+		})
+		if err != nil {
+			s.logger.Error("Could not list environments", zap.Error(err))
+			return nil, err
+		}
+		for _, environment := range environments {
+			environmentIDs = append(environmentIDs, environment.Id)
+		}
 	}
 
 	deletionSummary := make([]*environmentproto.OrganizationDeletionSummary, 0, len(req.OrganizationIds))
-	err = s.mysqlClient.RunInTransactionV2(ctx, func(ctxWithTx context.Context, _ mysql.Transaction) error {
+	err = s.dbClient.RunInTransactionV2(ctx, func(ctxWithTx context.Context) error {
 		// 2. Count all target entities in the organizations
 		for _, orgID := range req.OrganizationIds {
 			targetInOrg, err := s.countTargetDeletionEntitiesInOrganizations(ctxWithTx, orgID)
@@ -1204,13 +1246,13 @@ func (s *EnvironmentService) DeleteOrganizationData(
 		}
 
 		// 4. Delete all target entities from the environments
-		for _, environment := range environments {
+		for _, environmentID := range environmentIDs {
 			for _, target := range targetEntitiesInEnvironment {
-				err := s.environmentStorage.DeleteTargetFromEnvironmentV2(ctxWithTx, environment.Id, target)
+				err := s.environmentStorage.DeleteTargetFromEnvironmentV2(ctxWithTx, environmentID, target)
 				if err != nil {
 					s.logger.Error("Could not delete target from environment",
 						zap.Error(err),
-						zap.String("environmentID", environment.Id),
+						zap.String("environmentID", environmentID),
 						zap.String("target", target),
 						zap.Strings("organizationIDs", req.OrganizationIds),
 					)
@@ -1220,10 +1262,7 @@ func (s *EnvironmentService) DeleteOrganizationData(
 		}
 
 		// 5. Delete all environments from organizations
-		whereParts := []mysql.WherePart{
-			mysql.NewInFilter("organization_id", convToInterfaceSlice(req.OrganizationIds)),
-		}
-		err = s.environmentStorage.DeleteEnvironmentV2(ctxWithTx, whereParts)
+		err = s.environmentStorage.DeleteEnvironmentsV2(ctxWithTx, environmentIDs)
 		if err != nil {
 			s.logger.Error("Could not delete environment",
 				zap.Error(err),
@@ -1233,10 +1272,7 @@ func (s *EnvironmentService) DeleteOrganizationData(
 		}
 
 		// 6. Delete all projects from organizations
-		whereParts = []mysql.WherePart{
-			mysql.NewInFilter("organization_id", convToInterfaceSlice(req.OrganizationIds)),
-		}
-		err = s.projectStorage.DeleteProjects(ctxWithTx, whereParts)
+		err = s.projectStorage.DeleteProjects(ctxWithTx, req.OrganizationIds)
 		if err != nil {
 			s.logger.Error("Could not delete projects",
 				zap.Error(err),
@@ -1276,6 +1312,7 @@ func (s *EnvironmentService) DeleteOrganizationData(
 				DryRun:  req.DryRun,
 				Forced:  req.Force,
 			},
+			summary.OrganizationId,
 			summary,
 			nil,
 		)
@@ -1308,28 +1345,10 @@ func (s *EnvironmentService) checkRunningFeaturesInEnvironments(
 	ctx context.Context,
 	environmentIDs []string,
 ) (bool, error) {
-	listOptions := &mysql.ListOptions{
-		Limit:  mysql.QueryNoLimit,
-		Offset: mysql.QueryNoOffset,
-		Filters: []*mysql.FilterV2{
-			{
-				Column:   "last_used_at",
-				Operator: mysql.OperatorGreaterThanOrEqual,
-				Value:    time.Now().Add(-featureActiveDays).Unix(),
-			},
-		},
-		InFilters: []*mysql.InFilter{
-			{
-				Column: "environment_id",
-				Values: convToInterfaceSlice(environmentIDs),
-			},
-		},
-		NullFilters: nil,
-		JSONFilters: nil,
-		SearchQuery: nil,
-		Orders:      nil,
-	}
-	flui, err := s.fluiStorage.SelectFeatureLastUsedInfos(ctx, listOptions)
+	flui, err := s.fluiStorage.SelectFeatureLastUsedInfos(ctx, ftstorage.SelectFeatureLastUsedInfosParams{
+		EnvironmentIDs: environmentIDs,
+		LastUsedAfter:  time.Now().Add(-featureActiveDays).Unix(),
+	})
 	if err != nil {
 		s.logger.Error("Could not list feature last used infos",
 			zap.Error(err),
@@ -1344,23 +1363,9 @@ func (s *EnvironmentService) countTargetDeletionEntitiesInOrganizations(
 	ctx context.Context,
 	organizationID string,
 ) (*environmentproto.OrganizationDeletionSummary, error) {
-	listEnvironmentOptions := &mysql.ListOptions{
-		Limit:  mysql.QueryNoLimit,
-		Offset: mysql.QueryNoOffset,
-		Filters: []*mysql.FilterV2{
-			{
-				Column:   "organization_id",
-				Operator: mysql.OperatorEqual,
-				Value:    organizationID,
-			},
-		},
-		InFilters:   nil,
-		NullFilters: nil,
-		JSONFilters: nil,
-		SearchQuery: nil,
-		Orders:      nil,
-	}
-	_, _, environmentsCount, err := s.environmentStorage.ListEnvironmentsV2(ctx, listEnvironmentOptions)
+	_, _, environmentsCount, err := s.environmentStorage.ListEnvironmentsV2(ctx, v2es.ListEnvironmentsV2Params{
+		OrganizationID: organizationID,
+	})
 	if err != nil {
 		s.logger.Error("Failed to count environments in organization",
 			zap.Error(err),
@@ -1368,23 +1373,9 @@ func (s *EnvironmentService) countTargetDeletionEntitiesInOrganizations(
 		)
 		return nil, err
 	}
-	listProjectsOptions := &mysql.ListOptions{
-		Limit:  mysql.QueryNoLimit,
-		Offset: mysql.QueryNoOffset,
-		Filters: []*mysql.FilterV2{
-			{
-				Column:   "project.organization_id",
-				Operator: mysql.OperatorEqual,
-				Value:    organizationID,
-			},
-		},
-		InFilters:   nil,
-		NullFilters: nil,
-		JSONFilters: nil,
-		SearchQuery: nil,
-		Orders:      nil,
-	}
-	_, _, projectsCount, err := s.projectStorage.ListProjects(ctx, listProjectsOptions)
+	_, _, projectsCount, err := s.projectStorage.ListProjects(ctx, v2es.ListProjectsParams{
+		OrganizationID: organizationID,
+	})
 	if err != nil {
 		s.logger.Error("Failed to count projects in organization",
 			zap.Error(err),
@@ -1392,23 +1383,9 @@ func (s *EnvironmentService) countTargetDeletionEntitiesInOrganizations(
 		)
 		return nil, err
 	}
-	listAccountOptions := &mysql.ListOptions{
-		Limit:  mysql.QueryNoLimit,
-		Offset: mysql.QueryNoOffset,
-		Filters: []*mysql.FilterV2{
-			{
-				Column:   "organization_id",
-				Operator: mysql.OperatorEqual,
-				Value:    organizationID,
-			},
-		},
-		InFilters:   nil,
-		NullFilters: nil,
-		JSONFilters: nil,
-		SearchQuery: nil,
-		Orders:      nil,
-	}
-	_, _, accountsCount, err := s.accountStorage.ListAccountsV2(ctx, listAccountOptions)
+	_, _, accountsCount, err := s.accountStorage.ListAccountsV2(ctx, v2acc.ListAccountsV2Params{
+		OrganizationID: organizationID,
+	})
 	if err != nil {
 		s.logger.Error("Failed to count account_v2 entities in organization",
 			zap.Error(err),
@@ -1417,23 +1394,9 @@ func (s *EnvironmentService) countTargetDeletionEntitiesInOrganizations(
 		return nil, err
 	}
 
-	listTeamsOptions := &mysql.ListOptions{
-		Limit:  mysql.QueryNoLimit,
-		Offset: mysql.QueryNoOffset,
-		Filters: []*mysql.FilterV2{
-			{
-				Column:   "organization_id",
-				Operator: mysql.OperatorEqual,
-				Value:    organizationID,
-			},
-		},
-		InFilters:   nil,
-		NullFilters: nil,
-		JSONFilters: nil,
-		SearchQuery: nil,
-		Orders:      nil,
-	}
-	_, _, teamsCount, err := s.teamStorage.ListTeams(ctx, listTeamsOptions)
+	_, _, teamsCount, err := s.teamStorage.ListTeams(ctx, teamstorage.ListTeamsParams{
+		OrganizationID: organizationID,
+	})
 	if err != nil {
 		s.logger.Error("Failed to count teams in environment",
 			zap.Error(err),
@@ -1565,11 +1528,8 @@ func (s *EnvironmentService) countTargetDeletionEntitiesInOrganizations(
 
 // deleteOrganizations deletes organizations and their related data from various target entities.
 func (s *EnvironmentService) deleteOrganizations(ctx context.Context, organizationIDs []string) error {
-	whereParts := []mysql.WherePart{
-		mysql.NewInFilter("organization_id", convToInterfaceSlice(organizationIDs)),
-	}
 	for _, target := range targetEntitiesInOrganization {
-		err := s.orgStorage.DeleteOrganizationData(ctx, target, whereParts)
+		err := s.orgStorage.DeleteOrganizationData(ctx, target, organizationIDs)
 		if err != nil {
 			s.logger.Error("Failed to delete data from organization",
 				zap.Error(err),
@@ -1578,10 +1538,7 @@ func (s *EnvironmentService) deleteOrganizations(ctx context.Context, organizati
 			return err
 		}
 	}
-	whereParts = []mysql.WherePart{
-		mysql.NewInFilter("id", convToInterfaceSlice(organizationIDs)),
-	}
-	err := s.orgStorage.DeleteOrganizations(ctx, whereParts)
+	err := s.orgStorage.DeleteOrganizations(ctx, organizationIDs)
 	if err != nil {
 		s.logger.Error("Failed to delete organizations",
 			zap.Error(err),

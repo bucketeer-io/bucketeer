@@ -26,7 +26,6 @@ import (
 	"github.com/bucketeer-io/bucketeer/v2/pkg/batch/jobs"
 	"github.com/bucketeer-io/bucketeer/v2/pkg/cache"
 	cachev3 "github.com/bucketeer-io/bucketeer/v2/pkg/cache/v3"
-	"github.com/bucketeer-io/bucketeer/v2/pkg/storage/v2/mysql"
 	accproto "github.com/bucketeer-io/bucketeer/v2/proto/account"
 )
 
@@ -38,7 +37,7 @@ type apiKeyCacher struct {
 }
 
 func NewAPIKeyCacher(
-	mysqlClient mysql.Client,
+	accountStorage accstorage.AccountStorage,
 	multiCaches []cache.MultiGetCache,
 	opts ...jobs.Option,
 ) jobs.Job {
@@ -50,10 +49,10 @@ func NewAPIKeyCacher(
 	}
 	caches := make([]cachev3.EnvironmentAPIKeyCache, 0, len(multiCaches))
 	for _, cache := range multiCaches {
-		caches = append(caches, cachev3.NewEnvironmentAPIKeyCache(cache))
+		caches = append(caches, cachev3.NewEnvironmentAPIKeyCache(cache, 0))
 	}
 	return &apiKeyCacher{
-		accStorage: accstorage.NewAccountStorage(mysqlClient),
+		accStorage: accountStorage,
 		caches:     caches,
 		opts:       dopts,
 		logger:     dopts.Logger.Named("api-key-cacher"),
@@ -85,11 +84,11 @@ func (c *apiKeyCacher) putCache(envAPIKey *accproto.EnvironmentAPIKey) int {
 		wg.Add(1) // Increment the WaitGroup counter
 		go func(cache cachev3.EnvironmentAPIKeyCache) {
 			defer wg.Done()
-			if err := cache.Put(envAPIKey); err != nil {
+			if err := cache.Put(envAPIKey.GetApiKey().GetApiKey(), envAPIKey); err != nil {
 				// Log the error, but do not stop the other goroutines
 				c.logger.Error("Failed to cache environment api key",
 					zap.Error(err),
-					zap.Any("envAPIKey", envAPIKey),
+					zap.String("apiKeyId", envAPIKey.GetApiKey().GetId()),
 				)
 				return
 			}

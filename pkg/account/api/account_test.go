@@ -31,13 +31,14 @@ import (
 	accstoragemock "github.com/bucketeer-io/bucketeer/v2/pkg/account/storage/v2/mock"
 	"github.com/bucketeer-io/bucketeer/v2/pkg/api/api"
 	alstoragemock "github.com/bucketeer-io/bucketeer/v2/pkg/auditlog/storage/v2/mock"
+	ecmock "github.com/bucketeer-io/bucketeer/v2/pkg/environment/client/mock"
 	pkgErr "github.com/bucketeer-io/bucketeer/v2/pkg/error"
 	publishermock "github.com/bucketeer-io/bucketeer/v2/pkg/pubsub/publisher/mock"
 	"github.com/bucketeer-io/bucketeer/v2/pkg/rpc"
-	"github.com/bucketeer-io/bucketeer/v2/pkg/storage/v2/mysql"
-	mysqlmock "github.com/bucketeer-io/bucketeer/v2/pkg/storage/v2/mysql/mock"
+	dbmock "github.com/bucketeer-io/bucketeer/v2/pkg/storage/v2/database/mock"
 	"github.com/bucketeer-io/bucketeer/v2/pkg/token"
 	accountproto "github.com/bucketeer-io/bucketeer/v2/proto/account"
+	environmentproto "github.com/bucketeer-io/bucketeer/v2/proto/environment"
 )
 
 func TestCreateAccountV2MySQL(t *testing.T) {
@@ -63,6 +64,7 @@ func TestCreateAccountV2MySQL(t *testing.T) {
 				OrganizationId: "org0",
 			},
 			setup: func(s *AccountService) {
+				expectOrganizationEnvironments(s, "org0", "test")
 				s.accountStorage.(*accstoragemock.MockAccountStorage).EXPECT().GetAccountV2(
 					gomock.Any(), gomock.Any(), gomock.Any(),
 				).Return(&domain.AccountV2{
@@ -84,6 +86,7 @@ func TestCreateAccountV2MySQL(t *testing.T) {
 				OrganizationId: "org0",
 			},
 			setup: func(s *AccountService) {
+				expectOrganizationEnvironments(s, "org0", "test")
 				s.accountStorage.(*accstoragemock.MockAccountStorage).EXPECT().GetAccountV2(
 					gomock.Any(), gomock.Any(), gomock.Any(),
 				).Return(&domain.AccountV2{
@@ -115,6 +118,7 @@ func TestCreateAccountV2MySQL(t *testing.T) {
 				},
 			},
 			setup: func(s *AccountService) {
+				expectOrganizationEnvironments(s, "org0", "test")
 				s.accountStorage.(*accstoragemock.MockAccountStorage).EXPECT().GetAccountV2(
 					gomock.Any(), gomock.Any(), gomock.Any(),
 				).Return(&domain.AccountV2{
@@ -126,7 +130,7 @@ func TestCreateAccountV2MySQL(t *testing.T) {
 					},
 				}, nil)
 
-				s.mysqlClient.(*mysqlmock.MockClient).EXPECT().RunInTransactionV2(
+				s.dbClient.(*dbmock.MockClient).EXPECT().RunInTransactionV2(
 					gomock.Any(), gomock.Any(),
 				).Return(v2as.ErrAccountAlreadyExists)
 			},
@@ -149,6 +153,7 @@ func TestCreateAccountV2MySQL(t *testing.T) {
 				},
 			},
 			setup: func(s *AccountService) {
+				expectOrganizationEnvironments(s, "org0", "test")
 				s.accountStorage.(*accstoragemock.MockAccountStorage).EXPECT().GetAccountV2(
 					gomock.Any(), gomock.Any(), gomock.Any(),
 				).Return(&domain.AccountV2{
@@ -161,11 +166,45 @@ func TestCreateAccountV2MySQL(t *testing.T) {
 					},
 				}, nil)
 
-				s.mysqlClient.(*mysqlmock.MockClient).EXPECT().RunInTransactionV2(
+				s.dbClient.(*dbmock.MockClient).EXPECT().RunInTransactionV2(
 					gomock.Any(), gomock.Any(),
 				).Return(pkgErr.NewErrorInternal("account", "test"))
 			},
 			expectedErr: api.NewGRPCStatus(pkgErr.NewErrorInternal("account", "test")).Err(),
+		},
+		{
+			desc: "errEnvironmentRoleOutsideOrganization",
+			req: &accountproto.CreateAccountV2Request{
+				Email:            "bucketeer@example.com",
+				FirstName:        "Test",
+				LastName:         "User",
+				Language:         "en",
+				OrganizationRole: accountproto.AccountV2_Role_Organization_MEMBER,
+				OrganizationId:   "org0",
+				EnvironmentRoles: []*accountproto.AccountV2_EnvironmentRole{
+					{
+						Role:          accountproto.AccountV2_Role_Environment_VIEWER,
+						EnvironmentId: "test",
+					},
+					{
+						// An environment of another organization.
+						Role:          accountproto.AccountV2_Role_Environment_EDITOR,
+						EnvironmentId: "other-org-env",
+					},
+				},
+			},
+			setup: func(s *AccountService) {
+				expectOrganizationEnvironments(s, "org0", "test")
+				s.accountStorage.(*accstoragemock.MockAccountStorage).EXPECT().GetAccountV2(
+					gomock.Any(), gomock.Any(), gomock.Any(),
+				).Return(&domain.AccountV2{
+					AccountV2: &accountproto.AccountV2{
+						Email:            "bucketeer@example.com",
+						OrganizationRole: accountproto.AccountV2_Role_Organization_ADMIN,
+					},
+				}, nil)
+			},
+			expectedErr: statusEnvRoleOutsideOrganization.Err(),
 		},
 		{
 			desc: "success",
@@ -184,6 +223,7 @@ func TestCreateAccountV2MySQL(t *testing.T) {
 				},
 			},
 			setup: func(s *AccountService) {
+				expectOrganizationEnvironments(s, "org0", "test")
 				s.accountStorage.(*accstoragemock.MockAccountStorage).EXPECT().GetAccountV2(
 					gomock.Any(), gomock.Any(), gomock.Any(),
 				).Return(&domain.AccountV2{
@@ -196,10 +236,10 @@ func TestCreateAccountV2MySQL(t *testing.T) {
 					},
 				}, nil)
 
-				s.mysqlClient.(*mysqlmock.MockClient).EXPECT().RunInTransactionV2(
+				s.dbClient.(*dbmock.MockClient).EXPECT().RunInTransactionV2(
 					gomock.Any(), gomock.Any(),
-				).Do(func(ctx context.Context, fn func(ctx context.Context, tx mysql.Transaction) error) {
-					err := fn(ctx, nil)
+				).Do(func(ctx context.Context, fn func(ctx context.Context) error) {
+					err := fn(ctx)
 					require.NoError(t, err)
 				}).Return(nil)
 
@@ -207,7 +247,7 @@ func TestCreateAccountV2MySQL(t *testing.T) {
 					gomock.Any(), gomock.Any(),
 				).Return(nil)
 
-				s.adminAuditLogStorage.(*alstoragemock.MockAdminAuditLogStorage).EXPECT().CreateAdminAuditLog(
+				s.auditLogStorage.(*alstoragemock.MockAuditLogStorage).EXPECT().CreateAuditLog(
 					gomock.Any(), gomock.Any(),
 				).Return(nil)
 
@@ -360,6 +400,7 @@ func TestUpdateAccountV2MySQL(t *testing.T) {
 		{
 			desc: "errAccountNotFound",
 			setup: func(s *AccountService) {
+				// Editor lookup
 				s.accountStorage.(*accstoragemock.MockAccountStorage).EXPECT().GetAccountV2(
 					gomock.Any(), gomock.Any(), gomock.Any(),
 				).Return(&domain.AccountV2{
@@ -371,10 +412,10 @@ func TestUpdateAccountV2MySQL(t *testing.T) {
 						OrganizationRole: accountproto.AccountV2_Role_Organization_ADMIN,
 					},
 				}, nil)
-
-				s.mysqlClient.(*mysqlmock.MockClient).EXPECT().RunInTransactionV2(
-					gomock.Any(), gomock.Any(),
-				).Return(v2as.ErrAccountNotFound)
+				// Target account lookup
+				s.accountStorage.(*accstoragemock.MockAccountStorage).EXPECT().GetAccountV2(
+					gomock.Any(), gomock.Any(), gomock.Any(),
+				).Return(nil, v2as.ErrAccountNotFound)
 			},
 			req: &accountproto.UpdateAccountV2Request{
 				Email:          "bucketeer@example.com",
@@ -386,7 +427,8 @@ func TestUpdateAccountV2MySQL(t *testing.T) {
 				},
 				EnvironmentRoles: []*accountproto.AccountV2_EnvironmentRole{
 					{
-						Role: accountproto.AccountV2_Role_Environment_EDITOR,
+						Role:          accountproto.AccountV2_Role_Environment_EDITOR,
+						EnvironmentId: "test",
 					},
 				},
 			},
@@ -395,6 +437,8 @@ func TestUpdateAccountV2MySQL(t *testing.T) {
 		{
 			desc: "errInternal",
 			setup: func(s *AccountService) {
+				expectOrganizationEnvironments(s, "org0", "test")
+				// Editor and target account lookups
 				s.accountStorage.(*accstoragemock.MockAccountStorage).EXPECT().GetAccountV2(
 					gomock.Any(), gomock.Any(), gomock.Any(),
 				).Return(&domain.AccountV2{
@@ -405,9 +449,9 @@ func TestUpdateAccountV2MySQL(t *testing.T) {
 						Language:         "en",
 						OrganizationRole: accountproto.AccountV2_Role_Organization_ADMIN,
 					},
-				}, nil)
+				}, nil).Times(2)
 
-				s.mysqlClient.(*mysqlmock.MockClient).EXPECT().RunInTransactionV2(
+				s.dbClient.(*dbmock.MockClient).EXPECT().RunInTransactionV2(
 					gomock.Any(), gomock.Any(),
 				).Return(pkgErr.NewErrorInternal("account", "test"))
 			},
@@ -418,15 +462,45 @@ func TestUpdateAccountV2MySQL(t *testing.T) {
 				LastName:       wrapperspb.String("newLastName"),
 				EnvironmentRoles: []*accountproto.AccountV2_EnvironmentRole{
 					{
-						Role: accountproto.AccountV2_Role_Environment_EDITOR,
+						Role:          accountproto.AccountV2_Role_Environment_EDITOR,
+						EnvironmentId: "test",
 					},
 				},
 			},
 			expectedErr: api.NewGRPCStatus(pkgErr.NewErrorInternal("account", "test")).Err(),
 		},
 		{
+			desc: "errEnvironmentRoleOutsideOrganization",
+			setup: func(s *AccountService) {
+				expectOrganizationEnvironments(s, "org0", "test")
+				// Editor and target account lookups
+				s.accountStorage.(*accstoragemock.MockAccountStorage).EXPECT().GetAccountV2(
+					gomock.Any(), gomock.Any(), gomock.Any(),
+				).Return(&domain.AccountV2{
+					AccountV2: &accountproto.AccountV2{
+						Email:            "bucketeer@example.com",
+						OrganizationRole: accountproto.AccountV2_Role_Organization_ADMIN,
+					},
+				}, nil).Times(2)
+			},
+			req: &accountproto.UpdateAccountV2Request{
+				Email:          "bucketeer@example.com",
+				OrganizationId: "org0",
+				EnvironmentRoles: []*accountproto.AccountV2_EnvironmentRole{
+					{
+						// An environment of another organization.
+						Role:          accountproto.AccountV2_Role_Environment_EDITOR,
+						EnvironmentId: "other-org-env",
+					},
+				},
+			},
+			expectedErr: statusEnvRoleOutsideOrganization.Err(),
+		},
+		{
 			desc: "success",
 			setup: func(s *AccountService) {
+				expectOrganizationEnvironments(s, "org0", "test")
+				// Editor lookup, target account lookup, and the lookup inside the transaction
 				s.accountStorage.(*accstoragemock.MockAccountStorage).EXPECT().GetAccountV2(
 					gomock.Any(), gomock.Any(), gomock.Any(),
 				).Return(&domain.AccountV2{
@@ -438,20 +512,7 @@ func TestUpdateAccountV2MySQL(t *testing.T) {
 						OrganizationId:   "org0",
 						OrganizationRole: accountproto.AccountV2_Role_Organization_ADMIN,
 					},
-				}, nil)
-
-				s.accountStorage.(*accstoragemock.MockAccountStorage).EXPECT().GetAccountV2(
-					gomock.Any(), gomock.Any(), gomock.Any(),
-				).Return(&domain.AccountV2{
-					AccountV2: &accountproto.AccountV2{
-						Email:            "bucketeer@example.com",
-						FirstName:        "Test",
-						LastName:         "User",
-						Language:         "en",
-						OrganizationId:   "org0",
-						OrganizationRole: accountproto.AccountV2_Role_Organization_ADMIN,
-					},
-				}, nil)
+				}, nil).Times(3)
 
 				s.accountStorage.(*accstoragemock.MockAccountStorage).EXPECT().UpdateAccountV2(
 					gomock.Any(), gomock.Any(),
@@ -461,14 +522,14 @@ func TestUpdateAccountV2MySQL(t *testing.T) {
 					gomock.Any(), gomock.Any(),
 				).Return(nil)
 
-				s.mysqlClient.(*mysqlmock.MockClient).EXPECT().RunInTransactionV2(
+				s.dbClient.(*dbmock.MockClient).EXPECT().RunInTransactionV2(
 					gomock.Any(), gomock.Any(),
-				).Do(func(ctx context.Context, fn func(ctx context.Context, tx mysql.Transaction) error) {
-					err := fn(ctx, nil)
+				).Do(func(ctx context.Context, fn func(ctx context.Context) error) {
+					err := fn(ctx)
 					require.NoError(t, err)
 				}).Return(nil)
 
-				s.adminAuditLogStorage.(*alstoragemock.MockAdminAuditLogStorage).EXPECT().CreateAdminAuditLog(
+				s.auditLogStorage.(*alstoragemock.MockAuditLogStorage).EXPECT().CreateAuditLog(
 					gomock.Any(), gomock.Any(),
 				).Return(nil)
 			},
@@ -479,7 +540,8 @@ func TestUpdateAccountV2MySQL(t *testing.T) {
 				LastName:       wrapperspb.String("newLastName"),
 				EnvironmentRoles: []*accountproto.AccountV2_EnvironmentRole{
 					{
-						Role: accountproto.AccountV2_Role_Environment_EDITOR,
+						Role:          accountproto.AccountV2_Role_Environment_EDITOR,
+						EnvironmentId: "test",
 					},
 				},
 			},
@@ -587,7 +649,7 @@ func TestEnableAccountV2MySQL(t *testing.T) {
 					},
 				}, nil)
 
-				s.mysqlClient.(*mysqlmock.MockClient).EXPECT().RunInTransactionV2(
+				s.dbClient.(*dbmock.MockClient).EXPECT().RunInTransactionV2(
 					gomock.Any(), gomock.Any(),
 				).Return(v2as.ErrAccountNotFound)
 			},
@@ -611,7 +673,7 @@ func TestEnableAccountV2MySQL(t *testing.T) {
 					},
 				}, nil)
 
-				s.mysqlClient.(*mysqlmock.MockClient).EXPECT().RunInTransactionV2(
+				s.dbClient.(*dbmock.MockClient).EXPECT().RunInTransactionV2(
 					gomock.Any(), gomock.Any(),
 				).Return(pkgErr.NewErrorInternal("account", "test"))
 			},
@@ -645,14 +707,14 @@ func TestEnableAccountV2MySQL(t *testing.T) {
 					gomock.Any(), gomock.Any(),
 				).Return(nil)
 
-				s.mysqlClient.(*mysqlmock.MockClient).EXPECT().RunInTransactionV2(
+				s.dbClient.(*dbmock.MockClient).EXPECT().RunInTransactionV2(
 					gomock.Any(), gomock.Any(),
-				).Do(func(ctx context.Context, fn func(ctx context.Context, tx mysql.Transaction) error) {
-					err := fn(ctx, nil)
+				).Do(func(ctx context.Context, fn func(ctx context.Context) error) {
+					err := fn(ctx)
 					require.NoError(t, err)
 				}).Return(nil)
 
-				s.adminAuditLogStorage.(*alstoragemock.MockAdminAuditLogStorage).EXPECT().CreateAdminAuditLog(
+				s.auditLogStorage.(*alstoragemock.MockAuditLogStorage).EXPECT().CreateAuditLog(
 					gomock.Any(), gomock.Any(),
 				).Return(nil)
 			},
@@ -753,6 +815,7 @@ func TestDisableAccountV2MySQL(t *testing.T) {
 		{
 			desc: "errAccountNotFound",
 			setup: func(s *AccountService) {
+				// Editor lookup
 				s.accountStorage.(*accstoragemock.MockAccountStorage).EXPECT().GetAccountV2(
 					gomock.Any(), gomock.Any(), gomock.Any(),
 				).Return(&domain.AccountV2{
@@ -763,10 +826,10 @@ func TestDisableAccountV2MySQL(t *testing.T) {
 						OrganizationRole: accountproto.AccountV2_Role_Organization_ADMIN,
 					},
 				}, nil)
-
-				s.mysqlClient.(*mysqlmock.MockClient).EXPECT().RunInTransactionV2(
-					gomock.Any(), gomock.Any(),
-				).Return(v2as.ErrAccountNotFound)
+				// Target account lookup
+				s.accountStorage.(*accstoragemock.MockAccountStorage).EXPECT().GetAccountV2(
+					gomock.Any(), gomock.Any(), gomock.Any(),
+				).Return(nil, v2as.ErrAccountNotFound)
 			},
 			req: &accountproto.DisableAccountV2Request{
 				Email:          "bucketeer@example.com",
@@ -777,6 +840,11 @@ func TestDisableAccountV2MySQL(t *testing.T) {
 		{
 			desc: "errInternal",
 			setup: func(s *AccountService) {
+				// Organization owner account lookup (declared first so it takes the owner email call)
+				s.accountStorage.(*accstoragemock.MockAccountStorage).EXPECT().GetAccountV2(
+					gomock.Any(), "owner@example.com", gomock.Any(),
+				).Return(nil, v2as.ErrAccountNotFound)
+				// Editor and target account lookups
 				s.accountStorage.(*accstoragemock.MockAccountStorage).EXPECT().GetAccountV2(
 					gomock.Any(), gomock.Any(), gomock.Any(),
 				).Return(&domain.AccountV2{
@@ -786,9 +854,15 @@ func TestDisableAccountV2MySQL(t *testing.T) {
 						LastName:         "User",
 						OrganizationRole: accountproto.AccountV2_Role_Organization_ADMIN,
 					},
+				}, nil).Times(2)
+
+				s.environmentClient.(*ecmock.MockClient).EXPECT().GetOrganization(
+					gomock.Any(), gomock.Any(),
+				).Return(&environmentproto.GetOrganizationResponse{
+					Organization: &environmentproto.Organization{Id: "org0", OwnerEmail: "owner@example.com"},
 				}, nil)
 
-				s.mysqlClient.(*mysqlmock.MockClient).EXPECT().RunInTransactionV2(
+				s.dbClient.(*dbmock.MockClient).EXPECT().RunInTransactionV2(
 					gomock.Any(), gomock.Any(),
 				).Return(pkgErr.NewErrorInternal("account", "test"))
 			},
@@ -801,17 +875,11 @@ func TestDisableAccountV2MySQL(t *testing.T) {
 		{
 			desc: "success",
 			setup: func(s *AccountService) {
+				// Organization owner account lookup (declared first so it takes the owner email call)
 				s.accountStorage.(*accstoragemock.MockAccountStorage).EXPECT().GetAccountV2(
-					gomock.Any(), gomock.Any(), gomock.Any(),
-				).Return(&domain.AccountV2{
-					AccountV2: &accountproto.AccountV2{
-						Email:            "bucketeer@example.com",
-						FirstName:        "Test",
-						LastName:         "User",
-						OrganizationRole: accountproto.AccountV2_Role_Organization_ADMIN,
-					},
-				}, nil)
-
+					gomock.Any(), "owner@example.com", gomock.Any(),
+				).Return(nil, v2as.ErrAccountNotFound)
+				// Editor lookup, target account lookup, and the lookup inside the transaction
 				s.accountStorage.(*accstoragemock.MockAccountStorage).EXPECT().GetAccountV2(
 					gomock.Any(), gomock.Any(), gomock.Any(),
 				).Return(&domain.AccountV2{
@@ -823,6 +891,12 @@ func TestDisableAccountV2MySQL(t *testing.T) {
 						OrganizationId:   "org0",
 						OrganizationRole: accountproto.AccountV2_Role_Organization_ADMIN,
 					},
+				}, nil).Times(3)
+
+				s.environmentClient.(*ecmock.MockClient).EXPECT().GetOrganization(
+					gomock.Any(), gomock.Any(),
+				).Return(&environmentproto.GetOrganizationResponse{
+					Organization: &environmentproto.Organization{Id: "org0", OwnerEmail: "owner@example.com"},
 				}, nil)
 
 				s.accountStorage.(*accstoragemock.MockAccountStorage).EXPECT().UpdateAccountV2(
@@ -833,14 +907,14 @@ func TestDisableAccountV2MySQL(t *testing.T) {
 					gomock.Any(), gomock.Any(),
 				).Return(nil)
 
-				s.mysqlClient.(*mysqlmock.MockClient).EXPECT().RunInTransactionV2(
+				s.dbClient.(*dbmock.MockClient).EXPECT().RunInTransactionV2(
 					gomock.Any(), gomock.Any(),
-				).Do(func(ctx context.Context, fn func(ctx context.Context, tx mysql.Transaction) error) {
-					err := fn(ctx, nil)
+				).Do(func(ctx context.Context, fn func(ctx context.Context) error) {
+					err := fn(ctx)
 					require.NoError(t, err)
 				}).Return(nil)
 
-				s.adminAuditLogStorage.(*alstoragemock.MockAdminAuditLogStorage).EXPECT().CreateAdminAuditLog(
+				s.auditLogStorage.(*alstoragemock.MockAuditLogStorage).EXPECT().CreateAuditLog(
 					gomock.Any(), gomock.Any(),
 				).Return(nil)
 			},
@@ -862,6 +936,40 @@ func TestDisableAccountV2MySQL(t *testing.T) {
 			assert.Equal(t, p.expectedErr, err, p.desc)
 		})
 	}
+}
+
+var (
+	errStorage = pkgErr.NewErrorInternal(pkgErr.AccountPackageName, "storage error")
+	errCommit  = pkgErr.NewErrorInternal(pkgErr.AccountPackageName, "commit error")
+	errPublish = pkgErr.NewErrorInternal(pkgErr.AccountPackageName, "publish error")
+)
+
+// deleteAccountV2Mocks registers the lookups DeleteAccountV2 performs before
+// and inside its transaction: the organization owner, the editor, the target
+// and the account read again inside the callback.
+func deleteAccountV2Mocks(s *AccountService) {
+	// Organization owner account lookup (declared first so it takes the owner email call)
+	s.accountStorage.(*accstoragemock.MockAccountStorage).EXPECT().GetAccountV2(
+		gomock.Any(), "owner@example.com", gomock.Any(),
+	).Return(nil, v2as.ErrAccountNotFound)
+	// Editor lookup, target account lookup, and the lookup inside the transaction
+	s.accountStorage.(*accstoragemock.MockAccountStorage).EXPECT().GetAccountV2(
+		gomock.Any(), gomock.Any(), gomock.Any(),
+	).Return(&domain.AccountV2{
+		AccountV2: &accountproto.AccountV2{
+			Email:            "bucketeer@example.com",
+			FirstName:        "Test",
+			LastName:         "User",
+			OrganizationId:   "org0",
+			Language:         "en",
+			OrganizationRole: accountproto.AccountV2_Role_Organization_ADMIN,
+		},
+	}, nil).Times(3)
+	s.environmentClient.(*ecmock.MockClient).EXPECT().GetOrganization(
+		gomock.Any(), gomock.Any(),
+	).Return(&environmentproto.GetOrganizationResponse{
+		Organization: &environmentproto.Organization{Id: "org0", OwnerEmail: "owner@example.com"},
+	}, nil)
 }
 
 func TestDeleteAccountV2MySQL(t *testing.T) {
@@ -941,6 +1049,7 @@ func TestDeleteAccountV2MySQL(t *testing.T) {
 		{
 			desc: "errAccountNotFound",
 			setup: func(s *AccountService) {
+				// Editor lookup
 				s.accountStorage.(*accstoragemock.MockAccountStorage).EXPECT().GetAccountV2(
 					gomock.Any(), gomock.Any(), gomock.Any(),
 				).Return(&domain.AccountV2{
@@ -951,10 +1060,10 @@ func TestDeleteAccountV2MySQL(t *testing.T) {
 						OrganizationRole: accountproto.AccountV2_Role_Organization_ADMIN,
 					},
 				}, nil)
-
-				s.mysqlClient.(*mysqlmock.MockClient).EXPECT().RunInTransactionV2(
-					gomock.Any(), gomock.Any(),
-				).Return(v2as.ErrAccountNotFound)
+				// Target account lookup
+				s.accountStorage.(*accstoragemock.MockAccountStorage).EXPECT().GetAccountV2(
+					gomock.Any(), gomock.Any(), gomock.Any(),
+				).Return(nil, v2as.ErrAccountNotFound)
 			},
 			req: &accountproto.DeleteAccountV2Request{
 				Email:          "bucketeer@example.com",
@@ -965,6 +1074,11 @@ func TestDeleteAccountV2MySQL(t *testing.T) {
 		{
 			desc: "errInternal",
 			setup: func(s *AccountService) {
+				// Organization owner account lookup (declared first so it takes the owner email call)
+				s.accountStorage.(*accstoragemock.MockAccountStorage).EXPECT().GetAccountV2(
+					gomock.Any(), "owner@example.com", gomock.Any(),
+				).Return(nil, v2as.ErrAccountNotFound)
+				// Editor and target account lookups
 				s.accountStorage.(*accstoragemock.MockAccountStorage).EXPECT().GetAccountV2(
 					gomock.Any(), gomock.Any(), gomock.Any(),
 				).Return(&domain.AccountV2{
@@ -974,9 +1088,15 @@ func TestDeleteAccountV2MySQL(t *testing.T) {
 						LastName:         "User",
 						OrganizationRole: accountproto.AccountV2_Role_Organization_ADMIN,
 					},
+				}, nil).Times(2)
+
+				s.environmentClient.(*ecmock.MockClient).EXPECT().GetOrganization(
+					gomock.Any(), gomock.Any(),
+				).Return(&environmentproto.GetOrganizationResponse{
+					Organization: &environmentproto.Organization{Id: "org0", OwnerEmail: "owner@example.com"},
 				}, nil)
 
-				s.mysqlClient.(*mysqlmock.MockClient).EXPECT().RunInTransactionV2(
+				s.dbClient.(*dbmock.MockClient).EXPECT().RunInTransactionV2(
 					gomock.Any(), gomock.Any(),
 				).Return(pkgErr.NewErrorInternal("account", "test"))
 			},
@@ -987,31 +1107,111 @@ func TestDeleteAccountV2MySQL(t *testing.T) {
 			expectedErr: api.NewGRPCStatus(pkgErr.NewErrorInternal("account", "test")).Err(),
 		},
 		{
-			desc: "success",
+			desc: "err: storage delete fails, event is not published",
 			setup: func(s *AccountService) {
-				s.accountStorage.(*accstoragemock.MockAccountStorage).EXPECT().GetAccountV2(
-					gomock.Any(), gomock.Any(), gomock.Any(),
-				).Return(&domain.AccountV2{
-					AccountV2: &accountproto.AccountV2{
-						Email:            "bucketeer@example.com",
-						FirstName:        "Test",
-						LastName:         "User",
-						OrganizationId:   "org0",
-						Language:         "en",
-						OrganizationRole: accountproto.AccountV2_Role_Organization_ADMIN,
-					},
-				}, nil).Times(2)
-
-				s.mysqlClient.(*mysqlmock.MockClient).EXPECT().RunInTransactionV2(
+				deleteAccountV2Mocks(s)
+				s.dbClient.(*dbmock.MockClient).EXPECT().RunInTransactionV2(
 					gomock.Any(), gomock.Any(),
-				).Do(func(ctx context.Context, fn func(ctx context.Context, tx mysql.Transaction) error) {
-					err := fn(ctx, nil)
-					require.NoError(t, err)
-				}).Return(nil)
+				).DoAndReturn(func(ctx context.Context, fn func(ctx context.Context) error) error {
+					return fn(ctx)
+				})
+				s.accountStorage.(*accstoragemock.MockAccountStorage).EXPECT().DeleteAccountV2(
+					gomock.Any(), gomock.Any(),
+				).Return(errStorage)
+				s.publisher.(*publishermock.MockPublisher).EXPECT().Publish(
+					gomock.Any(), gomock.Any(),
+				).Times(0)
+			},
+			req: &accountproto.DeleteAccountV2Request{
+				Email:          "bucketeer@example.com",
+				OrganizationId: "org0",
+			},
+			expectedErr: api.NewGRPCStatus(errStorage).Err(),
+		},
+		{
+			desc: "err: no rows affected, event is not published",
+			setup: func(s *AccountService) {
+				deleteAccountV2Mocks(s)
+				s.dbClient.(*dbmock.MockClient).EXPECT().RunInTransactionV2(
+					gomock.Any(), gomock.Any(),
+				).DoAndReturn(func(ctx context.Context, fn func(ctx context.Context) error) error {
+					return fn(ctx)
+				})
+				s.accountStorage.(*accstoragemock.MockAccountStorage).EXPECT().DeleteAccountV2(
+					gomock.Any(), gomock.Any(),
+				).Return(v2as.ErrAccountUnexpectedAffectedRows)
+				s.publisher.(*publishermock.MockPublisher).EXPECT().Publish(
+					gomock.Any(), gomock.Any(),
+				).Times(0)
+			},
+			req: &accountproto.DeleteAccountV2Request{
+				Email:          "bucketeer@example.com",
+				OrganizationId: "org0",
+			},
+			expectedErr: statusAccountNotFound.Err(),
+		},
+		{
+			desc: "err: commit fails, event is not published",
+			setup: func(s *AccountService) {
+				deleteAccountV2Mocks(s)
+				s.dbClient.(*dbmock.MockClient).EXPECT().RunInTransactionV2(
+					gomock.Any(), gomock.Any(),
+				).DoAndReturn(func(ctx context.Context, fn func(ctx context.Context) error) error {
+					if err := fn(ctx); err != nil {
+						return err
+					}
+					return errCommit
+				})
 				s.accountStorage.(*accstoragemock.MockAccountStorage).EXPECT().DeleteAccountV2(
 					gomock.Any(), gomock.Any(),
 				).Return(nil)
-				s.publisher.(*publishermock.MockPublisher).EXPECT().Publish(gomock.Any(), gomock.Any()).Return(nil)
+				s.publisher.(*publishermock.MockPublisher).EXPECT().Publish(
+					gomock.Any(), gomock.Any(),
+				).Times(0)
+			},
+			req: &accountproto.DeleteAccountV2Request{
+				Email:          "bucketeer@example.com",
+				OrganizationId: "org0",
+			},
+			expectedErr: api.NewGRPCStatus(errCommit).Err(),
+		},
+		{
+			desc: "err: publish fails after commit",
+			setup: func(s *AccountService) {
+				deleteAccountV2Mocks(s)
+				s.dbClient.(*dbmock.MockClient).EXPECT().RunInTransactionV2(
+					gomock.Any(), gomock.Any(),
+				).DoAndReturn(func(ctx context.Context, fn func(ctx context.Context) error) error {
+					return fn(ctx)
+				})
+				s.accountStorage.(*accstoragemock.MockAccountStorage).EXPECT().DeleteAccountV2(
+					gomock.Any(), gomock.Any(),
+				).Return(nil)
+				s.publisher.(*publishermock.MockPublisher).EXPECT().Publish(
+					gomock.Any(), gomock.Any(),
+				).Return(errPublish).Times(1)
+			},
+			req: &accountproto.DeleteAccountV2Request{
+				Email:          "bucketeer@example.com",
+				OrganizationId: "org0",
+			},
+			expectedErr: statusInternal.Err(),
+		},
+		{
+			desc: "success",
+			setup: func(s *AccountService) {
+				deleteAccountV2Mocks(s)
+				s.dbClient.(*dbmock.MockClient).EXPECT().RunInTransactionV2(
+					gomock.Any(), gomock.Any(),
+				).DoAndReturn(func(ctx context.Context, fn func(ctx context.Context) error) error {
+					return fn(ctx)
+				})
+				s.accountStorage.(*accstoragemock.MockAccountStorage).EXPECT().DeleteAccountV2(
+					gomock.Any(), gomock.Any(),
+				).Return(nil)
+				s.publisher.(*publishermock.MockPublisher).EXPECT().Publish(
+					gomock.Any(), gomock.Any(),
+				).Return(nil).Times(1)
 			},
 			req: &accountproto.DeleteAccountV2Request{
 				Email:          "bucketeer@example.com",
@@ -1229,6 +1429,12 @@ func TestListAccountsV2MySQL(t *testing.T) {
 						FirstName:        "Test",
 						LastName:         "User",
 						OrganizationRole: accountproto.AccountV2_Role_Organization_MEMBER,
+						EnvironmentRoles: []*accountproto.AccountV2_EnvironmentRole{
+							{
+								EnvironmentId: "ns0",
+								Role:          accountproto.AccountV2_Role_Environment_VIEWER,
+							},
+						},
 					},
 				}, nil)
 
@@ -1289,4 +1495,22 @@ func setToken(ctx context.Context, isSystemAdmin bool) context.Context {
 		IsSystemAdmin: isSystemAdmin,
 	}
 	return context.WithValue(ctx, rpc.AccessTokenKey, t)
+}
+
+// expectOrganizationEnvironments stubs the organization's environment list
+// used to check that environment roles refer to the organization's own
+// environments.
+func expectOrganizationEnvironments(s *AccountService, organizationID string, environmentIDs ...string) {
+	environments := make([]*environmentproto.EnvironmentV2, 0, len(environmentIDs))
+	for _, id := range environmentIDs {
+		environments = append(environments, &environmentproto.EnvironmentV2{Id: id, OrganizationId: organizationID})
+	}
+	// The check must ask for the organization's environments, archived ones
+	// included, so the request is matched exactly.
+	s.environmentClient.(*ecmock.MockClient).EXPECT().ListEnvironmentsV2(
+		gomock.Any(), &environmentproto.ListEnvironmentsV2Request{
+			PageSize:       listRequestPageSize,
+			OrganizationId: organizationID,
+		},
+	).Return(&environmentproto.ListEnvironmentsV2Response{Environments: environments}, nil).AnyTimes()
 }

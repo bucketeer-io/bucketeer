@@ -1,0 +1,1 @@
+DELETE FROM segment WHERE id = ? AND environment_id = ?

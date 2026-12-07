@@ -3,6 +3,10 @@
   "validation": {
     "must-be-number": "数値を入力してください",
     "must-be-json": "JSONを入力してください",
+    "value-schema-violation": "この値はフラグの値スキーマに一致していません",
+    "value-schema-enum-not-number": "許可される値はすべて数値である必要があります",
+    "value-schema-invalid-regex": "有効なRE2正規表現ではありません",
+    "value-schema-invalid-json-schema": "有効なJSONスキーマではありません",
     "must-be-yaml": "YAMLを入力してください",
     "must-be-unique": "一意の値を入力してください",
     "max-length-number": "このフィールドの最大長は{{count}}桁です。",
@@ -11,11 +15,15 @@
     "experiment-running-warning": "バリエーションの変更はエクスペリメントの精度に影響する可能性があります。",
     "experiment-running-warning-desc": "エクスペリメント結果の整合性と精度を維持するため、実行中のエクスペリメントではバリエーションの追加、削除、または値の変更はできません。",
     "operation": {
+      "variation-not-equal": "ターゲットとコントロールバリエーションは異なる必要があります。",
       "later-than-current-time": "現在時刻より後の時刻を指定してください。",
       "weight-increasing-order": "ウェイトは昇順で設定する必要があります。",
       "date-increasing-order": "日付は昇順で指定してください。",
       "schedule-interval": "スケジュールの時間間隔は最低5分以上必要です。",
       "schedules-same-time": "同じ日時に複数のスケジュールを設定することはできません。",
+      "invalid-frequency": "有効な頻度を選択してください。",
+      "days-of-week-required": "少なくとも1日を選択してください。",
+      "end-date-on-after-start-date": "終了日は開始日以降の日付を指定してください。",
       "increments-greater-than": "増分は1以上である必要があります",
       "increments-less-than": "増分は100以下である必要があります"
     },
@@ -27,6 +35,11 @@
     "name-at-least-characters": "{{name}}は{{count}}文字以上である必要があります。"
   },
   "copied": "コピーしました",
+  "api-key-created-title": "APIキーを作成しました",
+  "api-key-secret-warning": "APIキーをコピーして保管してください。このページを離れると、キーは非表示になり、再び表示することはできません。",
+  "api-key-secret-label": "APIキー",
+  "copy-api-key": "APIキーをコピー",
+  "api-key-secret-close": "閉じる",
   "copy-trigger-url": "このURLをコピーして保存してください。このページを離れると、URLは非表示になります。",
   "something-went-wrong": "問題が発生しました。",
   "operation": {
@@ -60,5 +73,10 @@
   "demo-privacy-description": "デモの利用状況を分析し、必要に応じてBucketeerに関するご意見を伺うため、お名前とメールアドレスを収集しています。.<br />ご提供いただいた情報を第三者に共有することはありません。ご質問や情報の削除をご希望の場合は、<comp>Slack</comp>からご連絡ください。",
   "required-agreement-terms": "利用規約およびプライバシーポリシーへの同意が必要です。",
   "leave-page-unsaved-changes": "未保存の変更があります",
-  "leave-page-unsaved-changes-content": "このページを離れると、変更内容が失われます。"
+  "leave-page-unsaved-changes-content": "このページを離れると、変更内容が失われます。",
+  "bulk-clone-already-exists": "フィーチャーフラグはすでに{{env}}に存在します。",
+  "bulk-clone-failed": "{{env}}への複製に失敗しました。",
+  "published-successfully": "通知を公開しました。",
+  "draft-saved": "下書きを保存しました。",
+  "notification-load-failed": "この通知の読み込みに失敗しました。削除された可能性があります。"
 }

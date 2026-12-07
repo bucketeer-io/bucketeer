@@ -1,15 +1,12 @@
 import { useCallback, useEffect } from 'react';
 import { FormProvider, useForm } from 'react-hook-form';
 import { Trans } from 'react-i18next';
-import { Link } from 'react-router-dom';
+import { Link } from 'react-router';
 import { featureUpdater } from '@api/features';
 import { yupResolver } from '@hookform/resolvers/yup';
 import { useQueryExperiments } from '@queries/experiments';
-import { invalidateFeature } from '@queries/feature-details';
-import { invalidateFeatures } from '@queries/features';
 import { useQueryRollouts } from '@queries/rollouts';
 import { useCreateScheduledFlagChange } from '@queries/scheduled-flag-changes';
-import { useQueryClient } from '@tanstack/react-query';
 import { getCurrentEnvironment, useAuth } from 'auth';
 import { SCHEDULED_FLAG_CHANGES_ENABLED } from 'configs';
 import {
@@ -39,6 +36,7 @@ import ConfirmationRequiredModal, {
 import { SCHEDULE_TYPE_SCHEDULE } from '../elements/confirm-required-modal/form-schema';
 import ScheduledChangesBanner from '../elements/scheduled-changes-banner';
 import { variationsFormSchema } from './form-schema';
+import SchemaSection from './schema-section';
 import SubmitBar from './submit-bar';
 import VariationsSection from './variations-section';
 
@@ -52,7 +50,6 @@ const Variation = ({ feature, editable }: VariationProps) => {
   const { t } = useTranslation(['common', 'message', 'form']);
   const { consoleAccount } = useAuth();
   const currentEnvironment = getCurrentEnvironment(consoleAccount!);
-  const queryClient = useQueryClient();
 
   const [openConfirmDialog, onOpenConfirmDialog, onCloseConfirmDialog] =
     useToggleOpen(false);
@@ -73,7 +70,8 @@ const Variation = ({ feature, editable }: VariationProps) => {
       cursor: String(0),
       environmentId: currentEnvironment.id,
       featureId: feature.id,
-      statuses: ['WAITING', 'RUNNING']
+      statuses: ['WAITING', 'RUNNING'],
+      kinds: ['KIND_EXPERIMENT']
     }
   });
 
@@ -91,15 +89,22 @@ const Variation = ({ feature, editable }: VariationProps) => {
       variations: feature.variations,
       variationType: feature.variationType,
       offVariation: feature.offVariation,
-      onVariation: ''
+      onVariation: '',
+      variationValueSchema: feature.variationValueSchema ?? null
     },
     mode: 'onChange'
   });
 
   const {
     getValues,
+    watch,
     formState: { isDirty, isSubmitting }
   } = form;
+
+  const isSchemaChanged = !isEqual(
+    watch('variationValueSchema') ?? null,
+    feature.variationValueSchema ?? null
+  );
 
   const handleCheckVariations = useCallback(
     (variations: FeatureVariation[]) => {
@@ -143,9 +148,14 @@ const Variation = ({ feature, editable }: VariationProps) => {
     async (additionalValues?: ConfirmRequiredValues) => {
       if (editable) {
         try {
-          const { variations, offVariation } = form.getValues();
+          const { variations, offVariation, variationValueSchema } =
+            form.getValues();
           const { comment, resetSampling, scheduleType, scheduleAt } =
             additionalValues || {};
+          const isSchemaUpdated = !isEqual(
+            variationValueSchema ?? null,
+            feature.variationValueSchema ?? null
+          );
 
           const isScheduleUpdate = scheduleType === SCHEDULE_TYPE_SCHEDULE;
 
@@ -183,6 +193,11 @@ const Variation = ({ feature, editable }: VariationProps) => {
               comment,
               resetSamplingSeed: resetSampling,
               offVariation,
+              ...(isSchemaUpdated
+                ? variationValueSchema
+                  ? { variationValueSchema }
+                  : { clearVariationValueSchema: true }
+                : {}),
               ...handleCheckVariations(variations)
             });
             if (resp) {
@@ -192,8 +207,6 @@ const Variation = ({ feature, editable }: VariationProps) => {
                   action: t('updated')
                 })
               });
-              invalidateFeature(queryClient);
-              invalidateFeatures(queryClient);
               onCloseConfirmDialog();
             }
           }
@@ -208,7 +221,8 @@ const Variation = ({ feature, editable }: VariationProps) => {
   useEffect(() => {
     form.reset({
       ...getValues(),
-      variations: feature.variations
+      variations: feature.variations,
+      variationValueSchema: feature.variationValueSchema ?? null
     });
   }, [feature]);
   useUnsavedLeavePage({ isShow: isDirty && !isSubmitting });
@@ -273,6 +287,7 @@ const Variation = ({ feature, editable }: VariationProps) => {
                 )}
               />
             )}
+            <SchemaSection feature={feature} editable={editable} />
             <VariationsSection
               editable={editable && !waitingRunningRollouts.length}
               feature={feature}
@@ -285,7 +300,11 @@ const Variation = ({ feature, editable }: VariationProps) => {
         <ConfirmationRequiredModal
           feature={feature}
           isOpen={openConfirmDialog}
-          isShowScheduleSelect={SCHEDULED_FLAG_CHANGES_ENABLED}
+          // Schema changes are not supported by scheduled flag changes,
+          // so only offer scheduling when the schema is unchanged.
+          isShowScheduleSelect={
+            SCHEDULED_FLAG_CHANGES_ENABLED && !isSchemaChanged
+          }
           onClose={onCloseConfirmDialog}
           onSubmit={additionalValues =>
             form.handleSubmit(() => onSubmit(additionalValues))()

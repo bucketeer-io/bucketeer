@@ -1,17 +1,18 @@
 import { useCallback, useEffect, useState } from 'react';
 import { IconCloseRound } from 'react-icons-material-design';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate } from 'react-router';
 import * as Popover from '@radix-ui/react-popover';
 import {
   getCurrentEnvironment,
-  getEnvironmentsByProjectId,
   getCurrentProject,
+  getEnvironmentsByProjectId,
   getUniqueProjects,
   useAuth
 } from 'auth';
 import { ENVIRONMENT_WITH_EMPTY_ID } from 'constants/app';
 import { PAGE_PATH_FEATURES } from 'constants/routing';
 import { useToast } from 'hooks';
+import { allowNavigation, useConfirm } from 'hooks/use-unsaved-leave-page';
 import { useTranslation } from 'i18n';
 import {
   clearCurrentEnvIdStorage,
@@ -31,12 +32,14 @@ import Icon from 'components/icon';
 import List from 'components/list';
 import { ScrollArea } from 'components/scroll-area';
 import SearchInput from 'components/search-input';
+import { Tooltip } from 'components/tooltip';
 
-const MyProjects = () => {
+const MyProjects = ({ isCollapsed }: { isCollapsed?: boolean }) => {
   const { t } = useTranslation(['common']);
   const navigate = useNavigate();
   const { consoleAccount, logout } = useAuth();
   const { errorNotify } = useToast();
+  const { isShow: showConfirm, confirm, setIsShow } = useConfirm();
   const [isShowProjectsList, setIsShowProjectsList] = useState(false);
   const [searchValue, setSearchValue] = useState('');
   const [projects, setProjects] = useState<Project[]>();
@@ -119,16 +122,37 @@ const MyProjects = () => {
         environmentId: value.id || ENVIRONMENT_WITH_EMPTY_ID,
         projectId: value.projectId
       });
-      navigate(`/${value.urlCode}${PAGE_PATH_FEATURES}`, {
-        replace: false,
-        state: {
-          clearFilters: true
-        }
-      });
+      allowNavigation(() =>
+        navigate(`/${value.urlCode}${PAGE_PATH_FEATURES}`, {
+          replace: false,
+          state: {
+            clearFilters: true
+          }
+        })
+      );
       setIsShowProjectsList(false);
       onClearSearch();
     },
-    [setSelectedEnvironment, consoleAccount, selectedEnvironment]
+    [setSelectedEnvironment, selectedEnvironment, onClearSearch, navigate]
+  );
+
+  const onChangeProjectWithConfirm = useCallback(
+    (environment: Environment) => {
+      if (selectedEnvironment?.id === environment.id) return;
+      if (showConfirm) {
+        confirm({
+          title: 'message:leave-page-unsaved-changes',
+          message: 'message:leave-page-unsaved-changes-content',
+          onConfirm: () => {
+            setIsShow(false);
+            onHandleChange(environment);
+          }
+        });
+      } else {
+        onHandleChange(environment);
+      }
+    },
+    [showConfirm, consoleAccount, selectedEnvironment, onHandleChange]
   );
 
   const handleOpenSelectMenu = useCallback(
@@ -225,7 +249,7 @@ const MyProjects = () => {
                             urlCode: item.urlCode,
                             selected: item.id === selectedEnvironment?.id,
                             icon: IconChecked,
-                            onSelect: () => onHandleChange(item)
+                            onSelect: () => onChangeProjectWithConfirm(item)
                           })) || []
                         }
                       />
@@ -244,22 +268,42 @@ const MyProjects = () => {
           </div>
         </Popover.Content>
       </Popover.Portal>
-      <Popover.Trigger className="w-full">
-        <div
-          className={cn(
-            'flex items-center w-full text-primary-50 hover:bg-primary-400',
-            'pl-3 pr-1.5 py-3 rounded-lg typo-para-medium justify-between',
-            { 'bg-primary-400': isShowProjectsList }
-          )}
-        >
-          <div className="flex items-center gap-x-2 truncate">
-            <Icon color="primary-50" icon={IconFolder} size="sm" />
-            <span className="truncate text-ellipsis">
-              {selectedEnvironment?.name}
-            </span>
-          </div>
-          <Icon color="primary-50" size="sm" icon={IconChevronRight} />
-        </div>
+      <Popover.Trigger
+        className="w-full"
+        aria-label={isCollapsed ? selectedEnvironment?.name : undefined}
+      >
+        <Tooltip
+          hidden={!isCollapsed}
+          content={selectedEnvironment?.name}
+          side="right"
+          triggerCls="w-full"
+          trigger={
+            <div
+              className={cn(
+                'flex items-center w-full text-primary-50 hover:bg-primary-400',
+                'py-3 rounded-lg typo-para-medium justify-between',
+                { 'bg-primary-400': isShowProjectsList },
+                isCollapsed ? 'justify-center px-0' : 'pl-3 pr-1.5'
+              )}
+            >
+              <div
+                className={cn('flex items-center gap-x-2 truncate', {
+                  'w-fit': isCollapsed
+                })}
+              >
+                <Icon color="primary-50" icon={IconFolder} size="sm" />
+                {!isCollapsed && (
+                  <span className="truncate text-ellipsis">
+                    {selectedEnvironment?.name}
+                  </span>
+                )}
+              </div>
+              {!isCollapsed && (
+                <Icon color="primary-50" size="sm" icon={IconChevronRight} />
+              )}
+            </div>
+          }
+        />
       </Popover.Trigger>
     </Popover.Root>
   );

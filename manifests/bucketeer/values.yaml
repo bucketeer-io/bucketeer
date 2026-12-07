@@ -1,6 +1,6 @@
 global:
   image:
-    tag: v2.2.0 # x-release-please-version
+    tag: v2.4.0 # x-release-please-version
     imagePullSecrets: # Used by all services including migration
   # Global data warehouse configuration
   dataWarehouse:
@@ -29,6 +29,67 @@ global:
       user: ""
       password: ""
       database: ""
+      # disable, allow, prefer, require, verify-ca, verify-full
+      sslMode: "require"
+      # Paths inside the container. These files come from the same mount as the
+      # operational database, so they are provided by
+      # operationalDatabase.postgres.sslSecretName below.
+      sslRootCert: ""
+      sslCert: ""
+      sslKey: ""
+  # Global primary database configuration
+  # Supported types: mysql, postgres
+  operationalDatabase:
+    type: mysql
+    mysql:
+      # Leave empty to read the user name from `existingSecret` below.
+      user: ""
+      # Rendered into a chart-managed Secret and injected through secretKeyRef.
+      pass: ""
+      # Existing Secret to read the password from instead of `pass`. When set,
+      # the pods no longer read `pass`, and when `user` is empty the user name
+      # is read from the same Secret under `existingSecretUserKey`. To switch a
+      # running release, set `existingSecret` first and remove `pass` once the
+      # pods have been replaced: the chart-managed Secret keeps the password
+      # for as long as `pass` is set, so that the previous pods can still
+      # start. Each chart can override these values under its own
+      # env.operationalDatabase.mysql.
+      existingSecret: ""
+      existingSecretKey: "mysql-pass"
+      existingSecretUserKey: "mysql-user"
+      host: ""
+      port: 3306
+      name: ""
+      openConns: 50
+    postgres:
+      # Leave empty to read the user name from `existingSecret` below.
+      user: ""
+      # Rendered into a chart-managed Secret and injected through secretKeyRef.
+      pass: ""
+      # Existing Secret to read the password from instead of `pass`. When set,
+      # the pods no longer read `pass`, and when `user` is empty the user name
+      # is read from the same Secret under `existingSecretUserKey`. To switch a
+      # running release, set `existingSecret` first and remove `pass` once the
+      # pods have been replaced: the chart-managed Secret keeps the password
+      # for as long as `pass` is set, so that the previous pods can still
+      # start. Each chart can override these values under its own
+      # env.operationalDatabase.postgres.
+      existingSecret: ""
+      existingSecretKey: "postgres-pass"
+      existingSecretUserKey: "postgres-user"
+      host: ""
+      port: 5432
+      name: ""
+      openConns: 50
+      # disable, allow, prefer, require, verify-ca, verify-full
+      sslMode: "require"
+      sslRootCert: ""
+      sslCert: ""
+      sslKey: ""
+      # Existing secret holding the files above. Mounted read-only at
+      # /usr/local/certs/postgres in every service and in the migration job, so
+      # migration.dbUrl can reference the same paths.
+      sslSecretName: ""
   pubsub:
     # Type of pubsub to use: redis-stream or google
     type: ""
@@ -42,17 +103,63 @@ global:
       poolSize: 25
       # Minimum number of idle connections
       minIdle: 25
+      # Redis client mode: cluster, standalone, or auto
+      mode: auto
+      # Redis logical database index. Ignored in cluster mode
+      db: 0
       # Redis stream partition count
       partitionCount: 16
+      # Approximate max entries kept per stream partition (XADD MAXLEN ~).
+      # Also the max backlog a lagging consumer can have before it loses
+      # messages; raise it for high-volume topics. 0 disables trimming.
+      streamMaxLen: 10000
       # Idle time in seconds for pending message reclaim
       idleTime: 600
+      # TLS configuration, for connecting to a TLS-enabled Redis/Valkey
+      # deployment (e.g. AWS ElastiCache/MemoryDB with in-transit encryption).
+      tlsEnabled: false
+      # Path inside the container to a PEM-encoded CA certificate. Leave
+      # empty to use the system CA pool (sufficient for AWS ElastiCache).
+      tlsCACert: ""
+      tlsCert: ""
+      tlsKey: ""
+      tlsInsecureSkipVerify: false
+      # Existing secret holding Redis/Valkey TLS client materials (CA cert,
+      # client cert/key for mutual TLS). Mounted read-only at
+      # /usr/local/certs/redis in every service, so tlsCACert/tlsCert/tlsKey
+      # above (and the equivalent persistent/non-persistent redis TLS paths
+      # in each chart's values.yaml) can reference files under that path.
+      # Shared across every redis block, not just pubsub redis. Only needed
+      # when those paths point inside this secret; AWS ElastiCache/MemoryDB
+      # with a publicly-trusted CA needs only tlsEnabled: true and no secret.
+      tlsSecretName: ""
     # PubSub emulator host (for local development)
     emulatorHost: ""
     # Google Cloud project ID
     project: ""
-  # Global email configuration
+  # Encryption of secrets stored in the operational database (FCM service
+  # accounts and Slack webhook URLs). The web chart encrypts them on write and
+  # the web and subscriber charts decrypt them on read, so both must see the
+  # same settings.
+  encryption:
+    # none: values are stored as they are (default).
+    # aead-local: values are encrypted with AES-256-GCM using the key below.
+    type: none
+    # Identifier recorded in every encrypted value so that keys can be rotated.
+    # Required when type is aead-local.
+    keyId: ""
+    # Existing Secret holding the base64-encoded 32-byte key under the `key`
+    # key (for example `openssl rand -base64 32`). Required when type is
+    # aead-local. Mounted read-only at /usr/local/encryption-key.
+    secret: ""
+  # Global email configuration. The web and subscriber charts render this block
+  # as email-config.json into a Secret.
   email:
     enabled: false
+    # Existing Secret holding the complete email configuration under the
+    # `email-config.json` key (same JSON shape as this block). When set, the
+    # web and subscriber charts mount it instead of rendering this block.
+    existingSecret: ""
     provider: smtp
     smtp:
       host: smtp.gmail.com
@@ -82,9 +189,12 @@ global:
           body: '<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="x-apple-disable-message-reformatting"><title>Bucketeerへのご招待</title></head><body style="margin:0;padding:0;background:#f5f5f5;color:#333;font-family:-apple-system,BlinkMacSystemFont,''Segoe UI'',Roboto,Helvetica,Arial,sans-serif;line-height:1.6;"><div style="display:none;overflow:hidden;line-height:1px;opacity:0;max-height:0;max-width:0;">アカウントに設定されている認証方法でサインインしてください。</div><table role="presentation" cellspacing="0" cellpadding="0" border="0" width="100%"><tr><td align="center" style="padding:24px 12px;"><table role="presentation" cellspacing="0" cellpadding="0" border="0" width="600" style="width:100%;max-width:600px;background:#ffffff;border-radius:8px;overflow:hidden;box-shadow:0 2px 8px rgba(0,0,0,0.08);"><tr><td style="padding:32px;background:#ffffff;"><img src="{{webConsoleEndpoint}}/img/bucketeer-logo-primary.png" alt="Bucketeer" width="205" height="48" style="display:block;margin-bottom:24px;" /><p style="margin:0 0 16px 0;font-size:15px;color:#4b5563;">{{userEmail}} 様、</p><p style="margin:0 0 16px 0;font-size:15px;color:#4b5563;">フィーチャーフラグ & A/B テストプラットフォーム「<strong>Bucketeer</strong>」への招待が届いています。</p><p style="margin:0 0 20px 0;font-size:15px;color:#4b5563;">以下のボタンよりコンソールへアクセスし、アカウントに設定されている認証方法でサインインしてください。</p><table role="presentation" cellspacing="0" cellpadding="0" border="0" style="margin:0 0 20px 0;"><tr><td align="center"><a href="{{webConsoleEndpoint}}" style="background:#5B21B6;color:#ffffff;text-decoration:none;padding:14px 32px;border-radius:6px;display:inline-block;font-weight:600;font-size:15px;">Bucketeer コンソールを開く</a></td></tr></table><p style="margin:0 0 8px 0;font-size:13px;color:#4b5563;">または、このリンクをブラウザにコピー＆ペーストしてください：</p><table role="presentation" cellspacing="0" cellpadding="0" border="0" width="100%" style="margin:0 0 24px 0;"><tr><td style="padding:12px 16px;background:#f9fafb;border:1px solid #e5e7eb;border-radius:6px;word-break:break-all;font-size:13px;color:#4b5563;">{{webConsoleEndpoint}}</td></tr></table><p style="margin:16px 0 0 0;font-size:14px;color:#4b5563;">Bucketeerチーム</p></td></tr></table></td></tr></table></body></html>'
 
 migration:
+  # Set to false to skip the migration Job, e.g. when another release already migrates the same database.
+  enabled: true
   image:
+    # MySQL: bucketeer-migration. PostgreSQL: ghcr.io/bucketeer-io/bucketeer-migration-postgres (see migration/Dockerfile.postgres).
     repository: ghcr.io/bucketeer-io/bucketeer-migration
-    tag: v2.2.0 # x-release-please-version
+    tag: v2.4.0 # x-release-please-version
   # imagePullSecrets: []  # Optional: Override global.image.imagePullSecrets for migration only
 
   backoffLimit: 0
@@ -92,8 +202,21 @@ migration:
 
   # URL to access the DB to do the migration
   # E.g. mysql://user:password@host:port/db_name
+  # The URL is passed to the migration job as a plain argument, so anyone who
+  # can read the Job or the Helm release can read the password. Prefer
+  # `existingSecret` below.
   dbUrl:
+  # Existing Secret to read the URL from instead of `dbUrl`. When set, `dbUrl`
+  # is ignored. The migration job is a pre-install/pre-upgrade hook, so the
+  # Secret must already exist in the release namespace when Helm runs.
+  # Percent-encode special characters in the user name and password.
+  existingSecret: ""
+  existingSecretKey: "db-url"
+
+  # Schema holding the atlas revision history. Leave empty to use atlas' default (atlas_schema_revisions).
+  revisionsSchema: public
 
   # The migration baseline
   # First revision
-  dbBaseline: "20240626022133"
+  dbBaseline: "20240626022133" # mysql
+  # dbBaseline: "20260226174000" # postgres

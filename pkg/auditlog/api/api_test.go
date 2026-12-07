@@ -23,18 +23,19 @@ import (
 	"go.uber.org/mock/gomock"
 	"go.uber.org/zap"
 	"google.golang.org/grpc/metadata"
+	"google.golang.org/protobuf/types/known/anypb"
+	"google.golang.org/protobuf/types/known/wrapperspb"
 
 	accountclientmock "github.com/bucketeer-io/bucketeer/v2/pkg/account/client/mock"
 	v2asmock "github.com/bucketeer-io/bucketeer/v2/pkg/account/storage/v2/mock"
 	"github.com/bucketeer-io/bucketeer/v2/pkg/api/api"
+	v2als "github.com/bucketeer-io/bucketeer/v2/pkg/auditlog/storage/v2"
 	v2alsmock "github.com/bucketeer-io/bucketeer/v2/pkg/auditlog/storage/v2/mock"
 	domainevent "github.com/bucketeer-io/bucketeer/v2/pkg/domainevent/domain"
 	pkgErr "github.com/bucketeer-io/bucketeer/v2/pkg/error"
 	"github.com/bucketeer-io/bucketeer/v2/pkg/locale"
 	"github.com/bucketeer-io/bucketeer/v2/pkg/log"
 	"github.com/bucketeer-io/bucketeer/v2/pkg/rpc"
-	"github.com/bucketeer-io/bucketeer/v2/pkg/storage/v2/mysql"
-	mysqlmock "github.com/bucketeer-io/bucketeer/v2/pkg/storage/v2/mysql/mock"
 	"github.com/bucketeer-io/bucketeer/v2/pkg/token"
 	accountproto "github.com/bucketeer-io/bucketeer/v2/proto/account"
 	proto "github.com/bucketeer-io/bucketeer/v2/proto/auditlog"
@@ -46,9 +47,15 @@ func TestNewAuditLogService(t *testing.T) {
 	mockController := gomock.NewController(t)
 	defer mockController.Finish()
 	accountClientMock := accountclientmock.NewMockClient(mockController)
-	mysqlClient := mysqlmock.NewMockClient(mockController)
+	accountStorageMock := v2asmock.NewMockAccountStorage(mockController)
+	auditLogStorageMock := v2alsmock.NewMockAuditLogStorage(mockController)
 	logger := zap.NewNop()
-	s := NewAuditLogService(accountClientMock, mysqlClient, WithLogger(logger))
+	s := NewAuditLogService(
+		accountClientMock,
+		accountStorageMock,
+		auditLogStorageMock,
+		WithLogger(logger),
+	)
 	assert.IsType(t, &auditlogService{}, s)
 }
 
@@ -67,15 +74,179 @@ func TestGetAuditLog(t *testing.T) {
 		expectedErr error
 	}{
 		{
+			desc:    "err: missing environment_id and organization_id",
+			service: newAuditLogServiceWithGetAccountByEnvironmentMock(t, mockController, accountproto.AccountV2_Role_Organization_OWNER, accountproto.AccountV2_Role_Environment_EDITOR),
+			context: createContextWithToken(t, true),
+			setup:   nil,
+			input: &proto.GetAuditLogRequest{
+				Id: "id-1",
+			},
+			expected:    nil,
+			expectedErr: statusMissingEnvironmentOrOrganization.Err(),
+		},
+		{
 			desc:    "errPermissionDenied",
 			service: newAuditLogServiceWithGetAccountByEnvironmentMock(t, mockController, accountproto.AccountV2_Role_Organization_UNASSIGNED, accountproto.AccountV2_Role_Environment_UNASSIGNED),
 			context: createContextWithToken(t, false),
 			setup:   func(s *auditlogService) {},
 			input: &proto.GetAuditLogRequest{
-				Id: "id-1",
+				Id:            "id-1",
+				EnvironmentId: "env-1",
 			},
 			expected:    nil,
 			expectedErr: statusPermissionDenied.Err(),
+		},
+		{
+			desc:    "errPermissionDenied: organization member",
+			service: newAuditLogServiceWithGetAccountMock(t, mockController, accountproto.AccountV2_Role_Organization_MEMBER),
+			context: createContextWithToken(t, false),
+			setup:   func(s *auditlogService) {},
+			input: &proto.GetAuditLogRequest{
+				Id:             "id-1",
+				OrganizationId: "org-1",
+			},
+			expected:    nil,
+			expectedErr: statusPermissionDenied.Err(),
+		},
+		{
+			desc:    "success: system admin without organization membership",
+			service: newAuditLogServiceWithGetAccountMock(t, mockController, accountproto.AccountV2_Role_Organization_UNASSIGNED),
+			context: createContextWithToken(t, true),
+			setup: func(s *auditlogService) {
+				s.auditLogStorage.(*v2alsmock.MockAuditLogStorage).EXPECT().GetAuditLog(
+					gomock.Any(), "id-1", "", "org-1",
+				).Return(&proto.AuditLog{
+					Id: "id-1",
+					Editor: &domaineventproto.Editor{
+						Email: "test@bucketeer.io",
+					},
+				}, nil)
+			},
+			input: &proto.GetAuditLogRequest{
+				Id:             "id-1",
+				OrganizationId: "org-1",
+			},
+			expected: &proto.GetAuditLogResponse{
+				AuditLog: &proto.AuditLog{
+					Id: "id-1",
+					Editor: &domaineventproto.Editor{
+						Email: "test@bucketeer.io",
+					},
+					LocalizedMessage: domainevent.LocalizedMessage(domaineventproto.Event_UNKNOWN, locale.NewLocalizer(context.Background())),
+				},
+			},
+			expectedErr: nil,
+		},
+		{
+			desc:    "success: public api editor key obfuscated",
+			service: newAuditLogServiceWithGetAccountMock(t, mockController, accountproto.AccountV2_Role_Organization_UNASSIGNED),
+			context: createContextWithToken(t, true),
+			setup: func(s *auditlogService) {
+				s.auditLogStorage.(*v2alsmock.MockAuditLogStorage).EXPECT().GetAuditLog(
+					gomock.Any(), "id-1", "", "org-1",
+				).Return(&proto.AuditLog{
+					Id: "id-1",
+					Editor: &domaineventproto.Editor{
+						Email: "maintainer@bucketeer.io",
+						PublicApiEditor: &domaineventproto.Editor_PublicAPIEditor{
+							Token:      "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+							Maintainer: "maintainer@bucketeer.io",
+							Name:       "key-1",
+						},
+					},
+				}, nil)
+			},
+			input: &proto.GetAuditLogRequest{
+				Id:             "id-1",
+				OrganizationId: "org-1",
+			},
+			expected: &proto.GetAuditLogResponse{
+				AuditLog: &proto.AuditLog{
+					Id: "id-1",
+					Editor: &domaineventproto.Editor{
+						Email: "maintainer@bucketeer.io",
+						PublicApiEditor: &domaineventproto.Editor_PublicAPIEditor{
+							Token:      "0123....cdef",
+							Maintainer: "maintainer@bucketeer.io",
+							Name:       "key-1",
+						},
+					},
+					LocalizedMessage: domainevent.LocalizedMessage(domaineventproto.Event_UNKNOWN, locale.NewLocalizer(context.Background())),
+				},
+			},
+			expectedErr: nil,
+		},
+		{
+			desc:    "success: environment and organization scope combined",
+			service: newAuditLogServiceWithGetAccountMock(t, mockController, accountproto.AccountV2_Role_Organization_ADMIN),
+			context: createContextWithToken(t, false),
+			setup: func(s *auditlogService) {
+				// The environment scope is authorized on its own, so the caller's
+				// account is also resolved for the requested environment.
+				s.accountClient.(*accountclientmock.MockClient).EXPECT().GetAccountV2ByEnvironmentID(
+					gomock.Any(), gomock.Any(),
+				).Return(&accountproto.GetAccountV2ByEnvironmentIDResponse{
+					Account: &accountproto.AccountV2{
+						Email:            "email",
+						OrganizationRole: accountproto.AccountV2_Role_Organization_ADMIN,
+					},
+				}, nil)
+				s.auditLogStorage.(*v2alsmock.MockAuditLogStorage).EXPECT().GetAuditLog(
+					gomock.Any(), "id-1", "env-1", "org-1",
+				).Return(&proto.AuditLog{
+					Id: "id-1",
+					Editor: &domaineventproto.Editor{
+						Email: "test@bucketeer.io",
+					},
+				}, nil)
+				s.accountStorage.(*v2asmock.MockAccountStorage).EXPECT().GetAvatarAccountsV2(
+					gomock.Any(), gomock.Any(),
+				).Return([]*accountproto.AccountV2{}, nil)
+			},
+			input: &proto.GetAuditLogRequest{
+				Id:             "id-1",
+				EnvironmentId:  "env-1",
+				OrganizationId: "org-1",
+			},
+			expected: &proto.GetAuditLogResponse{
+				AuditLog: &proto.AuditLog{
+					Id: "id-1",
+					Editor: &domaineventproto.Editor{
+						Email: "test@bucketeer.io",
+					},
+					LocalizedMessage: domainevent.LocalizedMessage(domaineventproto.Event_UNKNOWN, locale.NewLocalizer(context.Background())),
+				},
+			},
+			expectedErr: nil,
+		},
+		{
+			desc:    "success: organization audit log",
+			service: newAuditLogServiceWithGetAccountMock(t, mockController, accountproto.AccountV2_Role_Organization_ADMIN),
+			context: createContextWithToken(t, false),
+			setup: func(s *auditlogService) {
+				s.auditLogStorage.(*v2alsmock.MockAuditLogStorage).EXPECT().GetAuditLog(
+					gomock.Any(), "id-1", "", "org-1",
+				).Return(&proto.AuditLog{
+					Id: "id-1",
+					Editor: &domaineventproto.Editor{
+						Email: "test@bucketeer.io",
+					},
+				}, nil)
+			},
+			input: &proto.GetAuditLogRequest{
+				Id:             "id-1",
+				OrganizationId: "org-1",
+			},
+			expected: &proto.GetAuditLogResponse{
+				AuditLog: &proto.AuditLog{
+					Id: "id-1",
+					Editor: &domaineventproto.Editor{
+						Email: "test@bucketeer.io",
+					},
+					LocalizedMessage: domainevent.LocalizedMessage(domaineventproto.Event_UNKNOWN, locale.NewLocalizer(context.Background())),
+				},
+			},
+			expectedErr: nil,
 		},
 		{
 			desc:    "err: missing ID",
@@ -95,7 +266,7 @@ func TestGetAuditLog(t *testing.T) {
 			context: createContextWithToken(t, true),
 			setup: func(s *auditlogService) {
 				s.auditLogStorage.(*v2alsmock.MockAuditLogStorage).EXPECT().GetAuditLog(
-					gomock.Any(), gomock.Any(), gomock.Any(),
+					gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(),
 				).Return(nil, pkgErr.NewErrorInternal(pkgErr.AuditlogPackageName, "internal"))
 			},
 			input: &proto.GetAuditLogRequest{
@@ -111,7 +282,7 @@ func TestGetAuditLog(t *testing.T) {
 			context: createContextWithToken(t, true),
 			setup: func(s *auditlogService) {
 				s.auditLogStorage.(*v2alsmock.MockAuditLogStorage).EXPECT().GetAuditLog(
-					gomock.Any(), gomock.Any(), gomock.Any(),
+					gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(),
 				).Return(&proto.AuditLog{
 					Id: "id-1",
 					Editor: &domaineventproto.Editor{
@@ -165,7 +336,7 @@ func TestGetAuditLog(t *testing.T) {
 	}
 }
 
-func TestListAuditLogsMySQL(t *testing.T) {
+func TestListAuditLogs(t *testing.T) {
 	t.Parallel()
 	mockController := gomock.NewController(t)
 	defer mockController.Finish()
@@ -231,25 +402,14 @@ func TestListAuditLogsMySQL(t *testing.T) {
 			service: newAuditLogServiceWithGetAccountByEnvironmentMock(t, mockController, accountproto.AccountV2_Role_Organization_OWNER, accountproto.AccountV2_Role_Environment_EDITOR),
 			context: createContextWithToken(t, true),
 			setup: func(s *auditlogService) {
-				// Expect the default page size (200) to be used
 				s.auditLogStorage.(*v2alsmock.MockAuditLogStorage).EXPECT().ListAuditLogs(
 					gomock.Any(),
-					&mysql.ListOptions{
-						Limit:  200, // maxAuditLogPageSize (used as default when page_size is 0)
-						Offset: 0,
-						Filters: []*mysql.FilterV2{
-							{
-								Column:   "environment_id",
-								Operator: mysql.OperatorEqual,
-								Value:    "ns0",
-							},
-						},
-						Orders: []*mysql.Order{
-							{
-								Column:    "timestamp",
-								Direction: mysql.OrderDirectionDesc,
-							},
-						},
+					v2als.ListAuditLogsParams{
+						EnvironmentID:  "ns0",
+						OrderBy:        proto.ListAuditLogsRequest_DEFAULT,
+						OrderDirection: proto.ListAuditLogsRequest_DESC,
+						PageSize:       200,
+						Cursor:         "0",
 					},
 				).Return(createAuditLogs(t), 200, int64(10), nil)
 				s.accountStorage.(*v2asmock.MockAccountStorage).EXPECT().GetAvatarAccountsV2(
@@ -281,25 +441,14 @@ func TestListAuditLogsMySQL(t *testing.T) {
 			service: newAuditLogServiceWithGetAccountByEnvironmentMock(t, mockController, accountproto.AccountV2_Role_Organization_OWNER, accountproto.AccountV2_Role_Environment_EDITOR),
 			context: createContextWithToken(t, true),
 			setup: func(s *auditlogService) {
-				// Expect the maximum page size (200) to be used even though 1000 was requested
 				s.auditLogStorage.(*v2alsmock.MockAuditLogStorage).EXPECT().ListAuditLogs(
 					gomock.Any(),
-					&mysql.ListOptions{
-						Limit:  200, // maxAuditLogPageSize
-						Offset: 0,
-						Filters: []*mysql.FilterV2{
-							{
-								Column:   "environment_id",
-								Operator: mysql.OperatorEqual,
-								Value:    "ns0",
-							},
-						},
-						Orders: []*mysql.Order{
-							{
-								Column:    "timestamp",
-								Direction: mysql.OrderDirectionDesc,
-							},
-						},
+					v2als.ListAuditLogsParams{
+						EnvironmentID:  "ns0",
+						OrderBy:        proto.ListAuditLogsRequest_TIMESTAMP,
+						OrderDirection: proto.ListAuditLogsRequest_DESC,
+						PageSize:       200,
+						Cursor:         "0",
 					},
 				).Return(createAuditLogs(t), 200, int64(10), nil)
 				s.accountStorage.(*v2asmock.MockAccountStorage).EXPECT().GetAvatarAccountsV2(
@@ -307,16 +456,126 @@ func TestListAuditLogsMySQL(t *testing.T) {
 				).Return([]*accountproto.AccountV2{}, nil)
 			},
 			input: &proto.ListAuditLogsRequest{
-				PageSize:       1000, // Exceeds maximum, should be capped at 200
+				PageSize:       1000,
 				EnvironmentId:  "ns0",
 				OrderBy:        proto.ListAuditLogsRequest_TIMESTAMP,
 				OrderDirection: proto.ListAuditLogsRequest_DESC,
 			},
 			expected: &proto.ListAuditLogsResponse{
 				AuditLogs:  createAuditLogs(t),
-				Cursor:     "200", // Capped at maximum page size
+				Cursor:     "200",
 				TotalCount: 10,
 			},
+			expectedErr: nil,
+		},
+		{
+			desc:        "err: missing environment_id and organization_id",
+			service:     newAuditLogServiceWithGetAccountByEnvironmentMock(t, mockController, accountproto.AccountV2_Role_Organization_OWNER, accountproto.AccountV2_Role_Environment_EDITOR),
+			context:     createContextWithToken(t, true),
+			setup:       nil,
+			input:       &proto.ListAuditLogsRequest{PageSize: 2},
+			expected:    nil,
+			expectedErr: statusMissingEnvironmentOrOrganization.Err(),
+		},
+		{
+			desc:        "errPermissionDenied: organization member",
+			service:     newAuditLogServiceWithGetAccountMock(t, mockController, accountproto.AccountV2_Role_Organization_MEMBER),
+			context:     createContextWithToken(t, false),
+			setup:       func(s *auditlogService) {},
+			input:       &proto.ListAuditLogsRequest{PageSize: 2, OrganizationId: "org-1"},
+			expected:    nil,
+			expectedErr: statusPermissionDenied.Err(),
+		},
+		{
+			desc:    "success: system admin without organization membership",
+			service: newAuditLogServiceWithGetAccountMock(t, mockController, accountproto.AccountV2_Role_Organization_UNASSIGNED),
+			context: createContextWithToken(t, true),
+			setup: func(s *auditlogService) {
+				s.auditLogStorage.(*v2alsmock.MockAuditLogStorage).EXPECT().ListAuditLogs(
+					gomock.Any(),
+					v2als.ListAuditLogsParams{
+						EnvironmentID:  "env-1",
+						OrganizationID: "org-1",
+						OrderBy:        proto.ListAuditLogsRequest_DEFAULT,
+						OrderDirection: proto.ListAuditLogsRequest_DESC,
+						PageSize:       2,
+						Cursor:         "0",
+					},
+				).Return(createAuditLogs(t), 2, int64(10), nil)
+				s.accountStorage.(*v2asmock.MockAccountStorage).EXPECT().GetAvatarAccountsV2(
+					gomock.Any(), gomock.Any(),
+				).Return([]*accountproto.AccountV2{}, nil)
+			},
+			input: &proto.ListAuditLogsRequest{
+				PageSize:       2,
+				EnvironmentId:  "env-1",
+				OrganizationId: "org-1",
+			},
+			expected:    &proto.ListAuditLogsResponse{AuditLogs: createAuditLogs(t), Cursor: "2", TotalCount: 10},
+			expectedErr: nil,
+		},
+		{
+			desc:    "success: organization scope",
+			service: newAuditLogServiceWithGetAccountMock(t, mockController, accountproto.AccountV2_Role_Organization_ADMIN),
+			context: createContextWithToken(t, false),
+			setup: func(s *auditlogService) {
+				entityType := int32(domaineventproto.Event_ORGANIZATION)
+				s.auditLogStorage.(*v2alsmock.MockAuditLogStorage).EXPECT().ListAuditLogs(
+					gomock.Any(),
+					v2als.ListAuditLogsParams{
+						OrganizationID: "org-1",
+						EntityType:     &entityType,
+						OrderBy:        proto.ListAuditLogsRequest_DEFAULT,
+						OrderDirection: proto.ListAuditLogsRequest_DESC,
+						PageSize:       2,
+						Cursor:         "0",
+					},
+				).Return(createAuditLogs(t), 2, int64(10), nil)
+			},
+			input: &proto.ListAuditLogsRequest{
+				PageSize:       2,
+				OrganizationId: "org-1",
+				EntityType:     wrapperspb.Int32(int32(domaineventproto.Event_ORGANIZATION)),
+			},
+			expected:    &proto.ListAuditLogsResponse{AuditLogs: createAuditLogs(t), Cursor: "2", TotalCount: 10},
+			expectedErr: nil,
+		},
+		{
+			desc:    "success: environment and organization scope combined",
+			service: newAuditLogServiceWithGetAccountMock(t, mockController, accountproto.AccountV2_Role_Organization_ADMIN),
+			context: createContextWithToken(t, false),
+			setup: func(s *auditlogService) {
+				// The environment scope is authorized on its own, so the caller's
+				// account is also resolved for the requested environment.
+				s.accountClient.(*accountclientmock.MockClient).EXPECT().GetAccountV2ByEnvironmentID(
+					gomock.Any(), gomock.Any(),
+				).Return(&accountproto.GetAccountV2ByEnvironmentIDResponse{
+					Account: &accountproto.AccountV2{
+						Email:            "email",
+						OrganizationRole: accountproto.AccountV2_Role_Organization_ADMIN,
+					},
+				}, nil)
+				s.auditLogStorage.(*v2alsmock.MockAuditLogStorage).EXPECT().ListAuditLogs(
+					gomock.Any(),
+					v2als.ListAuditLogsParams{
+						EnvironmentID:  "env-1",
+						OrganizationID: "org-1",
+						OrderBy:        proto.ListAuditLogsRequest_DEFAULT,
+						OrderDirection: proto.ListAuditLogsRequest_DESC,
+						PageSize:       2,
+						Cursor:         "0",
+					},
+				).Return(createAuditLogs(t), 2, int64(10), nil)
+				s.accountStorage.(*v2asmock.MockAccountStorage).EXPECT().GetAvatarAccountsV2(
+					gomock.Any(), gomock.Any(),
+				).Return([]*accountproto.AccountV2{}, nil)
+			},
+			input: &proto.ListAuditLogsRequest{
+				PageSize:       2,
+				EnvironmentId:  "env-1",
+				OrganizationId: "org-1",
+			},
+			expected:    &proto.ListAuditLogsResponse{AuditLogs: createAuditLogs(t), Cursor: "2", TotalCount: 10},
 			expectedErr: nil,
 		},
 	}
@@ -338,101 +597,7 @@ func TestListAuditLogsMySQL(t *testing.T) {
 	}
 }
 
-func TestListAdminAuditLogsMySQL(t *testing.T) {
-	t.Parallel()
-	mockController := gomock.NewController(t)
-	defer mockController.Finish()
-
-	ctx := createContextWithToken(t, true)
-	ctx = metadata.NewIncomingContext(ctx, metadata.MD{
-		"accept-language": []string{"ja"},
-	})
-
-	patterns := []struct {
-		desc        string
-		setup       func(*auditlogService)
-		input       *proto.ListAdminAuditLogsRequest
-		expected    *proto.ListAdminAuditLogsResponse
-		expectedErr error
-	}{
-		{
-			desc:        "err: ErrInvalidCursor",
-			setup:       nil,
-			input:       &proto.ListAdminAuditLogsRequest{Cursor: "invalid"},
-			expected:    nil,
-			expectedErr: statusInvalidCursor.Err(),
-		},
-		{
-			desc: "err: ErrInternal",
-			setup: func(s *auditlogService) {
-				s.adminAuditLogStorage.(*v2alsmock.MockAdminAuditLogStorage).EXPECT().ListAdminAuditLogs(
-					gomock.Any(), gomock.Any(),
-				).Return(nil, 0, int64(0), pkgErr.NewErrorInternal(pkgErr.AuditlogPackageName, "internal"))
-			},
-			input:       &proto.ListAdminAuditLogsRequest{},
-			expected:    nil,
-			expectedErr: api.NewGRPCStatus(pkgErr.NewErrorInternal(pkgErr.AuditlogPackageName, "internal")).Err(),
-		},
-		{
-			desc: "success",
-			setup: func(s *auditlogService) {
-				s.adminAuditLogStorage.(*v2alsmock.MockAdminAuditLogStorage).EXPECT().ListAdminAuditLogs(
-					gomock.Any(), gomock.Any(),
-				).Return(createAuditLogs(t), 2, int64(10), nil)
-			},
-			input:       &proto.ListAdminAuditLogsRequest{PageSize: 2, Cursor: ""},
-			expected:    &proto.ListAdminAuditLogsResponse{AuditLogs: createAuditLogs(t), Cursor: "2", TotalCount: 10},
-			expectedErr: nil,
-		},
-		{
-			desc: "success with default page size when page_size is 0",
-			setup: func(s *auditlogService) {
-				s.adminAuditLogStorage.(*v2alsmock.MockAdminAuditLogStorage).EXPECT().ListAdminAuditLogs(
-					gomock.Any(),
-					&mysql.ListOptions{
-						Limit:   200, // maxAuditLogPageSize (used as default when page_size is 0)
-						Offset:  0,
-						Orders:  []*mysql.Order{{Column: "timestamp", Direction: mysql.OrderDirectionDesc}},
-						Filters: []*mysql.FilterV2{},
-					},
-				).Return(createAuditLogs(t), 200, int64(10), nil)
-			},
-			input:       &proto.ListAdminAuditLogsRequest{PageSize: 0, Cursor: ""},
-			expected:    &proto.ListAdminAuditLogsResponse{AuditLogs: createAuditLogs(t), Cursor: "200", TotalCount: 10},
-			expectedErr: nil,
-		},
-		{
-			desc: "success: page size exceeds maximum",
-			setup: func(s *auditlogService) {
-				s.adminAuditLogStorage.(*v2alsmock.MockAdminAuditLogStorage).EXPECT().ListAdminAuditLogs(
-					gomock.Any(),
-					&mysql.ListOptions{
-						Limit:   200, // maxAuditLogPageSize
-						Offset:  0,
-						Orders:  []*mysql.Order{{Column: "timestamp", Direction: mysql.OrderDirectionDesc}},
-						Filters: []*mysql.FilterV2{},
-					},
-				).Return(createAuditLogs(t), 200, int64(10), nil)
-			},
-			input:       &proto.ListAdminAuditLogsRequest{PageSize: 1000, Cursor: ""},
-			expected:    &proto.ListAdminAuditLogsResponse{AuditLogs: createAuditLogs(t), Cursor: "200", TotalCount: 10},
-			expectedErr: nil,
-		},
-	}
-	for _, p := range patterns {
-		t.Run(p.desc, func(t *testing.T) {
-			s := newAuditLogServiceWithGetAccountByEnvironmentMock(t, mockController, accountproto.AccountV2_Role_Organization_OWNER, accountproto.AccountV2_Role_Environment_EDITOR)
-			if p.setup != nil {
-				p.setup(s)
-			}
-			actual, err := s.ListAdminAuditLogs(ctx, p.input)
-			assert.Equal(t, p.expectedErr, err)
-			assert.Equal(t, p.expected, actual)
-		})
-	}
-}
-
-func TestListFeatureHistoryMySQL(t *testing.T) {
+func TestListFeatureHistory(t *testing.T) {
 	t.Parallel()
 	mockController := gomock.NewController(t)
 	defer mockController.Finish()
@@ -514,34 +679,17 @@ func TestListFeatureHistoryMySQL(t *testing.T) {
 			service: newAuditLogServiceWithGetAccountByEnvironmentMock(t, mockController, accountproto.AccountV2_Role_Organization_OWNER, accountproto.AccountV2_Role_Environment_EDITOR),
 			context: createContextWithToken(t, false),
 			setup: func(s *auditlogService) {
+				entityType := int32(domaineventproto.Event_FEATURE)
 				s.auditLogStorage.(*v2alsmock.MockAuditLogStorage).EXPECT().ListAuditLogs(
 					gomock.Any(),
-					&mysql.ListOptions{
-						Limit:  200, // maxAuditLogPageSize (used as default when page_size is 0)
-						Offset: 0,
-						Filters: []*mysql.FilterV2{
-							{
-								Column:   "environment_id",
-								Operator: mysql.OperatorEqual,
-								Value:    "ns0",
-							},
-							{
-								Column:   "entity_type",
-								Operator: mysql.OperatorEqual,
-								Value:    int32(domaineventproto.Event_FEATURE),
-							},
-							{
-								Column:   "entity_id",
-								Operator: mysql.OperatorEqual,
-								Value:    "fid-1",
-							},
-						},
-						Orders: []*mysql.Order{
-							{
-								Column:    "timestamp",
-								Direction: mysql.OrderDirectionDesc,
-							},
-						},
+					v2als.ListAuditLogsParams{
+						EnvironmentID:  "ns0",
+						EntityType:     &entityType,
+						EntityID:       "fid-1",
+						OrderBy:        proto.ListAuditLogsRequest_DEFAULT,
+						OrderDirection: proto.ListAuditLogsRequest_DESC,
+						PageSize:       200,
+						Cursor:         "0",
 					},
 				).Return(createAuditLogs(t), 200, int64(10), nil)
 			},
@@ -552,38 +700,34 @@ func TestListFeatureHistoryMySQL(t *testing.T) {
 			expectedErr: nil,
 		},
 		{
-			desc:    "success: page size exceeds maximum",
+			desc:    "success: public api editor key obfuscated",
 			service: newAuditLogServiceWithGetAccountByEnvironmentMock(t, mockController, accountproto.AccountV2_Role_Organization_OWNER, accountproto.AccountV2_Role_Environment_EDITOR),
 			context: createContextWithToken(t, false),
 			setup: func(s *auditlogService) {
 				s.auditLogStorage.(*v2alsmock.MockAuditLogStorage).EXPECT().ListAuditLogs(
+					gomock.Any(), gomock.Any(),
+				).Return(createPublicAPIAuditLogs(t, "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"), 2, int64(10), nil)
+			},
+			input:       &proto.ListFeatureHistoryRequest{FeatureId: "fid-1", EnvironmentId: "ns0"},
+			expected:    &proto.ListFeatureHistoryResponse{AuditLogs: createPublicAPIAuditLogs(t, "0123....cdef"), Cursor: "2", TotalCount: int64(10)},
+			expectedErr: nil,
+		},
+		{
+			desc:    "success: page size exceeds maximum",
+			service: newAuditLogServiceWithGetAccountByEnvironmentMock(t, mockController, accountproto.AccountV2_Role_Organization_OWNER, accountproto.AccountV2_Role_Environment_EDITOR),
+			context: createContextWithToken(t, false),
+			setup: func(s *auditlogService) {
+				entityType := int32(domaineventproto.Event_FEATURE)
+				s.auditLogStorage.(*v2alsmock.MockAuditLogStorage).EXPECT().ListAuditLogs(
 					gomock.Any(),
-					&mysql.ListOptions{
-						Limit:  200, // maxAuditLogPageSize
-						Offset: 0,
-						Filters: []*mysql.FilterV2{
-							{
-								Column:   "environment_id",
-								Operator: mysql.OperatorEqual,
-								Value:    "ns0",
-							},
-							{
-								Column:   "entity_type",
-								Operator: mysql.OperatorEqual,
-								Value:    int32(domaineventproto.Event_FEATURE),
-							},
-							{
-								Column:   "entity_id",
-								Operator: mysql.OperatorEqual,
-								Value:    "fid-1",
-							},
-						},
-						Orders: []*mysql.Order{
-							{
-								Column:    "timestamp",
-								Direction: mysql.OrderDirectionDesc,
-							},
-						},
+					v2als.ListAuditLogsParams{
+						EnvironmentID:  "ns0",
+						EntityType:     &entityType,
+						EntityID:       "fid-1",
+						OrderBy:        proto.ListAuditLogsRequest_DEFAULT,
+						OrderDirection: proto.ListAuditLogsRequest_DESC,
+						PageSize:       200,
+						Cursor:         "0",
 					},
 				).Return(createAuditLogs(t), 200, int64(10), nil)
 			},
@@ -631,11 +775,34 @@ func newAuditLogServiceWithGetAccountByEnvironmentMock(t *testing.T, mockControl
 	}
 	accountClientMock.EXPECT().GetAccountV2ByEnvironmentID(gomock.Any(), gomock.Any()).Return(ar, nil).AnyTimes()
 	return &auditlogService{
-		accountClient:        accountClientMock,
-		accountStorage:       v2asmock.NewMockAccountStorage(mockController),
-		auditLogStorage:      v2alsmock.NewMockAuditLogStorage(mockController),
-		adminAuditLogStorage: v2alsmock.NewMockAdminAuditLogStorage(mockController),
-		logger:               logger.Named("api"),
+		accountClient:   accountClientMock,
+		accountStorage:  v2asmock.NewMockAccountStorage(mockController),
+		auditLogStorage: v2alsmock.NewMockAuditLogStorage(mockController),
+		logger:          logger.Named("api"),
+	}
+}
+
+func newAuditLogServiceWithGetAccountMock(
+	t *testing.T,
+	mockController *gomock.Controller,
+	ro accountproto.AccountV2_Role_Organization,
+) *auditlogService {
+	t.Helper()
+	logger, err := log.NewLogger()
+	require.NoError(t, err)
+	accountClientMock := accountclientmock.NewMockClient(mockController)
+	ar := &accountproto.GetAccountV2Response{
+		Account: &accountproto.AccountV2{
+			Email:            "email",
+			OrganizationRole: ro,
+		},
+	}
+	accountClientMock.EXPECT().GetAccountV2(gomock.Any(), gomock.Any()).Return(ar, nil).AnyTimes()
+	return &auditlogService{
+		accountClient:   accountClientMock,
+		accountStorage:  v2asmock.NewMockAccountStorage(mockController),
+		auditLogStorage: v2alsmock.NewMockAuditLogStorage(mockController),
+		logger:          logger.Named("api"),
 	}
 }
 
@@ -651,6 +818,20 @@ func createAuditLogs(t *testing.T) []*proto.AuditLog {
 		{Id: "id-0", LocalizedMessage: msgUnknown, Editor: &domaineventproto.Editor{}},
 		{Id: "id-1", LocalizedMessage: msgUnknown, Editor: &domaineventproto.Editor{}},
 	}
+}
+
+func createPublicAPIAuditLogs(t *testing.T, apiKey string) []*proto.AuditLog {
+	t.Helper()
+	auditlogs := createAuditLogs(t)
+	auditlogs[0].Editor = &domaineventproto.Editor{
+		Email: "maintainer@bucketeer.io",
+		PublicApiEditor: &domaineventproto.Editor_PublicAPIEditor{
+			Token:      apiKey,
+			Maintainer: "maintainer@bucketeer.io",
+			Name:       "key-1",
+		},
+	}
+	return auditlogs
 }
 
 func createContextWithToken(t *testing.T, isSystemAdmin bool) context.Context {
@@ -670,4 +851,20 @@ func createContextWithTokenRoleUnassigned(t *testing.T) context.Context {
 	}
 	ctx := context.TODO()
 	return context.WithValue(ctx, rpc.AccessTokenKey, token)
+}
+
+func TestSanitizeEvents(t *testing.T) {
+	t.Parallel()
+	resolvable, err := anypb.New(&domaineventproto.AccountV2CreatedEvent{})
+	require.NoError(t, err)
+	legacy := &anypb.Any{TypeUrl: "type.googleapis.com/bucketeer.event.domain.AccountCreatedEvent"}
+	logs := []*proto.AuditLog{
+		{Id: "id-1", Event: resolvable},
+		{Id: "id-2", Event: legacy},
+		{Id: "id-3"},
+	}
+	sanitizeEvents(logs...)
+	assert.NotNil(t, logs[0].Event)
+	assert.Nil(t, logs[1].Event)
+	assert.Nil(t, logs[2].Event)
 }

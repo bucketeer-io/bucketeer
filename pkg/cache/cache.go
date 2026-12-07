@@ -32,6 +32,7 @@ var (
 type Cache interface {
 	Getter
 	Putter
+	ConditionalPutter
 }
 
 type MultiGetCache interface {
@@ -47,6 +48,7 @@ type MultiGetDeleteCountCache interface {
 	Expirer
 	PFGetter
 	PFMerger
+	AbsentPutter
 }
 
 type Getter interface {
@@ -59,12 +61,40 @@ type PFGetter interface {
 
 type MultiGetter interface {
 	GetMulti(keys interface{}, ignoreNotFound bool) ([]interface{}, error)
-	Scan(cursor, key, count interface{}) (uint64, []string, error)
+	// ScanKeys returns all keys matching the pattern, from every master in cluster mode.
+	ScanKeys(match string, count int64) ([]string, error)
 	SMembers(key string) ([]string, error)
 }
 
 type Putter interface {
 	Put(key interface{}, value interface{}, expiration time.Duration) error
+}
+
+// AbsentPutter writes a value only when the key does not exist yet.
+type AbsentPutter interface {
+	// PutIfAbsent stores value under key unless the key already exists
+	// (Redis SETNX semantics). It returns true when the value was written.
+	// A zero expiration means the key never expires.
+	PutIfAbsent(key string, value interface{}, expiration time.Duration) (bool, error)
+}
+
+// ConditionalPutter writes a value guarded by a monotonic generation so that
+// concurrent writers cannot replace a newer snapshot with an older one.
+type ConditionalPutter interface {
+	// PutIfNewer atomically stores value under key and records generation under
+	// genKey, unless genKey already describes the value currently stored at key
+	// and holds a generation greater than the supplied one. In that case nothing
+	// is written and accepted is false.
+	//
+	// The write is always accepted when key is missing or when the value at key
+	// was written by a path that does not maintain genKey (see
+	// IsStaleGeneration), so a stale generation marker can never block
+	// repopulation. generation must not be negative.
+	PutIfNewer(key, genKey string, value []byte, generation int64, expiration time.Duration) (accepted bool, err error)
+	// DeleteWithGeneration removes key and genKey as a single atomic step so a
+	// concurrent PutIfNewer can never observe (or be left with) a value whose
+	// marker is gone, which would otherwise let a later stale write through.
+	DeleteWithGeneration(key, genKey string) error
 }
 
 type Deleter interface {
@@ -73,6 +103,7 @@ type Deleter interface {
 
 type Counter interface {
 	Increment(key string) (int64, error)
+	IncrementBy(key string, value int64) (int64, error)
 	PFAdd(key string, els ...string) (int64, error)
 }
 

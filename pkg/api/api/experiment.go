@@ -21,7 +21,6 @@ import (
 	"google.golang.org/grpc/metadata"
 
 	"github.com/bucketeer-io/bucketeer/v2/pkg/log"
-	"github.com/bucketeer-io/bucketeer/v2/pkg/role"
 	accountproto "github.com/bucketeer-io/bucketeer/v2/proto/account"
 	experimentproto "github.com/bucketeer-io/bucketeer/v2/proto/experiment"
 	gwproto "github.com/bucketeer-io/bucketeer/v2/proto/gateway"
@@ -68,6 +67,11 @@ func (s *grpcGatewayService) GetExperiment(
 		)
 		return nil, ErrInternal
 	}
+	// An experiment whose kind is HOLDOUT is internal to a holdout group.
+	// The public API does not expose it.
+	if resp.Experiment.GetKind() == experimentproto.Experiment_HOLDOUT {
+		return nil, ErrNotFound
+	}
 	return &gwproto.GetExperimentResponse{
 		Experiment: resp.Experiment,
 	}, nil
@@ -107,6 +111,11 @@ func (s *grpcGatewayService) ListExperiments(
 		SearchKeyword:  req.SearchKeyword,
 		Archived:       req.Archived,
 		Statuses:       req.Statuses,
+		// An experiment whose kind is HOLDOUT is internal to a holdout group.
+		// The public API does not expose it.
+		Kinds: []experimentproto.Experiment_Kind{
+			experimentproto.Experiment_KIND_EXPERIMENT,
+		},
 	})
 	if err != nil {
 		s.logger.Error("Failed to list experiments",
@@ -150,11 +159,7 @@ func (s *grpcGatewayService) CreateExperiment(
 		envAPIKey.Environment.Id, envAPIKey.Environment.UrlCode, methodCreateExperiment, "",
 	).Inc()
 
-	headerMetaData := metadata.New(map[string]string{
-		role.APIKeyTokenMDKey:      envAPIKey.ApiKey.ApiKey,
-		role.APIKeyMaintainerMDKey: envAPIKey.ApiKey.Maintainer,
-		role.APIKeyNameMDKey:       envAPIKey.ApiKey.Name,
-	})
+	headerMetaData := publicAPIEditorMetadata(envAPIKey)
 	ctx = metadata.NewOutgoingContext(ctx, headerMetaData)
 	resp, err := s.experimentClient.CreateExperiment(ctx, &experimentproto.CreateExperimentRequest{
 		EnvironmentId:   envAPIKey.Environment.Id,
@@ -206,11 +211,7 @@ func (s *grpcGatewayService) UpdateExperiment(
 		envAPIKey.Environment.Id, envAPIKey.Environment.UrlCode, methodUpdateExperiment, "",
 	).Inc()
 
-	headerMetaData := metadata.New(map[string]string{
-		role.APIKeyTokenMDKey:      envAPIKey.ApiKey.ApiKey,
-		role.APIKeyMaintainerMDKey: envAPIKey.ApiKey.Maintainer,
-		role.APIKeyNameMDKey:       envAPIKey.ApiKey.Name,
-	})
+	headerMetaData := publicAPIEditorMetadata(envAPIKey)
 	ctx = metadata.NewOutgoingContext(ctx, headerMetaData)
 	_, err = s.experimentClient.UpdateExperiment(ctx, &experimentproto.UpdateExperimentRequest{
 		EnvironmentId: envAPIKey.Environment.Id,

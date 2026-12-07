@@ -21,7 +21,6 @@ import (
 	"time"
 
 	"github.com/jinzhu/copier"
-
 	"go.uber.org/zap"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/wrapperspb"
@@ -32,7 +31,6 @@ import (
 	domainevent "github.com/bucketeer-io/bucketeer/v2/pkg/domainevent/domain"
 	"github.com/bucketeer-io/bucketeer/v2/pkg/log"
 	"github.com/bucketeer-io/bucketeer/v2/pkg/pubsub/publisher"
-	"github.com/bucketeer-io/bucketeer/v2/pkg/storage/v2/mysql"
 	accountproto "github.com/bucketeer-io/bucketeer/v2/proto/account"
 	autoopsproto "github.com/bucketeer-io/bucketeer/v2/proto/autoops"
 	eventproto "github.com/bucketeer-io/bucketeer/v2/proto/event/domain"
@@ -73,8 +71,10 @@ func (s *AutoOpsService) CreateProgressiveRollout(
 		)
 		return nil, api.NewGRPCStatus(err).Err()
 	}
-	err = s.mysqlClient.RunInTransactionV2(ctx, func(contextWithTx context.Context, _ mysql.Transaction) error {
-		event, err := domainevent.NewEvent(
+	var event *eventproto.Event
+	err = s.dbClient.RunInTransactionV2(ctx, func(contextWithTx context.Context) error {
+		var err error
+		event, err = domainevent.NewEvent(
 			editor,
 			eventproto.Event_AUTOOPS_RULE,
 			progressiveRollout.Id,
@@ -94,9 +94,6 @@ func (s *AutoOpsService) CreateProgressiveRollout(
 		if err != nil {
 			return err
 		}
-		if err := s.publisher.Publish(ctx, event); err != nil {
-			return err
-		}
 		return s.prStorage.CreateProgressiveRollout(contextWithTx, progressiveRollout, req.EnvironmentId)
 	})
 	if err != nil {
@@ -111,6 +108,9 @@ func (s *AutoOpsService) CreateProgressiveRollout(
 			)...,
 		)
 		return nil, api.NewGRPCStatus(err).Err()
+	}
+	if err := s.publishDomainEvent(ctx, event); err != nil {
+		return nil, err
 	}
 	return &autoopsproto.CreateProgressiveRolloutResponse{
 		ProgressiveRollout: progressiveRollout.ProgressiveRollout,
@@ -165,7 +165,7 @@ func (s *AutoOpsService) StopProgressiveRollout(
 		return nil, err
 	}
 	var event *eventproto.Event
-	err = s.mysqlClient.RunInTransactionV2(ctx, func(contextWithTx context.Context, _ mysql.Transaction) error {
+	err = s.dbClient.RunInTransactionV2(ctx, func(contextWithTx context.Context) error {
 		progressiveRollout, err := s.prStorage.GetProgressiveRollout(contextWithTx, req.Id, req.EnvironmentId)
 		if err != nil {
 			return err
@@ -241,7 +241,7 @@ func (s *AutoOpsService) DeleteProgressiveRollout(
 	}
 
 	var event *eventproto.Event
-	err = s.mysqlClient.RunInTransactionV2(ctx, func(contextWithTx context.Context, _ mysql.Transaction) error {
+	err = s.dbClient.RunInTransactionV2(ctx, func(contextWithTx context.Context) error {
 		progressiveRollout, err := s.prStorage.GetProgressiveRollout(contextWithTx, req.Id, req.EnvironmentId)
 		if err != nil {
 			return err
@@ -338,12 +338,17 @@ func (s *AutoOpsService) ExecuteProgressiveRollout(
 		return nil, err
 	}
 	var events []publisher.Message
-	err = s.mysqlClient.RunInTransactionV2(ctx, func(contextWithTx context.Context, tx mysql.Transaction) error {
+	err = s.dbClient.RunInTransactionV2(ctx, func(contextWithTx context.Context) error {
 		progressiveRollout, err := s.prStorage.GetProgressiveRollout(contextWithTx, req.Id, req.EnvironmentId)
 		if err != nil {
 			return err
 		}
-		feature, err := s.featureStorage.GetFeature(contextWithTx, progressiveRollout.FeatureId, req.EnvironmentId)
+		// The rollout writes the whole flag row. A locking read returns the
+		// latest committed flag, so this save cannot drop a variation that a
+		// concurrent request added and enrolled in a holdout.
+		feature, err := s.featureStorage.GetFeatureForUpdate(
+			contextWithTx, progressiveRollout.FeatureId, req.EnvironmentId,
+		)
 		if err != nil {
 			return err
 		}
@@ -420,6 +425,8 @@ func (s *AutoOpsService) ExecuteProgressiveRollout(
 			nil,   // variationChanges
 			nil,   // tagChanges
 			nil,   // maintainer
+			nil,   // ruleOrder
+			nil,   // variationValueSchemaUpdate
 		)
 		if err != nil {
 			return err
@@ -522,63 +529,26 @@ func (s *AutoOpsService) listProgressiveRollouts(
 	ctx context.Context,
 	req *autoopsproto.ListProgressiveRolloutsRequest,
 ) ([]*autoopsproto.ProgressiveRollout, int64, int, error) {
-	filters := []*mysql.FilterV2{
-		{
-			Column:   "environment_id",
-			Operator: mysql.OperatorEqual,
-			Value:    req.EnvironmentId,
+	progressiveRollouts, totalCount, nextOffset, err := s.prStorage.ListProgressiveRollouts(
+		ctx,
+		v2as.ListProgressiveRolloutsParams{
+			EnvironmentID:  req.EnvironmentId,
+			FeatureIDs:     req.FeatureIds,
+			Type:           req.Type,
+			Status:         req.Status,
+			OrderBy:        req.OrderBy,
+			OrderDirection: req.OrderDirection,
+			PageSize:       int(req.PageSize),
+			Cursor:         req.Cursor,
 		},
-	}
-	limit := int(req.PageSize)
-	cursor := req.Cursor
-	if cursor == "" {
-		cursor = "0"
-	}
-	offset, err := strconv.Atoi(cursor)
-	if err != nil {
-		return nil, 0, 0, statusProgressiveRolloutInvalidCursor.Err()
-	}
-	var inFilters []*mysql.InFilter = nil
-	if len(req.FeatureIds) > 0 {
-		fIDs := s.convToInterfaceSlice(req.FeatureIds)
-		inFilters = append(inFilters, &mysql.InFilter{
-			Column: "feature_id",
-			Values: fIDs,
-		})
-	}
-	orders, err := s.newListProgressiveRolloutsOrdersMySQL(
-		req.OrderBy,
-		req.OrderDirection,
 	)
 	if err != nil {
-		s.logger.Error(
-			"Invalid argument",
-			log.FieldsFromIncomingContext(ctx).AddFields(
-				zap.Error(err),
-				zap.String("environmentId", req.EnvironmentId),
-			)...,
-		)
-		return nil, 0, 0, err
-	}
-	if req.Type != nil {
-		filters = append(filters, &mysql.FilterV2{Column: "type", Operator: mysql.OperatorEqual, Value: req.Type})
-	}
-	if req.Status != nil {
-		filters = append(filters, &mysql.FilterV2{Column: "status", Operator: mysql.OperatorEqual, Value: req.Status})
-	}
-	listOptions := &mysql.ListOptions{
-		Filters:     filters,
-		Orders:      orders,
-		InFilters:   inFilters,
-		NullFilters: nil,
-		JSONFilters: nil,
-		SearchQuery: nil,
-		Limit:       limit,
-		Offset:      offset,
-	}
-
-	progressiveRollouts, totalCount, nextOffset, err := s.prStorage.ListProgressiveRollouts(ctx, listOptions)
-	if err != nil {
+		if errors.Is(err, v2as.ErrInvalidCursor) {
+			return nil, 0, 0, statusProgressiveRolloutInvalidCursor.Err()
+		}
+		if errors.Is(err, v2as.ErrInvalidOrderBy) {
+			return nil, 0, 0, statusProgressiveRolloutInvalidOrderBy.Err()
+		}
 		s.logger.Error(
 			"Failed to list progressive rollouts",
 			log.FieldsFromIncomingContext(ctx).AddFields(
@@ -589,38 +559,6 @@ func (s *AutoOpsService) listProgressiveRollouts(
 		return nil, 0, 0, api.NewGRPCStatus(err).Err()
 	}
 	return progressiveRollouts, totalCount, nextOffset, nil
-}
-
-func (s *AutoOpsService) newListProgressiveRolloutsOrdersMySQL(
-	orderBy autoopsproto.ListProgressiveRolloutsRequest_OrderBy,
-	orderDirection autoopsproto.ListProgressiveRolloutsRequest_OrderDirection,
-) ([]*mysql.Order, error) {
-	var column string
-	switch orderBy {
-	case autoopsproto.ListProgressiveRolloutsRequest_DEFAULT:
-		column = "id"
-	case autoopsproto.ListProgressiveRolloutsRequest_CREATED_AT:
-		column = "created_at"
-	case autoopsproto.ListProgressiveRolloutsRequest_UPDATED_AT:
-		column = "updated_at"
-	default:
-		return nil, statusProgressiveRolloutInvalidOrderBy.Err()
-	}
-	direction := mysql.OrderDirectionAsc
-	if orderDirection == autoopsproto.ListProgressiveRolloutsRequest_DESC {
-		direction = mysql.OrderDirectionDesc
-	}
-	return []*mysql.Order{mysql.NewOrder(column, direction)}, nil
-}
-
-func (s *AutoOpsService) convToInterfaceSlice(
-	slice []string,
-) []interface{} {
-	result := make([]interface{}, 0, len(slice))
-	for _, element := range slice {
-		result = append(result, element)
-	}
-	return result
 }
 
 func (s *AutoOpsService) validateCreateProgressiveRolloutRequest(
@@ -732,8 +670,8 @@ func (s *AutoOpsService) validateTargetFeature(
 	ctx context.Context,
 	f *featureproto.Feature,
 ) error {
-	if len(f.Variations) != 2 {
-		return statusProgressiveRolloutInvalidVariationSize.Err()
+	if len(f.Variations) < 2 {
+		return statusProgressiveRolloutInsufficientVariations.Err()
 	}
 	if err := s.checkIfHasExperiment(ctx, f.Id); err != nil {
 		return err
@@ -752,6 +690,10 @@ func (s *AutoOpsService) checkIfHasExperiment(
 			exprpto.Experiment_WAITING,
 			exprpto.Experiment_RUNNING,
 		},
+		// Only an experiment on the feature flag blocks a progressive rollout.
+		Kinds: []exprpto.Experiment_Kind{
+			exprpto.Experiment_KIND_EXPERIMENT,
+		},
 	})
 	if err != nil {
 		return api.NewGRPCStatus(err).Err()
@@ -766,8 +708,18 @@ func (s *AutoOpsService) validateProgressiveRolloutManualScheduleClause(
 	clause *autoopsproto.ProgressiveRolloutManualScheduleClause,
 	f *featureproto.Feature,
 ) error {
-	if err := s.validateProgressiveRolloutClauseVariationID(
-		clause.VariationId,
+	// Use new fields if available, otherwise fall back to old field for backward compatibility
+	controlVariationID := clause.ControlVariationId
+	targetVariationID := clause.TargetVariationId
+	if controlVariationID == "" && targetVariationID == "" && clause.VariationId != "" {
+		// Backward compatibility: old format only has variation_id (target)
+		// This will fail validation since control is required, prompting proper migration
+		targetVariationID = clause.VariationId
+	}
+
+	if err := s.validateProgressiveRolloutClauseVariations(
+		controlVariationID,
+		targetVariationID,
 		f,
 	); err != nil {
 		return err
@@ -784,8 +736,18 @@ func (s *AutoOpsService) validateProgressiveRolloutTemplateScheduleClause(
 	clause *autoopsproto.ProgressiveRolloutTemplateScheduleClause,
 	f *featureproto.Feature,
 ) error {
-	if err := s.validateProgressiveRolloutClauseVariationID(
-		clause.VariationId,
+	// Use new fields if available, otherwise fall back to old field for backward compatibility
+	controlVariationID := clause.ControlVariationId
+	targetVariationID := clause.TargetVariationId
+	if controlVariationID == "" && targetVariationID == "" && clause.VariationId != "" {
+		// Backward compatibility: old format only has variation_id (target)
+		// This will fail validation since control is required, prompting proper migration
+		targetVariationID = clause.VariationId
+	}
+
+	if err := s.validateProgressiveRolloutClauseVariations(
+		controlVariationID,
+		targetVariationID,
 		f,
 	); err != nil {
 		return err
@@ -808,16 +770,36 @@ func (s *AutoOpsService) validateProgressiveRolloutTemplateScheduleClause(
 	return nil
 }
 
-func (s *AutoOpsService) validateProgressiveRolloutClauseVariationID(
-	variationID string,
+func (s *AutoOpsService) validateProgressiveRolloutClauseVariations(
+	controlVariationID string,
+	targetVariationID string,
 	f *featureproto.Feature,
 ) error {
-	if variationID == "" {
-		return statusProgressiveRolloutClauseVariationIDRequired.Err()
+	// Check control variation
+	if controlVariationID == "" {
+		return statusProgressiveRolloutControlVariationRequired.Err()
 	}
-	if exist := s.existVariationID(f, variationID); !exist {
-		return statusProgressiveRolloutClauseInvalidVariationID.Err()
+
+	// Check target variation
+	if targetVariationID == "" {
+		return statusProgressiveRolloutTargetVariationRequired.Err()
 	}
+
+	// Check that they are different
+	if controlVariationID == targetVariationID {
+		return statusProgressiveRolloutVariationsMustBeDifferent.Err()
+	}
+
+	// Check control variation exists in feature
+	if exist := s.existVariationID(f, controlVariationID); !exist {
+		return statusProgressiveRolloutControlVariationNotFound.Err()
+	}
+
+	// Check target variation exists in feature
+	if exist := s.existVariationID(f, targetVariationID); !exist {
+		return statusProgressiveRolloutTargetVariationNotFound.Err()
+	}
+
 	return nil
 }
 

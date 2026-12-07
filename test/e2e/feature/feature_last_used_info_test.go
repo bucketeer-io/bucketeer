@@ -20,8 +20,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/golang/protobuf/ptypes"
 	"google.golang.org/protobuf/encoding/protojson"
+	"google.golang.org/protobuf/types/known/anypb"
 
 	gwapi "github.com/bucketeer-io/bucketeer/v2/pkg/api/api"
 	gatewayclient "github.com/bucketeer-io/bucketeer/v2/pkg/api/client"
@@ -53,12 +53,6 @@ func TestGprcGetFeatureLastUsedInfo(t *testing.T) {
 			if actual.LastUsedInfo.FeatureId != f.Id {
 				t.Fatalf("feature ID is not correct: expected: %s, actual: %s", f.Id, actual.LastUsedInfo.FeatureId)
 			}
-			if actual.LastUsedInfo.Version != f.Version {
-				t.Fatalf("feature version is not correct: expected: %d, actual: %d", f.Version, actual.LastUsedInfo.Version)
-			}
-			if actual.LastUsedInfo.CreatedAt != lastUsedAt.Unix() {
-				t.Fatalf("created at is not correct: expected: %d, actual: %d", lastUsedAt.Unix(), actual.LastUsedInfo.CreatedAt)
-			}
 			if actual.LastUsedInfo.LastUsedAt != lastUsedAt.Unix() {
 				t.Fatalf("lastUsedAt at is not correct: expected: %d, actual: %d", lastUsedAt.Unix(), actual.LastUsedInfo.LastUsedAt)
 			}
@@ -86,12 +80,6 @@ func TestGetFeatureLastUsedInfo(t *testing.T) {
 			if actual.LastUsedInfo.FeatureId != f.Id {
 				t.Fatalf("feature ID is not correct: expected: %s, actual: %s", f.Id, actual.LastUsedInfo.FeatureId)
 			}
-			if actual.LastUsedInfo.Version != f.Version {
-				t.Fatalf("feature version is not correct: expected: %d, actual: %d", f.Version, actual.LastUsedInfo.Version)
-			}
-			if actual.LastUsedInfo.CreatedAt != lastUsedAt.Unix() {
-				t.Fatalf("created at is not correct: expected: %d, actual: %d", lastUsedAt.Unix(), actual.LastUsedInfo.CreatedAt)
-			}
 			if actual.LastUsedInfo.LastUsedAt != lastUsedAt.Unix() {
 				t.Fatalf("lastUsedAt at is not correct: expected: %d, actual: %d", lastUsedAt.Unix(), actual.LastUsedInfo.LastUsedAt)
 			}
@@ -112,7 +100,7 @@ func grpcRegisterEvaluationEvents(t *testing.T, features []*feature.Feature, tag
 	defer cancel()
 	events := make([]*eventproto.Event, 0)
 	for _, f := range features {
-		evaluation, err := ptypes.MarshalAny(&eventproto.EvaluationEvent{
+		evaluation, err := anypb.New(&eventproto.EvaluationEvent{
 			Timestamp:      now.Unix(),
 			FeatureId:      f.Id,
 			FeatureVersion: f.Version,

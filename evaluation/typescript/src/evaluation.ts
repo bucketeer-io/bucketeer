@@ -3,11 +3,13 @@ import { Clause } from './proto/feature/clause_pb';
 import { Evaluation, UserEvaluations } from './proto/feature/evaluation_pb';
 import { Feature } from './proto/feature/feature_pb';
 import { Reason } from './proto/feature/reason_pb';
-import { SegmentUser } from './proto/feature/segment_pb';
+import { Segment, SegmentUser } from './proto/feature/segment_pb';
 import { Variation } from './proto/feature/variation_pb';
 import { User } from './proto/user/user_pb';
 import { RuleEvaluator } from './ruleEvaluator';
 import { StrategyEvaluator } from './strategyEvaluator';
+import { HoldoutMembership, holdoutRequiresFullEval, issuedWithoutHoldout } from './bucketeer';
+import type { HoldoutGroup } from './bucketeer';
 import { NewUserEvaluations, UserEvaluationsID } from './userEvaluation';
 import { createReason } from './modelFactory';
 import * as yaml from 'js-yaml';
@@ -36,9 +38,19 @@ class Evaluator {
     features: Feature[],
     user: User,
     mapSegmentUsers: Map<string, SegmentUser[]>,
+    mapSegments: Map<string, Segment> | null,
     targetTag: string,
+    holdoutGroups?: HoldoutGroup[],
   ): Promise<UserEvaluations> {
-    return this.evaluate(features, user, mapSegmentUsers, false, targetTag);
+    return this.evaluate(
+      features,
+      user,
+      mapSegmentUsers,
+      mapSegments,
+      false,
+      targetTag,
+      holdoutGroups,
+    );
   }
 
   // GetPrerequisiteDownwards gets the features specified as prerequisite by the targetFeatures.
@@ -55,21 +67,56 @@ class Evaluator {
     features: Feature[],
     user: User,
     mapSegmentUsers: Map<string, SegmentUser[]>,
+    mapSegments: Map<string, Segment> | null,
     prevUEID: string,
     evaluatedAt: number,
     userAttributesUpdated: boolean,
     targetTag: string,
+    holdoutGroups?: HoldoutGroup[],
   ): UserEvaluations {
-    if (prevUEID === '') {
-      return this.evaluate(features, user, mapSegmentUsers, true, targetTag);
+    // An ID issued while the holdout snapshot was unavailable covers
+    // evaluations with no holdout assignments. A live group restored after
+    // that may predate the client's cursor, so the staleness check below
+    // would not catch it; reconcile in full instead of merging a diff.
+    if (prevUEID === '' || issuedWithoutHoldout(prevUEID)) {
+      return this.evaluate(
+        features,
+        user,
+        mapSegmentUsers,
+        mapSegments,
+        true,
+        targetTag,
+        holdoutGroups,
+      );
     }
 
     const now = Math.floor(Date.now() / 1000);
     if (evaluatedAt < now - SECONDS_TO_RE_EVALUATE_ALL) {
-      return this.evaluate(features, user, mapSegmentUsers, true, targetTag);
+      return this.evaluate(
+        features,
+        user,
+        mapSegmentUsers,
+        mapSegments,
+        true,
+        targetTag,
+        holdoutGroups,
+      );
+    }
+    // A holdout change does not bump feature updatedAt. The grace window
+    // matches the feature diff. An empty snapshot's updatedAt is the stop revision.
+    const adjustedEvalAt = evaluatedAt - SECONDS_FOR_ADJUSTMENT;
+    if (holdoutRequiresFullEval(holdoutGroups, adjustedEvalAt)) {
+      return this.evaluate(
+        features,
+        user,
+        mapSegmentUsers,
+        mapSegments,
+        true,
+        targetTag,
+        holdoutGroups,
+      );
     }
 
-    const adjustedEvalAt = evaluatedAt - SECONDS_FOR_ADJUSTMENT;
     const updatedFeatures = features.filter(
       (feature) =>
         feature.getUpdatedAt() > adjustedEvalAt ||
@@ -79,21 +126,43 @@ class Evaluator {
     // If the UserEvaluationsID has changed, but both User Attributes and Feature Flags have not been updated,
     // it is considered unusual and a force update should be performed.
     if (updatedFeatures.length === 0) {
-      return this.evaluate(features, user, mapSegmentUsers, true, targetTag);
+      return this.evaluate(
+        features,
+        user,
+        mapSegmentUsers,
+        mapSegments,
+        true,
+        targetTag,
+        holdoutGroups,
+      );
     }
 
     const evalTargets = this.getEvalFeatures(updatedFeatures, features);
-    return this.evaluate(evalTargets, user, mapSegmentUsers, false, targetTag);
+    return this.evaluate(
+      evalTargets,
+      user,
+      mapSegmentUsers,
+      mapSegments,
+      false,
+      targetTag,
+      holdoutGroups,
+    );
   }
 
   private evaluate(
     features: Feature[],
     user: User,
     mapSegmentUsers: Map<string, SegmentUser[]>,
+    mapSegments: Map<string, Segment> | null,
     forceUpdate: boolean,
     targetTag: string,
+    holdoutGroups?: HoldoutGroup[],
   ): UserEvaluations {
     const flagVariations: { [key: string]: string } = {};
+    // Membership is flag-independent (RFC 0048 §4.2.1): it is resolved at most
+    // once per group, on the first targeted flag, and never when no evaluated
+    // flag is targeted or no group is passed.
+    const holdout = HoldoutMembership.create(holdoutGroups, user, mapSegmentUsers);
     // fs need to be sorted in order from upstream to downstream.
     const sortedFeatures = topologicalSort(features);
 
@@ -105,7 +174,14 @@ class Evaluator {
         (id) => mapSegmentUsers.get(id) || [],
       );
 
-      const [reason, variation] = this.assignUser(feature, user, segmentUsers, flagVariations);
+      const [reason, variation] = this.assignUser(
+        feature,
+        user,
+        segmentUsers,
+        mapSegments,
+        flagVariations,
+        holdout,
+      );
       // VariationId is used to check if prerequisite flag's result is what user expects it to be.
       // This must be set for ALL features (including archived) for dependency resolution to work
       flagVariations[feature.getId()] = variation.getId();
@@ -155,6 +231,7 @@ class Evaluator {
       user.getId(),
       arrayToRecord(user.getDataMap().toArray()),
       features,
+      holdoutGroups,
     );
     const userEvaluations = NewUserEvaluations(id, evaluations, archivedIDs, forceUpdate);
     return userEvaluations;
@@ -192,8 +269,19 @@ class Evaluator {
     feature: Feature,
     user: User,
     segmentUsers: SegmentUser[],
+    segments: Map<string, Segment> | null,
     flagVariations: { [key: string]: string },
+    holdout?: HoldoutMembership,
   ): [Reason, Variation] {
+    // Holdout is first: a held-out user always receives the group's variation,
+    // including when the flag is disabled or a prerequisite is unsatisfied.
+    // Membership is memoized across flags by holdout (undefined when no group).
+    const held = holdout?.variationFor(feature.getId());
+    if (held) {
+      const variation = this.findVariation(held.variationId, feature.getVariationsList());
+      const reason = createReason('', Reason.Type.HOLDOUT, held.group.getId());
+      return [reason, variation];
+    }
     for (const pf of feature.getPrerequisitesList()) {
       const variationId = flagVariations[pf.getFeatureId()];
       if (!variationId) {
@@ -232,6 +320,7 @@ class Evaluator {
       feature.getRulesList(),
       user,
       segmentUsers,
+      segments,
       flagVariations,
     );
     if (rule) {

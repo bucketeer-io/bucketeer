@@ -26,6 +26,7 @@ import "proto/common/string.proto";
 import "proto/user/user.proto";
 import "proto/feature/evaluation.proto";
 import "proto/feature/feature.proto";
+import "proto/feature/holdout.proto";
 import "proto/feature/service.proto";
 import "proto/feature/scheduled_feature_change.proto";
 import "proto/feature/variation.proto";
@@ -48,9 +49,9 @@ import "proto/tag/service.proto";
 import "proto/tag/tag.proto";
 import "proto/team/service.proto";
 import "proto/team/team.proto";
-import "proto/notification/service.proto";
-import "proto/notification/subscription.proto";
-import "proto/notification/recipient.proto";
+import "proto/subscription/service.proto";
+import "proto/subscription/subscription.proto";
+import "proto/subscription/recipient.proto";
 import "proto/feature/flag_trigger.proto";
 import "proto/experiment/experiment.proto";
 import "proto/experiment/goal.proto";
@@ -83,6 +84,12 @@ message GetFeatureFlagsResponse {
   repeated string archived_feature_flag_ids = 3;
   int64 requested_at = 4;
   bool force_update = 5;
+  // The holdout groups that are serving in the environment. Unlike `features`,
+  // this is never a diff: the full list is sent on every response, and an
+  // empty list means no group is serving. Only the fields local evaluation
+  // reads are set: the ID, the environment ID, the assignment, the status,
+  // `updated_at` and the current target features.
+  repeated bucketeer.feature.HoldoutGroup holdout_groups = 6;
 }
 
 message GetSegmentUsersRequest {
@@ -131,6 +138,38 @@ message GetEvaluationResponse {
   feature.Evaluation evaluation = 1;
 }
 
+message StreamEvaluationsRequest {
+  string tag = 1;
+  user.User user = 2;
+  bucketeer.event.client.SourceId source_id = 3;
+  string sdk_version = 4;
+  // On reconnect, the client sends its last known UEID and evaluated_at
+  // so the server can resume with a diff instead of a full snapshot.
+  string user_evaluations_id = 5;
+  int64 evaluated_at = 6;
+}
+
+// Payload of the SSE `put` and `patch` events. The event kind is conveyed by
+// the SSE `event:` field, not inside the payload.
+//
+// - `put`:   initial event sent once when the stream opens.
+// - `patch`: subsequent delta sent on flag updates.
+message StreamEvaluationsEvent {
+  feature.UserEvaluations evaluations = 1;
+  string user_evaluations_id = 2;
+}
+
+// Payload of the SSE `error` event. Sent immediately before the server closes
+// the stream.
+message StreamErrorEvent {
+  enum Code {
+    UNKNOWN = 0;
+    INTERNAL = 1;
+  }
+  Code code = 1;
+  string message = 2;
+}
+
 message RegisterEventsRequest {
   repeated bucketeer.event.client.Event events = 1;
   string sdk_version = 2;
@@ -176,6 +215,7 @@ message CreateFeatureRequest {
   repeated string tags = 6;
   int32 on_variation_index = 7;
   int32 off_variation_index = 8;
+  feature.VariationValueSchema variation_value_schema = 9;
 }
 
 message CreateFeatureResponse {
@@ -223,6 +263,8 @@ message UpdateFeatureRequest {
   repeated feature.PrerequisiteChange prerequisite_changes = 14;
   repeated feature.TargetChange target_changes = 15;
   repeated feature.TagChange tag_changes = 16;
+  feature.VariationValueSchema variation_value_schema = 17;
+  google.protobuf.BoolValue clear_variation_value_schema = 18;
 }
 
 message UpdateFeatureResponse {
@@ -725,15 +767,15 @@ message GetSubscriptionRequest {
 }
 
 message GetSubscriptionResponse {
-  notification.Subscription subscription = 1;
+  subscription.Subscription subscription = 1;
 }
 
 message ListSubscriptionsRequest {
   int64 page_size = 1;
   string cursor = 2;
-  repeated notification.Subscription.SourceType source_types = 3;
-  notification.ListSubscriptionsRequest.OrderBy order_by = 4;
-  notification.ListSubscriptionsRequest.OrderDirection order_direction = 5;
+  repeated subscription.Subscription.SourceType source_types = 3;
+  subscription.ListSubscriptionsRequest.OrderBy order_by = 4;
+  subscription.ListSubscriptionsRequest.OrderDirection order_direction = 5;
   string search_keyword = 6;
   google.protobuf.BoolValue disabled = 7;
   string organization_id = 8 [(google.api.field_behavior) = REQUIRED];
@@ -741,21 +783,21 @@ message ListSubscriptionsRequest {
 }
 
 message ListSubscriptionsResponse {
-  repeated notification.Subscription subscriptions = 1;
+  repeated subscription.Subscription subscriptions = 1;
   string cursor = 2;
   int64 total_count = 3;
 }
 
 message CreateSubscriptionRequest {
   string name = 1 [(google.api.field_behavior) = REQUIRED];
-  repeated notification.Subscription.SourceType source_types = 2
+  repeated subscription.Subscription.SourceType source_types = 2
       [(google.api.field_behavior) = REQUIRED];
-  notification.Recipient recipient = 3 [(google.api.field_behavior) = REQUIRED];
+  subscription.Recipient recipient = 3 [(google.api.field_behavior) = REQUIRED];
   repeated string feature_flag_tags = 4;
 }
 
 message CreateSubscriptionResponse {
-  notification.Subscription subscription = 1;
+  subscription.Subscription subscription = 1;
 }
 
 message DeleteSubscriptionRequest {
@@ -766,7 +808,7 @@ message DeleteSubscriptionResponse {}
 
 message UpdateSubscriptionRequest {
   string id = 1 [(google.api.field_behavior) = REQUIRED];
-  repeated notification.Subscription.SourceType source_types = 2;
+  repeated subscription.Subscription.SourceType source_types = 2;
   google.protobuf.StringValue name = 3;
   google.protobuf.BoolValue disabled = 4
       [(grpc.gateway.protoc_gen_openapiv2.options.openapiv2_field) = {
@@ -1346,7 +1388,7 @@ service Gateway {
     };
     option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
       summary: "Create",
-      description: "Create a new Account. To call this API, you need a `WRITE` or `ADMIN` API Key role.",
+      description: "Create a new Account. To call this API, you need an `ADMIN` API Key role. The `Organization_OWNER` role cannot be assigned with an API key.",
       tags: "Account",
       operation_id: "api.gateway.v1.account.create"
     };
@@ -1359,7 +1401,7 @@ service Gateway {
     };
     option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
       summary: "Update",
-      description: "Update an Account. To call this API, you need a `WRITE` or `ADMIN` API Key role.",
+      description: "Update an Account. To call this API, you need an `ADMIN` API Key role. Accounts with the `Organization_OWNER` role, and that role itself, cannot be changed with an API key.",
       tags: "Account",
       operation_id: "api.gateway.v1.account.update"
     };

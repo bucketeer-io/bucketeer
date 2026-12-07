@@ -24,6 +24,16 @@ container [here](https://docs.github.com/en/github/developing-online-with-codesp
    dev container)
 4. Wait for the dev container to be ready
 
+## Working with the dev container from the host
+
+If you edit code on the host (or drive the repo with tools running on the host), run environment-sensitive commands **inside the dev container**, not on the host:
+
+- **kubectl / helm**: the host's kubectl context may point at a completely different cluster (e.g. a real remote cluster) instead of the minikube instance inside the container. Always run cluster commands inside the container.
+- **Code generation**: generated `.pb.go` files record the protoc version and must be produced with exactly protoc v23.4, which the dev container guarantees. A different host protoc rewrites the header of every generated file and makes the diff unreviewable.
+- **Gateway health checks**: `web-gateway.bucketeer.test` / `api-gateway.bucketeer.test` are resolved by the *container's* `/etc/hosts` (pointing at `minikube ip`), so `curl` checks against those hosts only work inside the container.
+
+For Claude Code users, the project ships skills that automate this: `.claude/skills/devcontainer-run` detects the running dev container (local or Codespace) and runs commands inside it — `bash .claude/skills/devcontainer-run/scripts/exec.sh status` shows where it is and whether it's healthy. `devcontainer-generate` and `devcontainer-deploy` build on it for codegen and minikube deploys.
+
 # Local Development Setup
 
 You can set up Bucketeer locally using one of two methods:
@@ -43,24 +53,30 @@ The following command will set up the Minikube and services that Bucketeer depen
 - PostgresQL (optional)
 - Redis
 - Google Pub/Sub (Emulator)
-- Google Big Query (Emulator)
+- Google Big Query (Emulator - optional)
 
-Postgres is optional in Minikube. By default it is disabled; enable it by passing a flag:
+**Note:** Postgres and BigQuery are optional in Minikube. They are detected automatically by checking the dataWarehouse configuration in the `values.dev.yaml`.
 
 ```shell
-# Default (Postgres disabled)
+# Default (Postgres & Big Query disabled)
 make start-minikube
 
-# Enable Postgres
-make start-minikube POSTGRES_ENABLED=true
+# Enable Postgres/Big Query
+make start-minikube
 ```
 
 **Note:** When you restart the Minikube cluster, you must use `make start-minikube` to start it. Do not use `minikube start` directly.
 
+**Note:** `make start-minikube` intentionally exits with an error if minikube is already running. Check with `minikube status` first — an "already running" failure is not a problem to fix.
+
 It will add 2 hosts to `/etc/hosts` that point to the minikube IP address:
 
-* `api-gateway.bucketeer.io` for API Gateway Service
-* `web-gateway.bucketeer.io` for Web Gateway Service
+* `api-gateway.bucketeer.test` for API Gateway Service
+* `web-gateway.bucketeer.test` for Web Gateway Service
+
+If minikube was already running when you pulled a change to these host names,
+run `make modify-hosts` once to add the new entries (only `make start-minikube`
+adds them, and it does not run on an already running cluster).
 
 Additionally, this command will:
 
@@ -71,8 +87,19 @@ Additionally, this command will:
 
 The following command will deploy all the Bucketeer services at once.
 
+**Note:** Postgres and BigQuery are optional in Minikube. They are detected automatically by checking the dataWarehouse configuration in the `values.dev.yaml`.
+
 ```shell
 make deploy-bucketeer
+```
+
+**Note:** The migration job reads its database URL from the `bucketeer-migration-db-url` Secret (`migration.existingSecret` in `values.dev.yaml`), so the URL and its password are not kept in the repository. `make deploy-bucketeer` creates the Secret from the password of the local database, following `global.operationalDatabase.type`. If you run `helm install` or `helm upgrade` for `manifests/bucketeer` yourself on a cluster that does not have the Secret yet (for example, a cluster deployed before this Secret was introduced), create it first. Otherwise the migration job cannot start and Helm waits until it times out.
+
+```shell
+# MySQL (default)
+make -C tools/dev migration-db-url-secret
+# PostgreSQL
+make -C tools/dev migration-db-url-secret OPERATIONAL_DB_TYPE=postgres
 ```
 
 If you need to deploy a single service, you can do as follows.
@@ -81,6 +108,17 @@ If you need to deploy a single service, you can do as follows.
 # Deploy the backend service (in the project root directory)
 helm install backend manifests/bucketeer/charts/backend/ --values manifests/bucketeer/charts/backend/values.dev.yaml
 ```
+
+For faster iteration on a single service after a Go code change, rebuild and load the images, then restart only that deployment (`api`, `web`, `batch-server`, or `subscriber`):
+
+```shell
+make build-go-embed
+TAG=localenv make build-docker-images
+TAG=localenv make minikube-load-images
+kubectl rollout restart deployment web && kubectl rollout status deployment web
+```
+
+**Note:** You can switch between data warehouses (MySQL, PostgreSQL, BigQuery) but remember to update the `values.dev.yaml` file to match the data warehouse you are using as the events persister and web service must use same event store service.
 
 **Note:** We use the `values.dev.yaml` file to override the default values in `values.yaml` file.
 
@@ -96,8 +134,8 @@ All Docker Compose related files are organized in the `docker-compose/` director
 - Git repository cloned
 - `/etc/hosts` file updated with the following entries:
   ```
-  127.0.0.1 web-gateway.bucketeer.io
-  127.0.0.1 api-gateway.bucketeer.io
+  127.0.0.1 web-gateway.bucketeer.test
+  127.0.0.1 api-gateway.bucketeer.test
   ```
 
 ### Quick Start with Docker Compose
@@ -152,8 +190,8 @@ The Docker Compose setup includes:
 - **PostgresQL**: Port 5432 (datawarehouse option)
 - **Redis**: Port 6379 (Cache and pub/sub)
 - **Nginx**: Ports 80 (HTTP) & 443 (HTTPS) for routing to:
-  - **Web Service**: Admin UI and internal APIs via `web-gateway.bucketeer.io`
-  - **API Gateway**: SDK endpoints via `api-gateway.bucketeer.io`
+  - **Web Service**: Admin UI and internal APIs via `web-gateway.bucketeer.test`
+  - **API Gateway**: SDK endpoints via `api-gateway.bucketeer.test`
 - **Batch Service**: Background processing (internal service)
 - **Subscriber Service**: Event processing (internal service)
 
@@ -216,10 +254,35 @@ make stop-httpstan
 To run E2E tests you must create API Keys for Server and Client SDKs.
 Please note that you only need to create them once.
 
+### Bootstrap the e2e accounts (required before running E2E)
+
+E2E API calls authenticate as four accounts that exercise the real RBAC path:
+
+| Account | Organization (role) | Environment role | Token |
+|---------|---------------------|------------------|-------|
+| `sysadmin@bucketeer.io` | `e2e` (`OWNER`) | — | system admin |
+| `orgowner@bucketeer.io` | `default` (`OWNER`) + `e2e` (`OWNER`) | — | org owner (default + e2e orgs) |
+| `envwrite@bucketeer.io` | `default` (`MEMBER`) | `EDITOR` on the `e2e` environment | env editor |
+| `envread@bucketeer.io` | `default` (`MEMBER`) | `VIEWER` on the `e2e` environment | env viewer |
+
+Bootstrap them — and generate an access token for each under
+`tools/dev/cert/` — before running E2E. `make e2e` no longer does this for
+you; run it explicitly:
+
+```shell
+make create-dev-container-e2e-accounts
+```
+
+The target connects to the Minikube MySQL pod, upserts into `account_v2`
+with `INSERT ... ON DUPLICATE KEY UPDATE`, and writes the four access tokens
+to `tools/dev/cert/{sys-admin,org-owner-default,org-owner-e2e,env-editor,env-viewer}-token`, so it
+is safe to run repeatedly (re-run it after `make delete-dev-container-mysql-data`
+or against a cluster where the init SQL never ran).
+
 ### Create API keys
 
 ```shell
-WEB_GATEWAY_URL=web-gateway.bucketeer.io \
+WEB_GATEWAY_URL=web-gateway.bucketeer.test \
 WEB_GATEWAY_CERT_PATH=/workspaces/bucketeer/tools/dev/cert/tls.crt \
 SERVICE_TOKEN_PATH=/workspaces/bucketeer/tools/dev/cert/service-token \
 API_KEY_NAME="e2e-test-$(date +%s)-client" \
@@ -230,7 +293,7 @@ make create-api-key
 ```
 
 ```shell
-WEB_GATEWAY_URL=web-gateway.bucketeer.io \
+WEB_GATEWAY_URL=web-gateway.bucketeer.test \
 WEB_GATEWAY_CERT_PATH=/workspaces/bucketeer/tools/dev/cert/tls.crt \
 SERVICE_TOKEN_PATH=/workspaces/bucketeer/tools/dev/cert/service-token \
 API_KEY_NAME="e2e-test-$(date +%s)-server" \
@@ -242,14 +305,22 @@ make create-api-key
 
 ### Run E2E tests
 
+The tests authenticate with the four access tokens written by
+`make create-dev-container-e2e-accounts` (run that first — see above); they no
+longer take a service token. Point the run at those token files:
+
 ```shell
-WEB_GATEWAY_URL=web-gateway.bucketeer.io \
-GATEWAY_URL=api-gateway.bucketeer.io \
+WEB_GATEWAY_URL=web-gateway.bucketeer.test \
+GATEWAY_URL=api-gateway.bucketeer.test \
 WEB_GATEWAY_CERT_PATH=/workspaces/bucketeer/tools/dev/cert/tls.crt \
 GATEWAY_CERT_PATH=/workspaces/bucketeer/tools/dev/cert/tls.crt \
-SERVICE_TOKEN_PATH=/workspaces/bucketeer/tools/dev/cert/service-token \
 API_KEY_PATH=/workspaces/bucketeer/tools/dev/cert/api_key_client \
 API_KEY_SERVER_PATH=/workspaces/bucketeer/tools/dev/cert/api_key_server \
+SYS_ADMIN_ACCESS_TOKEN_PATH=/workspaces/bucketeer/tools/dev/cert/sys-admin-token \
+ORG_OWNER_DEFAULT_ACCESS_TOKEN_PATH=/workspaces/bucketeer/tools/dev/cert/org-owner-default-token \
+ORG_OWNER_E2E_ACCESS_TOKEN_PATH=/workspaces/bucketeer/tools/dev/cert/org-owner-e2e-token \
+ENV_EDITOR_ACCESS_TOKEN_PATH=/workspaces/bucketeer/tools/dev/cert/env-editor-token \
+ENV_VIEWER_ACCESS_TOKEN_PATH=/workspaces/bucketeer/tools/dev/cert/env-viewer-token \
 ENVIRONMENT_ID=e2e \
 ORGANIZATION_ID=default \
 make e2e
@@ -257,9 +328,19 @@ make e2e
 
 ### Delete E2E data
 
+Use the target that matches your database type.
+
+For MySQL:
 ```shell
 make delete-dev-container-mysql-data
 make delete-mysql-data-warehouse-data
+make delete-redis-retry-keys
+```
+
+For Postgres:
+```shell
+make delete-dev-container-postgres-data
+make delete-postgres-data-warehouse-data
 make delete-redis-retry-keys
 ```
 
@@ -267,10 +348,30 @@ make delete-redis-retry-keys
 
 When using Docker Compose instead of Minikube, you can run E2E tests with modified endpoints:
 
+### Bootstrap the e2e accounts (required before running E2E)
+
+Bootstrap the four e2e accounts (`sysadmin@bucketeer.io`,
+`orgowner@bucketeer.io`, `envwrite@bucketeer.io`, `envread@bucketeer.io`) and
+their access tokens before running E2E. `make e2e` no longer does this for you;
+run it explicitly:
+
+```shell
+make docker-compose-create-e2e-accounts
+```
+
+The target connects to the Docker Compose MySQL on `localhost:3306`, upserts
+into `account_v2` with `INSERT ... ON DUPLICATE KEY UPDATE`, and writes the
+four access tokens to
+`tools/dev/cert/{sys-admin,org-owner-default,org-owner-e2e,env-editor,env-viewer}-token`, so it is
+safe to run repeatedly (re-run it after `make docker-compose-delete-data` or
+any time the `account_v2` rows are wiped).
+See [`hack/create-e2e-accounts/README.md`](./hack/create-e2e-accounts/README.md)
+for details and the prebuilt Docker image option.
+
 ### Create API Keys for Docker Compose
 
 ```shell
-WEB_GATEWAY_URL=web-gateway.bucketeer.io \
+WEB_GATEWAY_URL=web-gateway.bucketeer.test \
 WEB_GATEWAY_PORT=443 \
 WEB_GATEWAY_CERT_PATH=$PWD/tools/dev/cert/tls.crt \
 GATEWAY_CERT_PATH=$PWD/tools/dev/cert/tls.crt \
@@ -283,7 +384,7 @@ make create-api-key
 ```
 
 ```shell
-WEB_GATEWAY_URL=web-gateway.bucketeer.io \
+WEB_GATEWAY_URL=web-gateway.bucketeer.test \
 WEB_GATEWAY_PORT=443 \
 WEB_GATEWAY_CERT_PATH=$PWD/tools/dev/cert/tls.crt \
 SERVICE_TOKEN_PATH=$PWD/tools/dev/cert/service-token \
@@ -296,17 +397,46 @@ make create-api-key
 
 ### Run E2E Tests Against Docker Compose
 
+The tests authenticate with the four access tokens written by
+`make docker-compose-create-e2e-accounts` (run that first — see above); they no
+longer take a service token. Point the run at those token files:
+
 ```shell
-WEB_GATEWAY_URL=web-gateway.bucketeer.io \
-GATEWAY_URL=api-gateway.bucketeer.io \
+WEB_GATEWAY_URL=web-gateway.bucketeer.test \
+GATEWAY_URL=api-gateway.bucketeer.test \
 WEB_GATEWAY_PORT=443 \
 GATEWAY_PORT=443 \
 WEB_GATEWAY_CERT_PATH=$PWD/tools/dev/cert/tls.crt \
 GATEWAY_CERT_PATH=$PWD/tools/dev/cert/tls.crt \
-SERVICE_TOKEN_PATH=$PWD/tools/dev/cert/service-token \
 API_KEY_PATH=$PWD/tools/dev/cert/api_key_client \
 API_KEY_SERVER_PATH=$PWD/tools/dev/cert/api_key_server \
+SYS_ADMIN_ACCESS_TOKEN_PATH=$PWD/tools/dev/cert/sys-admin-token \
+ORG_OWNER_DEFAULT_ACCESS_TOKEN_PATH=$PWD/tools/dev/cert/org-owner-default-token \
+ORG_OWNER_E2E_ACCESS_TOKEN_PATH=$PWD/tools/dev/cert/org-owner-e2e-token \
+ENV_EDITOR_ACCESS_TOKEN_PATH=$PWD/tools/dev/cert/env-editor-token \
+ENV_VIEWER_ACCESS_TOKEN_PATH=$PWD/tools/dev/cert/env-viewer-token \
 ENVIRONMENT_ID=e2e \
 ORGANIZATION_ID=default \
 make e2e
 ```
+
+### Delete E2E data (Docker Compose)
+
+Use the target that matches your database type.
+
+For MySQL:
+```shell
+make docker-compose-delete-data
+make docker-compose-delete-mysql-data-warehouse-data
+make docker-compose-delete-redis-retry-keys
+```
+
+For Postgres:
+```shell
+make docker-compose-delete-data-postgres
+make docker-compose-delete-postgres-data-warehouse-data
+make docker-compose-delete-redis-retry-keys
+```
+
+After deleting the data, re-run `make docker-compose-create-e2e-accounts` to
+recreate the e2e accounts before running E2E again.

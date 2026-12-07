@@ -21,11 +21,9 @@ import (
 	"strconv"
 	"strings"
 
-	pb "github.com/golang/protobuf/proto" // nolint:staticcheck
 	"go.uber.org/zap"
 	"google.golang.org/grpc"
-	"google.golang.org/grpc/codes"
-	"google.golang.org/grpc/status"
+	pb "google.golang.org/protobuf/proto"
 
 	accclient "github.com/bucketeer-io/bucketeer/v2/pkg/account/client"
 	"github.com/bucketeer-io/bucketeer/v2/pkg/api/api"
@@ -34,7 +32,7 @@ import (
 	"github.com/bucketeer-io/bucketeer/v2/pkg/log"
 	"github.com/bucketeer-io/bucketeer/v2/pkg/pubsub/publisher"
 	"github.com/bucketeer-io/bucketeer/v2/pkg/role"
-	"github.com/bucketeer-io/bucketeer/v2/pkg/storage/v2/mysql"
+	"github.com/bucketeer-io/bucketeer/v2/pkg/storage/v2/database"
 	"github.com/bucketeer-io/bucketeer/v2/pkg/tag/domain"
 	tagstorage "github.com/bucketeer-io/bucketeer/v2/pkg/tag/storage"
 	accproto "github.com/bucketeer-io/bucketeer/v2/proto/account"
@@ -56,7 +54,7 @@ func WithLogger(l *zap.Logger) Option {
 }
 
 type TagService struct {
-	mysqlClient    mysql.Client
+	dbClient       database.Client
 	tagStorage     tagstorage.TagStorage
 	featureStorage ftstorage.FeatureStorage
 	accountClient  accclient.Client
@@ -66,7 +64,9 @@ type TagService struct {
 }
 
 func NewTagService(
-	mysqlClient mysql.Client,
+	dbClient database.Client,
+	tagStorage tagstorage.TagStorage,
+	featureStorage ftstorage.FeatureStorage,
 	accountClient accclient.Client,
 	publisher publisher.Publisher,
 	opts ...Option,
@@ -78,9 +78,9 @@ func NewTagService(
 		opt(dopts)
 	}
 	return &TagService{
-		mysqlClient:    mysqlClient,
-		tagStorage:     tagstorage.NewTagStorage(mysqlClient),
-		featureStorage: ftstorage.NewFeatureStorage(mysqlClient),
+		dbClient:       dbClient,
+		tagStorage:     tagStorage,
+		featureStorage: featureStorage,
 		accountClient:  accountClient,
 		publisher:      publisher,
 		opts:           dopts,
@@ -129,7 +129,7 @@ func (s *TagService) CreateTag(
 
 	var event *eventproto.Event
 	var actualTag *domain.Tag
-	err = s.mysqlClient.RunInTransactionV2(ctx, func(ctxWithTx context.Context, _ mysql.Transaction) error {
+	err = s.dbClient.RunInTransactionV2(ctx, func(ctxWithTx context.Context) error {
 		// Check if tag exists before upsert to determine if it's create or update
 		existingTag, err := s.tagStorage.GetTagByName(ctxWithTx, tag.Name, tag.EnvironmentId, tag.EntityType)
 		isCreate := err != nil && errors.Is(err, tagstorage.ErrTagNotFound)
@@ -215,12 +215,42 @@ func (s *TagService) validateCreateTagRquest(req *proto.CreateTagRequest) error 
 	return nil
 }
 
+// validateListPagination checks the page_size and cursor of a list request.
+// Both become the LIMIT and OFFSET of the list query, which the database
+// rejects when negative, so a negative page size or a cursor that is not a
+// non-negative integer is reported as an invalid argument.
+func validateListPagination(pageSize int64, cursor string) error {
+	if pageSize < 0 {
+		return statusInvalidPageSize.Err()
+	}
+	if cursor == "" {
+		return nil
+	}
+	if offset, err := strconv.Atoi(cursor); err != nil || offset < 0 {
+		return statusInvalidCursor.Err()
+	}
+	return nil
+}
+
 func (s *TagService) ListTags(
 	ctx context.Context,
 	req *proto.ListTagsRequest,
 ) (*proto.ListTagsResponse, error) {
-	inFilters := make([]*mysql.InFilter, 0)
-	filters := []*mysql.FilterV2{}
+	if err := validateListPagination(req.PageSize, req.Cursor); err != nil {
+		return nil, err
+	}
+	cursor := req.Cursor
+	if cursor == "" {
+		cursor = "0"
+	}
+	p := tagstorage.ListTagsParams{
+		EntityType:     req.EntityType,
+		SearchKeyword:  req.SearchKeyword,
+		OrderBy:        req.OrderBy,
+		OrderDirection: req.OrderDirection,
+		PageSize:       int(req.PageSize),
+		Cursor:         cursor,
+	}
 	if req.OrganizationId != "" {
 		// New console
 		editor, err := s.checkOrganizationRole(
@@ -229,21 +259,19 @@ func (s *TagService) ListTags(
 		if err != nil {
 			return nil, err
 		}
-		filters = append(filters, &mysql.FilterV2{
-			Column:   "env.organization_id",
-			Operator: mysql.OperatorEqual,
-			Value:    req.OrganizationId,
-		})
-		filterEnvironmentIDs := s.getAllowedEnvironments([]string{req.EnvironmentId}, editor)
-		values := make([]interface{}, 0)
-		for _, id := range filterEnvironmentIDs {
-			values = append(values, id)
-		}
-		if len(filterEnvironmentIDs) > 0 {
-			inFilters = append(inFilters, &mysql.InFilter{
-				Column: "tag.environment_id",
-				Values: values,
-			})
+		p.OrganizationID = req.OrganizationId
+		var hasAllowedEnvironment bool
+		p.EnvironmentIDs, hasAllowedEnvironment = s.getAllowedEnvironments([]string{req.EnvironmentId}, editor)
+		if !hasAllowedEnvironment {
+			// The member has no role in the requested environment, so there is
+			// nothing to list. The storage treats an empty environment filter as
+			// no filter, which would return every tag in the organization.
+			// The storage is not queried, so apply the order validation it
+			// would have performed to keep rejecting invalid requests.
+			if _, ok := proto.ListTagsRequest_OrderBy_name[int32(req.OrderBy)]; !ok {
+				return nil, statusInvalidOrderBy.Err()
+			}
+			return &proto.ListTagsResponse{Tags: []*proto.Tag{}, Cursor: cursor}, nil
 		}
 	} else {
 		// Current console
@@ -253,57 +281,9 @@ func (s *TagService) ListTags(
 		if err != nil {
 			return nil, err
 		}
-		filters = append(filters, &mysql.FilterV2{
-			Column:   "tag.environment_id",
-			Operator: mysql.OperatorEqual,
-			Value:    req.EnvironmentId,
-		})
+		p.EnvironmentID = req.EnvironmentId
 	}
-	var searchQuery *mysql.SearchQuery
-	if req.SearchKeyword != "" {
-		searchQuery = &mysql.SearchQuery{
-			Columns: []string{"tag.name"},
-			Keyword: req.SearchKeyword,
-		}
-	}
-	if req.EntityType != proto.Tag_UNSPECIFIED {
-		filters = append(filters, &mysql.FilterV2{
-			Column:   "tag.entity_type",
-			Operator: mysql.OperatorEqual,
-			Value:    req.EntityType,
-		})
-	}
-	orders, err := s.newListTagsOrdersMySQL(req.OrderBy, req.OrderDirection)
-	if err != nil {
-		s.logger.Error(
-			"Failed to valid list tags API. Invalid argument.",
-			log.FieldsFromIncomingContext(ctx).AddFields(
-				zap.Error(err),
-				zap.String("environmentId", req.EnvironmentId),
-			)...,
-		)
-		return nil, err
-	}
-	limit := int(req.PageSize)
-	cursor := req.Cursor
-	if cursor == "" {
-		cursor = "0"
-	}
-	offset, err := strconv.Atoi(cursor)
-	if err != nil {
-		return nil, statusInvalidCursor.Err()
-	}
-	options := &mysql.ListOptions{
-		Filters:     filters,
-		SearchQuery: searchQuery,
-		Orders:      orders,
-		Limit:       limit,
-		Offset:      offset,
-		JSONFilters: nil,
-		InFilters:   inFilters,
-		NullFilters: nil,
-	}
-	tags, nextCursor, totalCount, err := s.tagStorage.ListTags(ctx, options)
+	tags, nextCursor, totalCount, err := s.tagStorage.ListTags(ctx, p)
 	if err != nil {
 		s.logger.Error(
 			"Failed to list tags",
@@ -312,6 +292,9 @@ func (s *TagService) ListTags(
 				zap.String("environmentId", req.EnvironmentId),
 			)...,
 		)
+		if errors.Is(err, tagstorage.ErrInvalidListTagsOrderBy) {
+			return nil, statusInvalidOrderBy.Err()
+		}
 		return nil, s.reportInternalServerError(ctx, err, req.EnvironmentId)
 	}
 	return &proto.ListTagsResponse{
@@ -331,7 +314,7 @@ func (s *TagService) DeleteTag(
 	if err != nil {
 		return nil, err
 	}
-	if err := s.validateDeleteTagRquest(req); err != nil {
+	if err := s.validateDeleteTagRequest(req); err != nil {
 		s.logger.Error(
 			"Failed to delete a tag",
 			log.FieldsFromIncomingContext(ctx).AddFields(
@@ -343,7 +326,7 @@ func (s *TagService) DeleteTag(
 		return nil, err
 	}
 	var tag *domain.Tag
-	err = s.mysqlClient.RunInTransactionV2(ctx, func(ctxWithTx context.Context, _ mysql.Transaction) error {
+	err = s.dbClient.RunInTransactionV2(ctx, func(ctxWithTx context.Context) error {
 		tagDB, err := s.tagStorage.GetTag(ctxWithTx, req.Id, req.EnvironmentId)
 		if err != nil {
 			s.logger.Error(
@@ -382,9 +365,17 @@ func (s *TagService) DeleteTag(
 		}
 
 		// Delete it from DB
-		return s.tagStorage.DeleteTag(ctxWithTx, req.Id)
+		return s.tagStorage.DeleteTag(ctxWithTx, req.Id, req.EnvironmentId)
 	})
 	if err != nil {
+		s.logger.Error(
+			"Failed to delete tag",
+			log.FieldsFromIncomingContext(ctx).AddFields(
+				zap.Error(err),
+				zap.String("environmentId", req.EnvironmentId),
+				zap.Any("id", req.Id),
+			)...,
+		)
 		if errors.Is(err, statusTagInUsed.Err()) {
 			return nil, statusTagInUsed.Err()
 		}
@@ -417,21 +408,8 @@ func (s *TagService) listFeaturesFromEnvironment(
 	ctx context.Context,
 	environmentID string,
 ) ([]*feature.Feature, error) {
-	features, _, _, err := s.featureStorage.ListFeatures(ctx, &mysql.ListOptions{
-		Filters: []*mysql.FilterV2{
-			{
-				Column:   "feature.environment_id",
-				Operator: mysql.OperatorEqual,
-				Value:    environmentID,
-			},
-		},
-		Orders:      nil,
-		JSONFilters: nil,
-		NullFilters: nil,
-		InFilters:   nil,
-		SearchQuery: nil,
-		Limit:       mysql.QueryNoLimit,
-		Offset:      mysql.QueryNoOffset,
+	features, _, _, err := s.featureStorage.ListFeatures(ctx, ftstorage.ListFeaturesParams{
+		EnvironmentID: environmentID,
 	})
 	if err != nil {
 		s.logger.Error(
@@ -446,7 +424,7 @@ func (s *TagService) listFeaturesFromEnvironment(
 	return features, nil
 }
 
-func (s *TagService) validateDeleteTagRquest(req *proto.DeleteTagRequest) error {
+func (s *TagService) validateDeleteTagRequest(req *proto.DeleteTagRequest) error {
 	if req.Id == "" {
 		return statusNameRequired.Err()
 	}
@@ -458,7 +436,7 @@ func (s *TagService) checkEnvironmentRole(
 	requiredRole accproto.AccountV2_Role_Environment,
 	environmentId string,
 ) (*eventproto.Editor, error) {
-	editor, err := role.CheckEnvironmentRole(
+	return role.CheckEnvironmentRoleWithLog(
 		ctx,
 		requiredRole,
 		environmentId,
@@ -471,39 +449,12 @@ func (s *TagService) checkEnvironmentRole(
 				return nil, err
 			}
 			return resp.Account, nil
-		})
-	if err != nil {
-		switch status.Code(err) {
-		case codes.Unauthenticated:
-			s.logger.Error(
-				"Unauthenticated",
-				log.FieldsFromIncomingContext(ctx).AddFields(
-					zap.Error(err),
-					zap.String("environmentId", environmentId),
-				)...,
-			)
-			return nil, statusUnauthenticated.Err()
-		case codes.PermissionDenied:
-			s.logger.Error(
-				"Permission denied",
-				log.FieldsFromIncomingContext(ctx).AddFields(
-					zap.Error(err),
-					zap.String("environmentId", environmentId),
-				)...,
-			)
-			return nil, statusPermissionDenied.Err()
-		default:
-			s.logger.Error(
-				"Failed to check role",
-				log.FieldsFromIncomingContext(ctx).AddFields(
-					zap.Error(err),
-					zap.String("environmentId", environmentId),
-				)...,
-			)
-			return nil, api.NewGRPCStatus(err).Err()
-		}
-	}
-	return editor, nil
+		},
+		s.logger,
+		statusUnauthenticated.Err(),
+		statusPermissionDenied.Err(),
+		func(err error) error { return api.NewGRPCStatus(err).Err() },
+	)
 }
 
 func (s *TagService) checkOrganizationRole(
@@ -511,103 +462,55 @@ func (s *TagService) checkOrganizationRole(
 	requiredRole accproto.AccountV2_Role_Organization,
 	organizationID string,
 ) (*eventproto.Editor, error) {
-	editor, err := role.CheckOrganizationRole(ctx, requiredRole, func(
-		email string,
-	) (*accproto.GetAccountV2Response, error) {
-		resp, err := s.accountClient.GetAccountV2(ctx, &accproto.GetAccountV2Request{
-			Email:          email,
-			OrganizationId: organizationID,
-		})
-		if err != nil {
-			return nil, err
-		}
-		return resp, nil
-	})
-	if err != nil {
-		switch status.Code(err) {
-		case codes.Unauthenticated:
-			s.logger.Error(
-				"Unauthenticated",
-				log.FieldsFromIncomingContext(ctx).AddFields(
-					zap.Error(err),
-					zap.String("organizationID", organizationID),
-				)...,
-			)
-			return nil, statusUnauthenticated.Err()
-		case codes.PermissionDenied:
-			s.logger.Error(
-				"Permission denied",
-				log.FieldsFromIncomingContext(ctx).AddFields(
-					zap.Error(err),
-					zap.String("organizationID", organizationID),
-				)...,
-			)
-			return nil, statusPermissionDenied.Err()
-		default:
-			s.logger.Error(
-				"Failed to check role",
-				log.FieldsFromIncomingContext(ctx).AddFields(
-					zap.Error(err),
-					zap.String("organizationID", organizationID),
-				)...,
-			)
-			return nil, api.NewGRPCStatus(err).Err()
-		}
-	}
-	return editor, nil
+	return role.CheckOrganizationRoleWithLog(
+		ctx,
+		requiredRole,
+		organizationID,
+		func(email string) (*accproto.GetAccountV2Response, error) {
+			resp, err := s.accountClient.GetAccountV2(ctx, &accproto.GetAccountV2Request{
+				Email:          email,
+				OrganizationId: organizationID,
+			})
+			if err != nil {
+				return nil, err
+			}
+			return resp, nil
+		},
+		s.logger,
+		statusUnauthenticated.Err(),
+		statusPermissionDenied.Err(),
+		func(err error) error { return api.NewGRPCStatus(err).Err() },
+	)
 }
 
+// getAllowedEnvironments returns the environment IDs a list request is scoped
+// to. Admins and owners are not restricted, so the requested IDs are returned
+// as they are and an empty result means no environment filter. Members only
+// get the requested environments they have a role in, or all of their
+// environments when none is requested. The second value is false when a
+// member has no role in any of the requested environments: the empty filter
+// must then not be passed to the storage, which would treat it as no filter.
 func (s *TagService) getAllowedEnvironments(
 	reqEnvironmentIDs []string,
 	editor *eventproto.Editor,
-) []string {
+) ([]string, bool) {
 	filterEnvironmentIDs := make([]string, 0)
 	if editor.OrganizationRole == accproto.AccountV2_Role_Organization_MEMBER {
 		// only show API keys in allowed environments for member.
 		if len(reqEnvironmentIDs) > 0 {
 			for _, id := range reqEnvironmentIDs {
-				for _, e := range editor.EnvironmentRoles {
-					if e.EnvironmentId == id {
-						filterEnvironmentIDs = append(filterEnvironmentIDs, id)
-						break
-					}
+				if role.HasEnvironmentAccess(editor, id) {
+					filterEnvironmentIDs = append(filterEnvironmentIDs, id)
 				}
 			}
 		} else {
-			for _, e := range editor.EnvironmentRoles {
-				filterEnvironmentIDs = append(filterEnvironmentIDs, e.EnvironmentId)
-			}
+			filterEnvironmentIDs = append(filterEnvironmentIDs, role.AccessibleEnvironmentIDs(editor)...)
 		}
-	} else {
-		// if the user is an admin or owner, no need to filter environments.
-		filterEnvironmentIDs = append(filterEnvironmentIDs, reqEnvironmentIDs...)
+		return filterEnvironmentIDs, len(filterEnvironmentIDs) > 0
 	}
-	return filterEnvironmentIDs
-}
-
-func (s *TagService) newListTagsOrdersMySQL(
-	orderBy proto.ListTagsRequest_OrderBy,
-	orderDirection proto.ListTagsRequest_OrderDirection,
-) ([]*mysql.Order, error) {
-	var column string
-	switch orderBy {
-	case proto.ListTagsRequest_DEFAULT,
-		proto.ListTagsRequest_NAME:
-		column = "tag.name"
-	case proto.ListTagsRequest_CREATED_AT:
-		column = "tag.created_at"
-	case proto.ListTagsRequest_UPDATED_AT:
-		column = "tag.updated_at"
-	case proto.ListTagsRequest_ENTITY_TYPE:
-		column = "tag.entity_type"
-	default:
-		return nil, statusInvalidOrderBy.Err()
-	}
-	direction := mysql.OrderDirectionAsc
-	if orderDirection == proto.ListTagsRequest_DESC {
-		direction = mysql.OrderDirectionDesc
-	}
-	return []*mysql.Order{mysql.NewOrder(column, direction)}, nil
+	// if the user is an admin or owner, no need to filter environments.
+	filterEnvironmentIDs = append(filterEnvironmentIDs, reqEnvironmentIDs...)
+	return filterEnvironmentIDs, true
 }
 
 func (s *TagService) reportInternalServerError(

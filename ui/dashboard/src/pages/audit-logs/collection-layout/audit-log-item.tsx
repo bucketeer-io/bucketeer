@@ -7,7 +7,7 @@ import {
   useRef,
   useState
 } from 'react';
-import { useParams } from 'react-router-dom';
+import { useLocation, useParams } from 'react-router';
 import { getCurrentEnvironment, useAuth } from 'auth';
 import { urls } from 'configs';
 import {
@@ -27,7 +27,11 @@ import { Tooltip } from 'components/tooltip';
 import DateTooltip from 'elements/date-tooltip';
 import { useAuditLogDataPatterns } from '../../../hooks/use-audit-log-data-patterns';
 import { AuditLogTab } from '../types';
-import { getActionText } from '../utils';
+import {
+  getActionText,
+  resolveAuditLogEntityId,
+  resolveAuditLogEntityName
+} from '../utils';
 import AuditLogAvatar from './audit-log-avatar';
 import AuditLogTitle from './audit-log-title';
 import AuditLogJSONCompare from './json-compare';
@@ -52,6 +56,7 @@ const AuditLogItem = memo(
     const { consoleAccount } = useAuth();
     const currentEnvironment = getCurrentEnvironment(consoleAccount!);
     const params = useParams();
+    const location = useLocation();
 
     const [currentTab, setCurrentTab] = useState<AuditLogTab>(
       AuditLogTab.CHANGES
@@ -104,15 +109,16 @@ const AuditLogItem = memo(
       (id: string) => {
         const flagId = params?.flagId;
 
+        // Keep the active filters: the details scope is derived from entityType.
         copyToClipBoard(
-          `${urls.ORIGIN_URL}${currentEnvironment.urlCode}${flagId ? `${PAGE_PATH_FEATURES}/${flagId}${PAGE_PATH_FEATURE_HISTORY}` : '/audit-logs'}/${id}`
+          `${urls.ORIGIN_URL}${currentEnvironment.urlCode}${flagId ? `${PAGE_PATH_FEATURES}/${flagId}${PAGE_PATH_FEATURE_HISTORY}` : '/audit-logs'}/${id}${location.search}`
         );
 
         notify({
           message: t('message:copied')
         });
       },
-      [currentEnvironment, params]
+      [currentEnvironment, params, location.search]
     );
 
     const handleOnExpandAuditLog = useCallback(
@@ -136,7 +142,7 @@ const AuditLogItem = memo(
           'flex flex-col w-full p-3 bg-white shadow-card rounded-lg h-[73px] min-h-[73px] transition-all duration-100',
           {
             'h-fit min-h-[179px]': isExpanded && isHaveEntityData,
-            'h-fit': !!options.comment
+            'h-fit': !!options?.comment
           }
         )}
       >
@@ -156,11 +162,13 @@ const AuditLogItem = memo(
             >
               <AuditLogTitle
                 isHaveEntityData={isHaveEntityData}
-                entityId={parsedEntityData?.id}
+                entityId={resolveAuditLogEntityId(auditLog, parsedEntityData)}
                 action={getActionText(type, isLanguageJapanese)}
-                entityName={
-                  parsedEntityData?.name || parsedEntityData?.feature_name || ''
-                }
+                entityName={resolveAuditLogEntityName(
+                  auditLog,
+                  parsedEntityData
+                )}
+                type={type}
                 entityType={entityType}
                 urlCode={currentEnvironment.urlCode}
                 username={editor.name || editor.email}
@@ -216,10 +224,10 @@ const AuditLogItem = memo(
             </div>
           )}
         </div>
-        {options.comment && (
+        {!!options?.comment && (
           <div className="pt-3 cursor-pointer" onClick={onClick}>
             <div className="flex items-center w-full p-3 bg-gray-100 rounded typo-para-small text-gray-600 break-all border-l-4 border-gray-500">
-              {options.comment}
+              {options?.comment}
             </div>
           </div>
         )}

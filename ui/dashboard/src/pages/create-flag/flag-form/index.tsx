@@ -1,16 +1,15 @@
 import { useCallback } from 'react';
 import { FormProvider, SubmitHandler, useForm } from 'react-hook-form';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate } from 'react-router';
 import { featureCreator } from '@api/features';
 import { yupResolver } from '@hookform/resolvers/yup';
-import { invalidateFeatures } from '@queries/features';
-import { invalidateTags, useQueryTags } from '@queries/tags';
-import { useQueryClient } from '@tanstack/react-query';
+import { useQueryTags } from '@queries/tags';
 import { getCurrentEnvironment, useAuth } from 'auth';
 import {
   PAGE_PATH_FEATURE_TARGETING,
   PAGE_PATH_FEATURES
 } from 'constants/routing';
+import { WALKTHROUGH_TARGETS } from 'constants/walkthrough';
 import { useToast } from 'hooks';
 import useFormSchema from 'hooks/use-form-schema';
 import { useUnsavedLeavePage } from 'hooks/use-unsaved-leave-page';
@@ -44,7 +43,6 @@ const FlagForm = () => {
   const { consoleAccount } = useAuth();
   const currentEnvironment = getCurrentEnvironment(consoleAccount!);
 
-  const queryClient = useQueryClient();
   const { t } = useTranslation(['common', 'form', 'message']);
   const { notify, errorNotify } = useToast();
   const navigate = useNavigate();
@@ -120,8 +118,6 @@ const FlagForm = () => {
             action: t('created')
           })
         });
-        invalidateFeatures(queryClient);
-        invalidateTags(queryClient);
         navigate(
           `/${currentEnvironment.urlCode}${PAGE_PATH_FEATURES}/${resp.feature.id}${PAGE_PATH_FEATURE_TARGETING}`
         );
@@ -153,6 +149,7 @@ const FlagForm = () => {
               type="submit"
               disabled={!isDirty || !isValid}
               loading={isSubmitting}
+              data-tour={WALKTHROUGH_TARGETS.SUBMIT_FLAG_BUTTON}
             >
               {t(`create-flag`)}
             </Button>

@@ -7,19 +7,49 @@ env:
   project:
   gcpEnabled: true
   profile: true
-  database:
+  # Database configuration
+  operationalDatabase:
+    type: "mysql"
     mysql:
       user:
+      # Rendered into a chart-managed Secret and injected through secretKeyRef.
       pass:
+      # Existing Secret to read the password from instead of `pass`, and the
+      # user name when `user` is empty. Leave empty to inherit
+      # global.operationalDatabase.mysql.
+      existingSecret:
+      existingSecretKey:
+      existingSecretUserKey:
       host:
-      port:
-      dbName:
+      port: 3306
+      name:
+    postgres:
+      user:
+      # Rendered into a chart-managed Secret and injected through secretKeyRef.
+      pass:
+      # Existing Secret to read the password from instead of `pass`, and the
+      # user name when `user` is empty. Leave empty to inherit
+      # global.operationalDatabase.postgres.
+      existingSecret:
+      existingSecretKey:
+      existingSecretUserKey:
+      host:
+      port: 5432
+      name:
+      sslMode:
+      sslRootCert:
+      sslCert:
+      sslKey:
   enablePprof: false
   pprofAddr: 127.0.0.1:6060
   pubsubEmulatorHost:
   goalTopic:
   evaluationTopic:
-  userTopic:
+  # Dedicated topics for the events linked to experiments and auto ops rules. Empty disables them.
+  evaluationDWHTopic:
+  evaluationOPSTopic:
+  goalDWHTopic:
+  goalOPSTopic:
   metricsTopic:
   publishNumGoroutines: 200
   publishTimeout: 1m
@@ -27,13 +57,46 @@ env:
   pubSubRedisAddr:
   pubSubRedisPoolSize:
   pubSubRedisMinIdle:
+  pubSubRedisMode: auto
   redis:
     serverName:
     poolMaxIdle: 25
     poolMaxActive: 25
     addr:
+    mode: auto
+    db: 0
+    tlsEnabled: false
+    tlsCACert: ""
+    tlsCert: ""
+    tlsKey: ""
+    tlsInsecureSkipVerify: false
   oldestEventTimestamp:
   furthestEventTimestamp:
+  # Grace window applied to the diff filters for:
+  #   - GetFeatureFlags: UpdatedAt >= RequestedAt - grace
+  #   - GetEvaluations: UpdatedAt > evaluatedAt - grace
+  # Re-includes recently updated flags that the previous diff response may
+  # have missed due to L2 cache propagation lag under rapid back-to-back
+  # updates (partial-diff trap). Leave unset to use the server default
+  # (10m). Increase if SDK pods continue to observe stale flags; decrease
+  # to reduce diff response size.
+  featureFlagDiffGracePeriod:
+  # Bounded worker pool for processing metrics events. Leave unset to use
+  # the Go defaults (4 workers, 4096-batch buffered queue). Increase
+  # metricsWorkers if bucketeer_gateway_api_metrics_overflow_total is
+  # sustained > 0; increase metricsQueueSize if
+  # bucketeer_gateway_api_metrics_queue_depth approaches capacity during bursts.
+  metricsWorkers:
+  metricsQueueSize:
+  # Topic on which the subscriber service announces L2 cache refreshes.
+  # Each api pod subscribes to this topic and evicts its L1 (in-memory)
+  # cache entries on each announcement. Both supported PubSub backends
+  # (Google Pub/Sub and Redis Streams) auto-create the topic on first
+  # publish, so no pre-provisioning step is required.
+  cacheInvalidationTopic:
+  sseHeartbeatInterval: 25s
+  sseMaxConnections: 10000
+  sseReadinessThreshold: 0.95
   logLevel: info
   grpcGatewayPort: 9089
   port: 9090
@@ -43,9 +106,10 @@ env:
   pushService: localhost:9001
   codeRefService: localhost:9001
   auditLogService: localhost:9001
+  autoOpsService: localhost:9001
   tagService: localhost:9001
   teamService: localhost:9001
-  notificationService: localhost:9001
+  subscriptionService: localhost:9001
   experimentService: localhost:9001
   eventCounterService: localhost:9001
   environmentService: localhost:9001
@@ -68,6 +132,10 @@ hpa:
   metrics:
     cpu:
       targetAverageUtilization:
+    sseConnections:
+      enabled:
+      metricName: bucketeer_gateway_sse_active_connections_per_pod
+      targetAverageValue:
 tls:
   bucketeerJP:
     secrets:
@@ -89,14 +157,31 @@ envoy:
     maxPendingRequests: 3500
     maxRequests: 3500
     maxConnections: 3500
+  sseCircuitBreaker:
+    maxRequests: 20000
+    maxConnections: 20000
+    # Allow pending requests during H2 connection establishment.
+    # 0 rejects the very first request burst before the upstream
+    # connection is ready, causing 503 overflow on every fresh pod.
+    maxPendingRequests: 100
 service:
   type: ClusterIP
   externalPort: 9000
+sse:
+  backendConfig:
+    timeoutSec: 86400
 ingress:
   name: api
   host:
   staticIPName:
   rulePaths:
+    - path: /v1/gateway/stream_evaluations
+      pathType: ImplementationSpecific
+      backend:
+        service:
+          name: api-sse
+          port:
+            number: 9000
     - pathType: ImplementationSpecific
       backend:
         service:
@@ -127,12 +212,18 @@ gcpMultiCluster:
   enabled: false
   service:
     name: api-multi-cluster-service
+  sseService:
+    name: api-sse-multi-cluster-service
   ingress:
     name: api-multi-cluster-ingress
     host:
     staticIPName:
     secretName:
     rulePaths:
+      - path: /v1/gateway/stream_evaluations
+        backend:
+          serviceName: api-sse-multi-cluster-service
+          servicePort: 9000
       - path: /
         backend:
           serviceName: api-multi-cluster-service

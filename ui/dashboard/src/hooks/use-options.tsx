@@ -1,4 +1,5 @@
 import { useMemo } from 'react';
+import { ALL } from 'constants/insight';
 import { getLanguage, i18n } from 'i18n';
 import { FeatureRuleClauseOperator } from '@types';
 import {
@@ -10,6 +11,7 @@ import {
 } from '@icons';
 import { RuleClauseType } from 'pages/feature-flag-details/targeting/types';
 import { StatusFilterType } from 'pages/feature-flags/types';
+import { DropdownOption } from 'components/dropdown';
 
 export interface FilterOption {
   value: string | number | undefined;
@@ -27,6 +29,8 @@ export enum FilterTypes {
   ROLE = 'organizationRole',
   STATUSES = 'statuses',
   HAS_RULE = 'hasFeatureFlagAsRule',
+  HAS_ACTIVE_AUTO_OPS = 'hasActiveAutoOps',
+  HAS_FINISHED_AUTO_OPS = 'hasFinishedAutoOps',
   IN_USE = 'in-use',
   NOT_IN_USE = 'not-in-use',
   TEAMS = 'teams',
@@ -106,6 +110,16 @@ const useOptions = () => {
       {
         value: FilterTypes.HAS_RULE,
         label: translation('has-flag-as-rule'),
+        filterValue: ''
+      },
+      {
+        value: FilterTypes.HAS_ACTIVE_AUTO_OPS,
+        label: translation('has-active-auto-ops'),
+        filterValue: ''
+      },
+      {
+        value: FilterTypes.HAS_FINISHED_AUTO_OPS,
+        label: translation('has-finished-auto-ops'),
         filterValue: ''
       },
       {
@@ -325,6 +339,20 @@ const useOptions = () => {
     [language]
   );
 
+  const notificationSortOptions = useMemo(
+    () => [
+      {
+        label: translation('sort-by-newest'),
+        value: 'newest'
+      },
+      {
+        label: translation('sort-by-oldest'),
+        value: 'oldest'
+      }
+    ],
+    [language]
+  );
+
   const environmentRoleOptions = useMemo(
     () => [
       {
@@ -515,6 +543,43 @@ const useOptions = () => {
     [language, filterEnabledOptions]
   );
 
+  const sourceIdOptions: DropdownOption[] = useMemo(
+    () => [
+      { label: translation('insights.all-sdks'), value: ALL },
+      { label: 'Android', value: 'ANDROID' },
+      { label: 'iOS', value: 'IOS' },
+      { label: 'Web', value: 'WEB' },
+      { label: 'Go Server', value: 'GO_SERVER' },
+      { label: 'Node Server', value: 'NODE_SERVER' },
+      { label: 'JavaScript', value: 'JAVASCRIPT' },
+      { label: 'Flutter', value: 'FLUTTER' },
+      { label: 'React', value: 'REACT' },
+      { label: 'React Native', value: 'REACT_NATIVE' },
+      { label: 'OpenFeature Kotlin', value: 'OPEN_FEATURE_KOTLIN' },
+      { label: 'OpenFeature Swift', value: 'OPEN_FEATURE_SWIFT' },
+      { label: 'OpenFeature JavaScript', value: 'OPEN_FEATURE_JAVASCRIPT' },
+      { label: 'OpenFeature Go', value: 'OPEN_FEATURE_GO' },
+      { label: 'OpenFeature Node', value: 'OPEN_FEATURE_NODE' },
+      { label: 'OpenFeature React', value: 'OPEN_FEATURE_REACT' },
+      { label: 'OpenFeature React Native', value: 'OPEN_FEATURE_REACT_NATIVE' },
+      { label: 'Unknown', value: 'UNKNOWN' }
+    ],
+    [language]
+  );
+
+  const apiIdOptions: DropdownOption[] = useMemo(
+    () => [
+      { label: translation('insights.all-apis'), value: ALL },
+      { label: 'GetEvaluation', value: 'GET_EVALUATION' },
+      { label: 'GetEvaluations', value: 'GET_EVALUATIONS' },
+      { label: 'RegisterEvents', value: 'REGISTER_EVENTS' },
+      { label: 'GetFeatureFlags', value: 'GET_FEATURE_FLAGS' },
+      { label: 'GetSegmentUsers', value: 'GET_SEGMENT_USERS' },
+      { label: 'SdkGetVariation', value: 'SDK_GET_VARIATION' }
+    ],
+    [language]
+  );
+
   return {
     filterEnabledOptions,
     filterStatusOptions,
@@ -531,6 +596,7 @@ const useOptions = () => {
     organizationRoles,
     flagSortByOptions,
     flagSortDirectionOptions,
+    notificationSortOptions,
     environmentRoleOptions,
     situationOptions,
     conditionerCompareOptions,
@@ -538,7 +604,9 @@ const useOptions = () => {
     apiKeyOptions,
     environmentEnabledFilterOptions,
     splitExperimentOptions,
-    audienceTrafficOptions
+    audienceTrafficOptions,
+    apiIdOptions,
+    sourceIdOptions
   };
 };
 

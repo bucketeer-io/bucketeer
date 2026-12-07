@@ -15,6 +15,7 @@
 package server
 
 import (
+	"errors"
 	"io/fs"
 	"net/http"
 	"os"
@@ -31,24 +32,38 @@ type spaFileSystem struct {
 }
 
 // Open method for spaFileSystem
-func (fs *spaFileSystem) Open(name string) (http.File, error) {
+func (sfs *spaFileSystem) Open(name string) (http.File, error) {
 	// First try with original path
-	f, err := fs.root.Open(name)
+	f, err := sfs.root.Open(name)
+	if errors.Is(err, fs.ErrInvalid) {
+		// embed.FS rejects invalid UTF-8 paths with ErrInvalid; http.FileServer maps
+		// that to 500. Treat as missing so clients get 404 instead.
+		return nil, fs.ErrNotExist
+	}
+	if err == nil {
+		return f, nil
+	}
 	if !os.IsNotExist(err) {
-		return f, err
+		return nil, err
 	}
 
 	// If file not found and we have a prefix, try stripping it
-	if fs.prefix != "" && strings.HasPrefix(name, fs.prefix) {
-		strippedName := strings.TrimPrefix(name, fs.prefix)
-		f, err = fs.root.Open(strippedName)
+	if sfs.prefix != "" && strings.HasPrefix(name, sfs.prefix) {
+		strippedName := strings.TrimPrefix(name, sfs.prefix)
+		f, err = sfs.root.Open(strippedName)
+		if errors.Is(err, fs.ErrInvalid) {
+			return nil, fs.ErrNotExist
+		}
+		if err == nil {
+			return f, nil
+		}
 		if !os.IsNotExist(err) {
-			return f, err
+			return nil, err
 		}
 	}
 
 	// If still not found, return index.html
-	return fs.root.Open("index.html")
+	return sfs.root.Open("index.html")
 }
 
 // fontCacheHandler adds cache headers for font files
@@ -68,14 +83,41 @@ func isFontFile(path string) bool {
 	return ext == ".woff2" || ext == ".woff" || ext == ".ttf" || ext == ".otf"
 }
 
+// fileOnlyFileSystem wraps an http.FileSystem and reports directories as
+// missing, so http.FileServer responds with 404 instead of rendering a
+// directory listing.
+type fileOnlyFileSystem struct {
+	root http.FileSystem
+}
+
+// Open method for fileOnlyFileSystem
+func (ffs *fileOnlyFileSystem) Open(name string) (http.File, error) {
+	f, err := ffs.root.Open(name)
+	if err != nil {
+		return nil, err
+	}
+	stat, err := f.Stat()
+	if err != nil {
+		f.Close()
+		return nil, err
+	}
+	if stat.IsDir() {
+		f.Close()
+		return nil, fs.ErrNotExist
+	}
+	return f, nil
+}
+
 // compressedFileServer serves pre-compressed Brotli/Gzip assets when available.
+// Only regular files are served; directory paths respond with 404.
 func compressedFileServer(root http.FileSystem) http.Handler {
+	files := &fileOnlyFileSystem{root: root}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		path := r.URL.Path
 		ae := r.Header.Get("Accept-Encoding")
 		// Brotli
 		if strings.Contains(ae, "br") {
-			if f, err := root.Open(path + ".br"); err == nil {
+			if f, err := files.Open(path + ".br"); err == nil {
 				defer f.Close()
 				w.Header().Set("Content-Encoding", "br")
 				w.Header().Set("Vary", "Accept-Encoding")
@@ -85,7 +127,7 @@ func compressedFileServer(root http.FileSystem) http.Handler {
 		}
 		// Gzip
 		if strings.Contains(ae, "gzip") {
-			if f, err := root.Open(path + ".gz"); err == nil {
+			if f, err := files.Open(path + ".gz"); err == nil {
 				defer f.Close()
 				w.Header().Set("Content-Encoding", "gzip")
 				w.Header().Set("Vary", "Accept-Encoding")
@@ -94,7 +136,7 @@ func compressedFileServer(root http.FileSystem) http.Handler {
 			}
 		}
 		// Fallback
-		http.FileServer(root).ServeHTTP(w, r)
+		http.FileServer(files).ServeHTTP(w, r)
 	})
 }
 

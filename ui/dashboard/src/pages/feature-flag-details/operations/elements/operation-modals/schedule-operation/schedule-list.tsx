@@ -2,10 +2,10 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useFieldArray, useFormContext } from 'react-hook-form';
 import dayjs from 'dayjs';
 import { useTranslation } from 'i18n';
-import { AutoOpsRule, Rollout } from '@types';
+import { Rollout } from '@types';
 import { cn } from 'utils/style';
 import { IconInfoFilled, IconPlus, IconTrash, IconWatch } from '@icons';
-import { DateTimeClauseListType } from 'pages/feature-flag-details/operations/form-schema';
+import { ScheduleOperationFormType } from 'pages/feature-flag-details/operations/form-schema';
 import { ActionTypeMap } from 'pages/feature-flag-details/operations/types';
 import { createDatetimeClausesList } from 'pages/feature-flag-details/operations/utils';
 import Button from 'components/button';
@@ -25,21 +25,20 @@ const WarningMessage = ({ description }: { description: string }) => {
 
 const ScheduleList = ({
   isCreate,
-  isFinishedTab,
-  rollouts,
-  selectedData
+  isDisabled,
+  rollouts
 }: {
   isCreate: boolean;
-  isFinishedTab: boolean;
+  isDisabled: boolean;
   rollouts: Rollout[];
-  selectedData?: AutoOpsRule;
 }) => {
   const { t } = useTranslation(['form', 'common']);
   const [conflictWithRolloutIndexes, setConflictWithRolloutIndexes] = useState<
     number[]
   >([]);
 
-  const { control, watch, trigger } = useFormContext<DateTimeClauseListType>();
+  const { control, watch, trigger } =
+    useFormContext<ScheduleOperationFormType>();
 
   const {
     fields: scheduleData,
@@ -80,11 +79,9 @@ const ScheduleList = ({
 
   const isDisabledField = useCallback(
     (wasPassed?: boolean) => {
-      return (
-        (isFinishedTab && !!selectedData) || (!isCreate ? !!wasPassed : false)
-      );
+      return isDisabled || (!isCreate ? !!wasPassed : false);
     },
-    [isFinishedTab, isCreate, selectedData]
+    [isDisabled, isCreate]
   );
 
   useEffect(() => {
@@ -257,7 +254,7 @@ const ScheduleList = ({
         type="button"
         variant={'text'}
         className="flex items-center h-6 self-start p-0"
-        disabled={isFinishedTab && !!selectedData}
+        disabled={isDisabled}
         onClick={handleAddDate}
       >
         <Icon icon={IconPlus} size="md" className="flex-center" />

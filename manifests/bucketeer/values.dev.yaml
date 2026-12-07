@@ -3,7 +3,7 @@ global:
     tag: localenv
     imagePullSecrets:
 
-  # Global data warehouse configuration for development
+      # Global data warehouse configuration for development
   dataWarehouse:
     # Data warehouse type configuration
     # Supported types: bigquery, mysql, postgres
@@ -33,6 +33,37 @@ global:
       user: "bucketeer"
       password: "bucketeer"
       database: "bucketeer"
+      sslMode: "verify-full"
+      sslRootCert: "/usr/local/certs/postgres/tls.crt"
+      sslCert: ""
+      sslKey: ""
+
+  # Global primary database configuration
+  # Set type to "mysql" or "postgres"
+  # (Postgres support is in development)
+  operationalDatabase:
+    type: mysql
+    mysql:
+      user: "bucketeer"
+      pass: "bucketeer"
+      host: "localenv-mysql-headless.default.svc.cluster.local"
+      port: 3306
+      name: "bucketeer"
+      openConns: 50
+    postgres:
+      user: "bucketeer"
+      pass: "bucketeer"
+      host: "localenv-postgresql-headless.default.svc.cluster.local"
+      port: 5432
+      name: "bucketeer"
+      openConns: 50
+      # The local PostgreSQL serves TLS with the tools/dev/cert certificate,
+      # which is its own CA.
+      sslMode: "verify-full"
+      sslRootCert: "/usr/local/certs/postgres/tls.crt"
+      sslCert: ""
+      sslKey: ""
+      sslSecretName: "bucketeer-postgres-cert"
 
   pubsub:
     type: redis-stream # Options: redis-stream, google
@@ -43,7 +74,9 @@ global:
       poolSize: 25
       minIdle: 25
       partitionCount: 16 # Must match between publisher (API) and subscriber
+      streamMaxLen: 10000
       idleTime: 60
+      mode: auto
     emulatorHost: localenv-pubsub.default.svc.cluster.local:8089
     # Google Cloud project ID when type is google
     project: bucketeer-dev
@@ -71,6 +104,8 @@ global:
 
 migration:
   image:
+    # For MySQL migrations, use repository ghcr.io/bucketeer-io/bucketeer-migration-mysql.
+    # For PostgreSQL migrations, use repository ghcr.io/bucketeer-io/bucketeer-migration-postgres.
     repository: ghcr.io/bucketeer-io/bucketeer-migration
     tag: localenv
 
@@ -81,11 +116,22 @@ migration:
 
   # URL to access the DB to do the migration
   # E.g. mysql://user:password@host:port/db_name
-  dbUrl: mysql://root:bucketeer@localenv-mysql.default.svc:3306/bucketeer
+  # The URL holds the database password, so it is not written in this file.
+  # The migration job reads it from the Secret below, which
+  # `make deploy-bucketeer` creates from the password of the local database
+  # (`make -C tools/dev migration-db-url-secret`).
+  existingSecret: bucketeer-migration-db-url
 
+  # mysql
   # The migration baseline
   # First revision
   dbBaseline: "20240626022133"
+  # postgres
+  # Uncomment the following line to use PostgreSQL instead of MySQL, and set migration.image.repository
+  # to ghcr.io/bucketeer-io/bucketeer-migration-postgres (image built from migration/Dockerfile.postgres).
+  # The Secret above follows global.operationalDatabase.type, so the URL needs no change here.
+  # URL format: postgres://user:password@host:port/db_name?sslmode=disable
+  # dbBaseline: "20260226174000"
 
 web:
   env:
@@ -101,42 +147,57 @@ web:
     pubSubRedisAddr: ${global.pubsub.redis.addr}
     pubSubRedisPoolSize: ${global.pubsub.redis.poolSize}
     pubSubRedisMinIdle: ${global.pubsub.redis.minIdle}
+    pubSubRedisMode: ${global.pubsub.redis.mode}
     pubsubEmulatorHost: ${global.pubsub.emulatorHost}
-    mysqlUser: bucketeer
-    mysqlPass: bucketeer
-    mysqlHost: localenv-mysql-headless.default.svc.cluster.local
-    mysqlPort: 3306
-    mysqlDbName: bucketeer
+    operationalDatabase:
+      # this will be injected from global config
+      type: ""
+      mysql:
+        user: "bucketeer"
+        pass: "bucketeer"
+        host: "localenv-mysql-headless.default.svc.cluster.local"
+        port: 3306
+        name: "bucketeer"
+      postgres:
+        user: "bucketeer"
+        pass: "bucketeer"
+        host: "localenv-postgresql-headless.default.svc.cluster.local"
+        port: 5432
+        name: "bucketeer"
     persistentRedis:
       serverName: backend
       addr: localenv-redis-headless.default.svc.cluster.local:6379
       poolMaxIdle: 25
       poolMaxActive: 25
+      mode: auto
     nonPersistentRedis:
       serverName: backend
       addr: localenv-redis-headless.default.svc.cluster.local:6379
       poolMaxIdle: 25
       poolMaxActive: 25
+      mode: auto
     bigQueryDataSet: bucketeer
     bigQueryDataLocation: US
     domainTopic: domain
     bulkSegmentUsersReceivedTopic: bulk-segment-users-received
     timezone: UTC
+    prometheusURL: http://localenv-prometheus.default.svc.cluster.local:9090
     logLevel: info
     googleTagManagerId:
     accessTokenTTL: 5m
     refreshTokenTTL: 168h
+    maxSignInAge: 720h
   tls:
     service:
       secret: bucketeer-service-cert
     bucketeerJP:
       secrets:
         - hosts:
-            - web-gateway.bucketeer.io
+            - web-gateway.bucketeer.test
           secretName: bucketeer-service-cert
 
   ingress:
-    host: web-gateway.bucketeer.io
+    host: web-gateway.bucketeer.test
 
   serviceToken:
     secret: bucketeer-service-token
@@ -162,26 +223,42 @@ web:
       environmentId: demo
       isSystemAdmin: true
   webhook:
-    baseURL: https://web-gateway.bucketeer.io
-    kmsResourceName: vault
+    baseURL: https://web-gateway.bucketeer.test
 api:
   env:
+    logLevel: debug
+    oldestEventTimestamp: 168h
+    furthestEventTimestamp: 48h
+    featuresMemoryCacheTTL: 1m
+    segmentUsersMemoryCacheTTL: 1m
+    cacheInvalidationTopic: cache-invalidation
     gcpEnabled: false
     profile: false
     enablePprof: false
-    database:
+    operationalDatabase:
+      # this will be injected from global config
+      type: ""
       mysql:
-        user: bucketeer
-        pass: bucketeer
-        host: localenv-mysql-headless.default.svc.cluster.local
+        user: "bucketeer"
+        pass: "bucketeer"
+        host: "localenv-mysql-headless.default.svc.cluster.local"
         port: 3306
-        dbName: bucketeer
+        name: "bucketeer"
+      postgres:
+        user: "bucketeer"
+        pass: "bucketeer"
+        host: "localenv-postgresql-headless.default.svc.cluster.local"
+        port: 5432
+        name: "bucketeer"
     pprofAddr: 127.0.0.1:6060
     pubsubEmulatorHost: ${global.pubsub.emulatorHost}
     project: ${global.pubsub.project}
     goalTopic: goal
     evaluationTopic: evaluation
-    userTopic: user
+    evaluationDWHTopic: evaluation-events-dwh
+    evaluationOPSTopic: evaluation-events-ops
+    goalDWHTopic: goal-events-dwh
+    goalOPSTopic: goal-events-ops
     metricsTopic: metrics
     publishNumGoroutines: 200
     publishTimeout: 1m
@@ -189,23 +266,25 @@ api:
     pubSubRedisAddr: ${global.pubsub.redis.addr}
     pubSubRedisPoolSize: ${global.pubsub.redis.poolSize}
     pubSubRedisMinIdle: ${global.pubsub.redis.minIdle}
+    pubSubRedisMode: ${global.pubsub.redis.mode}
     redis:
       serverName: api-gateway
       poolMaxIdle: 25
       poolMaxActive: 25
       addr: localenv-redis-headless.default.svc.cluster.local:6379
+      mode: auto
   tls:
     bucketeerJP:
       secrets:
         - hosts:
-            - api-gateway.bucketeer.io
+            - api-gateway.bucketeer.test
           secretName: bucketeer-service-cert
     service:
       secret: bucketeer-service-cert
   serviceToken:
     secret: bucketeer-service-token
   ingress:
-    host: api-gateway.bucketeer.io
+    host: api-gateway.bucketeer.test
 
 batch-server:
   env:
@@ -214,14 +293,26 @@ batch-server:
     gcpEnabled: false
     enablePprof: false
     pprofAddr: 127.0.0.1:6060
-    mysqlUser: bucketeer
-    mysqlPass: bucketeer
-    mysqlHost: localenv-mysql-headless.default.svc.cluster.local
-    mysqlPort: 3306
-    mysqlDbName: bucketeer
+    operationalDatabase:
+      # this will be injected from global config
+      type: ""
+      mysql:
+        user: "bucketeer"
+        pass: "bucketeer"
+        host: "localenv-mysql-headless.default.svc.cluster.local"
+        port: 3306
+        name: "bucketeer"
+        openConns: 50
+      postgres:
+        user: "bucketeer"
+        pass: "bucketeer"
+        host: "localenv-postgresql-headless.default.svc.cluster.local"
+        port: 5432
+        name: "bucketeer"
+        openConns: 50
     bigqueryWriterEmulatorHost: localenv-bq.default.svc.cluster.local:9060
     pubsubEmulatorHost: localenv-pubsub.default.svc.cluster.local:8089
-    notificationService: localhost:9001
+    subscriptionService: localhost:9001
     environmentService: localhost:9001
     autoOpsService: localhost:9001
     experimentService: localhost:9001
@@ -232,6 +323,7 @@ batch-server:
     port: 9090
     metricsPort: 9002
     timezone: UTC
+    prometheusURL: http://localenv-prometheus.default.svc.cluster.local:9090
     refreshInterval: 10m
     domainTopic: domain
     domainSubscription: domain-subscription
@@ -245,11 +337,13 @@ batch-server:
       addr: localenv-redis-headless.default.svc.cluster.local:6379
       poolMaxIdle: 25
       poolMaxActive: 25
+      mode: auto
     nonPersistentRedis:
       serverName: batch-non-peristent-redis
       addr: localenv-redis-headless.default.svc.cluster.local:6379
       poolMaxIdle: 25
       poolMaxActive: 25
+      mode: auto
     nonPersistentChildRedis:
       addresses:
         - localenv-redis-headless.default.svc.cluster.local:6379
@@ -276,6 +370,9 @@ batch-server:
     jobs:
       - name: experiment-status-updater
         jobId: ExperimentStatusUpdater
+        schedule: "* * * * *"
+      - name: holdout-group-status-updater
+        jobId: HoldoutGroupStatusUpdater
         schedule: "* * * * *"
       - name: experiment-running-watcher
         jobId: ExperimentRunningWatcher
@@ -310,6 +407,12 @@ batch-server:
       - name: experiment-cacher
         jobId: ExperimentCacher
         schedule: "* * * * *"
+      - name: holdout-group-cacher
+        jobId: HoldoutGroupCacher
+        schedule: "* * * * *"
+      - name: holdout-segment-snapshot-deleter
+        jobId: HoldoutSegmentSnapshotDeleter
+        schedule: "15 3 * * *"
       - name: auto-ops-rules-cacher
         jobId: AutoOpsRulesCacher
         schedule: "* * * * *"
@@ -318,6 +421,9 @@ batch-server:
         schedule: "* * * * *"
       - name: scheduled-flag-change-executor
         jobId: ScheduledFlagChangeExecutor
+        schedule: "* * * * *"
+      - name: monthly-summarizer
+        jobId: MonthlySummarizer
         schedule: "* * * * *"
 
 subscriber:
@@ -328,15 +434,27 @@ subscriber:
     gcpEnabled: false
     enablePprof: false
     pprofAddr: 127.0.0.1:6060
-    mysqlUser: bucketeer
-    mysqlPass: bucketeer
-    mysqlHost: localenv-mysql-headless.default.svc.cluster.local
-    mysqlPort: 3306
-    mysqlDbName: bucketeer
+    operationalDatabase:
+      # this will be injected from global config
+      type: ""
+      mysql:
+        user: "bucketeer"
+        pass: "bucketeer"
+        host: "localenv-mysql-headless.default.svc.cluster.local"
+        port: 3306
+        name: "bucketeer"
+        openConns: 50
+      postgres:
+        user: "bucketeer"
+        pass: "bucketeer"
+        host: "localenv-postgresql-headless.default.svc.cluster.local"
+        port: 5432
+        name: "bucketeer"
+        openConns: 50
     bigqueryQuerierEmulatorHost: http://localenv-bq.default.svc.cluster.local:9050
     bigqueryWriterEmulatorHost: localenv-bq.default.svc.cluster.local:9060
     pubsubEmulatorHost: localenv-pubsub.default.svc.cluster.local:8089
-    notificationService: localhost:9001
+    subscriptionService: localhost:9001
     environmentService: localhost:9001
     autoOpsService: localhost:9001
     experimentService: localhost:9001
@@ -352,11 +470,13 @@ subscriber:
       addr: localenv-redis-headless.default.svc.cluster.local:6379
       poolMaxIdle: 25
       poolMaxActive: 25
+      mode: auto
     nonPersistentRedis:
       serverName: batch-non-peristent-redis
       addr: localenv-redis-headless.default.svc.cluster.local:6379
       poolMaxIdle: 25
       poolMaxActive: 25
+      mode: auto
 
   tls:
     service:
@@ -373,6 +493,7 @@ subscriber:
       redisAddr: ${global.pubsub.redis.addr}
       redisPoolSize: ${global.pubsub.redis.poolSize}
       redisMinIdle: ${global.pubsub.redis.minIdle}
+      redisMode: ${global.pubsub.redis.mode}
       project: ${global.pubsub.project}
       topic: domain
       subscription: auditlog-persister
@@ -386,9 +507,25 @@ subscriber:
       redisAddr: ${global.pubsub.redis.addr}
       redisPoolSize: ${global.pubsub.redis.poolSize}
       redisMinIdle: ${global.pubsub.redis.minIdle}
+      redisMode: ${global.pubsub.redis.mode}
       project: ${global.pubsub.project}
       topic: domain
       subscription: domain-subscription
+      pullerNumGoroutines: 5
+      pullerMaxOutstandingMessages: 1000
+      pullerMaxOutstandingBytes: 1000000000
+      maxMps: 50
+      workerNum: 1
+    cacheRefresher:
+      pubSubType: ${global.pubsub.type}
+      redisAddr: ${global.pubsub.redis.addr}
+      redisPoolSize: ${global.pubsub.redis.poolSize}
+      redisMinIdle: ${global.pubsub.redis.minIdle}
+      redisMode: ${global.pubsub.redis.mode}
+      project: ${global.pubsub.project}
+      topic: domain
+      subscription: cache-refresher-domain-sub
+      cacheInvalidationTopic: cache-invalidation
       pullerNumGoroutines: 5
       pullerMaxOutstandingMessages: 1000
       pullerMaxOutstandingBytes: 1000000000
@@ -399,6 +536,7 @@ subscriber:
       redisAddr: ${global.pubsub.redis.addr}
       redisPoolSize: ${global.pubsub.redis.poolSize}
       redisMinIdle: ${global.pubsub.redis.minIdle}
+      redisMode: ${global.pubsub.redis.mode}
       project: ${global.pubsub.project}
       topic: evaluation
       subscription: evaluation-count-sub
@@ -412,6 +550,7 @@ subscriber:
       redisAddr: ${global.pubsub.redis.addr}
       redisPoolSize: ${global.pubsub.redis.poolSize}
       redisMinIdle: ${global.pubsub.redis.minIdle}
+      redisMode: ${global.pubsub.redis.mode}
       project: ${global.pubsub.project}
       topic: metrics
       subscription: metrics-sub
@@ -425,9 +564,12 @@ subscriber:
       redisAddr: ${global.pubsub.redis.addr}
       redisPoolSize: ${global.pubsub.redis.poolSize}
       redisMinIdle: ${global.pubsub.redis.minIdle}
+      redisMode: ${global.pubsub.redis.mode}
       project: ${global.pubsub.project}
-      topic: domain
-      subscription: push-sender-domain-sub
+      # Consumes the cacheRefresher's cacheInvalidationTopic so a push is only
+      # sent after the environment's L2 snapshot has been written.
+      topic: cache-invalidation
+      subscription: push-sender-cache-invalidation-sub
       pullerNumGoroutines: 5
       pullerMaxOutstandingMessages: 1000
       pullerMaxOutstandingBytes: 1000000000
@@ -438,22 +580,14 @@ subscriber:
       redisAddr: ${global.pubsub.redis.addr}
       redisPoolSize: ${global.pubsub.redis.poolSize}
       redisMinIdle: ${global.pubsub.redis.minIdle}
+      redisMode: ${global.pubsub.redis.mode}
       project: ${global.pubsub.project}
+      # Reclaim nacked bulk-upload messages quickly (default is 60s idle +
+      # a 30s recovery tick, which exceeds the e2e test wait budget).
+      # Safe for this subscriber because persisting segment users is idempotent.
+      redisIdleTime: 20
       topic: bulk-segment-users-received
       subscription: bulk-segment-users-received-subscription
-      pullerNumGoroutines: 5
-      pullerMaxOutstandingMessages: 1000
-      pullerMaxOutstandingBytes: 1000000000
-      maxMps: 50
-      workerNum: 1
-    userEventPersister:
-      pubSubType: ${global.pubsub.type}
-      redisAddr: ${global.pubsub.redis.addr}
-      redisPoolSize: ${global.pubsub.redis.poolSize}
-      redisMinIdle: ${global.pubsub.redis.minIdle}
-      project: ${global.pubsub.project}
-      topic: user
-      subscription: user-sub
       pullerNumGoroutines: 5
       pullerMaxOutstandingMessages: 1000
       pullerMaxOutstandingBytes: 1000000000
@@ -464,6 +598,7 @@ subscriber:
       redisAddr: ${global.pubsub.redis.addr}
       redisPoolSize: ${global.pubsub.redis.poolSize}
       redisMinIdle: ${global.pubsub.redis.minIdle}
+      redisMode: ${global.pubsub.redis.mode}
       project: ${global.pubsub.project}
       topic: domain
       subscription: demo-organization-creation-notifier
@@ -477,10 +612,67 @@ subscriber:
       redisAddr: ${global.pubsub.redis.addr}
       redisPoolSize: ${global.pubsub.redis.poolSize}
       redisMinIdle: ${global.pubsub.redis.minIdle}
+      redisMode: ${global.pubsub.redis.mode}
       project: ${global.pubsub.project}
       topic: domain
       subscription: email-sender
       pullerNumGoroutines: 5
+      pullerMaxOutstandingMessages: 1000
+      pullerMaxOutstandingBytes: 1000000000
+      maxMps: 50
+      workerNum: 1
+    evaluationEventDWHPersister:
+      pubSubType: ${global.pubsub.type}
+      redisAddr: ${global.pubsub.redis.addr}
+      redisPoolSize: ${global.pubsub.redis.poolSize}
+      redisMinIdle: ${global.pubsub.redis.minIdle}
+      redisMode: ${global.pubsub.redis.mode}
+      project: ${global.pubsub.project}
+      topic: evaluation-events-dwh
+      subscription: evaluation-events-dwh-persister
+      pullerNumGoroutines: 1
+      pullerMaxOutstandingMessages: 1000
+      pullerMaxOutstandingBytes: 1000000000
+      maxMps: 50
+      workerNum: 1
+    evaluationEventOPSPersister:
+      pubSubType: ${global.pubsub.type}
+      redisAddr: ${global.pubsub.redis.addr}
+      redisPoolSize: ${global.pubsub.redis.poolSize}
+      redisMinIdle: ${global.pubsub.redis.minIdle}
+      redisMode: ${global.pubsub.redis.mode}
+      project: ${global.pubsub.project}
+      topic: evaluation-events-ops
+      subscription: evaluation-events-ops-persister
+      pullerNumGoroutines: 1
+      pullerMaxOutstandingMessages: 1000
+      pullerMaxOutstandingBytes: 1000000000
+      maxMps: 50
+      workerNum: 1
+    goalEventDWHPersister:
+      pubSubType: ${global.pubsub.type}
+      redisAddr: ${global.pubsub.redis.addr}
+      redisPoolSize: ${global.pubsub.redis.poolSize}
+      redisMinIdle: ${global.pubsub.redis.minIdle}
+      redisMode: ${global.pubsub.redis.mode}
+      project: ${global.pubsub.project}
+      topic: goal-events-dwh
+      subscription: goal-events-dwh-persister
+      pullerNumGoroutines: 1
+      pullerMaxOutstandingMessages: 1000
+      pullerMaxOutstandingBytes: 1000000000
+      maxMps: 50
+      workerNum: 1
+    goalEventOPSPersister:
+      pubSubType: ${global.pubsub.type}
+      redisAddr: ${global.pubsub.redis.addr}
+      redisPoolSize: ${global.pubsub.redis.poolSize}
+      redisMinIdle: ${global.pubsub.redis.minIdle}
+      redisMode: ${global.pubsub.redis.mode}
+      project: ${global.pubsub.project}
+      topic: goal-events-ops
+      subscription: goal-events-ops-persister
+      pullerNumGoroutines: 1
       pullerMaxOutstandingMessages: 1000
       pullerMaxOutstandingBytes: 1000000000
       maxMps: 50
@@ -492,6 +684,7 @@ subscriber:
       redisAddr: ${global.pubsub.redis.addr}
       redisPoolSize: ${global.pubsub.redis.poolSize}
       redisMinIdle: ${global.pubsub.redis.minIdle}
+      redisMode: ${global.pubsub.redis.mode}
       redisIdleTime: ${global.pubsub.redis.idleTime}
       project: ${global.pubsub.project}
       topic: evaluation
@@ -507,6 +700,7 @@ subscriber:
       redisAddr: ${global.pubsub.redis.addr}
       redisPoolSize: ${global.pubsub.redis.poolSize}
       redisMinIdle: ${global.pubsub.redis.minIdle}
+      redisMode: ${global.pubsub.redis.mode}
       redisIdleTime: ${global.pubsub.redis.idleTime}
       project: ${global.pubsub.project}
       topic: evaluation
@@ -522,6 +716,7 @@ subscriber:
       redisAddr: ${global.pubsub.redis.addr}
       redisPoolSize: ${global.pubsub.redis.poolSize}
       redisMinIdle: ${global.pubsub.redis.minIdle}
+      redisMode: ${global.pubsub.redis.mode}
       redisIdleTime: ${global.pubsub.redis.idleTime}
       project: ${global.pubsub.project}
       topic: goal
@@ -537,6 +732,7 @@ subscriber:
       redisAddr: ${global.pubsub.redis.addr}
       redisPoolSize: ${global.pubsub.redis.poolSize}
       redisMinIdle: ${global.pubsub.redis.minIdle}
+      redisMode: ${global.pubsub.redis.mode}
       redisIdleTime: ${global.pubsub.redis.idleTime}
       project: ${global.pubsub.project}
       topic: goal
@@ -560,12 +756,13 @@ subscriber:
       flushSize: 1
       flushInterval: 1
       writeCacheInterval: 10
+      writeDAUInterval: 10
       userAttributeKeyTtl: 3600 # 1 hour
     segmentUserPersister:
       domainEventProject: bucketeer-dev
       domainEventTopic: domain
       flushSize: 10
-      flushInterval: 5
+      flushInterval: 1
       # PubSub configuration
       pubSubType: ${global.pubsub.type}
       redisServerName: ${global.pubsub.redis.serverName}
@@ -573,15 +770,35 @@ subscriber:
       redisPoolSize: ${global.pubsub.redis.poolSize}
       redisMinIdle: ${global.pubsub.redis.minIdle}
       redisPartitionCount: ${global.pubsub.redis.partitionCount}
+      redisMode: ${global.pubsub.redis.mode}
       project: ${global.pubsub.project}
-    userEventPersister:
-      flushSize: 10
-      flushInterval: 5
     demoOrganizationCreationNotifier:
       notifier:
         slack:
           webhookURL: ""
     emailSender: {}
+    evaluationEventDWHPersister:
+      flushSize: 1
+      flushInterval: 1
+      flushTimeout: 30
+      # Data warehouse configuration will be injected from global settings by Helm template
+      dataWarehouse: {}
+    evaluationEventOPSPersister:
+      flushSize: 1
+      flushInterval: 1
+      flushTimeout: 30
+    goalEventDWHPersister:
+      flushSize: 1
+      flushInterval: 1
+      flushTimeout: 30
+      maxRetryGoalEventPeriod: 43200 # 12 hours
+      retryGoalEventInterval: 1 # Reduced for faster retries in dev/test with Redis Stream
+      # Data warehouse configuration will be injected from global settings by Helm template
+      dataWarehouse: {}
+    goalEventOPSPersister:
+      flushSize: 1
+      flushInterval: 1
+      flushTimeout: 30
 
   onDemandProcessors:
     evaluationCountEventDWHPersister:

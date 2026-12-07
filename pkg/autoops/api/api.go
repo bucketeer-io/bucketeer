@@ -17,7 +17,10 @@ package api
 import (
 	"context"
 	"errors"
+	"fmt"
+	"sort"
 	"strconv"
+	"strings"
 	"time"
 
 	"go.uber.org/zap"
@@ -39,7 +42,7 @@ import (
 	"github.com/bucketeer-io/bucketeer/v2/pkg/pubsub/publisher"
 	"github.com/bucketeer-io/bucketeer/v2/pkg/role"
 	"github.com/bucketeer-io/bucketeer/v2/pkg/storage"
-	"github.com/bucketeer-io/bucketeer/v2/pkg/storage/v2/mysql"
+	"github.com/bucketeer-io/bucketeer/v2/pkg/storage/v2/database"
 	accountproto "github.com/bucketeer-io/bucketeer/v2/proto/account"
 	autoopsproto "github.com/bucketeer-io/bucketeer/v2/proto/autoops"
 	eventproto "github.com/bucketeer-io/bucketeer/v2/proto/event/domain"
@@ -59,7 +62,7 @@ func WithLogger(l *zap.Logger) Option {
 }
 
 type AutoOpsService struct {
-	mysqlClient      mysql.Client
+	dbClient         database.Client
 	opsCountStorage  v2os.OpsCountStorage
 	autoOpsStorage   v2as.AutoOpsRuleStorage
 	prStorage        v2as.ProgressiveRolloutStorage
@@ -74,7 +77,11 @@ type AutoOpsService struct {
 }
 
 func NewAutoOpsService(
-	mysqlClient mysql.Client,
+	dbClient database.Client,
+	autoOpsStorage v2as.AutoOpsRuleStorage,
+	prStorage v2as.ProgressiveRolloutStorage,
+	opsCountStorage v2os.OpsCountStorage,
+	featureStorage v2fs.FeatureStorage,
 	featureClient featureclient.Client,
 	experimentClient experimentclient.Client,
 	accountClient accountclient.Client,
@@ -89,11 +96,11 @@ func NewAutoOpsService(
 		opt(dopts)
 	}
 	return &AutoOpsService{
-		mysqlClient:      mysqlClient,
-		opsCountStorage:  v2os.NewOpsCountStorage(mysqlClient),
-		featureStorage:   v2fs.NewFeatureStorage(mysqlClient),
-		autoOpsStorage:   v2as.NewAutoOpsRuleStorage(mysqlClient),
-		prStorage:        v2as.NewProgressiveRolloutStorage(mysqlClient),
+		dbClient:         dbClient,
+		opsCountStorage:  opsCountStorage,
+		featureStorage:   featureStorage,
+		autoOpsStorage:   autoOpsStorage,
+		prStorage:        prStorage,
 		featureClient:    featureClient,
 		experimentClient: experimentClient,
 		accountClient:    accountClient,
@@ -163,8 +170,10 @@ func (s *AutoOpsService) CreateAutoOpsRule(
 		}
 	}
 
-	err = s.mysqlClient.RunInTransactionV2(ctx, func(contextWithTx context.Context, _ mysql.Transaction) error {
-		e, err := domainevent.NewEvent(
+	var event *eventproto.Event
+	err = s.dbClient.RunInTransactionV2(ctx, func(contextWithTx context.Context) error {
+		var err error
+		event, err = domainevent.NewEvent(
 			editor,
 			eventproto.Event_AUTOOPS_RULE,
 			autoOpsRule.Id,
@@ -184,9 +193,6 @@ func (s *AutoOpsService) CreateAutoOpsRule(
 		if err != nil {
 			return err
 		}
-		if err := s.publisher.Publish(ctx, e); err != nil {
-			return err
-		}
 		return s.autoOpsStorage.CreateAutoOpsRule(contextWithTx, autoOpsRule, req.EnvironmentId)
 	})
 	if err != nil {
@@ -201,6 +207,9 @@ func (s *AutoOpsService) CreateAutoOpsRule(
 			)...,
 		)
 		return nil, api.NewGRPCStatus(err).Err()
+	}
+	if err := s.publishDomainEvent(ctx, event); err != nil {
+		return nil, err
 	}
 	return &autoopsproto.CreateAutoOpsRuleResponse{
 		AutoOpsRule: autoOpsRule.AutoOpsRule,
@@ -278,18 +287,93 @@ func (s *AutoOpsService) validateOpsEventRateClause(
 	return nil
 }
 
+// normalizedDaysOfWeekKey returns a canonical string for DaysOfWeek
+// by sorting and deduplicating so that [5,1] and [1,5] produce the same key.
+func normalizedDaysOfWeekKey(days []int32) string {
+	if len(days) == 0 {
+		return ""
+	}
+	sorted := make([]int, len(days))
+	for i, d := range days {
+		sorted[i] = int(d)
+	}
+	sort.Ints(sorted)
+	// Deduplicate consecutive equal days
+	deduped := sorted[:1]
+	for _, d := range sorted[1:] {
+		if d != deduped[len(deduped)-1] {
+			deduped = append(deduped, d)
+		}
+	}
+	strs := make([]string, len(deduped))
+	for i, d := range deduped {
+		strs[i] = strconv.Itoa(d)
+	}
+	return strings.Join(strs, ",")
+}
+
+func checkScheduleTypeHomogeneity(clauses []*autoopsproto.DatetimeClause) error {
+	var hasRecurring, hasOneTime bool
+	for _, c := range clauses {
+		if domain.IsRecurring(c) {
+			hasRecurring = true
+		} else {
+			hasOneTime = true
+		}
+	}
+	if hasRecurring && hasOneTime {
+		return statusCannotMixRecurringAndOneTime.Err()
+	}
+	return nil
+}
+
 func (s *AutoOpsService) validateDatetimeClauses(
 	clauses []*autoopsproto.DatetimeClause,
 ) error {
-	checkTimes := make(map[int64]bool)
 	for _, c := range clauses {
-		if checkTimes[c.Time] {
-			return statusDatetimeClauseDuplicateTime.Err()
+		if c == nil {
+			return statusDatetimeClauseRequired.Err()
 		}
-		if err := s.validateDatetimeClause(c); err != nil {
+	}
+	if err := checkScheduleTypeHomogeneity(clauses); err != nil {
+		return err
+	}
+
+	type clauseKey struct {
+		time      int64
+		frequency autoopsproto.RecurrenceRule_Frequency
+		daysKey   string
+	}
+
+	seen := make(map[clauseKey]struct{})
+
+	for _, clause := range clauses {
+		if err := s.validateDatetimeClause(clause); err != nil {
 			return err
 		}
-		checkTimes[c.Time] = true
+
+		var key clauseKey
+		if domain.IsRecurring(clause) {
+			var recurrenceKey string
+			switch clause.Recurrence.Frequency {
+			case autoopsproto.RecurrenceRule_WEEKLY:
+				recurrenceKey = normalizedDaysOfWeekKey(clause.Recurrence.DaysOfWeek)
+			case autoopsproto.RecurrenceRule_MONTHLY:
+				recurrenceKey = strconv.Itoa(int(clause.Recurrence.DayOfMonth))
+			}
+			key = clauseKey{
+				time:      clause.Time,
+				frequency: clause.Recurrence.Frequency,
+				daysKey:   recurrenceKey,
+			}
+		} else {
+			key = clauseKey{time: clause.Time}
+		}
+
+		if _, ok := seen[key]; ok {
+			return statusDatetimeClauseDuplicateTime.Err()
+		}
+		seen[key] = struct{}{}
 	}
 	return nil
 }
@@ -297,12 +381,78 @@ func (s *AutoOpsService) validateDatetimeClauses(
 func (s *AutoOpsService) validateDatetimeClause(
 	clause *autoopsproto.DatetimeClause,
 ) error {
-	if clause.Time <= time.Now().Unix() {
-		return statusDatetimeClauseInvalidTime.Err()
+	if domain.IsRecurring(clause) {
+		if err := s.validateRecurrenceRule(clause.Recurrence); err != nil {
+			return err
+		}
+		if clause.Time < 0 || clause.Time >= domain.SecondsPerDay {
+			return statusDatetimeClauseInvalidTimeOfDay.Err()
+		}
+	} else {
+		if clause.Time <= time.Now().Unix() {
+			return statusDatetimeClauseInvalidTime.Err()
+		}
 	}
 	if clause.ActionType == autoopsproto.ActionType_UNKNOWN {
 		return statusIncompatibleOpsType.Err()
 	}
+	return nil
+}
+
+func (s *AutoOpsService) validateRecurrenceRule(
+	recurrence *autoopsproto.RecurrenceRule,
+) error {
+	if recurrence == nil {
+		return nil
+	}
+
+	if recurrence.Frequency == autoopsproto.RecurrenceRule_FREQUENCY_UNSPECIFIED {
+		return statusInvalidRecurrenceFrequency.Err()
+	}
+
+	if recurrence.Frequency == autoopsproto.RecurrenceRule_ONCE {
+		return nil
+	}
+
+	if recurrence.Timezone == "" {
+		return statusRecurrenceTimezoneRequired.Err()
+	}
+	if _, err := time.LoadLocation(recurrence.Timezone); err != nil {
+		return statusInvalidRecurrenceTimezone.Err()
+	}
+
+	if recurrence.StartDate == 0 {
+		return statusRecurrenceStartDateRequired.Err()
+	}
+
+	if recurrence.EndDate > 0 && recurrence.EndDate <= recurrence.StartDate {
+		return statusRecurrenceEndDateMustBeAfterStart.Err()
+	}
+
+	if recurrence.MaxOccurrences < 0 {
+		return statusRecurrenceMaxOccurrencesInvalid.Err()
+	}
+
+	switch recurrence.Frequency {
+	case autoopsproto.RecurrenceRule_WEEKLY:
+		if len(recurrence.DaysOfWeek) == 0 {
+			return statusRecurrenceDaysOfWeekRequired.Err()
+		}
+		for _, day := range recurrence.DaysOfWeek {
+			if day < domain.MinDayOfWeek || day > domain.MaxDayOfWeek {
+				return statusRecurrenceDaysOfWeekInvalid.Err()
+			}
+		}
+	case autoopsproto.RecurrenceRule_MONTHLY:
+		if recurrence.DayOfMonth < domain.MinDayOfMonth || recurrence.DayOfMonth > domain.MaxDayOfMonth {
+			return statusRecurrenceDayOfMonthInvalid.Err()
+		}
+	case autoopsproto.RecurrenceRule_DAILY:
+		// No additional fields to validate for daily.
+	default:
+		return statusInvalidRecurrenceFrequency.Err()
+	}
+
 	return nil
 }
 
@@ -321,7 +471,8 @@ func (s *AutoOpsService) StopAutoOpsRule(
 		return nil, err
 	}
 
-	err = s.mysqlClient.RunInTransactionV2(ctx, func(contextWithTx context.Context, _ mysql.Transaction) error {
+	var event *eventproto.Event
+	err = s.dbClient.RunInTransactionV2(ctx, func(contextWithTx context.Context) error {
 		autoOpsRule, err := s.autoOpsStorage.GetAutoOpsRule(contextWithTx, req.Id, req.EnvironmentId)
 		if err != nil {
 			return err
@@ -334,7 +485,7 @@ func (s *AutoOpsService) StopAutoOpsRule(
 		if err != nil {
 			return err
 		}
-		event, err := domainevent.NewEvent(
+		event, err = domainevent.NewEvent(
 			editor,
 			eventproto.Event_AUTOOPS_RULE,
 			autoOpsRule.Id,
@@ -349,13 +500,13 @@ func (s *AutoOpsService) StopAutoOpsRule(
 		if err != nil {
 			return err
 		}
-		if err := s.publisher.Publish(ctx, event); err != nil {
-			return err
-		}
 		return s.autoOpsStorage.UpdateAutoOpsRule(contextWithTx, updated, req.EnvironmentId)
 	})
 
 	if err != nil {
+		return nil, err
+	}
+	if err := s.publishDomainEvent(ctx, event); err != nil {
 		return nil, err
 	}
 	return &autoopsproto.StopAutoOpsRuleResponse{}, nil
@@ -382,13 +533,14 @@ func (s *AutoOpsService) DeleteAutoOpsRule(
 		return nil, err
 	}
 
-	err = s.mysqlClient.RunInTransactionV2(ctx, func(contextWithTx context.Context, _ mysql.Transaction) error {
+	var event *eventproto.Event
+	err = s.dbClient.RunInTransactionV2(ctx, func(contextWithTx context.Context) error {
 		autoOpsRule, err := s.autoOpsStorage.GetAutoOpsRule(contextWithTx, req.Id, req.EnvironmentId)
 		if err != nil {
 			return err
 		}
 		autoOpsRule.SetDeleted()
-		e, err := domainevent.NewEvent(
+		event, err = domainevent.NewEvent(
 			editor,
 			eventproto.Event_AUTOOPS_RULE,
 			autoOpsRule.Id,
@@ -399,9 +551,6 @@ func (s *AutoOpsService) DeleteAutoOpsRule(
 			autoOpsRule.AutoOpsRule, // Previous state: what was deleted
 		)
 		if err != nil {
-			return err
-		}
-		if err := s.publisher.Publish(ctx, e); err != nil {
 			return err
 		}
 		return s.autoOpsStorage.UpdateAutoOpsRule(contextWithTx, autoOpsRule, req.EnvironmentId)
@@ -417,7 +566,10 @@ func (s *AutoOpsService) DeleteAutoOpsRule(
 				zap.String("environmentId", req.EnvironmentId),
 			)...,
 		)
-
+		return nil, api.NewGRPCStatus(err).Err()
+	}
+	if err := s.publishDomainEvent(ctx, event); err != nil {
+		return nil, err
 	}
 	return &autoopsproto.DeleteAutoOpsRuleResponse{}, nil
 }
@@ -460,7 +612,7 @@ func (s *AutoOpsService) UpdateAutoOpsRule(
 		}
 	}
 	var event *eventproto.Event
-	err = s.mysqlClient.RunInTransactionV2(ctx, func(contextWithTx context.Context, _ mysql.Transaction) error {
+	err = s.dbClient.RunInTransactionV2(ctx, func(contextWithTx context.Context) error {
 		autoOpsRule, err := s.autoOpsStorage.GetAutoOpsRule(contextWithTx, req.Id, req.EnvironmentId)
 		if err != nil {
 			return err
@@ -473,26 +625,78 @@ func (s *AutoOpsService) UpdateAutoOpsRule(
 			if len(req.OpsEventRateClauseChanges) > 0 {
 				return statusIncompatibleOpsType.Err()
 			}
-			// Delete a deletion schedule from the currently held schedules
 			extractDateTimeClauses, _ := autoOpsRule.ExtractDatetimeClauses()
 			for _, deleteClause := range req.DatetimeClauseChanges {
 				if deleteClause.ChangeType == autoopsproto.ChangeType_DELETE {
 					delete(extractDateTimeClauses, deleteClause.Id)
 				}
 			}
-			checkTimes := make(map[int64]autoopsproto.ActionType)
-			for _, c := range extractDateTimeClauses {
-				checkTimes[c.Time] = c.ActionType
+
+			type updateClauseKey struct {
+				time    int64
+				daysKey string
+			}
+			buildKey := func(c *autoopsproto.DatetimeClause) updateClauseKey {
+				k := updateClauseKey{
+					time: c.Time,
+				}
+				if domain.IsRecurring(c) {
+					var recurrenceKey string
+					switch c.Recurrence.Frequency {
+					case autoopsproto.RecurrenceRule_WEEKLY:
+						recurrenceKey = normalizedDaysOfWeekKey(c.Recurrence.DaysOfWeek)
+					case autoopsproto.RecurrenceRule_MONTHLY:
+						recurrenceKey = strconv.Itoa(int(c.Recurrence.DayOfMonth))
+					}
+					k.daysKey = fmt.Sprintf("%d-%s", c.Recurrence.Frequency, recurrenceKey)
+				}
+				return k
 			}
 
-			// Check if there is a schedule with the same date and time.
+			existingKeys := make(map[updateClauseKey]string)
+			for id, c := range extractDateTimeClauses {
+				existingKeys[buildKey(c)] = id
+			}
+
 			for _, c := range req.DatetimeClauseChanges {
 				if c.Clause != nil && c.ChangeType != autoopsproto.ChangeType_DELETE {
-					actionType, hasSameTime := checkTimes[c.Clause.Time]
-					if hasSameTime && actionType == c.Clause.ActionType {
+					k := buildKey(c.Clause)
+					if existingID, ok := existingKeys[k]; ok {
+						if c.ChangeType == autoopsproto.ChangeType_UPDATE && existingID == c.Id {
+							continue
+						}
 						return statusDatetimeClauseDuplicateTime.Err()
 					}
 				}
+			}
+
+			// Collect the resulting clause set and check for mixed types.
+			// Start with existing clauses (deletes already removed),
+			// replace updated ones, then append creates.
+			updatedIDs := make(map[string]*autoopsproto.DatetimeClause)
+			var createdClauses []*autoopsproto.DatetimeClause
+			for _, c := range req.DatetimeClauseChanges {
+				if c.Clause == nil {
+					continue
+				}
+				switch c.ChangeType {
+				case autoopsproto.ChangeType_UPDATE:
+					updatedIDs[c.Id] = c.Clause
+				case autoopsproto.ChangeType_CREATE:
+					createdClauses = append(createdClauses, c.Clause)
+				}
+			}
+			var allResultClauses []*autoopsproto.DatetimeClause
+			for id, c := range extractDateTimeClauses {
+				if updated, ok := updatedIDs[id]; ok {
+					allResultClauses = append(allResultClauses, updated)
+				} else {
+					allResultClauses = append(allResultClauses, c)
+				}
+			}
+			allResultClauses = append(allResultClauses, createdClauses...)
+			if err := checkScheduleTypeHomogeneity(allResultClauses); err != nil {
+				return err
 			}
 		}
 
@@ -524,24 +728,13 @@ func (s *AutoOpsService) UpdateAutoOpsRule(
 		if err != nil {
 			return err
 		}
-		if err := s.publisher.Publish(ctx, event); err != nil {
-			return err
-		}
 		return s.autoOpsStorage.UpdateAutoOpsRule(contextWithTx, updated, req.EnvironmentId)
 	})
 	if err != nil {
 		return nil, s.returnUpdateAutoOpsRuleError(ctx, req, err)
 	}
-	err = s.publisher.Publish(ctx, event)
-	if err != nil {
-		s.logger.Error(
-			"Failed to publish event",
-			log.FieldsFromIncomingContext(ctx).AddFields(
-				zap.Error(err),
-				zap.String("environmentId", req.EnvironmentId),
-			)...,
-		)
-		return nil, api.NewGRPCStatus(err).Err()
+	if err := s.publishDomainEvent(ctx, event); err != nil {
+		return nil, err
 	}
 	return &autoopsproto.UpdateAutoOpsRuleResponse{}, nil
 }
@@ -632,6 +825,23 @@ func (s *AutoOpsService) GetAutoOpsRule(
 	}, nil
 }
 
+// validateListPagination checks the page_size and cursor of a list request.
+// Both become the LIMIT and OFFSET of the list query, which the database
+// rejects when negative, so a negative page size or a cursor that is not a
+// non-negative integer is reported as an invalid argument.
+func validateListPagination(pageSize int64, cursor string) error {
+	if pageSize < 0 {
+		return statusInvalidPageSize.Err()
+	}
+	if cursor == "" {
+		return nil
+	}
+	if offset, err := strconv.Atoi(cursor); err != nil || offset < 0 {
+		return statusInvalidCursor.Err()
+	}
+	return nil
+}
+
 func (s *AutoOpsService) validateGetAutoOpsRuleRequest(
 	req *autoopsproto.GetAutoOpsRuleRequest,
 ) error {
@@ -674,49 +884,19 @@ func (s *AutoOpsService) listAutoOpsRules(
 	featureIds []string,
 	environmentId string,
 ) ([]*autoopsproto.AutoOpsRule, string, error) {
-	filters := []*mysql.FilterV2{
-		{
-			Column:   "aor.deleted",
-			Operator: mysql.OperatorEqual,
-			Value:    false,
+	autoOpsRules, nextCursor, err := s.autoOpsStorage.ListAutoOpsRules(
+		ctx,
+		v2as.ListAutoOpsRulesParams{
+			EnvironmentID: environmentId,
+			FeatureIDs:    featureIds,
+			PageSize:      int(pageSize),
+			Cursor:        cursor,
 		},
-		{
-			Column:   "aor.environment_id",
-			Operator: mysql.OperatorEqual,
-			Value:    environmentId,
-		},
-	}
-	fIDs := make([]interface{}, 0, len(featureIds))
-	for _, fID := range featureIds {
-		fIDs = append(fIDs, fID)
-	}
-	var inFilters []*mysql.InFilter
-	if len(fIDs) > 0 {
-		inFilters = append(inFilters, &mysql.InFilter{
-			Column: "aor.feature_id",
-			Values: fIDs,
-		})
-	}
-	limit := int(pageSize)
-	if cursor == "" {
-		cursor = "0"
-	}
-	offset, err := strconv.Atoi(cursor)
+	)
 	if err != nil {
-		return nil, "", statusInvalidCursor.Err()
-	}
-	options := &mysql.ListOptions{
-		Limit:       limit,
-		Offset:      offset,
-		Filters:     filters,
-		InFilters:   inFilters,
-		NullFilters: nil,
-		JSONFilters: nil,
-		SearchQuery: nil,
-		Orders:      nil,
-	}
-	autoOpsRules, nextCursor, err := s.autoOpsStorage.ListAutoOpsRules(ctx, options)
-	if err != nil {
+		if errors.Is(err, v2as.ErrInvalidCursor) {
+			return nil, "", statusInvalidCursor.Err()
+		}
 		s.logger.Error(
 			"Failed to list autoOpsRules",
 			log.FieldsFromIncomingContext(ctx).AddFields(
@@ -751,7 +931,10 @@ func (s *AutoOpsService) ExecuteAutoOps(
 		return &autoopsproto.ExecuteAutoOpsResponse{AlreadyTriggered: true}, nil
 	}
 
-	err = s.mysqlClient.RunInTransactionV2(ctx, func(contextWithTx context.Context, tx mysql.Transaction) error {
+	// featureEvent is nil when the flag was already in the requested state.
+	// event is nil when the rule row was not updated (no rows affected).
+	var event, featureEvent *eventproto.Event
+	err = s.dbClient.RunInTransactionV2(ctx, func(contextWithTx context.Context) error {
 		autoOpsRule, err := s.autoOpsStorage.GetAutoOpsRule(contextWithTx, req.Id, req.EnvironmentId)
 		if err != nil {
 			return err
@@ -772,8 +955,10 @@ func (s *AutoOpsService) ExecuteAutoOps(
 		if executeClause.ExecutedAt != 0 {
 			return statusClauseAlreadyExecuted.Err()
 		}
-		ftStorage := v2fs.NewFeatureStorage(tx)
-		feature, err := ftStorage.GetFeature(contextWithTx, autoOpsRule.FeatureId, req.EnvironmentId)
+		// Enable and disable write the whole flag row. A locking read returns
+		// the latest committed flag, so this save cannot drop a variation that
+		// a concurrent request added and enrolled in a holdout.
+		feature, err := s.featureStorage.GetFeatureForUpdate(contextWithTx, autoOpsRule.FeatureId, req.EnvironmentId)
 		if err != nil {
 			return err
 		}
@@ -787,16 +972,15 @@ func (s *AutoOpsService) ExecuteAutoOps(
 				return err
 			}
 		}
-		if err := executeAutoOpsRuleOperation(
+		featureEvent, err = executeAutoOpsRuleOperation(
 			contextWithTx,
-			ftStorage,
+			s.featureStorage,
 			req.EnvironmentId,
 			executeClause.ActionType,
 			feature,
-			s.logger,
-			s.publisher,
 			editor,
-		); err != nil {
+		)
+		if err != nil {
 			s.logger.Error(
 				"Failed to execute auto ops rule operation",
 				log.FieldsFromIncomingContext(ctx).AddFields(
@@ -808,38 +992,24 @@ func (s *AutoOpsService) ExecuteAutoOps(
 			)
 			return err
 		}
-		// Set the `executed_at`, so it won't be executed twice
-		executeClause.ExecutedAt = time.Now().Unix()
-		// Update the status if needed.
-		// When it executes the last clause, it will change to finished status.
+		now := time.Now()
+		if executeClause.IsRecurring {
+			if err := autoOpsRule.AdvanceRecurringClause(req.ClauseId, now); err != nil {
+				return err
+			}
+		} else {
+			executeClause.ExecutedAt = now.Unix()
+		}
+
 		opsStatus := autoopsproto.AutoOpsStatus_RUNNING
-		if autoOpsRule.Clauses[len(autoOpsRule.Clauses)-1].Id == req.ClauseId {
+		if autoOpsRule.AllClausesFinished() {
 			opsStatus = autoopsproto.AutoOpsStatus_FINISHED
 		}
+
 		updated, err := autoOpsRule.Update(&opsStatus, nil, nil)
 		if err != nil {
 			return err
 		}
-
-		event, err := domainevent.NewEvent(
-			editor,
-			eventproto.Event_AUTOOPS_RULE,
-			autoOpsRule.Id,
-			eventproto.Event_AUTOOPS_RULE_OPS_STATUS_CHANGED,
-			&eventproto.AutoOpsRuleOpsStatusChangedEvent{
-				OpsStatus: opsStatus,
-			},
-			req.EnvironmentId,
-			autoOpsRule,
-			autoOpsRule,
-		)
-		if err != nil {
-			return err
-		}
-		if err := s.publisher.Publish(ctx, event); err != nil {
-			return err
-		}
-
 		if err = s.autoOpsStorage.UpdateAutoOpsRule(contextWithTx, updated, req.EnvironmentId); err != nil {
 			if errors.Is(err, v2as.ErrAutoOpsRuleUnexpectedAffectedRows) {
 				s.logger.Warn(
@@ -854,7 +1024,19 @@ func (s *AutoOpsService) ExecuteAutoOps(
 			}
 			return err
 		}
-		return nil
+		event, err = domainevent.NewEvent(
+			editor,
+			eventproto.Event_AUTOOPS_RULE,
+			autoOpsRule.Id,
+			eventproto.Event_AUTOOPS_RULE_OPS_STATUS_CHANGED,
+			&eventproto.AutoOpsRuleOpsStatusChangedEvent{
+				OpsStatus: opsStatus,
+			},
+			req.EnvironmentId,
+			autoOpsRule,
+			autoOpsRule,
+		)
+		return err
 	})
 	if err != nil {
 		if errors.Is(err, v2as.ErrAutoOpsRuleNotFound) {
@@ -877,7 +1059,56 @@ func (s *AutoOpsService) ExecuteAutoOps(
 		)
 		return nil, api.NewGRPCStatus(err).Err()
 	}
+	if err := s.publishDomainEvents(ctx, featureEvent, event); err != nil {
+		return nil, err
+	}
 	return &autoopsproto.ExecuteAutoOpsResponse{AlreadyTriggered: false}, nil
+}
+
+// publishDomainEvents publishes the given events in order after the
+// transaction has committed, skipping nil entries (events that were not
+// produced because nothing changed).
+// Every event is attempted even if an earlier one fails, because all of them
+// describe changes that are already committed. The errors of all failed
+// publishes are joined and returned together.
+func (s *AutoOpsService) publishDomainEvents(
+	ctx context.Context,
+	events ...*eventproto.Event,
+) error {
+	var errs []error
+	for _, event := range events {
+		if event == nil {
+			continue
+		}
+		if err := s.publishDomainEvent(ctx, event); err != nil {
+			errs = append(errs, err)
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// publishDomainEvent publishes a domain event after the transaction that
+// produced it has committed. Publishing inside the transaction would emit the
+// event even when the transaction is rolled back afterwards.
+// On failure it logs the publisher error and returns statusInternal, so the
+// caller does not receive a success response for a committed change whose
+// event was never published, and the publisher's error text does not leak
+// into the response.
+func (s *AutoOpsService) publishDomainEvent(
+	ctx context.Context,
+	event *eventproto.Event,
+) error {
+	if err := s.publisher.Publish(ctx, event); err != nil {
+		s.logger.Error(
+			"Failed to publish domain event",
+			log.FieldsFromIncomingContext(ctx).AddFields(
+				zap.Error(err),
+				zap.String("environmentId", event.EnvironmentId),
+			)...,
+		)
+		return statusInternal.Err()
+	}
+	return nil
 }
 
 func (s *AutoOpsService) stopProgressiveRollout(
@@ -909,7 +1140,7 @@ func (s *AutoOpsService) stopProgressiveRollout(
 	if err := executeStopProgressiveRolloutOperation(
 		ctx,
 		s.prStorage,
-		s.convToInterfaceSlice([]string{autoOpsRule.FeatureId}),
+		[]string{autoOpsRule.FeatureId},
 		environmentId,
 		stoppedBy,
 	); err != nil {
@@ -990,6 +1221,9 @@ func (s *AutoOpsService) ListOpsCounts(
 	if err != nil {
 		return nil, err
 	}
+	if err := validateListPagination(req.PageSize, req.Cursor); err != nil {
+		return nil, err
+	}
 	opsCounts, cursor, err := s.listOpsCounts(
 		ctx,
 		req.PageSize,
@@ -1015,56 +1249,20 @@ func (s *AutoOpsService) listOpsCounts(
 	featureIDs []string,
 	autoOpsRuleIDs []string,
 ) ([]*autoopsproto.OpsCount, string, error) {
-	var infilters []*mysql.InFilter
-	fIDs := make([]interface{}, 0, len(featureIDs))
-	for _, fID := range featureIDs {
-		fIDs = append(fIDs, fID)
-	}
-	if len(fIDs) > 0 {
-		infilters = append(infilters, &mysql.InFilter{
-			Column: "feature_id",
-			Values: fIDs,
-		})
-	}
-	aIDs := make([]interface{}, 0, len(autoOpsRuleIDs))
-	for _, aID := range autoOpsRuleIDs {
-		aIDs = append(aIDs, aID)
-	}
-	if len(aIDs) > 0 {
-		infilters = append(infilters, &mysql.InFilter{
-			Column: "auto_ops_rule_id",
-			Values: aIDs,
-		})
-	}
-	limit := int(pageSize)
-	if cursor == "" {
-		cursor = "0"
-	}
-	offset, err := strconv.Atoi(cursor)
-	if err != nil {
-		return nil, "", statusInvalidCursor.Err()
-	}
-	options := &mysql.ListOptions{
-		Limit:  limit,
-		Offset: offset,
-		Filters: []*mysql.FilterV2{
-			{
-				Column:   "environment_id",
-				Operator: mysql.OperatorEqual,
-				Value:    environmentId,
-			},
-		},
-		InFilters:   infilters,
-		NullFilters: nil,
-		JSONFilters: nil,
-		SearchQuery: nil,
-		Orders:      nil,
-	}
 	opsCounts, nextCursor, err := s.opsCountStorage.ListOpsCounts(
 		ctx,
-		options,
+		v2os.ListOpsCountsParams{
+			EnvironmentID:  environmentId,
+			FeatureIDs:     featureIDs,
+			AutoOpsRuleIDs: autoOpsRuleIDs,
+			PageSize:       int(pageSize),
+			Cursor:         cursor,
+		},
 	)
 	if err != nil {
+		if errors.Is(err, v2os.ErrInvalidCursor) {
+			return nil, "", statusInvalidCursor.Err()
+		}
 		s.logger.Error(
 			"Failed to list opsCounts",
 			log.FieldsFromIncomingContext(ctx).AddFields(
@@ -1115,7 +1313,7 @@ func (s *AutoOpsService) checkEnvironmentRole(
 	requiredRole accountproto.AccountV2_Role_Environment,
 	environmentId string,
 ) (*eventproto.Editor, error) {
-	editor, err := role.CheckEnvironmentRole(
+	return role.CheckEnvironmentRoleWithLog(
 		ctx,
 		requiredRole,
 		environmentId,
@@ -1128,37 +1326,10 @@ func (s *AutoOpsService) checkEnvironmentRole(
 				return nil, err
 			}
 			return resp.Account, nil
-		})
-	if err != nil {
-		switch status.Code(err) {
-		case codes.Unauthenticated:
-			s.logger.Error(
-				"Unauthenticated",
-				log.FieldsFromIncomingContext(ctx).AddFields(
-					zap.Error(err),
-					zap.String("environmentId", environmentId),
-				)...,
-			)
-			return nil, statusUnauthenticated.Err()
-		case codes.PermissionDenied:
-			s.logger.Error(
-				"Permission denied",
-				log.FieldsFromIncomingContext(ctx).AddFields(
-					zap.Error(err),
-					zap.String("environmentId", environmentId),
-				)...,
-			)
-			return nil, statusPermissionDenied.Err()
-		default:
-			s.logger.Error(
-				"Failed to check role",
-				log.FieldsFromIncomingContext(ctx).AddFields(
-					zap.Error(err),
-					zap.String("environmentId", environmentId),
-				)...,
-			)
-			return nil, api.NewGRPCStatus(err).Err()
-		}
-	}
-	return editor, nil
+		},
+		s.logger,
+		statusUnauthenticated.Err(),
+		statusPermissionDenied.Err(),
+		func(err error) error { return api.NewGRPCStatus(err).Err() },
+	)
 }

@@ -31,7 +31,13 @@ import (
 
 const (
 	secondsToReEvaluateAll = 30 * 24 * 60 * 60 // 30 days
-	secondsForAdjustment   = 10                // 10 seconds
+	// defaultSecondsForAdjustment is the grace period (in seconds) applied
+	// to the diff filter (`feature.UpdatedAt > evaluatedAt - grace`). It
+	// re-includes recently updated flags that may have been missed by a
+	// previous diff response due to L2 propagation lag combined with
+	// concurrent updates (the "RequestedAt trap" / partial-diff trap).
+	// Callers can override via WithSecondsForAdjustment.
+	defaultSecondsForAdjustment = 10 // 10 seconds
 )
 
 var (
@@ -53,12 +59,42 @@ type evaluator struct {
 	// variationCache caches YAML to JSON conversions using variation ID as the key.
 	// Since variation IDs are UUIDs, they are globally unique and safe to use as cache keys.
 	variationCache *sync.Map
+	// secondsForAdjustment widens the diff filter in
+	// EvaluateFeaturesByEvaluatedAt to recover from missed updates caused
+	// by L2 propagation race conditions. Defaults to
+	// defaultSecondsForAdjustment (10s). The server overrides this with a
+	// larger value (typically minutes) to defend against the partial-diff
+	// trap on the gateway path.
+	secondsForAdjustment int64
 }
 
-func NewEvaluator() *evaluator {
-	return &evaluator{
-		variationCache: &sync.Map{},
+// EvaluatorOption configures an evaluator instance.
+type EvaluatorOption func(*evaluator)
+
+// WithSecondsForAdjustment overrides the grace period (in seconds) used by
+// EvaluateFeaturesByEvaluatedAt when computing the diff filter. A larger
+// value re-includes more recently updated flags and protects against the
+// partial-diff trap, at the cost of slightly larger responses. Negative
+// values are clamped to 0 because they would narrow the filter and
+// re-introduce the trap this option is meant to prevent.
+func WithSecondsForAdjustment(seconds int64) EvaluatorOption {
+	if seconds < 0 {
+		seconds = 0
 	}
+	return func(e *evaluator) {
+		e.secondsForAdjustment = seconds
+	}
+}
+
+func NewEvaluator(opts ...EvaluatorOption) *evaluator {
+	e := &evaluator{
+		variationCache:       &sync.Map{},
+		secondsForAdjustment: defaultSecondsForAdjustment,
+	}
+	for _, opt := range opts {
+		opt(e)
+	}
+	return e
 }
 
 // This function will be removed once all the SDK clients are updated.
@@ -66,28 +102,45 @@ func (e *evaluator) EvaluateFeatures(
 	fs []*ftproto.Feature,
 	user *userproto.User,
 	mapSegmentUsers map[string][]*ftproto.SegmentUser,
+	mapSegments map[string]*ftproto.Segment,
 	targetTag string,
+	groups ...*ftproto.HoldoutGroup,
 ) (*ftproto.UserEvaluations, error) {
-	return e.evaluate(fs, user, mapSegmentUsers, false, targetTag)
+	return e.evaluate(fs, user, mapSegmentUsers, mapSegments, false, targetTag, groups)
 }
 
 func (e *evaluator) EvaluateFeaturesByEvaluatedAt(
 	fs []*ftproto.Feature,
 	user *userproto.User,
 	mapSegmentUsers map[string][]*ftproto.SegmentUser,
+	mapSegments map[string]*ftproto.Segment,
 	prevUEID string,
 	evaluatedAt int64,
 	userAttributesUpdated bool,
 	targetTag string,
+	groups ...*ftproto.HoldoutGroup,
 ) (*ftproto.UserEvaluations, error) {
-	if prevUEID == "" {
-		return e.evaluate(fs, user, mapSegmentUsers, true, targetTag)
+	// An ID issued while the holdout snapshot was unavailable covers
+	// evaluations with no holdout assignments. A live group restored after
+	// that may predate the client's cursor, so the staleness check below
+	// would not catch it; reconcile in full instead of merging a diff.
+	if prevUEID == "" || IssuedWithoutHoldout(prevUEID) {
+		return e.evaluate(fs, user, mapSegmentUsers, mapSegments, true, targetTag, groups)
 	}
 	now := time.Now()
 	if evaluatedAt < now.Unix()-secondsToReEvaluateAll {
-		return e.evaluate(fs, user, mapSegmentUsers, true, targetTag)
+		return e.evaluate(fs, user, mapSegmentUsers, mapSegments, true, targetTag, groups)
 	}
-	adjustedEvalAt := evaluatedAt - secondsForAdjustment
+	// A holdout change does not bump feature.UpdatedAt. Compare it with the
+	// same grace window as the feature diff, so a same-second update or one
+	// that lands just behind the cursor still forces a full re-evaluation.
+	// An empty snapshot carries the updated_at of the group that stopped
+	// serving and uses the same check, so clients drop cached HOLDOUT
+	// assignments instead of merging a partial flag diff.
+	adjustedEvalAt := evaluatedAt - e.secondsForAdjustment
+	if holdoutStale(groups, adjustedEvalAt) {
+		return e.evaluate(fs, user, mapSegmentUsers, mapSegments, true, targetTag, groups)
+	}
 	updatedFeatures := make([]*ftproto.Feature, 0, len(fs))
 	for _, feature := range fs {
 		if feature.UpdatedAt > adjustedEvalAt {
@@ -101,24 +154,30 @@ func (e *evaluator) EvaluateFeaturesByEvaluatedAt(
 	// If the UserEvaluationsID has changed, but both User Attributes and Feature Flags have not been updated,
 	// it is considered unusual and a force update should be performed.
 	if len(updatedFeatures) == 0 {
-		return e.evaluate(fs, user, mapSegmentUsers, true, targetTag)
+		return e.evaluate(fs, user, mapSegmentUsers, mapSegments, true, targetTag, groups)
 	}
 	evalTargets, err := e.getEvalFeatures(updatedFeatures, fs)
 	if err != nil {
 		return nil, err
 	}
-	return e.evaluate(evalTargets, user, mapSegmentUsers, false, targetTag)
+	return e.evaluate(evalTargets, user, mapSegmentUsers, mapSegments, false, targetTag, groups)
 }
 
 func (e *evaluator) evaluate(
 	fs []*ftproto.Feature,
 	user *userproto.User,
 	mapSegmentUsers map[string][]*ftproto.SegmentUser,
+	mapSegments map[string]*ftproto.Segment,
 	forceUpdate bool,
 	targetTag string,
+	groups []*ftproto.HoldoutGroup,
 ) (*ftproto.UserEvaluations, error) {
 
 	flagVariations := map[string]string{}
+	// Membership is flag-independent (RFC 0048 §4.2.1): it is resolved at
+	// most once per group, on the first targeted flag, and never when no
+	// evaluated flag is targeted or no group is passed.
+	holdout := newHoldoutMembership(groups, user, mapSegmentUsers)
 	// fs need to be sorted in order from upstream to downstream.
 	sortedFs, err := ftdomain.TopologicalSort(fs)
 	if err != nil {
@@ -131,7 +190,7 @@ func (e *evaluator) evaluate(
 		for _, id := range e.ListSegmentIDs(feature) {
 			segmentUsers = append(segmentUsers, mapSegmentUsers[id]...)
 		}
-		reason, variation, err := e.assignUser(feature, user, segmentUsers, flagVariations)
+		reason, variation, err := e.assignUser(feature, user, segmentUsers, mapSegments, flagVariations, holdout)
 		if err != nil {
 			return nil, err
 		}
@@ -180,7 +239,7 @@ func (e *evaluator) evaluate(
 		evaluations = append(evaluations, evaluation)
 	}
 	// FIXME: Remove id once all SDKs will be updated.
-	id := UserEvaluationsID(user.Id, user.Data, fs)
+	id := UserEvaluationsID(user.Id, user.Data, fs, groups...)
 	userEvaluations := NewUserEvaluations(id, evaluations, archivedIDs, forceUpdate)
 	return userEvaluations.UserEvaluations, nil
 }
@@ -228,8 +287,20 @@ func (e *evaluator) assignUser(
 	feature *ftproto.Feature,
 	user *userproto.User,
 	segmentUsers []*ftproto.SegmentUser,
+	segments map[string]*ftproto.Segment,
 	flagVariations map[string]string,
+	holdout *holdoutMembership,
 ) (*ftproto.Reason, *ftproto.Variation, error) {
+	// Holdout is first: a held-out user always receives the group's variation,
+	// including when the flag is disabled or a prerequisite is unsatisfied.
+	// Membership is memoized across flags by holdout (nil when no group).
+	if group, variationID, ok := holdout.variationFor(feature.Id); ok {
+		variation, err := findVariation(variationID, feature.Variations)
+		return &ftproto.Reason{
+			Type:           ftproto.Reason_HOLDOUT,
+			HoldoutGroupId: group.Id,
+		}, variation, err
+	}
 	for _, pf := range feature.Prerequisites {
 		variation, ok := flagVariations[pf.FeatureId]
 		if !ok {
@@ -256,7 +327,7 @@ func (e *evaluator) assignUser(
 		}
 	}
 	// evaluate ruleset
-	rule, err := e.ruleEvaluator.Evaluate(feature.Rules, user, segmentUsers, flagVariations)
+	rule, err := e.ruleEvaluator.Evaluate(feature.Rules, user, segmentUsers, segments, flagVariations)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -380,7 +451,7 @@ func (e *evaluator) convertVariationValue(
 func yamlToJSON(yamlStr string) (string, error) {
 	var data interface{}
 	if err := yaml.Unmarshal([]byte(yamlStr), &data); err != nil {
-		return "", fmt.Errorf("%w: %v", ErrYAMLToJSONConversion, err)
+		return "", fmt.Errorf("%w: %w", ErrYAMLToJSONConversion, err)
 	}
 
 	// Convert map[interface{}]interface{} to map[string]interface{} for JSON compatibility
@@ -388,7 +459,7 @@ func yamlToJSON(yamlStr string) (string, error) {
 
 	jsonBytes, err := json.Marshal(data)
 	if err != nil {
-		return "", fmt.Errorf("%w: %v", ErrYAMLToJSONConversion, err)
+		return "", fmt.Errorf("%w: %w", ErrYAMLToJSONConversion, err)
 	}
 	return string(jsonBytes), nil
 }

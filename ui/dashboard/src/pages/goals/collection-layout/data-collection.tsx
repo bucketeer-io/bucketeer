@@ -1,14 +1,19 @@
 import { IconArchiveOutlined } from 'react-icons-material-design';
-import { Link } from 'react-router-dom';
+import { Link } from 'react-router';
 import type { ColumnDef } from '@tanstack/react-table';
 import { getCurrentEnvironment, useAuth } from 'auth';
 import { PAGE_PATH_GOALS } from 'constants/routing';
 import { useToast } from 'hooks';
+import { useHoldoutIndicatorGroups } from 'hooks/use-holdout-indicator-groups';
 import { useTranslation } from 'i18n';
 import compact from 'lodash/compact';
 import { ConnectionType, Goal } from '@types';
 import { useFormatDateTime } from 'utils/date-time';
 import { copyToClipBoard } from 'utils/function';
+import {
+  findHoldoutGroupsMeasuringGoal,
+  isGoalInUseOnlyByHoldout
+} from 'utils/holdout-group';
 import { useSearchParams } from 'utils/search-params';
 import { cn } from 'utils/style';
 import { IconArrowDown, IconCopy, IconTrash } from '@icons';
@@ -40,9 +45,13 @@ export const useColumns = ({
 }: {
   onActions: (item: Goal, type: GoalActions) => void;
 }): ColumnDef<Goal>[] => {
-  const { t } = useTranslation(['common', 'table', 'message']);
+  const { t } = useTranslation(['common', 'table', 'message', 'holdout']);
   const formatDateTime = useFormatDateTime();
   const { notify } = useToast();
+
+  // A goal lists its experiments and operations, not the holdout groups
+  // that measure it, although their internal experiments keep it in use.
+  const { groups: holdoutGroups } = useHoldoutIndicatorGroups('ALL');
   const { searchOptions } = useSearchParams();
   const { consoleAccount } = useAuth();
   const currentEnvironment = getCurrentEnvironment(consoleAccount!);
@@ -78,13 +87,15 @@ export const useColumns = ({
             />
             <div className="flex items-center h-5 gap-x-2 typo-para-tiny text-gray-500 group select-none">
               {id}
-              <div onClick={() => handleCopyId(id)}>
-                <Icon
-                  icon={IconCopy}
-                  size={'sm'}
-                  className="opacity-0 group-hover:opacity-100 cursor-pointer"
-                />
-              </div>
+              <button
+                type="button"
+                aria-label="Copy ID"
+                title="Copy ID"
+                onClick={() => handleCopyId(id)}
+                className="flex-center opacity-0 group-hover:opacity-100 focus-visible:opacity-100"
+              >
+                <Icon icon={IconCopy} size={'sm'} className="cursor-pointer" />
+              </button>
             </div>
           </div>
         );
@@ -102,24 +113,52 @@ export const useColumns = ({
             ? goal.experiments?.length
             : goal?.autoOpsRules?.length;
 
-        if (!goal.isInUseStatus && goal.connectionType === 'UNKNOWN')
-          return <Tag tag={'not in use'} type="UNKNOWN" />;
-        return (
+        const measuringGroups = findHoldoutGroupsMeasuringGoal(
+          holdoutGroups,
+          goal.id
+        );
+        const holdoutGroupCount = measuringGroups.length;
+        const holdoutTag = holdoutGroupCount > 0 && (
           <button
-            disabled={!connectionCount}
-            onClick={() => connectionCount && onActions(goal, 'CONNECTION')}
+            onClick={() => onActions(goal, 'CONNECTION')}
             className="flex items-center gap-1"
           >
-            <Tag
-              tag={
-                goal.connectionType === 'EXPERIMENT'
-                  ? t('form:experiment', { count: connectionCount })
-                  : t('form:operation', { count: connectionCount })
-              }
-              type={goal.connectionType}
-            />
-            {connectionCount > 0 && <Icon icon={IconArrowDown} />}
+            <div className="flex-center w-fit px-2 py-1.5 typo-para-small leading-[14px] text-center rounded-[3px] whitespace-nowrap text-accent-blue-500 bg-accent-blue-50">
+              {t('holdout:indicators.goal.tag', { count: holdoutGroupCount })}
+            </div>
+            <Icon icon={IconArrowDown} />
           </button>
+        );
+
+        if (!goal.isInUseStatus && goal.connectionType === 'UNKNOWN')
+          return (
+            <div className="flex flex-col items-start gap-y-1">
+              <Tag tag={'not in use'} type="UNKNOWN" />
+              {holdoutTag}
+            </div>
+          );
+        // A goal that only a holdout group keeps in use has no experiment
+        // and no operation to count.
+        if (isGoalInUseOnlyByHoldout(goal, measuringGroups)) return holdoutTag;
+        return (
+          <div className="flex flex-col items-start gap-y-1">
+            <button
+              disabled={!connectionCount}
+              onClick={() => connectionCount && onActions(goal, 'CONNECTION')}
+              className="flex items-center gap-1"
+            >
+              <Tag
+                tag={
+                  goal.connectionType === 'EXPERIMENT'
+                    ? t('form:experiment', { count: connectionCount })
+                    : t('form:operation', { count: connectionCount })
+                }
+                type={goal.connectionType}
+              />
+              {connectionCount > 0 && <Icon icon={IconArrowDown} />}
+            </button>
+            {holdoutTag}
+          </div>
         );
       }
     },

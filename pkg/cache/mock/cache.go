@@ -41,6 +41,20 @@ func (m *MockCache) EXPECT() *MockCacheMockRecorder {
 	return m.recorder
 }
 
+// DeleteWithGeneration mocks base method.
+func (m *MockCache) DeleteWithGeneration(key, genKey string) error {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "DeleteWithGeneration", key, genKey)
+	ret0, _ := ret[0].(error)
+	return ret0
+}
+
+// DeleteWithGeneration indicates an expected call of DeleteWithGeneration.
+func (mr *MockCacheMockRecorder) DeleteWithGeneration(key, genKey any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "DeleteWithGeneration", reflect.TypeOf((*MockCache)(nil).DeleteWithGeneration), key, genKey)
+}
+
 // Get mocks base method.
 func (m *MockCache) Get(key any) (any, error) {
 	m.ctrl.T.Helper()
@@ -70,6 +84,21 @@ func (mr *MockCacheMockRecorder) Put(key, value, expiration any) *gomock.Call {
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Put", reflect.TypeOf((*MockCache)(nil).Put), key, value, expiration)
 }
 
+// PutIfNewer mocks base method.
+func (m *MockCache) PutIfNewer(key, genKey string, value []byte, generation int64, expiration time.Duration) (bool, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "PutIfNewer", key, genKey, value, generation, expiration)
+	ret0, _ := ret[0].(bool)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// PutIfNewer indicates an expected call of PutIfNewer.
+func (mr *MockCacheMockRecorder) PutIfNewer(key, genKey, value, generation, expiration any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "PutIfNewer", reflect.TypeOf((*MockCache)(nil).PutIfNewer), key, genKey, value, generation, expiration)
+}
+
 // MockMultiGetCache is a mock of MultiGetCache interface.
 type MockMultiGetCache struct {
 	ctrl     *gomock.Controller
@@ -91,6 +120,20 @@ func NewMockMultiGetCache(ctrl *gomock.Controller) *MockMultiGetCache {
 // EXPECT returns an object that allows the caller to indicate expected use.
 func (m *MockMultiGetCache) EXPECT() *MockMultiGetCacheMockRecorder {
 	return m.recorder
+}
+
+// DeleteWithGeneration mocks base method.
+func (m *MockMultiGetCache) DeleteWithGeneration(key, genKey string) error {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "DeleteWithGeneration", key, genKey)
+	ret0, _ := ret[0].(error)
+	return ret0
+}
+
+// DeleteWithGeneration indicates an expected call of DeleteWithGeneration.
+func (mr *MockMultiGetCacheMockRecorder) DeleteWithGeneration(key, genKey any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "DeleteWithGeneration", reflect.TypeOf((*MockMultiGetCache)(nil).DeleteWithGeneration), key, genKey)
 }
 
 // Get mocks base method.
@@ -137,6 +180,21 @@ func (mr *MockMultiGetCacheMockRecorder) Put(key, value, expiration any) *gomock
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Put", reflect.TypeOf((*MockMultiGetCache)(nil).Put), key, value, expiration)
 }
 
+// PutIfNewer mocks base method.
+func (m *MockMultiGetCache) PutIfNewer(key, genKey string, value []byte, generation int64, expiration time.Duration) (bool, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "PutIfNewer", key, genKey, value, generation, expiration)
+	ret0, _ := ret[0].(bool)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// PutIfNewer indicates an expected call of PutIfNewer.
+func (mr *MockMultiGetCacheMockRecorder) PutIfNewer(key, genKey, value, generation, expiration any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "PutIfNewer", reflect.TypeOf((*MockMultiGetCache)(nil).PutIfNewer), key, genKey, value, generation, expiration)
+}
+
 // SMembers mocks base method.
 func (m *MockMultiGetCache) SMembers(key string) ([]string, error) {
 	m.ctrl.T.Helper()
@@ -152,20 +210,19 @@ func (mr *MockMultiGetCacheMockRecorder) SMembers(key any) *gomock.Call {
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "SMembers", reflect.TypeOf((*MockMultiGetCache)(nil).SMembers), key)
 }
 
-// Scan mocks base method.
-func (m *MockMultiGetCache) Scan(cursor, key, count any) (uint64, []string, error) {
+// ScanKeys mocks base method.
+func (m *MockMultiGetCache) ScanKeys(match string, count int64) ([]string, error) {
 	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "Scan", cursor, key, count)
-	ret0, _ := ret[0].(uint64)
-	ret1, _ := ret[1].([]string)
-	ret2, _ := ret[2].(error)
-	return ret0, ret1, ret2
+	ret := m.ctrl.Call(m, "ScanKeys", match, count)
+	ret0, _ := ret[0].([]string)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
 }
 
-// Scan indicates an expected call of Scan.
-func (mr *MockMultiGetCacheMockRecorder) Scan(cursor, key, count any) *gomock.Call {
+// ScanKeys indicates an expected call of ScanKeys.
+func (mr *MockMultiGetCacheMockRecorder) ScanKeys(match, count any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Scan", reflect.TypeOf((*MockMultiGetCache)(nil).Scan), cursor, key, count)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ScanKeys", reflect.TypeOf((*MockMultiGetCache)(nil).ScanKeys), match, count)
 }
 
 // MockMultiGetDeleteCountCache is a mock of MultiGetDeleteCountCache interface.
@@ -203,6 +260,20 @@ func (m *MockMultiGetDeleteCountCache) Delete(key string) error {
 func (mr *MockMultiGetDeleteCountCacheMockRecorder) Delete(key any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Delete", reflect.TypeOf((*MockMultiGetDeleteCountCache)(nil).Delete), key)
+}
+
+// DeleteWithGeneration mocks base method.
+func (m *MockMultiGetDeleteCountCache) DeleteWithGeneration(key, genKey string) error {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "DeleteWithGeneration", key, genKey)
+	ret0, _ := ret[0].(error)
+	return ret0
+}
+
+// DeleteWithGeneration indicates an expected call of DeleteWithGeneration.
+func (mr *MockMultiGetDeleteCountCacheMockRecorder) DeleteWithGeneration(key, genKey any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "DeleteWithGeneration", reflect.TypeOf((*MockMultiGetDeleteCountCache)(nil).DeleteWithGeneration), key, genKey)
 }
 
 // Expire mocks base method.
@@ -263,6 +334,21 @@ func (m *MockMultiGetDeleteCountCache) Increment(key string) (int64, error) {
 func (mr *MockMultiGetDeleteCountCacheMockRecorder) Increment(key any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Increment", reflect.TypeOf((*MockMultiGetDeleteCountCache)(nil).Increment), key)
+}
+
+// IncrementBy mocks base method.
+func (m *MockMultiGetDeleteCountCache) IncrementBy(key string, value int64) (int64, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "IncrementBy", key, value)
+	ret0, _ := ret[0].(int64)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// IncrementBy indicates an expected call of IncrementBy.
+func (mr *MockMultiGetDeleteCountCacheMockRecorder) IncrementBy(key, value any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "IncrementBy", reflect.TypeOf((*MockMultiGetDeleteCountCache)(nil).IncrementBy), key, value)
 }
 
 // PFAdd mocks base method.
@@ -351,6 +437,36 @@ func (mr *MockMultiGetDeleteCountCacheMockRecorder) Put(key, value, expiration a
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Put", reflect.TypeOf((*MockMultiGetDeleteCountCache)(nil).Put), key, value, expiration)
 }
 
+// PutIfAbsent mocks base method.
+func (m *MockMultiGetDeleteCountCache) PutIfAbsent(key string, value any, expiration time.Duration) (bool, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "PutIfAbsent", key, value, expiration)
+	ret0, _ := ret[0].(bool)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// PutIfAbsent indicates an expected call of PutIfAbsent.
+func (mr *MockMultiGetDeleteCountCacheMockRecorder) PutIfAbsent(key, value, expiration any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "PutIfAbsent", reflect.TypeOf((*MockMultiGetDeleteCountCache)(nil).PutIfAbsent), key, value, expiration)
+}
+
+// PutIfNewer mocks base method.
+func (m *MockMultiGetDeleteCountCache) PutIfNewer(key, genKey string, value []byte, generation int64, expiration time.Duration) (bool, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "PutIfNewer", key, genKey, value, generation, expiration)
+	ret0, _ := ret[0].(bool)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// PutIfNewer indicates an expected call of PutIfNewer.
+func (mr *MockMultiGetDeleteCountCacheMockRecorder) PutIfNewer(key, genKey, value, generation, expiration any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "PutIfNewer", reflect.TypeOf((*MockMultiGetDeleteCountCache)(nil).PutIfNewer), key, genKey, value, generation, expiration)
+}
+
 // SMembers mocks base method.
 func (m *MockMultiGetDeleteCountCache) SMembers(key string) ([]string, error) {
 	m.ctrl.T.Helper()
@@ -366,20 +482,19 @@ func (mr *MockMultiGetDeleteCountCacheMockRecorder) SMembers(key any) *gomock.Ca
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "SMembers", reflect.TypeOf((*MockMultiGetDeleteCountCache)(nil).SMembers), key)
 }
 
-// Scan mocks base method.
-func (m *MockMultiGetDeleteCountCache) Scan(cursor, key, count any) (uint64, []string, error) {
+// ScanKeys mocks base method.
+func (m *MockMultiGetDeleteCountCache) ScanKeys(match string, count int64) ([]string, error) {
 	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "Scan", cursor, key, count)
-	ret0, _ := ret[0].(uint64)
-	ret1, _ := ret[1].([]string)
-	ret2, _ := ret[2].(error)
-	return ret0, ret1, ret2
+	ret := m.ctrl.Call(m, "ScanKeys", match, count)
+	ret0, _ := ret[0].([]string)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
 }
 
-// Scan indicates an expected call of Scan.
-func (mr *MockMultiGetDeleteCountCacheMockRecorder) Scan(cursor, key, count any) *gomock.Call {
+// ScanKeys indicates an expected call of ScanKeys.
+func (mr *MockMultiGetDeleteCountCacheMockRecorder) ScanKeys(match, count any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Scan", reflect.TypeOf((*MockMultiGetDeleteCountCache)(nil).Scan), cursor, key, count)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ScanKeys", reflect.TypeOf((*MockMultiGetDeleteCountCache)(nil).ScanKeys), match, count)
 }
 
 // MockGetter is a mock of Getter interface.
@@ -515,20 +630,19 @@ func (mr *MockMultiGetterMockRecorder) SMembers(key any) *gomock.Call {
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "SMembers", reflect.TypeOf((*MockMultiGetter)(nil).SMembers), key)
 }
 
-// Scan mocks base method.
-func (m *MockMultiGetter) Scan(cursor, key, count any) (uint64, []string, error) {
+// ScanKeys mocks base method.
+func (m *MockMultiGetter) ScanKeys(match string, count int64) ([]string, error) {
 	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "Scan", cursor, key, count)
-	ret0, _ := ret[0].(uint64)
-	ret1, _ := ret[1].([]string)
-	ret2, _ := ret[2].(error)
-	return ret0, ret1, ret2
+	ret := m.ctrl.Call(m, "ScanKeys", match, count)
+	ret0, _ := ret[0].([]string)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
 }
 
-// Scan indicates an expected call of Scan.
-func (mr *MockMultiGetterMockRecorder) Scan(cursor, key, count any) *gomock.Call {
+// ScanKeys indicates an expected call of ScanKeys.
+func (mr *MockMultiGetterMockRecorder) ScanKeys(match, count any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Scan", reflect.TypeOf((*MockMultiGetter)(nil).Scan), cursor, key, count)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ScanKeys", reflect.TypeOf((*MockMultiGetter)(nil).ScanKeys), match, count)
 }
 
 // MockPutter is a mock of Putter interface.
@@ -566,6 +680,96 @@ func (m *MockPutter) Put(key, value any, expiration time.Duration) error {
 func (mr *MockPutterMockRecorder) Put(key, value, expiration any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Put", reflect.TypeOf((*MockPutter)(nil).Put), key, value, expiration)
+}
+
+// MockAbsentPutter is a mock of AbsentPutter interface.
+type MockAbsentPutter struct {
+	ctrl     *gomock.Controller
+	recorder *MockAbsentPutterMockRecorder
+}
+
+// MockAbsentPutterMockRecorder is the mock recorder for MockAbsentPutter.
+type MockAbsentPutterMockRecorder struct {
+	mock *MockAbsentPutter
+}
+
+// NewMockAbsentPutter creates a new mock instance.
+func NewMockAbsentPutter(ctrl *gomock.Controller) *MockAbsentPutter {
+	mock := &MockAbsentPutter{ctrl: ctrl}
+	mock.recorder = &MockAbsentPutterMockRecorder{mock}
+	return mock
+}
+
+// EXPECT returns an object that allows the caller to indicate expected use.
+func (m *MockAbsentPutter) EXPECT() *MockAbsentPutterMockRecorder {
+	return m.recorder
+}
+
+// PutIfAbsent mocks base method.
+func (m *MockAbsentPutter) PutIfAbsent(key string, value any, expiration time.Duration) (bool, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "PutIfAbsent", key, value, expiration)
+	ret0, _ := ret[0].(bool)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// PutIfAbsent indicates an expected call of PutIfAbsent.
+func (mr *MockAbsentPutterMockRecorder) PutIfAbsent(key, value, expiration any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "PutIfAbsent", reflect.TypeOf((*MockAbsentPutter)(nil).PutIfAbsent), key, value, expiration)
+}
+
+// MockConditionalPutter is a mock of ConditionalPutter interface.
+type MockConditionalPutter struct {
+	ctrl     *gomock.Controller
+	recorder *MockConditionalPutterMockRecorder
+}
+
+// MockConditionalPutterMockRecorder is the mock recorder for MockConditionalPutter.
+type MockConditionalPutterMockRecorder struct {
+	mock *MockConditionalPutter
+}
+
+// NewMockConditionalPutter creates a new mock instance.
+func NewMockConditionalPutter(ctrl *gomock.Controller) *MockConditionalPutter {
+	mock := &MockConditionalPutter{ctrl: ctrl}
+	mock.recorder = &MockConditionalPutterMockRecorder{mock}
+	return mock
+}
+
+// EXPECT returns an object that allows the caller to indicate expected use.
+func (m *MockConditionalPutter) EXPECT() *MockConditionalPutterMockRecorder {
+	return m.recorder
+}
+
+// DeleteWithGeneration mocks base method.
+func (m *MockConditionalPutter) DeleteWithGeneration(key, genKey string) error {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "DeleteWithGeneration", key, genKey)
+	ret0, _ := ret[0].(error)
+	return ret0
+}
+
+// DeleteWithGeneration indicates an expected call of DeleteWithGeneration.
+func (mr *MockConditionalPutterMockRecorder) DeleteWithGeneration(key, genKey any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "DeleteWithGeneration", reflect.TypeOf((*MockConditionalPutter)(nil).DeleteWithGeneration), key, genKey)
+}
+
+// PutIfNewer mocks base method.
+func (m *MockConditionalPutter) PutIfNewer(key, genKey string, value []byte, generation int64, expiration time.Duration) (bool, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "PutIfNewer", key, genKey, value, generation, expiration)
+	ret0, _ := ret[0].(bool)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// PutIfNewer indicates an expected call of PutIfNewer.
+func (mr *MockConditionalPutterMockRecorder) PutIfNewer(key, genKey, value, generation, expiration any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "PutIfNewer", reflect.TypeOf((*MockConditionalPutter)(nil).PutIfNewer), key, genKey, value, generation, expiration)
 }
 
 // MockDeleter is a mock of Deleter interface.
@@ -641,6 +845,21 @@ func (m *MockCounter) Increment(key string) (int64, error) {
 func (mr *MockCounterMockRecorder) Increment(key any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Increment", reflect.TypeOf((*MockCounter)(nil).Increment), key)
+}
+
+// IncrementBy mocks base method.
+func (m *MockCounter) IncrementBy(key string, value int64) (int64, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "IncrementBy", key, value)
+	ret0, _ := ret[0].(int64)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// IncrementBy indicates an expected call of IncrementBy.
+func (mr *MockCounterMockRecorder) IncrementBy(key, value any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "IncrementBy", reflect.TypeOf((*MockCounter)(nil).IncrementBy), key, value)
 }
 
 // PFAdd mocks base method.

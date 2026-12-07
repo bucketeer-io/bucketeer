@@ -38,6 +38,30 @@ func TestLocalizedMessage(t *testing.T) {
 		expected       *proto.LocalizedMessage
 	}{
 		{
+			desc:           "holdout group created",
+			inputEventType: proto.Event_HOLDOUT_GROUP_CREATED,
+			expected: &proto.LocalizedMessage{
+				Locale:  locale.Ja,
+				Message: "ホールドアウトグループが作成されました",
+			},
+		},
+		{
+			desc:           "holdout group coverage entry dismissed",
+			inputEventType: proto.Event_HOLDOUT_GROUP_COVERAGE_ENTRY_DISMISSED,
+			expected: &proto.LocalizedMessage{
+				Locale:  locale.Ja,
+				Message: "ホールドアウトグループのカバレッジレポートの項目が却下されました",
+			},
+		},
+		{
+			desc:           "holdout group coverage entry restored",
+			inputEventType: proto.Event_HOLDOUT_GROUP_COVERAGE_ENTRY_RESTORED,
+			expected: &proto.LocalizedMessage{
+				Locale:  locale.Ja,
+				Message: "ホールドアウトグループのカバレッジレポートの項目が復元されました",
+			},
+		},
+		{
 			desc:           "unknown match",
 			inputEventType: proto.Event_UNKNOWN,
 			expected: &proto.LocalizedMessage{

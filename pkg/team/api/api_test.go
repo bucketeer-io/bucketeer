@@ -25,10 +25,11 @@ import (
 	"google.golang.org/grpc/metadata"
 
 	accountclientmock "github.com/bucketeer-io/bucketeer/v2/pkg/account/client/mock"
+	"github.com/bucketeer-io/bucketeer/v2/pkg/api/api"
+	bkterr "github.com/bucketeer-io/bucketeer/v2/pkg/error"
 	publishermock "github.com/bucketeer-io/bucketeer/v2/pkg/pubsub/publisher/mock"
 	"github.com/bucketeer-io/bucketeer/v2/pkg/rpc"
-	"github.com/bucketeer-io/bucketeer/v2/pkg/storage/v2/mysql"
-	mysqlmock "github.com/bucketeer-io/bucketeer/v2/pkg/storage/v2/mysql/mock"
+	databasemock "github.com/bucketeer-io/bucketeer/v2/pkg/storage/v2/database/mock"
 	"github.com/bucketeer-io/bucketeer/v2/pkg/team/domain"
 	"github.com/bucketeer-io/bucketeer/v2/pkg/team/storage"
 	teamstoragemock "github.com/bucketeer-io/bucketeer/v2/pkg/team/storage/mock"
@@ -41,12 +42,14 @@ func TestNewTeamService(t *testing.T) {
 	t.Parallel()
 	mockController := gomock.NewController(t)
 	defer mockController.Finish()
-	mysqlClientMock := mysqlmock.NewMockClient(mockController)
+	dbClientMock := databasemock.NewMockClient(mockController)
+	teamStorageMock := teamstoragemock.NewMockTeamStorage(mockController)
 	accountClientMock := accountclientmock.NewMockClient(mockController)
 	p := publishermock.NewMockPublisher(mockController)
 	logger := zap.NewNop()
 	s := NewTeamService(
-		mysqlClientMock,
+		dbClientMock,
+		teamStorageMock,
 		accountClientMock,
 		p,
 		WithLogger(logger),
@@ -92,11 +95,11 @@ func TestTeamService_CreateTeam(t *testing.T) {
 			desc: "success: insert team",
 			ctx:  ctx,
 			setup: func(s *TeamService) {
-				s.mysqlClient.(*mysqlmock.MockClient).EXPECT().RunInTransactionV2(
+				s.dbClient.(*databasemock.MockClient).EXPECT().RunInTransactionV2(
 					gomock.Any(), gomock.Any(),
-				).Do(func(ctx context.Context, fn func(ctx context.Context, tx mysql.Transaction) error) {
-					_ = fn(ctx, nil)
-				}).Return(nil)
+				).DoAndReturn(func(ctx context.Context, fn func(ctx context.Context) error) error {
+					return fn(ctx)
+				})
 				s.teamStorage.(*teamstoragemock.MockTeamStorage).EXPECT().GetTeamByName(
 					gomock.Any(), gomock.Any(), gomock.Any(),
 				).Return(nil, storage.ErrTeamNotFound)
@@ -125,11 +128,11 @@ func TestTeamService_CreateTeam(t *testing.T) {
 			desc: "success: team already exists",
 			ctx:  ctx,
 			setup: func(s *TeamService) {
-				s.mysqlClient.(*mysqlmock.MockClient).EXPECT().RunInTransactionV2(
+				s.dbClient.(*databasemock.MockClient).EXPECT().RunInTransactionV2(
 					gomock.Any(), gomock.Any(),
-				).Do(func(ctx context.Context, fn func(ctx context.Context, tx mysql.Transaction) error) {
-					_ = fn(ctx, nil)
-				}).Return(nil)
+				).DoAndReturn(func(ctx context.Context, fn func(ctx context.Context) error) error {
+					return fn(ctx)
+				})
 				s.teamStorage.(*teamstoragemock.MockTeamStorage).EXPECT().UpsertTeam(
 					gomock.Any(), gomock.Any(),
 				).Return(nil)
@@ -204,6 +207,11 @@ func TestTeamService_ListTeams(t *testing.T) {
 		{
 			desc: "err: invalid order_by",
 			ctx:  ctx,
+			setup: func(s *TeamService) {
+				s.teamStorage.(*teamstoragemock.MockTeamStorage).EXPECT().ListTeams(
+					gomock.Any(), gomock.Any(),
+				).Return(nil, 0, int64(0), storage.ErrInvalidListTeamsOrderBy)
+			},
 			req: &proto.ListTeamsRequest{
 				OrganizationId: "ns0",
 				OrderBy:        proto.ListTeamsRequest_OrderBy(999),
@@ -271,6 +279,12 @@ func TestTeamService_ListTeams(t *testing.T) {
 	}
 }
 
+var (
+	errStorage = bkterr.NewErrorInternal(bkterr.TeamPackageName, "storage error")
+	errCommit  = bkterr.NewErrorInternal(bkterr.TeamPackageName, "commit error")
+	errPublish = bkterr.NewErrorInternal(bkterr.TeamPackageName, "publish error")
+)
+
 func TestTeamService_DeleteTeam(t *testing.T) {
 	t.Parallel()
 	mockController := gomock.NewController(t)
@@ -313,9 +327,9 @@ func TestTeamService_DeleteTeam(t *testing.T) {
 			desc: "err: team not found",
 			ctx:  ctx,
 			setup: func(s *TeamService) {
-				s.mysqlClient.(*mysqlmock.MockClient).EXPECT().RunInTransactionV2(
+				s.dbClient.(*databasemock.MockClient).EXPECT().RunInTransactionV2(
 					gomock.Any(), gomock.Any(),
-				).DoAndReturn(func(ctx context.Context, fn func(context.Context, mysql.Transaction) error) error {
+				).DoAndReturn(func(ctx context.Context, fn func(context.Context) error) error {
 					return storage.ErrTeamNotFound
 				})
 			},
@@ -330,10 +344,10 @@ func TestTeamService_DeleteTeam(t *testing.T) {
 			desc: "err: team is in use",
 			ctx:  ctx,
 			setup: func(s *TeamService) {
-				s.mysqlClient.(*mysqlmock.MockClient).EXPECT().RunInTransactionV2(
+				s.dbClient.(*databasemock.MockClient).EXPECT().RunInTransactionV2(
 					gomock.Any(), gomock.Any(),
-				).DoAndReturn(func(ctx context.Context, fn func(ctx context.Context, tx mysql.Transaction) error) error {
-					return fn(ctx, nil)
+				).DoAndReturn(func(ctx context.Context, fn func(ctx context.Context) error) error {
+					return fn(ctx)
 				})
 				s.teamStorage.(*teamstoragemock.MockTeamStorage).EXPECT().GetTeam(
 					gomock.Any(), gomock.Any(), gomock.Any(),
@@ -363,14 +377,14 @@ func TestTeamService_DeleteTeam(t *testing.T) {
 			expectedErr: statusTeamInUsed.Err(),
 		},
 		{
-			desc: "success",
+			desc: "err: storage delete fails, event is not published",
 			ctx:  ctx,
 			setup: func(s *TeamService) {
-				s.mysqlClient.(*mysqlmock.MockClient).EXPECT().RunInTransactionV2(
+				s.dbClient.(*databasemock.MockClient).EXPECT().RunInTransactionV2(
 					gomock.Any(), gomock.Any(),
-				).Do(func(ctx context.Context, fn func(ctx context.Context, tx mysql.Transaction) error) {
-					_ = fn(ctx, nil)
-				}).Return(nil)
+				).DoAndReturn(func(ctx context.Context, fn func(ctx context.Context) error) error {
+					return fn(ctx)
+				})
 				s.teamStorage.(*teamstoragemock.MockTeamStorage).EXPECT().GetTeam(
 					gomock.Any(), gomock.Any(), gomock.Any(),
 				).Return(&domain.Team{
@@ -383,11 +397,116 @@ func TestTeamService_DeleteTeam(t *testing.T) {
 					gomock.Any(), gomock.Any(),
 				).Return(&accountproto.ListAccountsV2Response{}, nil)
 				s.teamStorage.(*teamstoragemock.MockTeamStorage).EXPECT().DeleteTeam(
+					gomock.Any(), gomock.Any(), gomock.Any(),
+				).Return(errStorage)
+				s.publisher.(*publishermock.MockPublisher).EXPECT().Publish(
 					gomock.Any(), gomock.Any(),
+				).Times(0)
+			},
+			req: &proto.DeleteTeamRequest{
+				OrganizationId: "ns0",
+				Id:             "team1",
+			},
+			expectedRes: nil,
+			expectedErr: api.NewGRPCStatus(errStorage).Err(),
+		},
+		{
+			desc: "err: commit fails, event is not published",
+			ctx:  ctx,
+			setup: func(s *TeamService) {
+				s.dbClient.(*databasemock.MockClient).EXPECT().RunInTransactionV2(
+					gomock.Any(), gomock.Any(),
+				).DoAndReturn(func(ctx context.Context, fn func(ctx context.Context) error) error {
+					if err := fn(ctx); err != nil {
+						return err
+					}
+					return errCommit
+				})
+				s.teamStorage.(*teamstoragemock.MockTeamStorage).EXPECT().GetTeam(
+					gomock.Any(), gomock.Any(), gomock.Any(),
+				).Return(&domain.Team{
+					Team: &proto.Team{
+						Id:             "team1",
+						OrganizationId: "ns0",
+					},
+				}, nil)
+				s.accountClient.(*accountclientmock.MockClient).EXPECT().ListAccountsV2(
+					gomock.Any(), gomock.Any(),
+				).Return(&accountproto.ListAccountsV2Response{}, nil)
+				s.teamStorage.(*teamstoragemock.MockTeamStorage).EXPECT().DeleteTeam(
+					gomock.Any(), gomock.Any(), gomock.Any(),
 				).Return(nil)
 				s.publisher.(*publishermock.MockPublisher).EXPECT().Publish(
 					gomock.Any(), gomock.Any(),
+				).Times(0)
+			},
+			req: &proto.DeleteTeamRequest{
+				OrganizationId: "ns0",
+				Id:             "team1",
+			},
+			expectedRes: nil,
+			expectedErr: api.NewGRPCStatus(errCommit).Err(),
+		},
+		{
+			desc: "err: publish fails after commit",
+			ctx:  ctx,
+			setup: func(s *TeamService) {
+				s.dbClient.(*databasemock.MockClient).EXPECT().RunInTransactionV2(
+					gomock.Any(), gomock.Any(),
+				).DoAndReturn(func(ctx context.Context, fn func(ctx context.Context) error) error {
+					return fn(ctx)
+				})
+				s.teamStorage.(*teamstoragemock.MockTeamStorage).EXPECT().GetTeam(
+					gomock.Any(), gomock.Any(), gomock.Any(),
+				).Return(&domain.Team{
+					Team: &proto.Team{
+						Id:             "team1",
+						OrganizationId: "ns0",
+					},
+				}, nil)
+				s.accountClient.(*accountclientmock.MockClient).EXPECT().ListAccountsV2(
+					gomock.Any(), gomock.Any(),
+				).Return(&accountproto.ListAccountsV2Response{}, nil)
+				s.teamStorage.(*teamstoragemock.MockTeamStorage).EXPECT().DeleteTeam(
+					gomock.Any(), gomock.Any(), gomock.Any(),
 				).Return(nil)
+				s.publisher.(*publishermock.MockPublisher).EXPECT().Publish(
+					gomock.Any(), gomock.Any(),
+				).Return(errPublish).Times(1)
+			},
+			req: &proto.DeleteTeamRequest{
+				OrganizationId: "ns0",
+				Id:             "team1",
+			},
+			expectedRes: nil,
+			expectedErr: statusInternal.Err(),
+		},
+		{
+			desc: "success",
+			ctx:  ctx,
+			setup: func(s *TeamService) {
+				s.dbClient.(*databasemock.MockClient).EXPECT().RunInTransactionV2(
+					gomock.Any(), gomock.Any(),
+				).DoAndReturn(func(ctx context.Context, fn func(ctx context.Context) error) error {
+					return fn(ctx)
+				})
+				s.teamStorage.(*teamstoragemock.MockTeamStorage).EXPECT().GetTeam(
+					gomock.Any(), gomock.Any(), gomock.Any(),
+				).Return(&domain.Team{
+					Team: &proto.Team{
+						Id:             "team1",
+						OrganizationId: "ns0",
+					},
+				}, nil)
+				s.accountClient.(*accountclientmock.MockClient).EXPECT().ListAccountsV2(
+					gomock.Any(), gomock.Any(),
+				).Return(&accountproto.ListAccountsV2Response{}, nil)
+				s.teamStorage.(*teamstoragemock.MockTeamStorage).EXPECT().DeleteTeam(
+					gomock.Any(), gomock.Any(), gomock.Any(),
+				).Return(nil)
+				s.publisher.(*publishermock.MockPublisher).EXPECT().Publish(
+					gomock.Any(), gomock.Any(),
+				).Return(nil).Times(1)
 			},
 			req: &proto.DeleteTeamRequest{
 				OrganizationId: "ns0",
@@ -411,7 +530,7 @@ func TestTeamService_DeleteTeam(t *testing.T) {
 }
 
 func createTeamService(c *gomock.Controller) *TeamService {
-	mysqlClientMock := mysqlmock.NewMockClient(c)
+	dbClientMock := databasemock.NewMockClient(c)
 	accountClientMock := accountclientmock.NewMockClient(c)
 	ar := &accountproto.GetAccountV2Response{
 		Account: &accountproto.AccountV2{
@@ -423,7 +542,7 @@ func createTeamService(c *gomock.Controller) *TeamService {
 	p := publishermock.NewMockPublisher(c)
 	logger := zap.NewNop()
 	return &TeamService{
-		mysqlClient:   mysqlClientMock,
+		dbClient:      dbClientMock,
 		teamStorage:   teamstoragemock.NewMockTeamStorage(c),
 		accountClient: accountClientMock,
 		publisher:     p,

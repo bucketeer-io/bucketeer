@@ -1,14 +1,10 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate } from 'react-router';
 import { autoOpsDelete, autoOpsStop } from '@api/auto-ops';
 import { rolloutDelete, rolloutStopped } from '@api/rollouts';
 import { useQueryAutoOpsCount } from '@queries/auto-ops-count';
-import {
-  invalidateAutoOpsRules,
-  useQueryAutoOpsRules
-} from '@queries/auto-ops-rules';
-import { invalidateRollouts, useQueryRollouts } from '@queries/rollouts';
-import { useQueryClient } from '@tanstack/react-query';
+import { useQueryAutoOpsRules } from '@queries/auto-ops-rules';
+import { useQueryRollouts } from '@queries/rollouts';
 import { getCurrentEnvironment, useAuth } from 'auth';
 import { DOCUMENTATION_LINKS } from 'constants/documentation-links';
 import {
@@ -56,7 +52,6 @@ const Operations = ({
   const { t } = useTranslation(['common', 'table', 'form', 'message']);
   const navigate = useNavigate();
   const { notify, errorNotify } = useToast();
-  const queryClient = useQueryClient();
 
   const { consoleAccount } = useAuth();
   const currentEnvironment = getCurrentEnvironment(consoleAccount!);
@@ -102,21 +97,13 @@ const Operations = ({
   const isRolloutAction = useMemo(() => action === 'rollout', [action]);
 
   const isRolloutActive = useMemo(() => {
+    if (operationModalState.operationType !== OpsTypeMap.ROLLOUT) return false;
     const data = operationModalState.selectedData;
     if (!data) return false;
-    // Rollout has 'status', AutoOpsRule has 'autoOpsStatus'
     const status = 'status' in data ? data.status : data.autoOpsStatus;
     return status === 'RUNNING' || status === 'WAITING';
   }, [operationModalState]);
 
-  const isScheduleType = useMemo(
-    () => operationModalState.operationType === 'SCHEDULE',
-    [operationModalState]
-  );
-  const isRolloutType = useMemo(
-    () => operationModalState.operationType === 'ROLLOUT',
-    [operationModalState]
-  );
   const isOpenModalAction = useMemo(
     () => ['NEW', 'UPDATE', 'DETAILS'].includes(operationModalState.actionType),
     [operationModalState]
@@ -146,7 +133,9 @@ const Operations = ({
 
   const { data: operationCollection, isLoading: isOperationLoading } =
     useQueryAutoOpsRules({
-      params: queryParams
+      params: queryParams,
+      refetchInterval: 30 * 1000,
+      refetchOnWindowFocus: true
     });
 
   const rollouts = rolloutCollection?.progressiveRollouts || [];
@@ -180,12 +169,8 @@ const Operations = ({
   );
 
   const onSubmitOperationSuccess = useCallback(() => {
-    invalidateAutoOpsRules(queryClient);
-    invalidateRollouts(queryClient);
-    // Auto navigate to ACTIVE tab when creating operation from FINISHED tab
     if (currentTab === OperationTab.FINISHED) {
       setCurrentTab(OperationTab.ACTIVE);
-      // Update search params to ACTIVE tab before closing modal
       const updatedSearchOptions = {
         ...searchOptions,
         tab: OperationTab.ACTIVE
@@ -205,7 +190,7 @@ const Operations = ({
     searchOptions,
     navigate,
     getPathName,
-    queryClient
+    onCloseActionModal
   ]);
 
   const onOperationActions = useCallback(
@@ -440,35 +425,38 @@ const Operations = ({
           />
         )}
 
-      {isStop && !!operationModalState?.selectedData && (
-        <StopOperationModal
-          environment={currentEnvironment}
-          isRunning={isRolloutActive}
-          feature={feature}
-          editable={editable}
-          loading={isLoading}
-          operationType={operationModalState.operationType!}
-          isOpen={isStop && !!operationModalState?.selectedData}
-          refetchFeatures={refetchFeature}
-          onClose={onResetModalState}
-          onSubmit={onStopOperation}
-        />
-      )}
-      {isDelete && !!operationModalState?.selectedData && (
-        <DeleteOperationModal
-          isRunning={isRolloutActive}
-          loading={isLoading}
-          isRolloutType={isRolloutType}
-          isScheduleType={isScheduleType}
-          editable={editable}
-          feature={feature}
-          environment={currentEnvironment}
-          isOpen={isDelete && !!operationModalState?.selectedData}
-          refetchFeature={refetchFeature}
-          onClose={onResetModalState}
-          onSubmit={onDeleteOperation}
-        />
-      )}
+      {isStop &&
+        !!operationModalState?.selectedData &&
+        !!operationModalState.operationType && (
+          <StopOperationModal
+            environment={currentEnvironment}
+            isRunning={isRolloutActive}
+            feature={feature}
+            editable={editable}
+            loading={isLoading}
+            operationType={operationModalState.operationType}
+            isOpen={isStop && !!operationModalState?.selectedData}
+            refetchFeatures={refetchFeature}
+            onClose={onResetModalState}
+            onSubmit={onStopOperation}
+          />
+        )}
+      {isDelete &&
+        !!operationModalState?.selectedData &&
+        !!operationModalState.operationType && (
+          <DeleteOperationModal
+            isRunning={isRolloutActive}
+            loading={isLoading}
+            operationType={operationModalState.operationType}
+            editable={editable}
+            feature={feature}
+            environment={currentEnvironment}
+            isOpen={isDelete && !!operationModalState?.selectedData}
+            refetchFeature={refetchFeature}
+            onClose={onResetModalState}
+            onSubmit={onDeleteOperation}
+          />
+        )}
     </div>
   );
 };

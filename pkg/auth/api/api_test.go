@@ -24,11 +24,12 @@ import (
 	"go.uber.org/mock/gomock"
 
 	accountclientmock "github.com/bucketeer-io/bucketeer/v2/pkg/account/client/mock"
-	"github.com/bucketeer-io/bucketeer/v2/pkg/account/domain"
+	accstoragemock "github.com/bucketeer-io/bucketeer/v2/pkg/account/storage/v2/mock"
 	"github.com/bucketeer-io/bucketeer/v2/pkg/auth"
-	mysqlmock "github.com/bucketeer-io/bucketeer/v2/pkg/storage/v2/mysql/mock"
+	envstoragemock "github.com/bucketeer-io/bucketeer/v2/pkg/environment/storage/v2/mock"
+	dbmock "github.com/bucketeer-io/bucketeer/v2/pkg/storage/v2/database/mock"
 	"github.com/bucketeer-io/bucketeer/v2/pkg/token"
-	acproto "github.com/bucketeer-io/bucketeer/v2/proto/account"
+	tokentesting "github.com/bucketeer-io/bucketeer/v2/pkg/token/testing"
 	authproto "github.com/bucketeer-io/bucketeer/v2/proto/auth"
 )
 
@@ -254,11 +255,16 @@ func TestNewAuthService_WithTokenTTLs(t *testing.T) {
 			mockController := gomock.NewController(t)
 			defer mockController.Finish()
 
-			mysqlClient := mysqlmock.NewMockClient(mockController)
+			dbClient := dbmock.NewMockClient(mockController)
 			accountClient := accountclientmock.NewMockClient(mockController)
-			signer, err := token.NewSigner("../../token/testdata/valid-private.pem")
+			accountStorage := accstoragemock.NewMockAccountStorage(mockController)
+			orgStorage := envstoragemock.NewMockOrganizationStorage(mockController)
+			projectStorage := envstoragemock.NewMockProjectStorage(mockController)
+			environmentStorage := envstoragemock.NewMockEnvironmentStorage(mockController)
+			privateKeyPath, publicKeyPath := tokentesting.WriteKeyPair(t)
+			signer, err := token.NewSigner(privateKeyPath)
 			require.NoError(t, err)
-			verifier, err := token.NewVerifier("../../token/testdata/valid-public.pem", "test-issuer", "test-audience")
+			verifier, err := token.NewVerifier(publicKeyPath, "test-issuer", "test-audience")
 			require.NoError(t, err)
 			config := &auth.OAuthConfig{}
 
@@ -267,8 +273,12 @@ func TestNewAuthService_WithTokenTTLs(t *testing.T) {
 				"test-audience",
 				signer,
 				verifier,
-				mysqlClient,
+				dbClient,
 				accountClient,
+				accountStorage,
+				orgStorage,
+				projectStorage,
+				environmentStorage,
 				config,
 				p.setupFunc()...,
 			).(*authService)
@@ -285,7 +295,7 @@ func TestAuthService_GenerateToken_WithCustomTTLs(t *testing.T) {
 	patterns := []struct {
 		desc         string
 		setupFunc    func() []Option
-		inputFunc    func() (context.Context, string, domain.AccountV2, bool)
+		inputFunc    func() (context.Context, string, bool)
 		expectedFunc func(*testing.T, *authproto.Token, time.Duration, time.Duration)
 		expectedErr  error
 	}{
@@ -294,18 +304,10 @@ func TestAuthService_GenerateToken_WithCustomTTLs(t *testing.T) {
 			setupFunc: func() []Option {
 				return []Option{}
 			},
-			inputFunc: func() (context.Context, string, domain.AccountV2, bool) {
+			inputFunc: func() (context.Context, string, bool) {
 				ctx := context.Background()
 				email := "test@example.com"
-				account := domain.AccountV2{
-					AccountV2: &acproto.AccountV2{
-						Email:          email,
-						OrganizationId: "org-1",
-						FirstName:      "Test",
-						LastName:       "User",
-					},
-				}
-				return ctx, email, account, false
+				return ctx, email, false
 			},
 			expectedFunc: func(t *testing.T, token *authproto.Token, accessTokenTTL, refreshTokenTTL time.Duration) {
 				t.Helper()
@@ -328,18 +330,10 @@ func TestAuthService_GenerateToken_WithCustomTTLs(t *testing.T) {
 					WithAccessTokenTTL(30 * time.Minute),
 				}
 			},
-			inputFunc: func() (context.Context, string, domain.AccountV2, bool) {
+			inputFunc: func() (context.Context, string, bool) {
 				ctx := context.Background()
 				email := "test@example.com"
-				account := domain.AccountV2{
-					AccountV2: &acproto.AccountV2{
-						Email:          email,
-						OrganizationId: "org-1",
-						FirstName:      "Test",
-						LastName:       "User",
-					},
-				}
-				return ctx, email, account, false
+				return ctx, email, false
 			},
 			expectedFunc: func(t *testing.T, token *authproto.Token, accessTokenTTL, refreshTokenTTL time.Duration) {
 				t.Helper()
@@ -361,18 +355,10 @@ func TestAuthService_GenerateToken_WithCustomTTLs(t *testing.T) {
 					WithRefreshTokenTTL(14 * 24 * time.Hour),
 				}
 			},
-			inputFunc: func() (context.Context, string, domain.AccountV2, bool) {
+			inputFunc: func() (context.Context, string, bool) {
 				ctx := context.Background()
 				email := "test@example.com"
-				account := domain.AccountV2{
-					AccountV2: &acproto.AccountV2{
-						Email:          email,
-						OrganizationId: "org-1",
-						FirstName:      "Test",
-						LastName:       "User",
-					},
-				}
-				return ctx, email, account, false
+				return ctx, email, false
 			},
 			expectedFunc: func(t *testing.T, token *authproto.Token, accessTokenTTL, refreshTokenTTL time.Duration) {
 				t.Helper()
@@ -395,18 +381,10 @@ func TestAuthService_GenerateToken_WithCustomTTLs(t *testing.T) {
 					WithRefreshTokenTTL(30 * 24 * time.Hour),
 				}
 			},
-			inputFunc: func() (context.Context, string, domain.AccountV2, bool) {
+			inputFunc: func() (context.Context, string, bool) {
 				ctx := context.Background()
 				email := "test@example.com"
-				account := domain.AccountV2{
-					AccountV2: &acproto.AccountV2{
-						Email:          email,
-						OrganizationId: "org-1",
-						FirstName:      "Test",
-						LastName:       "User",
-					},
-				}
-				return ctx, email, account, false
+				return ctx, email, false
 			},
 			expectedFunc: func(t *testing.T, token *authproto.Token, accessTokenTTL, refreshTokenTTL time.Duration) {
 				t.Helper()
@@ -428,11 +406,16 @@ func TestAuthService_GenerateToken_WithCustomTTLs(t *testing.T) {
 			mockController := gomock.NewController(t)
 			defer mockController.Finish()
 
-			mysqlClient := mysqlmock.NewMockClient(mockController)
+			dbClient := dbmock.NewMockClient(mockController)
 			accountClient := accountclientmock.NewMockClient(mockController)
-			signer, err := token.NewSigner("../../token/testdata/valid-private.pem")
+			accountStorage := accstoragemock.NewMockAccountStorage(mockController)
+			orgStorage := envstoragemock.NewMockOrganizationStorage(mockController)
+			projectStorage := envstoragemock.NewMockProjectStorage(mockController)
+			environmentStorage := envstoragemock.NewMockEnvironmentStorage(mockController)
+			privateKeyPath, publicKeyPath := tokentesting.WriteKeyPair(t)
+			signer, err := token.NewSigner(privateKeyPath)
 			require.NoError(t, err)
-			verifier, err := token.NewVerifier("../../token/testdata/valid-public.pem", "test-issuer", "test-audience")
+			verifier, err := token.NewVerifier(publicKeyPath, "test-issuer", "test-audience")
 			require.NoError(t, err)
 			config := &auth.OAuthConfig{}
 
@@ -442,8 +425,12 @@ func TestAuthService_GenerateToken_WithCustomTTLs(t *testing.T) {
 				"test-audience",
 				signer,
 				verifier,
-				mysqlClient,
+				dbClient,
 				accountClient,
+				accountStorage,
+				orgStorage,
+				projectStorage,
+				environmentStorage,
 				config,
 				opts...,
 			).(*authService)
@@ -452,8 +439,8 @@ func TestAuthService_GenerateToken_WithCustomTTLs(t *testing.T) {
 			accessTokenTTL := service.opts.accessTokenTTL
 			refreshTokenTTL := service.opts.refreshTokenTTL
 
-			ctx, email, account, isSystemAdmin := p.inputFunc()
-			token, err := service.generateToken(ctx, email, account, isSystemAdmin)
+			ctx, email, isSystemAdmin := p.inputFunc()
+			token, err := service.generateToken(ctx, email, isSystemAdmin, time.Now())
 
 			if p.expectedErr != nil {
 				assert.Equal(t, p.expectedErr, err)
@@ -463,7 +450,33 @@ func TestAuthService_GenerateToken_WithCustomTTLs(t *testing.T) {
 				if p.expectedFunc != nil {
 					p.expectedFunc(t, token, accessTokenTTL, refreshTokenTTL)
 				}
+				assertIssuedTokenUses(t, verifier, token)
 			}
 		})
 	}
+}
+
+func assertIssuedTokenUses(t *testing.T, verifier token.Verifier, issued *authproto.Token) {
+	t.Helper()
+	access, err := verifier.VerifyAccessToken(issued.AccessToken)
+	require.NoError(t, err)
+	assert.Equal(t, token.TokenUseAccess, access.TokenUse)
+	assert.Equal(t, "test-issuer", access.Issuer)
+	assert.Equal(t, "test-audience", access.Audience)
+
+	refresh, err := verifier.VerifyRefreshToken(issued.RefreshToken)
+	require.NoError(t, err)
+	assert.Equal(t, token.TokenUseRefresh, refresh.TokenUse)
+	assert.Empty(t, refresh.Issuer)
+	assert.Empty(t, refresh.Audience)
+	assert.Equal(t, access.Email, refresh.Email)
+
+	_, err = verifier.VerifyDemoCreationToken(issued.AccessToken)
+	assert.Error(t, err)
+	_, err = verifier.VerifyRefreshToken(issued.AccessToken)
+	assert.Error(t, err)
+	_, err = verifier.VerifyAccessToken(issued.RefreshToken)
+	assert.Error(t, err)
+	_, err = verifier.VerifyDemoCreationToken(issued.RefreshToken)
+	assert.Error(t, err)
 }

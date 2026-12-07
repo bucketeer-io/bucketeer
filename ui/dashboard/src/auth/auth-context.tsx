@@ -1,11 +1,11 @@
-import React, {
+import {
   createContext,
   useContext,
   useEffect,
   ReactNode,
   useState
 } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate } from 'react-router';
 import { accountOrganizationFetcher, MeFetcherParams } from '@api/account';
 import { accountMeFetcher } from '@api/account';
 import { PAGE_PATH_ROOT } from 'constants/routing';
@@ -34,6 +34,7 @@ import {
   getTokenStorage,
   setTokenStorage
 } from 'storage/token';
+import { setWalkthroughPendingStorage } from 'storage/walkthrough';
 import { AuthToken, ConsoleAccount, Organization } from '@types';
 import { onChangeFontWithLocalized } from 'utils/function';
 import { getAccountAccess } from './utils';
@@ -47,7 +48,10 @@ interface AuthContextType {
   refreshOrganizations: () => Promise<void>;
 
   syncSignIn: (authToken: AuthToken) => Promise<void>;
-  onMeFetcher: (params: MeFetcherParams) => Promise<void>;
+  onMeFetcher: (
+    params: MeFetcherParams,
+    options?: { logoutOnFailure?: boolean }
+  ) => Promise<boolean>;
 
   isInitialLoading: boolean;
   setIsInitialLoading: (v: boolean) => void;
@@ -61,9 +65,7 @@ interface AuthContextType {
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
-export const AuthProvider: React.FC<{ children: ReactNode }> = ({
-  children
-}) => {
+export const AuthProvider = ({ children }: { children: ReactNode }) => {
   const { t } = useTranslation(['message']);
   const navigate = useNavigate();
   const authToken: AuthToken | null = getTokenStorage();
@@ -97,19 +99,26 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({
     clearCurrentProjectEnvironmentStorage();
   };
 
-  const onMeFetcher = async (params: MeFetcherParams) => {
+  const onMeFetcher = async (
+    params: MeFetcherParams,
+    { logoutOnFailure = false }: { logoutOnFailure?: boolean } = {}
+  ) => {
     try {
       const response = await accountMeFetcher(params);
       const environmentRoles = response.account.environmentRoles;
       if (!environmentRoles?.length) {
         clearOrgAndEnvStorage();
         errorNotify(null, t('message:env-are-empty'));
-        return logout();
+        logout();
+        return false;
       }
       setConsoleAccount(response.account);
       setIsLogin(true);
-      if (response.account.lastSeen === '0' || !response.account.lastSeen)
-        return setIsLoginFirstTimeStorage(true);
+      if (response.account.lastSeen === '0' || !response.account.lastSeen) {
+        setWalkthroughPendingStorage();
+        setIsLoginFirstTimeStorage(true);
+        return true;
+      }
       const isJapanese = response.account.language === Language.JAPANESE;
       onChangeFontWithLocalized(isJapanese);
 
@@ -124,9 +133,16 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({
           projectId: environment.projectId
         });
       }
+      return true;
     } catch (error) {
-      clearOrgAndEnvStorage();
+      // Sign-in and organization switches must not leave a previous account
+      // active with a new token. Ordinary refresh failures keep the session.
+      if (logoutOnFailure) {
+        clearOrgAndEnvStorage();
+        logout();
+      }
       errorNotify(error, t('message:org-not-found'));
+      return false;
     } finally {
       setIsInitialLoading(false);
     }
@@ -140,10 +156,17 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({
         item => item.id === organizationId
       );
       if (organizationId && isExistOrg) {
-        await onMeFetcher({ organizationId });
+        if (!(await onMeFetcher({ organizationId }, { logoutOnFailure: true })))
+          return;
       } else if (organizationsList.length === 1) {
         setOrgIdStorage(organizationsList[0].id);
-        await onMeFetcher({ organizationId: organizationsList[0].id });
+        if (
+          !(await onMeFetcher(
+            { organizationId: organizationsList[0].id },
+            { logoutOnFailure: true }
+          ))
+        )
+          return;
       } else {
         setIsInitialLoading(false);
       }

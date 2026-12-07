@@ -1,5 +1,6 @@
-import { useMemo } from 'react';
+import { useMemo, useRef } from 'react';
 import { useFormContext } from 'react-hook-form';
+import { WALKTHROUGH_TARGETS } from 'constants/walkthrough';
 import { useTranslation } from 'i18n';
 import { Tag } from '@types';
 import { onGenerateSlug } from 'utils/converts';
@@ -26,10 +27,14 @@ const GeneralInfo = ({
       })),
     [tags]
   );
-  const { control, getFieldState, setValue, getValues } = useFormContext();
+  const isFlagIdEdited = useRef(false);
+  const { control, setValue } = useFormContext();
 
   return (
-    <div className="flex flex-col w-full p-5 gap-y-6 bg-white rounded-lg shadow-card">
+    <div
+      className="flex flex-col w-full p-5 gap-y-6 bg-white rounded-lg shadow-card"
+      data-tour={WALKTHROUGH_TARGETS.FLAG_GENERAL_INFO}
+    >
       <p className="typo-para-medium text-gray-700">{t('general-info')}</p>
       <div className="flex flex-col w-full gap-y-5">
         <div className="flex w-full gap-x-4">
@@ -48,13 +53,11 @@ const GeneralInfo = ({
                     name="flag-name"
                     onChange={value => {
                       field.onChange(value);
-                      if (!isUpdate) {
-                        const isFlagIdDirty = getFieldState('flagId').isDirty;
-                        const flagId = getValues('flagId');
-                        setValue(
-                          'flagId',
-                          isFlagIdDirty ? flagId : onGenerateSlug(value)
-                        );
+                      if (!isUpdate && !isFlagIdEdited.current) {
+                        setValue('flagId', onGenerateSlug(value), {
+                          shouldDirty: false,
+                          shouldValidate: true
+                        });
                       }
                     }}
                   />
@@ -86,6 +89,11 @@ const GeneralInfo = ({
                     disabled={isUpdate}
                     {...field}
                     name="flag-id"
+                    autoComplete="off"
+                    onChange={value => {
+                      isFlagIdEdited.current = value !== '';
+                      field.onChange(value);
+                    }}
                   />
                 </Form.Control>
                 <Form.Message />

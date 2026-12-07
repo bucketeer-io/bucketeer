@@ -18,11 +18,7 @@ export enum FeatureRuleClauseOperator {
 }
 
 export type FeatureVariationType =
-  | 'STRING'
-  | 'BOOLEAN'
-  | 'NUMBER'
-  | 'JSON'
-  | 'YAML';
+  'STRING' | 'BOOLEAN' | 'NUMBER' | 'JSON' | 'YAML';
 
 export type FeatureChangeType = 'UNSPECIFIED' | 'CREATE' | 'UPDATE' | 'DELETE';
 
@@ -31,6 +27,23 @@ export interface FeatureVariation {
   value: string;
   name: string;
   description?: string;
+}
+
+export type VariationValueSchemaType =
+  'TYPE_UNSPECIFIED' | 'ENUM' | 'REGEX' | 'JSON_SCHEMA';
+
+export interface VariationValueSchema {
+  type: VariationValueSchemaType;
+  description?: string;
+  enumValidator?: {
+    values: string[];
+  };
+  regexValidator?: {
+    pattern: string;
+  };
+  jsonSchemaValidator?: {
+    schema: string;
+  };
 }
 
 export interface FeatureTarget {
@@ -118,6 +131,7 @@ export interface Feature {
   prerequisites: FeaturePrerequisite[];
   samplingSeed: string;
   autoOpsSummary: AutoOpsSummary;
+  variationValueSchema?: VariationValueSchema;
 }
 
 export interface AutoOpsSummary {
@@ -181,9 +195,12 @@ export interface FeatureUpdaterParams {
   applyScheduleUpdate: boolean;
   variationChanges: VariationChange[];
   ruleChanges: RuleChange[];
+  orderedRuleIds: string[];
   prerequisiteChanges: PrerequisiteChange[];
   targetChanges: TargetChange[];
   tagChanges: TagChange[];
+  variationValueSchema?: VariationValueSchema;
+  clearVariationValueSchema?: boolean;
 }
 
 export interface AttributeKeysResponse {

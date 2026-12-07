@@ -16,7 +16,7 @@ import (
 	gomock "go.uber.org/mock/gomock"
 
 	domain "github.com/bucketeer-io/bucketeer/v2/pkg/environment/domain"
-	mysql "github.com/bucketeer-io/bucketeer/v2/pkg/storage/v2/mysql"
+	v2 "github.com/bucketeer-io/bucketeer/v2/pkg/environment/storage/v2"
 	environment "github.com/bucketeer-io/bucketeer/v2/proto/environment"
 )
 
@@ -73,31 +73,31 @@ func (mr *MockOrganizationStorageMockRecorder) CreateOrganization(ctx, p any) *g
 }
 
 // DeleteOrganizationData mocks base method.
-func (m *MockOrganizationStorage) DeleteOrganizationData(ctx context.Context, target string, whereParts []mysql.WherePart) error {
+func (m *MockOrganizationStorage) DeleteOrganizationData(ctx context.Context, target string, organizationIDs []string) error {
 	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "DeleteOrganizationData", ctx, target, whereParts)
+	ret := m.ctrl.Call(m, "DeleteOrganizationData", ctx, target, organizationIDs)
 	ret0, _ := ret[0].(error)
 	return ret0
 }
 
 // DeleteOrganizationData indicates an expected call of DeleteOrganizationData.
-func (mr *MockOrganizationStorageMockRecorder) DeleteOrganizationData(ctx, target, whereParts any) *gomock.Call {
+func (mr *MockOrganizationStorageMockRecorder) DeleteOrganizationData(ctx, target, organizationIDs any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "DeleteOrganizationData", reflect.TypeOf((*MockOrganizationStorage)(nil).DeleteOrganizationData), ctx, target, whereParts)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "DeleteOrganizationData", reflect.TypeOf((*MockOrganizationStorage)(nil).DeleteOrganizationData), ctx, target, organizationIDs)
 }
 
 // DeleteOrganizations mocks base method.
-func (m *MockOrganizationStorage) DeleteOrganizations(ctx context.Context, whereParts []mysql.WherePart) error {
+func (m *MockOrganizationStorage) DeleteOrganizations(ctx context.Context, ids []string) error {
 	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "DeleteOrganizations", ctx, whereParts)
+	ret := m.ctrl.Call(m, "DeleteOrganizations", ctx, ids)
 	ret0, _ := ret[0].(error)
 	return ret0
 }
 
 // DeleteOrganizations indicates an expected call of DeleteOrganizations.
-func (mr *MockOrganizationStorageMockRecorder) DeleteOrganizations(ctx, whereParts any) *gomock.Call {
+func (mr *MockOrganizationStorageMockRecorder) DeleteOrganizations(ctx, ids any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "DeleteOrganizations", reflect.TypeOf((*MockOrganizationStorage)(nil).DeleteOrganizations), ctx, whereParts)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "DeleteOrganizations", reflect.TypeOf((*MockOrganizationStorage)(nil).DeleteOrganizations), ctx, ids)
 }
 
 // GetOrganization mocks base method.
@@ -131,9 +131,9 @@ func (mr *MockOrganizationStorageMockRecorder) GetSystemAdminOrganization(ctx an
 }
 
 // ListOrganizations mocks base method.
-func (m *MockOrganizationStorage) ListOrganizations(ctx context.Context, options *mysql.ListOptions) ([]*environment.Organization, int, int64, error) {
+func (m *MockOrganizationStorage) ListOrganizations(ctx context.Context, params v2.ListOrganizationsParams) ([]*environment.Organization, int, int64, error) {
 	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "ListOrganizations", ctx, options)
+	ret := m.ctrl.Call(m, "ListOrganizations", ctx, params)
 	ret0, _ := ret[0].([]*environment.Organization)
 	ret1, _ := ret[1].(int)
 	ret2, _ := ret[2].(int64)
@@ -142,9 +142,9 @@ func (m *MockOrganizationStorage) ListOrganizations(ctx context.Context, options
 }
 
 // ListOrganizations indicates an expected call of ListOrganizations.
-func (mr *MockOrganizationStorageMockRecorder) ListOrganizations(ctx, options any) *gomock.Call {
+func (mr *MockOrganizationStorageMockRecorder) ListOrganizations(ctx, params any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ListOrganizations", reflect.TypeOf((*MockOrganizationStorage)(nil).ListOrganizations), ctx, options)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ListOrganizations", reflect.TypeOf((*MockOrganizationStorage)(nil).ListOrganizations), ctx, params)
 }
 
 // UpdateOrganization mocks base method.

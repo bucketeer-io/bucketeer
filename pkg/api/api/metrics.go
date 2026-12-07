@@ -19,6 +19,7 @@ import (
 
 	"github.com/prometheus/client_golang/prometheus"
 
+	"github.com/bucketeer-io/bucketeer/v2/pkg/api/stream"
 	"github.com/bucketeer-io/bucketeer/v2/pkg/metrics"
 )
 
@@ -153,13 +154,16 @@ const (
 	codeEmptyField              = "EmptyField"
 
 	codeAll           = "All"
+	codeForceAll      = "ForceAll"
 	codeDiff          = "Diff"
+	codeHoldoutDiff   = "HoldoutDiff"
 	codeNone          = "None"
 	codeNoFeatures    = "NoFeatures"
 	codeNoSegments    = "NoSegments"
 	codeOld           = "Old"
 	codeInternalError = "InternalError"
 	codeBadRequest    = "BadRequest"
+	codeCanceled      = "Canceled"
 )
 
 var (
@@ -178,6 +182,54 @@ var (
 			Name:      "api_register_events_total",
 			Help:      "Total number of registered events",
 		}, []string{"caller", "type", "code"})
+	linkedEventCounter = prometheus.NewCounterVec(
+		prometheus.CounterOpts{
+			Namespace: "bucketeer",
+			Subsystem: "gateway",
+			Name:      "api_linked_events_total",
+			Help:      "Total number of events published to the dedicated linked event topics",
+		}, []string{"topic", "code"})
+	linkedHoldoutEventCounter = prometheus.NewCounterVec(
+		prometheus.CounterOpts{
+			Namespace: "bucketeer",
+			Subsystem: "gateway",
+			Name:      "api_linked_holdout_events_total",
+			Help: "Total number of events the holdout rule of the linked event publisher decided on: " +
+				"evaluation events only that rule published, and goal events it kept off the dedicated topic",
+		}, []string{"type", "code"})
+	metricsQueueDepthGauge = prometheus.NewGauge(
+		prometheus.GaugeOpts{
+			Namespace: "bucketeer",
+			Subsystem: "gateway",
+			Name:      "api_metrics_queue_depth",
+			Help:      "Current number of queued metrics event batches.",
+		})
+	metricsWorkerPanicCounter = prometheus.NewCounter(
+		prometheus.CounterOpts{
+			Namespace: "bucketeer",
+			Subsystem: "gateway",
+			Name:      "api_metrics_worker_panic_total",
+			Help:      "Total number of recovered metrics worker panics.",
+		})
+	metricsOverflowCounter = prometheus.NewCounter(
+		prometheus.CounterOpts{
+			Namespace: "bucketeer",
+			Subsystem: "gateway",
+			Name:      "api_metrics_overflow_total",
+			Help: "Total number of metrics event batches processed outside the normal " +
+				"worker pool path. This includes overflow goroutines spawned when the " +
+				"queue is full, and synchronous fallback when the pool has not yet " +
+				"started or has already been shut down. Events are still processed " +
+				"(not lost); sustained rates during normal operation indicate the pool " +
+				"is undersized for current load.",
+		})
+	holdoutEvaluationsCounter = prometheus.NewCounterVec(
+		prometheus.CounterOpts{
+			Namespace: "bucketeer",
+			Subsystem: "gateway",
+			Name:      "api_holdout_evaluations_total",
+			Help:      "Total number of GetEvaluations requests served while a live holdout group has target features",
+		}, []string{"source_id"})
 	evaluationsCounter = prometheus.NewCounterVec(
 		prometheus.CounterOpts{
 			Namespace: "bucketeer",
@@ -315,14 +367,28 @@ var (
 			Name:      "api_evaluation_event_error_reason_total",
 			Help:      "Total number of evaluation events with error reasons (user received default value)",
 		}, []string{"project_id", "environment_id", "tag", "reason_type", "sdk_version", "source_id"})
+	cacheInvalidationCounter = prometheus.NewCounterVec(
+		prometheus.CounterOpts{
+			Namespace: "bucketeer",
+			Subsystem: "gateway",
+			Name:      "api_cache_invalidation_total",
+			Help:      "Total number of in-memory cache invalidations triggered by domain events",
+		}, []string{"entity_type", "event_type", "environment_id"})
 )
 
 func registerMetrics(r metrics.Registerer) {
 	registerOnce.Do(func() {
+		stream.RegisterMetrics(r)
 		r.MustRegister(
 			cacheCounter,
 			eventCounter,
+			linkedEventCounter,
+			linkedHoldoutEventCounter,
+			metricsQueueDepthGauge,
+			metricsWorkerPanicCounter,
+			metricsOverflowCounter,
 			evaluationsCounter,
+			holdoutEvaluationsCounter,
 			getFeatureFlagsCounter,
 			getSegmentUsersCounter,
 			requestTotal,
@@ -336,6 +402,7 @@ func registerMetrics(r metrics.Registerer) {
 			evaluationEventErrorReasonCounter,
 			handledSecondsHistogram,
 			apiErrorCounter,
+			cacheInvalidationCounter,
 		)
 	})
 }

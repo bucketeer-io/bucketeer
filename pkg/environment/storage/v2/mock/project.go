@@ -16,7 +16,7 @@ import (
 	gomock "go.uber.org/mock/gomock"
 
 	domain "github.com/bucketeer-io/bucketeer/v2/pkg/environment/domain"
-	mysql "github.com/bucketeer-io/bucketeer/v2/pkg/storage/v2/mysql"
+	v2 "github.com/bucketeer-io/bucketeer/v2/pkg/environment/storage/v2"
 	environment "github.com/bucketeer-io/bucketeer/v2/proto/environment"
 )
 
@@ -58,17 +58,17 @@ func (mr *MockProjectStorageMockRecorder) CreateProject(ctx, p any) *gomock.Call
 }
 
 // DeleteProjects mocks base method.
-func (m *MockProjectStorage) DeleteProjects(ctx context.Context, whereParts []mysql.WherePart) error {
+func (m *MockProjectStorage) DeleteProjects(ctx context.Context, organizationIDs []string) error {
 	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "DeleteProjects", ctx, whereParts)
+	ret := m.ctrl.Call(m, "DeleteProjects", ctx, organizationIDs)
 	ret0, _ := ret[0].(error)
 	return ret0
 }
 
 // DeleteProjects indicates an expected call of DeleteProjects.
-func (mr *MockProjectStorageMockRecorder) DeleteProjects(ctx, whereParts any) *gomock.Call {
+func (mr *MockProjectStorageMockRecorder) DeleteProjects(ctx, organizationIDs any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "DeleteProjects", reflect.TypeOf((*MockProjectStorage)(nil).DeleteProjects), ctx, whereParts)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "DeleteProjects", reflect.TypeOf((*MockProjectStorage)(nil).DeleteProjects), ctx, organizationIDs)
 }
 
 // GetProject mocks base method.
@@ -102,9 +102,9 @@ func (mr *MockProjectStorageMockRecorder) GetTrialProjectByEmail(ctx, email, dis
 }
 
 // ListProjects mocks base method.
-func (m *MockProjectStorage) ListProjects(ctx context.Context, options *mysql.ListOptions) ([]*environment.Project, int, int64, error) {
+func (m *MockProjectStorage) ListProjects(ctx context.Context, params v2.ListProjectsParams) ([]*environment.Project, int, int64, error) {
 	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "ListProjects", ctx, options)
+	ret := m.ctrl.Call(m, "ListProjects", ctx, params)
 	ret0, _ := ret[0].([]*environment.Project)
 	ret1, _ := ret[1].(int)
 	ret2, _ := ret[2].(int64)
@@ -113,9 +113,9 @@ func (m *MockProjectStorage) ListProjects(ctx context.Context, options *mysql.Li
 }
 
 // ListProjects indicates an expected call of ListProjects.
-func (mr *MockProjectStorageMockRecorder) ListProjects(ctx, options any) *gomock.Call {
+func (mr *MockProjectStorageMockRecorder) ListProjects(ctx, params any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ListProjects", reflect.TypeOf((*MockProjectStorage)(nil).ListProjects), ctx, options)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ListProjects", reflect.TypeOf((*MockProjectStorage)(nil).ListProjects), ctx, params)
 }
 
 // UpdateProject mocks base method.

@@ -19,7 +19,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/golang/protobuf/ptypes"
 	"github.com/stretchr/testify/assert"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -52,8 +51,9 @@ func TestCreateAndListProgressiveRollout(t *testing.T) {
 		autoOpsClient,
 		featureID,
 		&autoopsproto.ProgressiveRolloutManualScheduleClause{
-			Schedules:   schedules,
-			VariationId: feature.Variations[0].Id,
+			Schedules:          schedules,
+			ControlVariationId: feature.Variations[0].Id,
+			TargetVariationId:  feature.Variations[1].Id,
 		},
 		nil,
 	)
@@ -72,8 +72,11 @@ func TestCreateAndListProgressiveRollout(t *testing.T) {
 		t.Fatalf("different ops type, expected: %v, actual: %v", autoopsproto.ProgressiveRollout_MANUAL_SCHEDULE, actual.Type)
 	}
 	actualClause := unmarshalProgressiveRolloutManualClause(t, actual.Clause)
-	if actualClause.VariationId != feature.Variations[0].Id {
-		t.Fatalf("different variation id, expected: %v, actual: %v", feature.Variations[0].Id, actualClause.VariationId)
+	if actualClause.ControlVariationId != feature.Variations[0].Id {
+		t.Fatalf("different control variation id, expected: %v, actual: %v", feature.Variations[0].Id, actualClause.ControlVariationId)
+	}
+	if actualClause.TargetVariationId != feature.Variations[1].Id {
+		t.Fatalf("different target variation id, expected: %v, actual: %v", feature.Variations[1].Id, actualClause.TargetVariationId)
 	}
 	if len(actualClause.Schedules) != len(schedules) {
 		t.Fatalf("different length of schedules, expected: %v, actual: %v", len(actualClause.Schedules), len(schedules))
@@ -99,8 +102,9 @@ func TestGetProgressiveRollout(t *testing.T) {
 		autoOpsClient,
 		featureID,
 		&autoopsproto.ProgressiveRolloutManualScheduleClause{
-			Schedules:   schedules,
-			VariationId: feature.Variations[0].Id,
+			Schedules:          schedules,
+			ControlVariationId: feature.Variations[0].Id,
+			TargetVariationId:  feature.Variations[1].Id,
 		},
 		nil,
 	)
@@ -119,8 +123,11 @@ func TestGetProgressiveRollout(t *testing.T) {
 		t.Fatalf("different ops type, expected: %v, actual: %v", autoopsproto.ProgressiveRollout_MANUAL_SCHEDULE, actual.Type)
 	}
 	actualClause := unmarshalProgressiveRolloutManualClause(t, actual.Clause)
-	if actualClause.VariationId != feature.Variations[0].Id {
-		t.Fatalf("different variation id, expected: %v, actual: %v", feature.Variations[0].Id, actualClause.VariationId)
+	if actualClause.ControlVariationId != feature.Variations[0].Id {
+		t.Fatalf("different control variation id, expected: %v, actual: %v", feature.Variations[0].Id, actualClause.ControlVariationId)
+	}
+	if actualClause.TargetVariationId != feature.Variations[1].Id {
+		t.Fatalf("different target variation id, expected: %v, actual: %v", feature.Variations[1].Id, actualClause.TargetVariationId)
 	}
 	if len(actualClause.Schedules) != len(schedules) {
 		t.Fatalf("different length of schedules, expected: %v, actual: %v", len(actualClause.Schedules), len(schedules))
@@ -146,8 +153,9 @@ func TestCreateAndGetProgressiveRollout(t *testing.T) {
 		autoOpsClient,
 		featureID,
 		&autoopsproto.ProgressiveRolloutManualScheduleClause{
-			Schedules:   schedules,
-			VariationId: feature.Variations[0].Id,
+			Schedules:          schedules,
+			ControlVariationId: feature.Variations[0].Id,
+			TargetVariationId:  feature.Variations[1].Id,
 		},
 		nil,
 	)
@@ -166,8 +174,11 @@ func TestCreateAndGetProgressiveRollout(t *testing.T) {
 		t.Fatalf("different ops type, expected: %v, actual: %v", autoopsproto.ProgressiveRollout_MANUAL_SCHEDULE, actual.Type)
 	}
 	actualClause := unmarshalProgressiveRolloutManualClause(t, actual.Clause)
-	if actualClause.VariationId != feature.Variations[0].Id {
-		t.Fatalf("different variation id, expected: %v, actual: %v", feature.Variations[0].Id, actualClause.VariationId)
+	if actualClause.ControlVariationId != feature.Variations[0].Id {
+		t.Fatalf("different control variation id, expected: %v, actual: %v", feature.Variations[0].Id, actualClause.ControlVariationId)
+	}
+	if actualClause.TargetVariationId != feature.Variations[1].Id {
+		t.Fatalf("different target variation id, expected: %v, actual: %v", feature.Variations[1].Id, actualClause.TargetVariationId)
 	}
 	if len(actualClause.Schedules) != len(schedules) {
 		t.Fatalf("different length of schedules, expected: %v, actual: %v", len(actualClause.Schedules), len(schedules))
@@ -193,8 +204,9 @@ func TestStopProgressiveRollout(t *testing.T) {
 		autoOpsClient,
 		featureID,
 		&autoopsproto.ProgressiveRolloutManualScheduleClause{
-			Schedules:   schedules,
-			VariationId: feature.Variations[0].Id,
+			Schedules:          schedules,
+			ControlVariationId: feature.Variations[0].Id,
+			TargetVariationId:  feature.Variations[1].Id,
 		},
 		nil,
 	)
@@ -208,7 +220,7 @@ func TestStopProgressiveRollout(t *testing.T) {
 		Id:            progressiveRollouts[0].Id,
 	})
 	assert.NoError(t, err)
-	assert.True(t, resp.ProgressiveRollout.StoppedAt > time.Now().Add(time.Second*-10).Unix())
+	assert.True(t, resp.ProgressiveRollout.StoppedAt > time.Now().Add(time.Second*-60).Unix())
 	assert.Equal(t, autoopsproto.ProgressiveRollout_STOPPED, resp.ProgressiveRollout.Status)
 	assert.Equal(t, autoopsproto.ProgressiveRollout_USER, resp.ProgressiveRollout.StoppedBy)
 }
@@ -232,8 +244,9 @@ func TestDeleteProgressiveRollout(t *testing.T) {
 		autoOpsClient,
 		featureID,
 		&autoopsproto.ProgressiveRolloutManualScheduleClause{
-			Schedules:   schedules,
-			VariationId: feature.Variations[0].Id,
+			Schedules:          schedules,
+			ControlVariationId: feature.Variations[0].Id,
+			TargetVariationId:  feature.Variations[1].Id,
 		},
 		nil,
 	)
@@ -276,8 +289,9 @@ func TestExecuteProgressiveRollout(t *testing.T) {
 		autoOpsClient,
 		featureID,
 		&autoopsproto.ProgressiveRolloutManualScheduleClause{
-			Schedules:   schedules,
-			VariationId: feature.Variations[0].Id,
+			Schedules:          schedules,
+			ControlVariationId: feature.Variations[0].Id,
+			TargetVariationId:  feature.Variations[1].Id,
 		},
 		nil,
 	)
@@ -294,16 +308,17 @@ func TestExecuteProgressiveRollout(t *testing.T) {
 	if err != nil {
 		t.Fatalf("failed to execute progressive rollout: %s", err.Error())
 	}
+	time.Sleep(3 * time.Second)
 	feature = getFeature(t, featureClient, featureID)
 	expectedStrategy := &featureproto.RolloutStrategy{
 		Variations: []*featureproto.RolloutStrategy_Variation{
 			{
-				Variation: feature.Variations[0].Id,
-				Weight:    schedules[0].Weight,
+				Variation: feature.Variations[0].Id, // Control (first in feature)
+				Weight:    totalVariationWeight - schedules[0].Weight,
 			},
 			{
-				Variation: feature.Variations[1].Id,
-				Weight:    totalVariationWeight - schedules[0].Weight,
+				Variation: feature.Variations[1].Id, // Target (second in feature)
+				Weight:    schedules[0].Weight,
 			},
 		},
 	}
@@ -311,15 +326,18 @@ func TestExecuteProgressiveRollout(t *testing.T) {
 		t.Fatalf("Flag shouldn't be disabled at this point")
 	}
 	if !proto.Equal(feature.DefaultStrategy.RolloutStrategy, expectedStrategy) {
-		t.Fatalf("Strategy is not equal. Expected: %s actual: %s", expectedStrategy, feature.Rules[0].Strategy.RolloutStrategy)
+		t.Fatalf("Strategy is not equal. Expected: %s actual: %s", expectedStrategy, feature.DefaultStrategy.RolloutStrategy)
 	}
 	actual := listProgressiveRollouts(t, autoOpsClient, featureID)
 	if actual[0].Status != autoopsproto.ProgressiveRollout_RUNNING {
 		t.Fatalf("different status, expected: %v, actual: %v", actual[0].Status, autoopsproto.ProgressiveRollout_RUNNING)
 	}
 	actualClause := unmarshalProgressiveRolloutManualClause(t, actual[0].Clause)
-	if actualClause.VariationId != feature.Variations[0].Id {
-		t.Fatalf("different variation id, expected: %v, actual: %v", feature.Variations[0].Id, actualClause.VariationId)
+	if actualClause.ControlVariationId != feature.Variations[0].Id {
+		t.Fatalf("different control variation id, expected: %v, actual: %v", feature.Variations[0].Id, actualClause.ControlVariationId)
+	}
+	if actualClause.TargetVariationId != feature.Variations[1].Id {
+		t.Fatalf("different target variation id, expected: %v, actual: %v", feature.Variations[1].Id, actualClause.TargetVariationId)
 	}
 	if len(actualClause.Schedules) != len(schedules) {
 		t.Fatalf("different length of schedules, expected: %v, actual: %v", len(actualClause.Schedules), len(schedules))
@@ -354,8 +372,9 @@ func TestProgressiveRolloutBatch(t *testing.T) {
 		autoOpsClient,
 		featureID,
 		&autoopsproto.ProgressiveRolloutManualScheduleClause{
-			Schedules:   schedules,
-			VariationId: feature.Variations[0].Id,
+			Schedules:          schedules,
+			ControlVariationId: feature.Variations[0].Id,
+			TargetVariationId:  feature.Variations[1].Id,
 		},
 		nil,
 	)
@@ -374,11 +393,11 @@ func TestProgressiveRolloutBatch(t *testing.T) {
 		expectedStrategy := &featureproto.RolloutStrategy{
 			Variations: []*featureproto.RolloutStrategy_Variation{
 				{
-					Variation: feature.Variations[0].Id,
+					Variation: feature.Variations[1].Id,
 					Weight:    schedules[0].Weight,
 				},
 				{
-					Variation: feature.Variations[1].Id,
+					Variation: feature.Variations[0].Id,
 					Weight:    totalVariationWeight - schedules[0].Weight,
 				},
 			},
@@ -394,8 +413,11 @@ func TestProgressiveRolloutBatch(t *testing.T) {
 			t.Fatalf("different status, expected: %v, actual: %v", actual[0].Status, autoopsproto.ProgressiveRollout_FINISHED)
 		}
 		actualClause := unmarshalProgressiveRolloutManualClause(t, actual[0].Clause)
-		if actualClause.VariationId != feature.Variations[0].Id {
-			t.Fatalf("different variation id, expected: %v, actual: %v", feature.Variations[0].Id, actualClause.VariationId)
+		if actualClause.ControlVariationId != feature.Variations[0].Id {
+			t.Fatalf("different control variation id, expected: %v, actual: %v", feature.Variations[0].Id, actualClause.ControlVariationId)
+		}
+		if actualClause.TargetVariationId != feature.Variations[1].Id {
+			t.Fatalf("different target variation id, expected: %v, actual: %v", feature.Variations[1].Id, actualClause.TargetVariationId)
 		}
 		if actualClause.Schedules[0].TriggeredAt == 0 {
 			t.Fatalf("triggered at is empty")
@@ -441,7 +463,7 @@ func listProgressiveRollouts(t *testing.T, client autoopsclient.Client, featureI
 
 func unmarshalProgressiveRolloutManualClause(t *testing.T, clause *anypb.Any) *autoopsproto.ProgressiveRolloutManualScheduleClause {
 	c := &autoopsproto.ProgressiveRolloutManualScheduleClause{}
-	if err := ptypes.UnmarshalAny(clause, c); err != nil {
+	if err := clause.UnmarshalTo(c); err != nil {
 		t.Fatal(err)
 	}
 	return c

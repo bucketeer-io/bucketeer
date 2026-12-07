@@ -2,6 +2,7 @@ import { useCallback, useMemo, useState } from 'react';
 import { useFieldArray, useFormContext } from 'react-hook-form';
 import { Trans } from 'react-i18next';
 import { IconAddOutlined } from 'react-icons-material-design';
+import { useHoldoutIndicatorGroups } from 'hooks/use-holdout-indicator-groups';
 import { useTranslation } from 'i18n';
 import uniqBy from 'lodash/uniqBy';
 import { v4 as uuid } from 'uuid';
@@ -13,12 +14,17 @@ import {
   Rollout,
   StrategyType
 } from '@types';
+import {
+  findHoldoutFlagTarget,
+  isVariationDeleteBlockedByHoldout
+} from 'utils/holdout-group';
 import { cn } from 'utils/style';
 import { IconTrash } from '@icons';
 import { FlagVariationPolygon } from 'pages/feature-flags/collection-layout/elements';
 import Button from 'components/button';
 import ReactCodeEditor from 'components/code-editor';
 import ReactCodeEditorModal from 'components/code-editor/code-editor-mode';
+import Dropdown from 'components/dropdown';
 import Form from 'components/form';
 import Icon from 'components/icon';
 import Input from 'components/input';
@@ -60,7 +66,15 @@ const Variations = ({
   editable: boolean;
   features: Feature[];
 }) => {
-  const { t } = useTranslation(['common', 'form', 'table']);
+  const { t } = useTranslation(['common', 'form', 'table', 'holdout']);
+
+  // The API rejects deleting the variation a waiting or serving holdout
+  // group serves to its held-out users.
+  const { groups: holdoutGroups } = useHoldoutIndicatorGroups('ACTIVE');
+  const holdoutTarget = useMemo(
+    () => findHoldoutFlagTarget(holdoutGroups, feature.id),
+    [holdoutGroups, feature.id]
+  );
 
   const {
     control,
@@ -78,6 +92,16 @@ const Variations = ({
   });
 
   const offVariation = watch('offVariation');
+  const valueSchema = watch('variationValueSchema');
+
+  const enumValueOptions = useMemo(() => {
+    if (valueSchema?.type !== 'ENUM') return null;
+    return (valueSchema.enumValidator?.values ?? []).map(value => ({
+      // Keep empty-string values visible and selectable in the dropdown.
+      label: value === '' ? '""' : value,
+      value
+    }));
+  }, [valueSchema]);
 
   const isBoolean = useMemo(
     () => feature.variationType === 'BOOLEAN',
@@ -178,6 +202,7 @@ const Variations = ({
         isBoolean ||
         isRunningExperiment ||
         fields.length <= 2 ||
+        isVariationDeleteBlockedByHoldout(holdoutTarget, variationId) ||
         [
           ...new Set([
             // variatiions in current feature
@@ -201,6 +226,7 @@ const Variations = ({
       isBoolean,
       fields,
       isRunningExperiment,
+      holdoutTarget,
       onVariationIds,
       currentFeatureRuleVariationIds,
       offVariation,
@@ -236,6 +262,16 @@ const Variations = ({
 
   const getTooltipContent = useCallback(
     (variationId: string) => {
+      // The holdout comes first: it is the one reason the flag cannot be
+      // freed of from this page.
+      if (
+        holdoutTarget &&
+        isVariationDeleteBlockedByHoldout(holdoutTarget, variationId)
+      ) {
+        return t('holdout:indicators.flag.variation-delete-blocked', {
+          name: holdoutTarget.group.name
+        });
+      }
       if (onVariationIds.includes(variationId)) {
         return t('table:feature-flags.default-variation-disabled-delete');
       } else if (offVariation === variationId) {
@@ -257,6 +293,7 @@ const Variations = ({
       return '';
     },
     [
+      holdoutTarget,
       offVariation,
       onVariationIds,
       currentFeatureRuleVariationIds,
@@ -279,7 +316,29 @@ const Variations = ({
       {fields.map((variation, variationIndex) => (
         <div key={variation.variationField} className="flex w-full gap-x-2">
           <div className="flex flex-col w-full gap-y-3">
-            <VariationLabel index={variationIndex} />
+            <div className="flex items-center gap-x-2">
+              <VariationLabel index={variationIndex} />
+              {holdoutTarget &&
+                isVariationDeleteBlockedByHoldout(
+                  holdoutTarget,
+                  variation.id
+                ) && (
+                  <Tooltip
+                    asChild={false}
+                    align="start"
+                    className="max-w-[350px]"
+                    content={t(
+                      'holdout:indicators.flag.holdout-variation-tooltip',
+                      { name: holdoutTarget.group.name }
+                    )}
+                    trigger={
+                      <div className="flex-center w-fit px-2 py-1 typo-para-small rounded whitespace-nowrap bg-accent-blue-50 text-accent-blue-500">
+                        {t('holdout:indicators.flag.holdout-variation')}
+                      </div>
+                    }
+                  />
+                )}
+            </div>
             <div className="flex flex-col w-full gap-y-5">
               <div className="flex items-end w-full gap-x-2">
                 {!isJSON && !isYAML && (
@@ -293,18 +352,41 @@ const Variations = ({
                             {t('form:feature-flags.value')}
                           </Form.Label>
                           <Form.Control>
-                            <Input
-                              {...field}
-                              onChange={value => {
-                                field.onChange(value);
-                                reValidVariation();
-                              }}
-                              disabled={
-                                isBoolean || isRunningExperiment || !editable
-                              }
-                              placeholder={t('form:feature-flags.value')}
-                              className="px-3"
-                            />
+                            {enumValueOptions ? (
+                              <Dropdown
+                                options={enumValueOptions}
+                                value={field.value}
+                                // Resolve the label through the options so an
+                                // empty-string value shows as '""' instead of
+                                // falling back to the placeholder.
+                                labelCustom={
+                                  enumValueOptions.find(
+                                    option => option.value === field.value
+                                  )?.label
+                                }
+                                onChange={value => {
+                                  field.onChange(String(value));
+                                  reValidVariation();
+                                }}
+                                disabled={
+                                  isBoolean || isRunningExperiment || !editable
+                                }
+                                placeholder={t('form:feature-flags.value')}
+                              />
+                            ) : (
+                              <Input
+                                {...field}
+                                onChange={value => {
+                                  field.onChange(value);
+                                  reValidVariation();
+                                }}
+                                disabled={
+                                  isBoolean || isRunningExperiment || !editable
+                                }
+                                placeholder={t('form:feature-flags.value')}
+                                className="px-3"
+                              />
+                            )}
                           </Form.Control>
                           <Form.Message />
                         </Form.Item>

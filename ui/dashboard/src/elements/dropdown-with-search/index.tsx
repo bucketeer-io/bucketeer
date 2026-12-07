@@ -17,7 +17,8 @@ import {
   DropdownOption,
   DropdownValue
 } from 'components/dropdown';
-import DropdownList from 'elements/dropdown-list';
+import Spinner from 'components/spinner';
+import DropdownList, { DropdownListHandle } from 'elements/dropdown-list';
 
 export interface DropdownMenuWithSearchProps {
   align?: 'start' | 'center' | 'end';
@@ -35,6 +36,7 @@ export interface DropdownMenuWithSearchProps {
   itemClassName?: string;
   isExpand?: boolean;
   disabled?: boolean;
+  hideSearchInput?: boolean;
   trigger?: ReactNode;
   showArrow?: boolean;
   showClear?: boolean;
@@ -43,6 +45,10 @@ export interface DropdownMenuWithSearchProps {
   selectedFieldValue?: string;
   itemSize?: number;
   maxOptions?: number;
+  isHasMore?: boolean;
+  isLoadingMore?: boolean;
+  isSearching?: boolean;
+  onHasMoreOptions?: () => void;
   notFoundOption?: (
     value: string,
     onChangeValue: (value: string) => void
@@ -79,6 +85,7 @@ const DropdownMenuWithSearch = ({
   itemClassName,
   isExpand,
   disabled,
+  hideSearchInput,
   trigger,
   showArrow,
   showClear,
@@ -88,6 +95,10 @@ const DropdownMenuWithSearch = ({
   itemSelected,
   itemSize = 44,
   maxOptions = 15,
+  isHasMore,
+  isLoadingMore,
+  isSearching,
+  onHasMoreOptions,
   notFoundOption,
   additionalElement,
   onSelectOption,
@@ -97,7 +108,8 @@ const DropdownMenuWithSearch = ({
 }: DropdownMenuWithSearchProps) => {
   const { t } = useTranslation(['common']);
   const inputSearchRef = useRef<HTMLInputElement>(null);
-  const contentRef = useRef<HTMLInputElement>(null);
+  const listRef = useRef<DropdownListHandle>(null);
+  const contentRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
 
   const [isOpen, setIsOpen] = useState(false);
@@ -120,10 +132,21 @@ const DropdownMenuWithSearch = ({
     [options, searchValue, onSearchChange]
   );
 
-  let timerId: NodeJS.Timeout | null = null;
-  if (timerId) clearTimeout(timerId);
-  timerId = setTimeout(() => inputSearchRef?.current?.focus(), 50);
   const handleFocusSearchInput = useCallback(() => {}, []);
+
+  useEffect(() => {
+    if (hideSearchInput || !isOpen) return;
+    const timerId = setTimeout(() => inputSearchRef?.current?.focus(), 50);
+    return () => clearTimeout(timerId);
+  }, [hideSearchInput, isOpen]);
+
+  const getFirstEnabledItem = useCallback(
+    () =>
+      contentRef.current?.querySelector<HTMLElement>(
+        `[data-option-index="${dropdownOptions.findIndex(option => !option.disabled)}"]:not([data-disabled])`
+      ),
+    [dropdownOptions]
+  );
 
   const onClearSearchValue = useCallback(() => {
     setSearchValue('');
@@ -175,42 +198,78 @@ const DropdownMenuWithSearch = ({
               }
             : {}
         }
-      >
-        <DropdownMenuSearch
-          ref={inputSearchRef}
-          value={searchValue}
-          placeholder={inputPlaceholder}
-          onChange={value => {
-            contentRef.current?.scrollTo({
-              top: 0,
-              behavior: 'smooth'
-            });
-            setSearchValue(value);
-            onSearchChange?.(value);
-            handleFocusSearchInput();
-          }}
-          onKeyDown={event =>
-            onKeyDown?.({
-              event,
-              searchValue,
-              matchOptions: dropdownOptions,
-              onClearSearchValue
-            })
+        onKeyDown={event => {
+          // Move focus back to the search input from the first result
+          if (
+            event.key === 'ArrowUp' &&
+            !hideSearchInput &&
+            event.target === getFirstEnabledItem()
+          ) {
+            event.preventDefault();
+            inputSearchRef.current?.focus();
           }
-        />
-        {dropdownOptions?.length > 0 ? (
-          <DropdownList
-            options={dropdownOptions}
-            itemSize={itemSize}
-            itemSelected={itemSelected}
-            maxOptions={maxOptions}
-            isMultiselect={isMultiselect}
-            selectedOptions={selectedOptions}
-            selectedFieldValue={selectedFieldValue}
-            additionalElement={additionalElement}
-            onSelectOption={onSelectOption}
-            className={itemClassName}
+        }}
+      >
+        {!hideSearchInput && (
+          <DropdownMenuSearch
+            ref={inputSearchRef}
+            value={searchValue}
+            placeholder={inputPlaceholder}
+            onChange={value => {
+              contentRef.current?.scrollTo({
+                top: 0,
+                behavior: 'smooth'
+              });
+              setSearchValue(value);
+              onSearchChange?.(value);
+              handleFocusSearchInput();
+            }}
+            onKeyDown={event => {
+              if (event.key.length === 1) event.stopPropagation();
+              onKeyDown?.({
+                event,
+                searchValue,
+                matchOptions: dropdownOptions,
+                onClearSearchValue
+              });
+              if (event.key === 'ArrowDown' && !event.defaultPrevented) {
+                if (dropdownOptions.some(option => !option.disabled)) {
+                  event.preventDefault();
+                  event.stopPropagation();
+                  listRef.current?.focusFirstEnabled();
+                }
+              }
+            }}
           />
+        )}
+        {dropdownOptions?.length > 0 ? (
+          <>
+            <DropdownList
+              ref={listRef}
+              options={dropdownOptions}
+              itemSize={itemSize}
+              itemSelected={itemSelected}
+              maxOptions={maxOptions}
+              isMultiselect={isMultiselect}
+              selectedOptions={selectedOptions}
+              selectedFieldValue={selectedFieldValue}
+              additionalElement={additionalElement}
+              onSelectOption={onSelectOption}
+              className={itemClassName}
+              isHasMore={isHasMore}
+              isLoadingMore={isLoadingMore}
+              onHasMoreOptions={onHasMoreOptions}
+            />
+            {(isLoadingMore || isSearching) && (
+              <div className="flex-center py-2">
+                <Spinner size="sm" />
+              </div>
+            )}
+          </>
+        ) : isSearching ? (
+          <div className="flex-center w-full h-[200px]">
+            <Spinner size="sm" />
+          </div>
         ) : notFoundOption ? (
           notFoundOption(searchValue, value => {
             setSearchValue(value);

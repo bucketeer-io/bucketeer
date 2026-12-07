@@ -82,6 +82,13 @@ type Configuration struct {
 	PullerMaxOutstandingBytes    int    `json:"pullerMaxOutstandingBytes"`
 	MaxMPS                       int    `json:"maxMPS"`
 	WorkerNum                    int    `json:"workerNum"`
+	// CacheInvalidationTopic is the destination topic for processors that
+	// publish announcements after consuming from Topic. Currently only the
+	// cacheRefresher processor uses it: it consumes domain events from
+	// Topic, refreshes L2, then publishes to CacheInvalidationTopic so
+	// api pods can drop their L1 entries. Empty disables the publisher
+	// (legacy evict-only behaviour).
+	CacheInvalidationTopic string `json:"cacheInvalidationTopic,omitempty"`
 	// Redis configuration (used when PubSubType is "redis")
 	RedisServerName     string `json:"redisServerName,omitempty"`
 	RedisAddr           string `json:"redisAddr,omitempty"`
@@ -89,7 +96,19 @@ type Configuration struct {
 	RedisMinIdle        int    `json:"redisMinIdle,omitempty"`
 	RedisDB             int    `json:"redisDB,omitempty"`
 	RedisPartitionCount int    `json:"redisPartitionCount,omitempty"`
-	RedisIdleTime       int    `json:"redisIdleTime,omitempty"`
+	// Approximate max entries kept per Redis Stream partition (XADD MAXLEN ~),
+	// used by publishers created from this configuration. nil keeps the
+	// backend default; 0 disables trimming.
+	RedisStreamMaxLen *int64 `json:"redisStreamMaxLen,omitempty"`
+	RedisIdleTime     int    `json:"redisIdleTime,omitempty"`
+	RedisMode         string `json:"redisMode,omitempty"`
+	// Redis TLS configuration (used to connect to TLS-enabled Redis/Valkey
+	// deployments, e.g. AWS ElastiCache/MemoryDB with in-transit encryption)
+	RedisTLSEnabled            bool   `json:"redisTLSEnabled,omitempty"`
+	RedisTLSCACert             string `json:"redisTLSCACert,omitempty"`
+	RedisTLSCert               string `json:"redisTLSCert,omitempty"`
+	RedisTLSKey                string `json:"redisTLSKey,omitempty"`
+	RedisTLSInsecureSkipVerify bool   `json:"redisTLSInsecureSkipVerify,omitempty"`
 }
 
 type pubSubSubscriber struct {
@@ -200,6 +219,9 @@ func (s pubSubSubscriber) createPuller(
 		if s.configuration.RedisPartitionCount > 0 {
 			factoryOpts = append(factoryOpts, factory.WithPartitionCount(s.configuration.RedisPartitionCount))
 		}
+		if s.configuration.RedisStreamMaxLen != nil {
+			factoryOpts = append(factoryOpts, factory.WithStreamMaxLen(*s.configuration.RedisStreamMaxLen))
+		}
 
 		// Add idle time if configured
 		if s.configuration.RedisIdleTime > 0 {
@@ -270,12 +292,25 @@ func createRedisClient(ctx context.Context,
 		zap.String("pubSubType", pubSubType),
 	)
 
-	// Create Redis client
+	redisMode := redisv3.RedisModeAuto
+	if conf.RedisMode != "" {
+		redisMode = redisv3.RedisMode(conf.RedisMode)
+	}
+
 	return redisv3.NewClient(
 		redisAddr,
 		redisv3.WithPoolSize(redisPoolSize),
 		redisv3.WithMinIdleConns(redisMinIdle),
 		redisv3.WithServerName(conf.RedisServerName),
+		redisv3.WithRedisMode(redisMode),
+		redisv3.WithDB(conf.RedisDB),
+		redisv3.WithTLS(redisv3.TLSConfig{
+			Enabled:            conf.RedisTLSEnabled,
+			CACert:             conf.RedisTLSCACert,
+			Cert:               conf.RedisTLSCert,
+			Key:                conf.RedisTLSKey,
+			InsecureSkipVerify: conf.RedisTLSInsecureSkipVerify,
+		}),
 		redisv3.WithMetrics(metrics),
 		redisv3.WithLogger(logger),
 	)

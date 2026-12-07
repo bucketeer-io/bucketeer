@@ -1,7 +1,7 @@
 import { ReactNode, useMemo } from 'react';
 import { FormProvider, useForm } from 'react-hook-form';
 import { Trans } from 'react-i18next';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate } from 'react-router';
 import { yupResolver } from '@hookform/resolvers/yup';
 import { useQueryRollouts } from '@queries/rollouts';
 import { getCurrentEnvironment, useAuth } from 'auth';
@@ -9,12 +9,21 @@ import {
   PAGE_PATH_FEATURE_AUTOOPS,
   PAGE_PATH_FEATURES
 } from 'constants/routing';
+import { useHoldoutConfirmationGroups } from 'hooks/use-holdout-indicator-groups';
 import { useTranslation } from 'i18n';
 import { isNil } from 'lodash';
 import { Feature, FeatureRuleStrategy } from '@types';
-import { IconInfo, IconToastWarning, IconWatch } from '@icons';
+import {
+  findHoldoutFlagTarget,
+  getHoldoutFlagDisableWarning,
+  isFlagDisableConfirmationWaiting
+} from 'utils/holdout-group';
+import { IconArrowUpDown, IconInfo, IconToastWarning, IconWatch } from '@icons';
 import { TargetingSchema } from 'pages/feature-flag-details/targeting/form-schema';
-import { DiscardChangesStateData } from 'pages/feature-flag-details/targeting/types';
+import {
+  DiscardChangesStateData,
+  RuleOrders
+} from 'pages/feature-flag-details/targeting/types';
 import {
   checkDefaultRuleDiscardChanges,
   handleCheckIndividualDiscardChanges,
@@ -30,11 +39,16 @@ import DialogModal from 'components/modal/dialog';
 import { RadioGroup, RadioGroupItem } from 'components/radio';
 import TextArea from 'components/textarea';
 import { Tooltip } from 'components/tooltip';
+import {
+  HoldoutFlagDisableUnknown,
+  HoldoutFlagDisableWarning
+} from 'elements/holdout-indicator/flag-indicators';
 import DiscardChangeItems from '../discard-change-items';
 import {
   CustomRuleDiscardItem,
   IndividualDiscardItem,
-  PrerequisiteDiscardItem
+  PrerequisiteDiscardItem,
+  ReorderList
 } from '../discard-changes-modal';
 import {
   formSchema,
@@ -49,11 +63,14 @@ export type ConfirmationRequiredModalProps = {
   isOpen: boolean;
   isShowScheduleSelect?: boolean;
   isShowRolloutWarning?: boolean;
+  // Whether the change being confirmed turns an enabled flag off.
+  isDisablingFlag?: boolean;
   onSegmentRuleDeleted?: () => DiscardChangesStateData[];
   onSegmentRuleChannge?: (
     index: number,
     isAction: boolean
   ) => DiscardChangesStateData[];
+  onSegmentRuleReorder?: () => DiscardChangesStateData | null;
   onClose: () => void;
   onSubmit: (values: ConfirmRequiredValues) => Promise<void>;
 };
@@ -69,7 +86,7 @@ export interface ConfirmRequiredValues {
 interface DiscardItemRendererProps<T> {
   title: string;
   items: T[];
-  Renderer: React.FC<T>;
+  Renderer: React.ComponentType<T>;
 }
 
 const ConfirmationRequiredModal = ({
@@ -79,8 +96,10 @@ const ConfirmationRequiredModal = ({
   isOpen,
   isShowScheduleSelect,
   isShowRolloutWarning,
+  isDisablingFlag,
   onSegmentRuleDeleted,
   onSegmentRuleChannge,
+  onSegmentRuleReorder,
   onClose,
   onSubmit
 }: ConfirmationRequiredModalProps) => {
@@ -102,6 +121,26 @@ const ConfirmationRequiredModal = ({
   const hasRolloutRunning = !!rolloutCollection?.progressiveRollouts?.find(
     item => ['WAITING', 'RUNNING'].includes(item.status)
   );
+
+  // Turning a flag off does not reach the users a holdout group holds out of
+  // it. The confirmation reads the groups when it opens, so the warning is
+  // about the groups as they are now, and it is not submitted before that
+  // read has ended.
+  const {
+    groups: holdoutGroups,
+    isChecking: isCheckingHoldout,
+    hasFailed: hasHoldoutReadFailed
+  } = useHoldoutConfirmationGroups({ enabled: !!isDisablingFlag });
+  const holdoutTarget = findHoldoutFlagTarget(holdoutGroups, feature.id);
+  const holdoutDisableWarning = getHoldoutFlagDisableWarning({
+    isDisabling: !!isDisablingFlag,
+    target: holdoutTarget,
+    hasReadFailed: hasHoldoutReadFailed
+  });
+  const isWaitingForHoldout = isFlagDisableConfirmationWaiting({
+    isDisabling: !!isDisablingFlag,
+    isChecking: isCheckingHoldout
+  });
 
   const individualChange = useMemo(
     () =>
@@ -132,6 +171,10 @@ const ConfirmationRequiredModal = ({
     }
     return [];
   }, [onSegmentRuleDeleted]);
+
+  const segmentRuleReorderChange = useMemo(() => {
+    return onSegmentRuleReorder ? onSegmentRuleReorder() : null;
+  }, [onSegmentRuleReorder]);
 
   const segmentRulesChange = useMemo(() => {
     const change: {
@@ -206,6 +249,9 @@ const ConfirmationRequiredModal = ({
     // Count deleted rules
     deletes += segmentRuleDeletedChanges?.length ?? 0;
 
+    // Count reorder
+    if (segmentRuleReorderChange) updates++;
+
     // Count default rule changes
     defaultRulesChange?.forEach(item => {
       if (item.labelType === 'ADD') adds++;
@@ -219,7 +265,8 @@ const ConfirmationRequiredModal = ({
     defaultRulesChange,
     individualChange,
     prerequisiteChanges,
-    segmentRuleDeletedChanges
+    segmentRuleDeletedChanges,
+    segmentRuleReorderChange
   ]);
 
   const isShowChange = changeBreakdown.total;
@@ -239,13 +286,15 @@ const ConfirmationRequiredModal = ({
   const {
     control,
     formState: { isDirty, isValid, isSubmitting },
-    watch,
-    setValue
+    watch
   } = form;
   const isRequireComment = watch('requireComment');
   const isShowSchedule = watch('scheduleType') === SCHEDULE_TYPE_SCHEDULE;
 
   const handleOnSubmit = async (values: ConfirmRequiredValues) => {
+    // The submit button is disabled meanwhile; this covers a submit that
+    // does not come from the button.
+    if (isWaitingForHoldout) return;
     await onSubmit(values);
   };
 
@@ -268,7 +317,9 @@ const ConfirmationRequiredModal = ({
 
   const renderSegmentRuleChanges = (): ReactNode => {
     const showCustomRuleChange =
-      !!segmentRulesChange.length || !!segmentRuleDeletedChanges.length;
+      !!segmentRulesChange.length ||
+      !!segmentRuleDeletedChanges.length ||
+      !!segmentRuleReorderChange;
     if (!showCustomRuleChange) return null;
     return (
       <DiscardChangeItems title={t('common:custom-rule')}>
@@ -300,7 +351,7 @@ const ConfirmationRequiredModal = ({
               {segmentRuleDeletedChanges.map((item, index) => (
                 <div key={index}>
                   {item.ruleIndex && (
-                    <div className="flex pb-2 gap-1 items-center typo-para-medium leading-[1px] my-2 text-gray-700 text-accent-red-500">
+                    <div className="flex pb-2 gap-1 items-center typo-para-medium leading-[1px] my-2 text-accent-red-500">
                       <Trans
                         i18nKey="common:delete-rule"
                         values={{ rule: item.ruleIndex }}
@@ -314,6 +365,17 @@ const ConfirmationRequiredModal = ({
                 </div>
               ))}
             </>
+          )}
+          {segmentRuleReorderChange?.ruleOrders && (
+            <div className="flex flex-col gap-2">
+              <div className="flex pb-1 gap-1 items-center typo-para-medium leading-[1px] my-2 text-gray-700">
+                <Icon icon={IconArrowUpDown} size="sm" color="gray-600" />
+                <Trans i18nKey="form:custom-rule-reorder-confirm-desc" />
+              </div>
+              <ReorderList
+                ruleOrders={segmentRuleReorderChange.ruleOrders as RuleOrders}
+              />
+            </div>
           )}
         </div>
       </DiscardChangeItems>
@@ -380,70 +442,62 @@ const ConfirmationRequiredModal = ({
                 </>
               )}
               <div className="flex flex-col w-full px-5 pb-5">
-                {!isShowSchedule && (
-                  <>
-                    <Form.Field
-                      control={control}
-                      name="comment"
-                      render={({ field }) => (
-                        <Form.Item className="py-0">
-                          <Form.Label
-                            required={isRequireComment && !isShowSchedule}
-                          >
-                            {t('form:comment-for-update')}
-                          </Form.Label>
-                          <Form.Control>
-                            <TextArea
-                              placeholder={`${t('form:placeholder-comment')}`}
-                              rows={3}
-                              {...field}
-                              onChange={value => {
-                                field.onChange(value);
-                              }}
-                              name="comment"
-                            />
-                          </Form.Control>
-                          <Form.Message />
-                        </Form.Item>
-                      )}
-                    />
-                    <Form.Field
-                      control={control}
-                      name="resetSampling"
-                      render={({ field }) => (
-                        <Form.Item className="flex flex-col w-full py-0 gap-y-4 mt-5">
-                          <div className="flex items-center gap-x-2">
-                            <Form.Control>
-                              <Checkbox
-                                ref={field.ref}
-                                checked={field.value}
-                                onCheckedChange={checked =>
-                                  field.onChange(checked)
-                                }
-                                title={t('form:reset-sampling')}
+                <Form.Field
+                  control={control}
+                  name="comment"
+                  render={({ field }) => (
+                    <Form.Item className="py-0">
+                      <Form.Label required={isRequireComment}>
+                        {t('form:comment-for-update')}
+                      </Form.Label>
+                      <Form.Control>
+                        <TextArea
+                          placeholder={`${t('form:placeholder-comment')}`}
+                          rows={3}
+                          {...field}
+                          onChange={value => {
+                            field.onChange(value);
+                          }}
+                          name="comment"
+                        />
+                      </Form.Control>
+                      <Form.Message />
+                    </Form.Item>
+                  )}
+                />
+                <Form.Field
+                  control={control}
+                  name="resetSampling"
+                  render={({ field }) => (
+                    <Form.Item className="flex flex-col w-full py-0 gap-y-4 mt-5">
+                      <div className="flex items-center gap-x-2">
+                        <Form.Control>
+                          <Checkbox
+                            ref={field.ref}
+                            checked={field.value}
+                            onCheckedChange={checked => field.onChange(checked)}
+                            title={t('form:reset-sampling')}
+                          />
+                        </Form.Control>
+                        <Tooltip
+                          align="start"
+                          content={t('form:reset-sampling-tooltip')}
+                          trigger={
+                            <div className="flex-center size-fit">
+                              <Icon
+                                icon={IconInfo}
+                                size="xs"
+                                color="gray-500"
                               />
-                            </Form.Control>
-                            <Tooltip
-                              align="start"
-                              content={t('form:reset-sampling-tooltip')}
-                              trigger={
-                                <div className="flex-center size-fit">
-                                  <Icon
-                                    icon={IconInfo}
-                                    size="xs"
-                                    color="gray-500"
-                                  />
-                                </div>
-                              }
-                              className="max-w-[400px]"
-                            />
-                          </div>
-                          <Form.Message />
-                        </Form.Item>
-                      )}
-                    />
-                  </>
-                )}
+                            </div>
+                          }
+                          className="max-w-[400px]"
+                        />
+                      </div>
+                      <Form.Message />
+                    </Form.Item>
+                  )}
+                />
 
                 {isShowScheduleSelect && (
                   <>
@@ -456,14 +510,7 @@ const ConfirmationRequiredModal = ({
                             <RadioGroup
                               defaultValue={field.value}
                               className="flex flex-col w-full gap-y-4"
-                              onValueChange={value => {
-                                field.onChange(value);
-                                setValue(
-                                  'requireComment',
-                                  value !== SCHEDULE_TYPE_SCHEDULE &&
-                                    currentEnvironment.requireComment
-                                );
-                              }}
+                              onValueChange={field.onChange}
                             >
                               <div className="flex items-center gap-x-2">
                                 <RadioGroupItem
@@ -616,14 +663,30 @@ const ConfirmationRequiredModal = ({
                     </p>
                   </div>
                 )}
+                {holdoutDisableWarning === 'UNKNOWN' && (
+                  <HoldoutFlagDisableUnknown className="mt-5" />
+                )}
+                {holdoutDisableWarning &&
+                  holdoutDisableWarning !== 'UNKNOWN' &&
+                  holdoutTarget && (
+                    <HoldoutFlagDisableWarning
+                      feature={feature}
+                      target={holdoutTarget}
+                      className="mt-5"
+                    />
+                  )}
               </div>
             </div>
             <ButtonBar
               secondaryButton={
                 <Button
                   type="submit"
-                  loading={isSubmitting}
-                  disabled={(isRequireComment && !isDirty) || !isValid}
+                  loading={isSubmitting || isWaitingForHoldout}
+                  disabled={
+                    (isRequireComment && !isDirty) ||
+                    !isValid ||
+                    isWaitingForHoldout
+                  }
                 >
                   {t(`submit`)}
                 </Button>

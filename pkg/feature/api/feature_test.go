@@ -20,15 +20,16 @@ import (
 	"testing"
 	"time"
 
-	"github.com/golang/protobuf/ptypes/wrappers"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/mock/gomock"
+	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/metadata"
+	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/wrapperspb"
 
 	"github.com/bucketeer-io/bucketeer/v2/pkg/api/api"
-	btclientmock "github.com/bucketeer-io/bucketeer/v2/pkg/batch/client/mock"
 	cachev3mock "github.com/bucketeer-io/bucketeer/v2/pkg/cache/v3/mock"
 	envclientmock "github.com/bucketeer-io/bucketeer/v2/pkg/environment/client/mock"
 	pkgErr "github.com/bucketeer-io/bucketeer/v2/pkg/error"
@@ -38,8 +39,7 @@ import (
 	"github.com/bucketeer-io/bucketeer/v2/pkg/feature/storage/v2/mock"
 	publishermock "github.com/bucketeer-io/bucketeer/v2/pkg/pubsub/publisher/mock"
 	"github.com/bucketeer-io/bucketeer/v2/pkg/storage"
-	"github.com/bucketeer-io/bucketeer/v2/pkg/storage/v2/mysql"
-	mysqlmock "github.com/bucketeer-io/bucketeer/v2/pkg/storage/v2/mysql/mock"
+	databasemock "github.com/bucketeer-io/bucketeer/v2/pkg/storage/v2/database/mock"
 	tagstoragemock "github.com/bucketeer-io/bucketeer/v2/pkg/tag/storage/mock"
 	"github.com/bucketeer-io/bucketeer/v2/pkg/uuid"
 	accountproto "github.com/bucketeer-io/bucketeer/v2/proto/account"
@@ -79,14 +79,11 @@ func TestGetFeatureMySQL(t *testing.T) {
 			service: createFeatureServiceNew(mockController),
 			context: createContextWithToken(),
 			setup: func(s *FeatureService) {
-				row := mysqlmock.NewMockRow(mockController)
-				row.EXPECT().Scan(gomock.Any()).Return(nil)
-				s.mysqlClient.(*mysqlmock.MockClient).EXPECT().QueryRowContext(
+				s.featureStorage.(*mock.MockFeatureStorage).EXPECT().GetFeature(
 					gomock.Any(), gomock.Any(), gomock.Any(),
-				).Return(row)
-				s.fluiStorage.(*mock.MockFeatureLastUsedInfoStorage).EXPECT().GetFeatureLastUsedInfos(
-					gomock.Any(), gomock.Any(), gomock.Any(),
-				).Return(nil, nil)
+				).Return(&domain.Feature{Feature: &featureproto.Feature{
+					AutoOpsSummary: &featureproto.AutoOpsSummary{},
+				}}, nil)
 			},
 			input: &featureproto.GetFeatureRequest{
 				Id:            "fid",
@@ -101,14 +98,11 @@ func TestGetFeatureMySQL(t *testing.T) {
 			service: createFeatureServiceWithGetAccountByEnvironmentMock(mockController, accountproto.AccountV2_Role_Organization_MEMBER, accountproto.AccountV2_Role_Environment_VIEWER),
 			context: createContextWithTokenRoleUnassigned(),
 			setup: func(s *FeatureService) {
-				row := mysqlmock.NewMockRow(mockController)
-				row.EXPECT().Scan(gomock.Any()).Return(nil)
-				s.mysqlClient.(*mysqlmock.MockClient).EXPECT().QueryRowContext(
+				s.featureStorage.(*mock.MockFeatureStorage).EXPECT().GetFeature(
 					gomock.Any(), gomock.Any(), gomock.Any(),
-				).Return(row)
-				s.fluiStorage.(*mock.MockFeatureLastUsedInfoStorage).EXPECT().GetFeatureLastUsedInfos(
-					gomock.Any(), gomock.Any(), gomock.Any(),
-				).Return(nil, nil)
+				).Return(&domain.Feature{Feature: &featureproto.Feature{
+					AutoOpsSummary: &featureproto.AutoOpsSummary{},
+				}}, nil)
 			},
 			input: &featureproto.GetFeatureRequest{
 				Id:            "fid",
@@ -123,14 +117,11 @@ func TestGetFeatureMySQL(t *testing.T) {
 			service: createFeatureServiceNew(mockController),
 			context: createContextWithToken(),
 			setup: func(s *FeatureService) {
-				row := mysqlmock.NewMockRow(mockController)
-				row.EXPECT().Scan(gomock.Any()).Return(nil)
-				s.mysqlClient.(*mysqlmock.MockClient).EXPECT().QueryRowContext(
-					gomock.Any(), gomock.Any(), gomock.Any(),
-				).Return(row)
-				s.fluiStorage.(*mock.MockFeatureLastUsedInfoStorage).EXPECT().GetFeatureLastUsedInfos(
-					gomock.Any(), gomock.Any(), gomock.Any(),
-				).Return(nil, nil)
+				s.featureStorage.(*mock.MockFeatureStorage).EXPECT().GetFeatureByVersion(
+					gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(),
+				).Return(&domain.Feature{Feature: &featureproto.Feature{
+					AutoOpsSummary: &featureproto.AutoOpsSummary{},
+				}}, nil)
 			},
 			input: &featureproto.GetFeatureRequest{
 				Id:             "fid",
@@ -208,18 +199,9 @@ func TestGetFeaturesMySQL(t *testing.T) {
 			service: createFeatureServiceNew(mockController),
 			context: createContextWithToken(),
 			setup: func(s *FeatureService) {
-				rows := mysqlmock.NewMockRows(mockController)
-				rows.EXPECT().Close().Return(nil)
-				rows.EXPECT().Next().Return(false)
-				rows.EXPECT().Err().Return(nil)
-				s.mysqlClient.(*mysqlmock.MockClient).EXPECT().QueryContext(
-					gomock.Any(), gomock.Any(), gomock.Any(),
-				).Return(rows, nil)
-				row := mysqlmock.NewMockRow(mockController)
-				row.EXPECT().Scan(gomock.Any()).Return(nil)
-				s.mysqlClient.(*mysqlmock.MockClient).EXPECT().QueryRowContext(
-					gomock.Any(), gomock.Any(), gomock.Any(),
-				).Return(row)
+				s.featureStorage.(*mock.MockFeatureStorage).EXPECT().ListFeatures(
+					gomock.Any(), gomock.Any(),
+				).Return([]*featureproto.Feature{}, 0, int64(0), nil)
 			},
 			input: []string{"fid"},
 			getExpectedErr: func() error {
@@ -231,18 +213,9 @@ func TestGetFeaturesMySQL(t *testing.T) {
 			service: createFeatureServiceWithGetAccountByEnvironmentMock(mockController, accountproto.AccountV2_Role_Organization_MEMBER, accountproto.AccountV2_Role_Environment_VIEWER),
 			context: createContextWithTokenRoleUnassigned(),
 			setup: func(s *FeatureService) {
-				rows := mysqlmock.NewMockRows(mockController)
-				rows.EXPECT().Close().Return(nil)
-				rows.EXPECT().Next().Return(false)
-				rows.EXPECT().Err().Return(nil)
-				s.mysqlClient.(*mysqlmock.MockClient).EXPECT().QueryContext(
-					gomock.Any(), gomock.Any(), gomock.Any(),
-				).Return(rows, nil)
-				row := mysqlmock.NewMockRow(mockController)
-				row.EXPECT().Scan(gomock.Any()).Return(nil)
-				s.mysqlClient.(*mysqlmock.MockClient).EXPECT().QueryRowContext(
-					gomock.Any(), gomock.Any(), gomock.Any(),
-				).Return(row)
+				s.featureStorage.(*mock.MockFeatureStorage).EXPECT().ListFeatures(
+					gomock.Any(), gomock.Any(),
+				).Return([]*featureproto.Feature{}, 0, int64(0), nil)
 			},
 			input: []string{"fid"},
 			getExpectedErr: func() error {
@@ -297,15 +270,19 @@ func TestListFeaturesMySQL(t *testing.T) {
 		getExpectedErr func() error
 	}{
 		{
-			desc:          "error: invalid order by",
-			service:       createFeatureService(mockController),
-			context:       createContextWithToken(),
-			setup:         nil,
+			desc:    "error: invalid order by",
+			service: createFeatureService(mockController),
+			context: createContextWithToken(),
+			setup: func(s *FeatureService) {
+				s.featureStorage.(*mock.MockFeatureStorage).EXPECT().ListFeaturesFilteredByExperiment(
+					gomock.Any(), gomock.Any(),
+				).Return(nil, 0, int64(0), errors.New("list features: invalid order_by 999"))
+			},
 			orderBy:       featureproto.ListFeaturesRequest_OrderBy(999),
 			hasExperiment: false,
 			environmentId: "ns0",
 			getExpectedErr: func() error {
-				return statusInvalidOrderBy.Err()
+				return errors.New("list features: invalid order_by 999")
 			},
 		},
 		{
@@ -313,18 +290,9 @@ func TestListFeaturesMySQL(t *testing.T) {
 			service: createFeatureService(mockController),
 			context: createContextWithToken(),
 			setup: func(s *FeatureService) {
-				rows := mysqlmock.NewMockRows(mockController)
-				rows.EXPECT().Close().Return(nil)
-				rows.EXPECT().Next().Return(false)
-				rows.EXPECT().Err().Return(nil)
-				s.mysqlClient.(*mysqlmock.MockClient).EXPECT().QueryContext(
-					gomock.Any(), gomock.Any(), gomock.Any(),
-				).Return(rows, nil)
-				row := mysqlmock.NewMockRow(mockController)
-				row.EXPECT().Scan(gomock.Any()).Return(nil)
-				s.mysqlClient.(*mysqlmock.MockClient).EXPECT().QueryRowContext(
-					gomock.Any(), gomock.Any(), gomock.Any(),
-				).Return(row)
+				s.featureStorage.(*mock.MockFeatureStorage).EXPECT().ListFeaturesFilteredByExperiment(
+					gomock.Any(), gomock.Any(),
+				).Return([]*featureproto.Feature{}, 0, int64(0), nil)
 				s.featureStorage.(*mock.MockFeatureStorage).EXPECT().GetFeatureSummary(
 					gomock.Any(), gomock.Any(),
 				).Return(nil, nil)
@@ -339,18 +307,9 @@ func TestListFeaturesMySQL(t *testing.T) {
 			service: createFeatureService(mockController),
 			context: createContextWithToken(),
 			setup: func(s *FeatureService) {
-				rows := mysqlmock.NewMockRows(mockController)
-				rows.EXPECT().Close().Return(nil)
-				rows.EXPECT().Next().Return(false)
-				rows.EXPECT().Err().Return(nil)
-				s.mysqlClient.(*mysqlmock.MockClient).EXPECT().QueryContext(
-					gomock.Any(), gomock.Any(), gomock.Any(),
-				).Return(rows, nil)
-				row := mysqlmock.NewMockRow(mockController)
-				row.EXPECT().Scan(gomock.Any()).Return(nil)
-				s.mysqlClient.(*mysqlmock.MockClient).EXPECT().QueryRowContext(
-					gomock.Any(), gomock.Any(), gomock.Any(),
-				).Return(row)
+				s.featureStorage.(*mock.MockFeatureStorage).EXPECT().ListFeaturesFilteredByExperiment(
+					gomock.Any(), gomock.Any(),
+				).Return([]*featureproto.Feature{}, 0, int64(0), nil)
 				s.featureStorage.(*mock.MockFeatureStorage).EXPECT().GetFeatureSummary(
 					gomock.Any(), gomock.Any(),
 				).Return(nil, nil)
@@ -367,18 +326,9 @@ func TestListFeaturesMySQL(t *testing.T) {
 			service: createFeatureServiceWithGetAccountByEnvironmentMock(mockController, accountproto.AccountV2_Role_Organization_MEMBER, accountproto.AccountV2_Role_Environment_VIEWER),
 			context: createContextWithTokenRoleUnassigned(),
 			setup: func(s *FeatureService) {
-				rows := mysqlmock.NewMockRows(mockController)
-				rows.EXPECT().Close().Return(nil)
-				rows.EXPECT().Next().Return(false)
-				rows.EXPECT().Err().Return(nil)
-				s.mysqlClient.(*mysqlmock.MockClient).EXPECT().QueryContext(
-					gomock.Any(), gomock.Any(), gomock.Any(),
-				).Return(rows, nil)
-				row := mysqlmock.NewMockRow(mockController)
-				row.EXPECT().Scan(gomock.Any()).Return(nil)
-				s.mysqlClient.(*mysqlmock.MockClient).EXPECT().QueryRowContext(
-					gomock.Any(), gomock.Any(), gomock.Any(),
-				).Return(row)
+				s.featureStorage.(*mock.MockFeatureStorage).EXPECT().ListFeaturesFilteredByExperiment(
+					gomock.Any(), gomock.Any(),
+				).Return([]*featureproto.Feature{}, 0, int64(0), nil)
 				s.featureStorage.(*mock.MockFeatureStorage).EXPECT().GetFeatureSummary(
 					gomock.Any(), gomock.Any(),
 				).Return(nil, nil)
@@ -410,7 +360,7 @@ func TestListFeaturesMySQL(t *testing.T) {
 			req := &featureproto.ListFeaturesRequest{
 				OrderBy:       p.orderBy,
 				EnvironmentId: "ns0",
-				HasExperiment: &wrappers.BoolValue{Value: p.hasExperiment},
+				HasExperiment: &wrapperspb.BoolValue{Value: p.hasExperiment},
 			}
 			ctx := p.context
 			ctx = metadata.NewIncomingContext(ctx, metadata.MD{
@@ -440,7 +390,7 @@ func TestCreateFeatureMySQL(t *testing.T) {
 		id, name, description                             string
 		variations                                        []*featureproto.Variation
 		tags                                              []string
-		defaultOnVariationIndex, defaultOffVariationIndex *wrappers.Int32Value
+		defaultOnVariationIndex, defaultOffVariationIndex *wrapperspb.Int32Value
 		environmentId                                     string
 		expected                                          error
 	}{
@@ -521,14 +471,14 @@ func TestCreateFeatureMySQL(t *testing.T) {
 			description:              "error: statusMissingDefaultOffVariation",
 			variations:               variations,
 			tags:                     tags,
-			defaultOnVariationIndex:  &wrappers.Int32Value{Value: int32(0)},
+			defaultOnVariationIndex:  &wrapperspb.Int32Value{Value: int32(0)},
 			defaultOffVariationIndex: nil,
 			environmentId:            "ns0",
 			expected:                 statusMissingDefaultOffVariation.Err(),
 		},
 		{
 			setup: func(s *FeatureService) {
-				s.mysqlClient.(*mysqlmock.MockClient).EXPECT().RunInTransactionV2(
+				s.dbClient.(*databasemock.MockClient).EXPECT().RunInTransactionV2(
 					gomock.Any(), gomock.Any(),
 				).Return(v2fs.ErrFeatureAlreadyExists)
 			},
@@ -537,25 +487,24 @@ func TestCreateFeatureMySQL(t *testing.T) {
 			description:              "error: statusAlreadyExists",
 			variations:               variations,
 			tags:                     tags,
-			defaultOnVariationIndex:  &wrappers.Int32Value{Value: int32(0)},
-			defaultOffVariationIndex: &wrappers.Int32Value{Value: int32(1)},
+			defaultOnVariationIndex:  &wrapperspb.Int32Value{Value: int32(0)},
+			defaultOffVariationIndex: &wrapperspb.Int32Value{Value: int32(1)},
 			environmentId:            "ns0",
 			expected:                 statusAlreadyExists.Err(),
 		},
 		{
 			setup: func(s *FeatureService) {
-				s.mysqlClient.(*mysqlmock.MockClient).EXPECT().RunInTransactionV2(
+				s.dbClient.(*databasemock.MockClient).EXPECT().RunInTransactionV2(
 					gomock.Any(), gomock.Any(),
 				).Return(nil)
-				s.batchClient.(*btclientmock.MockClient).EXPECT().ExecuteBatchJob(gomock.Any(), gomock.Any())
 			},
 			id:                       "Bucketeer-id-2019",
 			name:                     "name",
 			description:              "success",
 			variations:               variations,
 			tags:                     tags,
-			defaultOnVariationIndex:  &wrappers.Int32Value{Value: int32(0)},
-			defaultOffVariationIndex: &wrappers.Int32Value{Value: int32(1)},
+			defaultOnVariationIndex:  &wrapperspb.Int32Value{Value: int32(0)},
+			defaultOffVariationIndex: &wrapperspb.Int32Value{Value: int32(1)},
 			environmentId:            "ns0",
 			expected:                 nil,
 		},
@@ -582,51 +531,6 @@ func TestCreateFeatureMySQL(t *testing.T) {
 			}
 			assert.Equal(t, p.expected, err)
 		})
-	}
-}
-
-func TestSetFeatureToLastUsedInfosByChunk(t *testing.T) {
-	t.Parallel()
-	mockController := gomock.NewController(t)
-	defer mockController.Finish()
-	ctx := context.TODO()
-	ctx = metadata.NewIncomingContext(ctx, metadata.MD{
-		"accept-language": []string{"ja"},
-	})
-	patterns := []struct {
-		setup         func(*FeatureService)
-		input         []*featureproto.Feature
-		environmentId string
-		expected      error
-	}{
-		{
-			setup: func(s *FeatureService) {
-				s.fluiStorage.(*mock.MockFeatureLastUsedInfoStorage).EXPECT().GetFeatureLastUsedInfos(
-					gomock.Any(), gomock.Any(), gomock.Any(),
-				).Return([]*domain.FeatureLastUsedInfo{
-					{
-						FeatureLastUsedInfo: &featureproto.FeatureLastUsedInfo{
-							FeatureId:  "feature-id-0",
-							LastUsedAt: time.Now().Unix(),
-						},
-					},
-				}, nil)
-			},
-			input: []*featureproto.Feature{
-				{
-					Id:      "feature-id-0",
-					Version: 1,
-				},
-			},
-			environmentId: "ns0",
-			expected:      nil,
-		},
-	}
-	for _, p := range patterns {
-		fs := createFeatureServiceNew(mockController)
-		p.setup(fs)
-		err := fs.setLastUsedInfosToFeatureByChunk(context.Background(), p.input, p.environmentId)
-		assert.Equal(t, p.expected, err)
 	}
 }
 
@@ -662,6 +566,14 @@ func TestConvUpdateFeatureError(t *testing.T) {
 		err := fs.convUpdateFeatureError(p.input)
 		assert.Equal(t, p.expectedErr, err)
 	}
+
+	// UpdateFeature relies on this conversion to surface domain validation
+	// errors (e.g. variation value schema violations) as InvalidArgument
+	// with structured details instead of Unknown without details.
+	fs := &FeatureService{}
+	schemaErr := fs.convUpdateFeatureError(pkgErr.NewErrorInvalidArgNotMatchFormat(
+		pkgErr.FeaturePackageName, "feature: variation value does not match schema", "VariationValueSchema"))
+	assert.Equal(t, codes.InvalidArgument, status.Code(schemaErr))
 }
 
 func TestEvaluateFeatures(t *testing.T) {
@@ -1043,13 +955,14 @@ func TestEvaluateFeatures(t *testing.T) {
 				s.segmentUsersCache.(*cachev3mock.MockSegmentUsersCache).EXPECT().Get(gomock.Any(), gomock.Any()).Return(
 					nil, pkgErr.NewErrorInternal(pkgErr.FeaturePackageName, "random error"))
 				s.segmentUserStorage.(*mock.MockSegmentUserStorage).EXPECT().ListSegmentUsers(
-					gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(),
+					gomock.Any(), gomock.Any(),
 				).Return(nil, 0, pkgErr.NewErrorInternal(pkgErr.FeaturePackageName, "error"))
 			},
 			input:    &featureproto.EvaluateFeaturesRequest{User: &userproto.User{Id: "test-id"}, EnvironmentId: "ns0", Tag: "android"},
 			expected: nil,
 			getExpectedErr: func() error {
-				return api.NewGRPCStatus(pkgErr.NewErrorInternal(pkgErr.FeaturePackageName, "random error")).Err()
+				// The storage error is returned, not the earlier cache-miss error.
+				return api.NewGRPCStatus(pkgErr.NewErrorInternal(pkgErr.FeaturePackageName, "error")).Err()
 			},
 		},
 		{
@@ -1104,8 +1017,88 @@ func TestEvaluateFeatures(t *testing.T) {
 				s.segmentUsersCache.(*cachev3mock.MockSegmentUsersCache).EXPECT().Get(gomock.Any(), gomock.Any()).Return(
 					nil, errors.New("random error"))
 				s.segmentUserStorage.(*mock.MockSegmentUserStorage).EXPECT().ListSegmentUsers(
-					gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(),
+					gomock.Any(), gomock.Any(),
 				).Return([]*featureproto.SegmentUser{}, 0, nil)
+				s.segmentStorage.(*mock.MockSegmentStorage).EXPECT().GetSegment(
+					gomock.Any(), gomock.Any(), gomock.Any(),
+				).Return(&domain.Segment{Segment: &featureproto.Segment{Id: "id-0"}}, nil, nil)
+			},
+			input: &featureproto.EvaluateFeaturesRequest{User: &userproto.User{Id: "test-id"}, EnvironmentId: "ns0", Tag: "android"},
+			expected: &featureproto.EvaluateFeaturesResponse{
+				UserEvaluations: &featureproto.UserEvaluations{
+					Evaluations: []*featureproto.Evaluation{
+						{
+							VariationId: vID2,
+							Reason: &featureproto.Reason{
+								Type: featureproto.Reason_DEFAULT,
+							},
+						},
+					},
+				},
+			},
+			getExpectedErr: func() error {
+				return nil
+			},
+		},
+		{
+			desc:    "success: segment not found evaluates without rules",
+			context: createContextWithToken(),
+			service: createFeatureService(mockController),
+			setup: func(s *FeatureService) {
+				s.featuresCache.(*cachev3mock.MockFeaturesCache).EXPECT().Get(gomock.Any()).Return(
+					&featureproto.Features{
+						Features: []*featureproto.Feature{
+							{
+								Variations: []*featureproto.Variation{
+									{
+										Id:    vID1,
+										Value: "true",
+									},
+									{
+										Id:    vID2,
+										Value: "false",
+									},
+								},
+								Rules: []*featureproto.Rule{
+									{
+										Id: "rule-1",
+										Strategy: &featureproto.Strategy{
+											Type: featureproto.Strategy_FIXED,
+											FixedStrategy: &featureproto.FixedStrategy{
+												Variation: vID2,
+											},
+										},
+										Clauses: []*featureproto.Clause{
+											{
+												Id:        "clause-1",
+												Attribute: "name",
+												Operator:  featureproto.Clause_SEGMENT,
+												Values: []string{
+													"id-0",
+												},
+											},
+										},
+									},
+								},
+								DefaultStrategy: &featureproto.Strategy{
+									Type: featureproto.Strategy_FIXED,
+									FixedStrategy: &featureproto.FixedStrategy{
+										Variation: vID2,
+									},
+								},
+								Tags: []string{"android"},
+							},
+						}}, nil)
+				s.segmentUsersCache.(*cachev3mock.MockSegmentUsersCache).EXPECT().Get(gomock.Any(), gomock.Any()).Return(
+					nil, errors.New("random error"))
+				s.segmentUserStorage.(*mock.MockSegmentUserStorage).EXPECT().ListSegmentUsers(
+					gomock.Any(), gomock.Any(),
+				).Return([]*featureproto.SegmentUser{}, 0, nil)
+				// Stale reference: the segment was deleted while the flag
+				// still references it. Evaluation must not fail.
+				s.segmentStorage.(*mock.MockSegmentStorage).EXPECT().GetSegment(
+					gomock.Any(), gomock.Any(), gomock.Any(),
+				).Return(nil, nil, v2fs.ErrSegmentNotFound)
 			},
 			input: &featureproto.EvaluateFeaturesRequest{User: &userproto.User{Id: "test-id"}, EnvironmentId: "ns0", Tag: "android"},
 			expected: &featureproto.EvaluateFeaturesResponse{
@@ -1444,7 +1437,7 @@ func TestDebugEvaluateFeatures(t *testing.T) {
 				s.segmentUsersCache.(*cachev3mock.MockSegmentUsersCache).EXPECT().Get(gomock.Any(), gomock.Any()).Return(
 					nil, pkgErr.NewErrorInternal(pkgErr.FeaturePackageName, "random error"))
 				s.segmentUserStorage.(*mock.MockSegmentUserStorage).EXPECT().ListSegmentUsers(
-					gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(),
+					gomock.Any(), gomock.Any(),
 				).Return(nil, 0, pkgErr.NewErrorInternal(pkgErr.FeaturePackageName, "error"))
 			},
 			input: &featureproto.DebugEvaluateFeaturesRequest{
@@ -1454,7 +1447,8 @@ func TestDebugEvaluateFeatures(t *testing.T) {
 			},
 			expected: nil,
 			getExpectedErr: func() error {
-				return api.NewGRPCStatus(pkgErr.NewErrorInternal(pkgErr.FeaturePackageName, "random error")).Err()
+				// The storage error is returned, not the earlier cache-miss error.
+				return api.NewGRPCStatus(pkgErr.NewErrorInternal(pkgErr.FeaturePackageName, "error")).Err()
 			},
 		},
 		{
@@ -1510,8 +1504,11 @@ func TestDebugEvaluateFeatures(t *testing.T) {
 				s.segmentUsersCache.(*cachev3mock.MockSegmentUsersCache).EXPECT().Get(gomock.Any(), gomock.Any()).Return(
 					nil, errors.New("random error"))
 				s.segmentUserStorage.(*mock.MockSegmentUserStorage).EXPECT().ListSegmentUsers(
-					gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(),
+					gomock.Any(), gomock.Any(),
 				).Return([]*featureproto.SegmentUser{}, 0, nil)
+				s.segmentStorage.(*mock.MockSegmentStorage).EXPECT().GetSegment(
+					gomock.Any(), gomock.Any(), gomock.Any(),
+				).Return(&domain.Segment{Segment: &featureproto.Segment{Id: "id-0"}}, nil, nil)
 			},
 			input: &featureproto.DebugEvaluateFeaturesRequest{
 				FeatureIds:    []string{"feature-id-1"},
@@ -1856,8 +1853,11 @@ func TestEvaluateSingleFeature(t *testing.T) {
 				s.segmentUsersCache.(*cachev3mock.MockSegmentUsersCache).EXPECT().Get(gomock.Any(), gomock.Any()).Return(
 					nil, errors.New("random error"))
 				s.segmentUserStorage.(*mock.MockSegmentUserStorage).EXPECT().ListSegmentUsers(
-					gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(),
+					gomock.Any(), gomock.Any(),
 				).Return([]*featureproto.SegmentUser{}, 0, nil)
+				s.segmentStorage.(*mock.MockSegmentStorage).EXPECT().GetSegment(
+					gomock.Any(), gomock.Any(), gomock.Any(),
+				).Return(&domain.Segment{Segment: &featureproto.Segment{Id: "id-0"}}, nil, nil)
 			},
 			input: &featureproto.EvaluateFeaturesRequest{
 				User:          &userproto.User{Id: "user-id"},
@@ -1994,18 +1994,9 @@ func TestListEnabledFeaturesMySQL(t *testing.T) {
 			service: createFeatureServiceNew(mockController),
 			context: createContextWithToken(),
 			setup: func(s *FeatureService) {
-				rows := mysqlmock.NewMockRows(mockController)
-				rows.EXPECT().Close().Return(nil)
-				rows.EXPECT().Next().Return(false)
-				rows.EXPECT().Err().Return(nil)
-				s.mysqlClient.(*mysqlmock.MockClient).EXPECT().QueryContext(
-					gomock.Any(), gomock.Any(), gomock.Any(),
-				).Return(rows, nil)
-				row := mysqlmock.NewMockRow(mockController)
-				row.EXPECT().Scan(gomock.Any()).Return(nil)
-				s.mysqlClient.(*mysqlmock.MockClient).EXPECT().QueryRowContext(
-					gomock.Any(), gomock.Any(), gomock.Any(),
-				).Return(row)
+				s.featureStorage.(*mock.MockFeatureStorage).EXPECT().ListFeatures(
+					gomock.Any(), gomock.Any(),
+				).Return([]*featureproto.Feature{}, 0, int64(0), nil)
 			},
 			getExpectedErr: func() error {
 				return nil
@@ -2016,18 +2007,9 @@ func TestListEnabledFeaturesMySQL(t *testing.T) {
 			service: createFeatureServiceWithGetAccountByEnvironmentMock(mockController, accountproto.AccountV2_Role_Organization_MEMBER, accountproto.AccountV2_Role_Environment_VIEWER),
 			context: createContextWithTokenRoleUnassigned(),
 			setup: func(s *FeatureService) {
-				row := mysqlmock.NewMockRow(mockController)
-				row.EXPECT().Scan(gomock.Any()).Return(nil)
-				s.mysqlClient.(*mysqlmock.MockClient).EXPECT().QueryRowContext(
-					gomock.Any(), gomock.Any(), gomock.Any(),
-				).Return(row)
-				rows := mysqlmock.NewMockRows(mockController)
-				rows.EXPECT().Close().Return(nil)
-				rows.EXPECT().Next().Return(false)
-				rows.EXPECT().Err().Return(nil)
-				s.mysqlClient.(*mysqlmock.MockClient).EXPECT().QueryContext(
-					gomock.Any(), gomock.Any(), gomock.Any(),
-				).Return(rows, nil)
+				s.featureStorage.(*mock.MockFeatureStorage).EXPECT().ListFeatures(
+					gomock.Any(), gomock.Any(),
+				).Return([]*featureproto.Feature{}, 0, int64(0), nil)
 			},
 			getExpectedErr: func() error {
 				return nil
@@ -2209,7 +2191,7 @@ func TestDeleteFeatureMySQL(t *testing.T) {
 		{
 			desc: "error: statusFeatureNotFound",
 			setup: func(s *FeatureService) {
-				s.mysqlClient.(*mysqlmock.MockClient).EXPECT().RunInTransactionV2(
+				s.dbClient.(*databasemock.MockClient).EXPECT().RunInTransactionV2(
 					gomock.Any(), gomock.Any(),
 				).Return(v2fs.ErrFeatureNotFound)
 				s.environmentClient.(*envclientmock.MockClient).EXPECT().GetEnvironmentV2(gomock.Any(), gomock.Any()).Return(
@@ -2228,10 +2210,9 @@ func TestDeleteFeatureMySQL(t *testing.T) {
 		{
 			desc: "success",
 			setup: func(s *FeatureService) {
-				s.mysqlClient.(*mysqlmock.MockClient).EXPECT().RunInTransactionV2(
+				s.dbClient.(*databasemock.MockClient).EXPECT().RunInTransactionV2(
 					gomock.Any(), gomock.Any(),
 				).Return(nil)
-				s.batchClient.(*btclientmock.MockClient).EXPECT().ExecuteBatchJob(gomock.Any(), gomock.Any())
 				s.environmentClient.(*envclientmock.MockClient).EXPECT().GetEnvironmentV2(
 					gomock.Any(),
 					&envproto.GetEnvironmentV2Request{
@@ -2303,19 +2284,24 @@ func TestCloneFeatureMySQL(t *testing.T) {
 		{
 			desc: "error: statusAlreadyExists",
 			setup: func(s *FeatureService) {
-				row := mysqlmock.NewMockRow(mockController)
-				row.EXPECT().Scan(gomock.Any()).Return(nil)
-				s.mysqlClient.(*mysqlmock.MockClient).EXPECT().QueryRowContext(
+				s.featureStorage.(*mock.MockFeatureStorage).EXPECT().GetFeature(
 					gomock.Any(), gomock.Any(), gomock.Any(),
-				).Return(row)
-				s.mysqlClient.(*mysqlmock.MockClient).EXPECT().RunInTransactionV2(
+				).Return(&domain.Feature{Feature: &featureproto.Feature{
+					Id:         "id-0",
+					Variations: createFeatureVariations(),
+					DefaultStrategy: &featureproto.Strategy{
+						Type:          featureproto.Strategy_FIXED,
+						FixedStrategy: &featureproto.FixedStrategy{Variation: "variation_id_1"},
+					},
+				}}, nil)
+				s.dbClient.(*databasemock.MockClient).EXPECT().RunInTransactionV2(
 					gomock.Any(), gomock.Any(),
-				).Do(func(ctx context.Context, fn func(ctx context.Context, tx mysql.Transaction) error) {
-					_ = fn(ctx, nil)
+				).Do(func(ctx context.Context, fn func(ctx context.Context) error) {
+					_ = fn(ctx)
 				}).Return(v2fs.ErrFeatureAlreadyExists)
-				s.mysqlClient.(*mysqlmock.MockClient).EXPECT().ExecContext(
+				s.featureStorage.(*mock.MockFeatureStorage).EXPECT().CreateFeature(
 					gomock.Any(), gomock.Any(), gomock.Any(),
-				).Return(nil, v2fs.ErrFeatureAlreadyExists)
+				).Return(v2fs.ErrFeatureAlreadyExists)
 			},
 			req: &featureproto.CloneFeatureRequest{
 				Id:                  "id-0",
@@ -2327,20 +2313,24 @@ func TestCloneFeatureMySQL(t *testing.T) {
 		{
 			desc: "success",
 			setup: func(s *FeatureService) {
-				row := mysqlmock.NewMockRow(mockController)
-				row.EXPECT().Scan(gomock.Any()).Return(nil)
-				s.mysqlClient.(*mysqlmock.MockClient).EXPECT().QueryRowContext(
+				s.featureStorage.(*mock.MockFeatureStorage).EXPECT().GetFeature(
 					gomock.Any(), gomock.Any(), gomock.Any(),
-				).Return(row)
-				s.mysqlClient.(*mysqlmock.MockClient).EXPECT().RunInTransactionV2(
+				).Return(&domain.Feature{Feature: &featureproto.Feature{
+					Id:         "id-0",
+					Variations: createFeatureVariations(),
+					DefaultStrategy: &featureproto.Strategy{
+						Type:          featureproto.Strategy_FIXED,
+						FixedStrategy: &featureproto.FixedStrategy{Variation: "variation_id_1"},
+					},
+				}}, nil)
+				s.dbClient.(*databasemock.MockClient).EXPECT().RunInTransactionV2(
 					gomock.Any(), gomock.Any(),
-				).Do(func(ctx context.Context, fn func(ctx context.Context, tx mysql.Transaction) error) {
-					_ = fn(ctx, nil)
+				).Do(func(ctx context.Context, fn func(ctx context.Context) error) {
+					_ = fn(ctx)
 				}).Return(nil)
-				s.mysqlClient.(*mysqlmock.MockClient).EXPECT().ExecContext(
+				s.featureStorage.(*mock.MockFeatureStorage).EXPECT().CreateFeature(
 					gomock.Any(), gomock.Any(), gomock.Any(),
-				).Return(nil, nil)
-				s.batchClient.(*btclientmock.MockClient).EXPECT().ExecuteBatchJob(gomock.Any(), gomock.Any())
+				).Return(nil)
 			},
 			req: &featureproto.CloneFeatureRequest{
 				Id:                  "id-0",
@@ -2359,6 +2349,188 @@ func TestCloneFeatureMySQL(t *testing.T) {
 			}
 			_, err := service.CloneFeature(ctx, p.req)
 			assert.Equal(t, p.expectedErr, err)
+		})
+	}
+}
+
+func TestBulkCloneFeatureMySQL(t *testing.T) {
+	t.Parallel()
+	mockController := gomock.NewController(t)
+	defer mockController.Finish()
+
+	ctx := createContextWithToken()
+	ctx = metadata.NewIncomingContext(ctx, metadata.MD{
+		"accept-language": []string{"ja"},
+	})
+
+	patterns := []struct {
+		desc            string
+		setup           func(*FeatureService)
+		req             *featureproto.BulkCloneFeatureRequest
+		expectedErr     error
+		expectedResults []*featureproto.BulkCloneFeatureResult
+	}{
+		{
+			desc:  "error: statusMissingID",
+			setup: nil,
+			req: &featureproto.BulkCloneFeatureRequest{
+				Id:                   "",
+				EnvironmentId:        "ns0",
+				TargetEnvironmentIds: []string{"ns1"},
+			},
+			expectedErr: statusMissingID.Err(),
+		},
+		{
+			desc:  "error: statusMissingEnvironmentID",
+			setup: nil,
+			req: &featureproto.BulkCloneFeatureRequest{
+				Id:                   "id-0",
+				EnvironmentId:        "",
+				TargetEnvironmentIds: []string{"ns1"},
+			},
+			expectedErr: statusMissingEnvironmentID.Err(),
+		},
+		{
+			desc:  "error: statusMissingTargetEnvironments",
+			setup: nil,
+			req: &featureproto.BulkCloneFeatureRequest{
+				Id:                   "id-0",
+				EnvironmentId:        "ns0",
+				TargetEnvironmentIds: []string{},
+			},
+			expectedErr: statusMissingTargetEnvironments.Err(),
+		},
+		{
+			desc:  "error: statusDuplicateTargetEnvironments",
+			setup: nil,
+			req: &featureproto.BulkCloneFeatureRequest{
+				Id:                   "id-0",
+				EnvironmentId:        "ns0",
+				TargetEnvironmentIds: []string{"ns1", "ns1"},
+			},
+			expectedErr: statusDuplicateTargetEnvironments.Err(),
+		},
+		{
+			desc:  "error: statusIncorrectDestinationEnvironment (source in targets)",
+			setup: nil,
+			req: &featureproto.BulkCloneFeatureRequest{
+				Id:                   "id-0",
+				EnvironmentId:        "ns0",
+				TargetEnvironmentIds: []string{"ns0"},
+			},
+			expectedErr: statusIncorrectDestinationEnvironment.Err(),
+		},
+		{
+			desc: "error: statusFeatureNotFound",
+			setup: func(s *FeatureService) {
+				s.featureStorage.(*mock.MockFeatureStorage).EXPECT().GetFeature(
+					gomock.Any(), gomock.Any(), gomock.Any(),
+				).Return(nil, v2fs.ErrFeatureNotFound)
+			},
+			req: &featureproto.BulkCloneFeatureRequest{
+				Id:                   "id-0",
+				EnvironmentId:        "ns0",
+				TargetEnvironmentIds: []string{"ns1"},
+			},
+			expectedErr: statusFeatureNotFound.Err(),
+		},
+		{
+			desc: "success: all environments cloned",
+			setup: func(s *FeatureService) {
+				s.featureStorage.(*mock.MockFeatureStorage).EXPECT().GetFeature(
+					gomock.Any(), gomock.Any(), gomock.Any(),
+				).Return(&domain.Feature{Feature: &featureproto.Feature{
+					Id:         "id-0",
+					Variations: createFeatureVariations(),
+					DefaultStrategy: &featureproto.Strategy{
+						Type:          featureproto.Strategy_FIXED,
+						FixedStrategy: &featureproto.FixedStrategy{Variation: "variation_id_1"},
+					},
+				}}, nil)
+				s.dbClient.(*databasemock.MockClient).EXPECT().RunInTransactionV2(
+					gomock.Any(), gomock.Any(),
+				).Do(func(ctx context.Context, fn func(ctx context.Context) error) {
+					_ = fn(ctx)
+				}).Return(nil).Times(2)
+				s.featureStorage.(*mock.MockFeatureStorage).EXPECT().CreateFeature(
+					gomock.Any(), gomock.Any(), gomock.Any(),
+				).Return(nil).Times(2)
+			},
+			req: &featureproto.BulkCloneFeatureRequest{
+				Id:                   "id-0",
+				EnvironmentId:        "ns0",
+				TargetEnvironmentIds: []string{"ns1", "ns2"},
+			},
+			expectedErr: nil,
+			expectedResults: []*featureproto.BulkCloneFeatureResult{
+				{
+					EnvironmentId: "ns1",
+					Status:        featureproto.BulkCloneFeatureStatus_BULK_CLONE_FEATURE_STATUS_SUCCESS,
+				},
+				{
+					EnvironmentId: "ns2",
+					Status:        featureproto.BulkCloneFeatureStatus_BULK_CLONE_FEATURE_STATUS_SUCCESS,
+				},
+			},
+		},
+		{
+			desc: "success: already exists in one environment",
+			setup: func(s *FeatureService) {
+				s.featureStorage.(*mock.MockFeatureStorage).EXPECT().GetFeature(
+					gomock.Any(), gomock.Any(), gomock.Any(),
+				).Return(&domain.Feature{Feature: &featureproto.Feature{
+					Id:         "id-0",
+					Variations: createFeatureVariations(),
+					DefaultStrategy: &featureproto.Strategy{
+						Type:          featureproto.Strategy_FIXED,
+						FixedStrategy: &featureproto.FixedStrategy{Variation: "variation_id_1"},
+					},
+				}}, nil)
+				// First env: already exists (no fn call).
+				s.dbClient.(*databasemock.MockClient).EXPECT().RunInTransactionV2(
+					gomock.Any(), gomock.Any(),
+				).Return(v2fs.ErrFeatureAlreadyExists)
+				// Second env: success.
+				s.dbClient.(*databasemock.MockClient).EXPECT().RunInTransactionV2(
+					gomock.Any(), gomock.Any(),
+				).Do(func(ctx context.Context, fn func(ctx context.Context) error) {
+					_ = fn(ctx)
+				}).Return(nil)
+				s.featureStorage.(*mock.MockFeatureStorage).EXPECT().CreateFeature(
+					gomock.Any(), gomock.Any(), gomock.Any(),
+				).Return(nil)
+			},
+			req: &featureproto.BulkCloneFeatureRequest{
+				Id:                   "id-0",
+				EnvironmentId:        "ns0",
+				TargetEnvironmentIds: []string{"ns1", "ns2"},
+			},
+			expectedErr: nil,
+			expectedResults: []*featureproto.BulkCloneFeatureResult{
+				{
+					EnvironmentId: "ns1",
+					Status:        featureproto.BulkCloneFeatureStatus_BULK_CLONE_FEATURE_STATUS_ALREADY_EXISTS,
+				},
+				{
+					EnvironmentId: "ns2",
+					Status:        featureproto.BulkCloneFeatureStatus_BULK_CLONE_FEATURE_STATUS_SUCCESS,
+				},
+			},
+		},
+	}
+
+	for _, p := range patterns {
+		t.Run(p.desc, func(t *testing.T) {
+			service := createFeatureService(mockController)
+			if p.setup != nil {
+				p.setup(service)
+			}
+			resp, err := service.BulkCloneFeature(ctx, p.req)
+			assert.Equal(t, p.expectedErr, err)
+			if p.expectedResults != nil {
+				require.NotNil(t, resp)
+				assert.Equal(t, p.expectedResults, resp.Results)
+			}
 		})
 	}
 }
@@ -2680,7 +2852,7 @@ func TestUpdateFeature(t *testing.T) {
 					&envproto.GetEnvironmentV2Response{Environment: &envproto.EnvironmentV2{RequireComment: true}},
 					nil,
 				)
-				s.mysqlClient.(*mysqlmock.MockClient).EXPECT().RunInTransactionV2(
+				s.dbClient.(*databasemock.MockClient).EXPECT().RunInTransactionV2(
 					gomock.Any(), gomock.Any(),
 				).Return(nil)
 				s.domainPublisher.(*publishermock.MockPublisher).EXPECT().PublishMulti(
@@ -2715,13 +2887,28 @@ func TestUpdateFeature(t *testing.T) {
 					&envproto.GetEnvironmentV2Response{Environment: &envproto.EnvironmentV2{RequireComment: true}},
 					nil,
 				)
-				s.mysqlClient.(*mysqlmock.MockClient).EXPECT().RunInTransactionV2(
+				s.dbClient.(*databasemock.MockClient).EXPECT().RunInTransactionV2(
 					gomock.Any(), gomock.Any(),
-				).Do(func(ctx context.Context, fn func(ctx context.Context, tx mysql.Transaction) error) {
-					err := fn(ctx, nil)
+				).Do(func(ctx context.Context, fn func(ctx context.Context) error) {
+					err := fn(ctx)
 					// The error is expected because another feature depends on the target
 					assert.Error(t, err)
 				}).Return(statusInvalidArchive.Err())
+				// The target flag is lock-read first; the list is for the dependency check.
+				s.featureStorage.(*mock.MockFeatureStorage).EXPECT().GetFeatureForUpdate(
+					gomock.Any(), "target-feature", gomock.Any(),
+				).Return(&domain.Feature{Feature: &featureproto.Feature{
+					Id: "target-feature",
+					Variations: []*featureproto.Variation{
+						{Id: targetVID, Value: "true", Name: "true"},
+						{Id: targetVID2, Value: "false", Name: "false"},
+					},
+					OffVariation: targetVID2,
+					DefaultStrategy: &featureproto.Strategy{
+						Type:          featureproto.Strategy_FIXED,
+						FixedStrategy: &featureproto.FixedStrategy{Variation: targetVID},
+					},
+				}}, nil)
 				s.featureStorage.(*mock.MockFeatureStorage).EXPECT().ListFeatures(
 					gomock.Any(), gomock.Any(),
 				).Return([]*featureproto.Feature{
@@ -2792,6 +2979,134 @@ func TestUpdateFeature(t *testing.T) {
 			expectedErr: statusInvalidArchive.Err(),
 		},
 		{
+			// MySQL resolves IDs case-insensitively, so the locking read for
+			// "FID" returns the flag "fid". The update must be rejected as not
+			// found, as the previous exact-match list scan did, so downstream
+			// checks keyed on the request ID are never skipped.
+			desc: "fail: case-variant feature id is rejected as not found",
+			setup: func(s *FeatureService) {
+				s.experimentClient.(*exprclientmock.MockClient).EXPECT().ListExperiments(gomock.Any(), gomock.Any()).Return(
+					&exprproto.ListExperimentsResponse{},
+					nil,
+				)
+				s.environmentClient.(*envclientmock.MockClient).EXPECT().GetEnvironmentV2(
+					gomock.Any(),
+					&envproto.GetEnvironmentV2Request{Id: "eid"},
+				).Return(
+					&envproto.GetEnvironmentV2Response{Environment: &envproto.EnvironmentV2{RequireComment: true}},
+					nil,
+				)
+				s.dbClient.(*databasemock.MockClient).EXPECT().RunInTransactionV2(
+					gomock.Any(), gomock.Any(),
+				).DoAndReturn(func(ctx context.Context, fn func(ctx context.Context) error) error {
+					return fn(ctx)
+				})
+				s.featureStorage.(*mock.MockFeatureStorage).EXPECT().GetFeatureForUpdate(
+					gomock.Any(), "FID", gomock.Any(),
+				).Return(&domain.Feature{Feature: &featureproto.Feature{Id: "fid"}}, nil)
+				// No ListFeatures, no UpdateFeature: the request stops here.
+			},
+			ctx: createContextWithToken(),
+			input: &featureproto.UpdateFeatureRequest{
+				EnvironmentId: "eid",
+				Comment:       "comment",
+				Id:            "FID",
+				Name:          wrapperspb.String("name"),
+			},
+			expectedErr: statusFeatureNotFound.Err(),
+		},
+		{
+			// Regression test: domain validation errors from the update
+			// transaction must surface as InvalidArgument with structured
+			// details, not as codes.Unknown (HTTP 500).
+			desc: "fail: variation value schema violation returns InvalidArgument",
+			setup: func(s *FeatureService) {
+				vID1 := newUUID(t)
+				vID2 := newUUID(t)
+				s.experimentClient.(*exprclientmock.MockClient).EXPECT().ListExperiments(gomock.Any(), gomock.Any()).Return(
+					&exprproto.ListExperimentsResponse{},
+					nil,
+				)
+				s.environmentClient.(*envclientmock.MockClient).EXPECT().GetEnvironmentV2(
+					gomock.Any(),
+					&envproto.GetEnvironmentV2Request{Id: "eid"},
+				).Return(
+					&envproto.GetEnvironmentV2Response{Environment: &envproto.EnvironmentV2{RequireComment: true}},
+					nil,
+				)
+				// Run the real transaction callback so the domain error
+				// propagates through UpdateFeature's error conversion.
+				s.dbClient.(*databasemock.MockClient).EXPECT().RunInTransactionV2(
+					gomock.Any(), gomock.Any(),
+				).DoAndReturn(func(ctx context.Context, fn func(ctx context.Context) error) error {
+					return fn(ctx)
+				})
+				// The target flag is lock-read first; the list is for the dependency check.
+				s.featureStorage.(*mock.MockFeatureStorage).EXPECT().GetFeatureForUpdate(
+					gomock.Any(), "fid", gomock.Any(),
+				).Return(&domain.Feature{Feature: &featureproto.Feature{
+					Id:            "fid",
+					VariationType: featureproto.Feature_STRING,
+					Variations: []*featureproto.Variation{
+						{Id: vID1, Value: "true", Name: "true"},
+						{Id: vID2, Value: "false", Name: "false"},
+					},
+					OffVariation: vID2,
+					DefaultStrategy: &featureproto.Strategy{
+						Type:          featureproto.Strategy_FIXED,
+						FixedStrategy: &featureproto.FixedStrategy{Variation: vID1},
+					},
+					Tags: []string{"test"},
+				}}, nil)
+				s.featureStorage.(*mock.MockFeatureStorage).EXPECT().ListFeatures(
+					gomock.Any(), gomock.Any(),
+				).Return([]*featureproto.Feature{
+					{
+						Id:            "fid",
+						VariationType: featureproto.Feature_STRING,
+						Variations: []*featureproto.Variation{
+							{
+								Id:    vID1,
+								Value: "true",
+								Name:  "true",
+							},
+							{
+								Id:    vID2,
+								Value: "false",
+								Name:  "false",
+							},
+						},
+						OffVariation: vID2,
+						DefaultStrategy: &featureproto.Strategy{
+							Type: featureproto.Strategy_FIXED,
+							FixedStrategy: &featureproto.FixedStrategy{
+								Variation: vID1,
+							},
+						},
+						Tags: []string{"test"},
+					},
+				}, 0, int64(0), nil)
+			},
+			ctx: createContextWithToken(),
+			input: &featureproto.UpdateFeatureRequest{
+				EnvironmentId: "eid",
+				Comment:       "comment",
+				Id:            "fid",
+				// The existing variation values (true/false) are not in the
+				// enum, so the schema update must be rejected.
+				VariationValueSchema: &featureproto.VariationValueSchema{
+					Type: featureproto.VariationValueSchema_ENUM,
+					Validator: &featureproto.VariationValueSchema_EnumValidator_{
+						EnumValidator: &featureproto.VariationValueSchema_EnumValidator{
+							Values: []string{"a", "b"},
+						},
+					},
+				},
+			},
+			expectedErr: api.NewGRPCStatus(pkgErr.NewErrorInvalidArgNotMatchFormat(
+				pkgErr.FeaturePackageName, "feature: variation value does not match schema", "VariationValueSchema")).Err(),
+		},
+		{
 			desc: "success",
 			setup: func(s *FeatureService) {
 				vID1 := newUUID(t)
@@ -2809,59 +3124,48 @@ func TestUpdateFeature(t *testing.T) {
 					&envproto.GetEnvironmentV2Response{Environment: &envproto.EnvironmentV2{RequireComment: true}},
 					nil,
 				)
-				s.mysqlClient.(*mysqlmock.MockClient).EXPECT().RunInTransactionV2(
+				s.dbClient.(*databasemock.MockClient).EXPECT().RunInTransactionV2(
 					gomock.Any(), gomock.Any(),
-				).Do(func(ctx context.Context, fn func(ctx context.Context, tx mysql.Transaction) error) {
-					err := fn(ctx, nil)
+				).Do(func(ctx context.Context, fn func(ctx context.Context) error) {
+					err := fn(ctx)
 					require.NoError(t, err)
 				}).Return(nil)
+				existing := &featureproto.Feature{
+					Id: "fid",
+					Variations: []*featureproto.Variation{
+						{Id: vID1, Value: "true", Name: "true"},
+						{Id: vID2, Value: "false", Name: "false"},
+					},
+					OffVariation: vID2,
+					Rules: []*featureproto.Rule{
+						{
+							Id: rID,
+							Strategy: &featureproto.Strategy{
+								Type:          featureproto.Strategy_FIXED,
+								FixedStrategy: &featureproto.FixedStrategy{Variation: vID2},
+							},
+							Clauses: []*featureproto.Clause{
+								{
+									Id:       cID,
+									Operator: featureproto.Clause_SEGMENT,
+									Values:   []string{"segment-id"},
+								},
+							},
+						},
+					},
+					DefaultStrategy: &featureproto.Strategy{
+						Type:          featureproto.Strategy_FIXED,
+						FixedStrategy: &featureproto.FixedStrategy{Variation: vID1},
+					},
+					Tags: []string{"android"},
+				}
+				// The target flag is lock-read first; the list is for the dependency check.
+				s.featureStorage.(*mock.MockFeatureStorage).EXPECT().GetFeatureForUpdate(
+					gomock.Any(), "fid", gomock.Any(),
+				).Return(&domain.Feature{Feature: proto.Clone(existing).(*featureproto.Feature)}, nil)
 				s.featureStorage.(*mock.MockFeatureStorage).EXPECT().ListFeatures(
 					gomock.Any(), gomock.Any(),
-				).Return([]*featureproto.Feature{
-					{
-						Id: "fid",
-						Variations: []*featureproto.Variation{
-							{
-								Id:    vID1,
-								Value: "true",
-								Name:  "true",
-							},
-							{
-								Id:    vID2,
-								Value: "false",
-								Name:  "false",
-							},
-						},
-						OffVariation: vID2,
-						Rules: []*featureproto.Rule{
-							{
-								Id: rID,
-								Strategy: &featureproto.Strategy{
-									Type: featureproto.Strategy_FIXED,
-									FixedStrategy: &featureproto.FixedStrategy{
-										Variation: vID2,
-									},
-								},
-								Clauses: []*featureproto.Clause{
-									{
-										Id:       cID,
-										Operator: featureproto.Clause_SEGMENT,
-										Values: []string{
-											"segment-id",
-										},
-									},
-								},
-							},
-						},
-						DefaultStrategy: &featureproto.Strategy{
-							Type: featureproto.Strategy_FIXED,
-							FixedStrategy: &featureproto.FixedStrategy{
-								Variation: vID1,
-							},
-						},
-						Tags: []string{"android"},
-					},
-				}, 0, int64(0), nil)
+				).Return([]*featureproto.Feature{existing}, 0, int64(0), nil)
 				s.featureStorage.(*mock.MockFeatureStorage).EXPECT().UpdateFeature(
 					gomock.Any(), gomock.Any(), gomock.Any(),
 				).Return(nil)
@@ -2880,7 +3184,6 @@ func TestUpdateFeature(t *testing.T) {
 				s.scheduledFlagChangeStorage.(*mock.MockScheduledFlagChangeStorage).EXPECT().ListScheduledFlagChanges(
 					gomock.Any(), gomock.Any(),
 				).Return([]*featureproto.ScheduledFlagChange{}, 0, int64(0), nil)
-				s.batchClient.(*btclientmock.MockClient).EXPECT().ExecuteBatchJob(gomock.Any(), gomock.Any())
 			},
 			ctx: createContextWithToken(),
 			input: &featureproto.UpdateFeatureRequest{
@@ -2901,7 +3204,22 @@ func TestUpdateFeature(t *testing.T) {
 				p.setup(service)
 			}
 			_, err := service.UpdateFeature(p.ctx, p.input)
-			assert.Equal(t, p.expectedErr, err)
+			if p.expectedErr == nil {
+				assert.NoError(t, err)
+			} else {
+				require.Error(t, err)
+				expectedSt, _ := status.FromError(p.expectedErr)
+				actualSt, _ := status.FromError(err)
+				assert.Equal(t, expectedSt.Code(), actualSt.Code())
+				assert.Equal(t, expectedSt.Message(), actualSt.Message())
+				expectedDetails := expectedSt.Details()
+				actualDetails := actualSt.Details()
+				require.Equal(t, len(expectedDetails), len(actualDetails))
+				for i := range expectedDetails {
+					assert.True(t, proto.Equal(expectedDetails[i].(proto.Message), actualDetails[i].(proto.Message)),
+						"detail[%d]: expected %v, got %v", i, expectedDetails[i], actualDetails[i])
+				}
+			}
 		})
 	}
 }

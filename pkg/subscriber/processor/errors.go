@@ -23,7 +23,6 @@ var (
 	errAuditLogInvalidConfig                     = errors.New("auditLog: invalid config")
 	ErrSegmentInvalidConfig                      = errors.New("segment: invalid config")
 	ErrSegmentExceededMaxUserIDLength            = fmt.Errorf("segment: max user id length allowed is %d", maxUserIDLength) //nolint:lll
-	ErrUserEventInvalidConfig                    = errors.New("user event: invalid config")
 	ErrEvaluationCountInvalidConfig              = errors.New("evaluation count: invalid config")
 	ErrEventsDWHPersisterInvalidConfig           = errors.New("eventpersister: invalid config")
 	ErrEventsOPSPersisterInvalidConfig           = errors.New("eventpersister: invalid config")
@@ -31,11 +30,24 @@ var (
 	ErrReasonNil                                 = errors.New("eventpersister: reason is nil")
 	ErrEvaluationsAreEmpty                       = errors.New("eventpersister: evaluations are empty")
 	ErrEvaluationEventIssuedAfterExperimentEnded = errors.New("eventpersister: evaluation event issued after experiment ended") //nolint:lll
-	ErrFailedToEvaluateUser                      = errors.New("eventpersister: failed to evaluate user")
-	ErrAutoOpsRuleNotFound                       = errors.New("eventpersister: auto ops rule not found")
-	ErrFeatureEmptyList                          = errors.New("eventpersister: list feature returned empty")
-	ErrFeatureVersionNotFound                    = errors.New("eventpersister: feature version not found")
-	ErrUnknownEvent                              = errors.New("metricsevent persister: unknown metrics event")
-	ErrInvalidDuration                           = errors.New("metricsevent persister: invalid duration")
-	ErrUnknownApiId                              = errors.New("metricsevent persister: unknown api id")
+	// ErrEvaluationEventHeldOut is returned when the evaluation event has the
+	// HOLDOUT reason. The experiment of the flag does not count such a user.
+	ErrEvaluationEventHeldOut = errors.New("eventpersister: evaluation event of a held-out user")
+	// errMeasuredHoldoutGroupsChanged is returned when the measured holdout
+	// groups read from the storage were replaced in the cache by a list read
+	// later, and that list cannot be used either. The events are retried.
+	errMeasuredHoldoutGroupsChanged = errors.New(
+		"eventpersister: the measured holdout groups changed while they were read",
+	)
+	// errGoalEventEvaluationNotFound is returned for a goal event that was
+	// linked to nothing yet and is stored for the retry processor.
+	errGoalEventEvaluationNotFound = errors.New(
+		"eventpersister: no evaluation found to link the goal event, it is stored for a retry")
+	ErrFailedToEvaluateUser   = errors.New("eventpersister: failed to evaluate user")
+	ErrAutoOpsRuleNotFound    = errors.New("eventpersister: auto ops rule not found")
+	ErrFeatureEmptyList       = errors.New("eventpersister: list feature returned empty")
+	ErrFeatureVersionNotFound = errors.New("eventpersister: feature version not found")
+	ErrUnknownEvent           = errors.New("metricsevent persister: unknown metrics event")
+	ErrInvalidDuration        = errors.New("metricsevent persister: invalid duration")
+	ErrUnknownApiId           = errors.New("metricsevent persister: unknown api id")
 )
