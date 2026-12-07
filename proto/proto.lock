@@ -22297,7 +22297,7 @@
               {
                 "id": 1,
                 "name": "summary",
-                "type": "bucketeer.environment.OrganizationDeletionSummary"
+                "type": "bucketeer.environment.EnvironmentDeletionSummary"
               },
               {
                 "id": 2,

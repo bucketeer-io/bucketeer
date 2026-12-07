@@ -46,12 +46,36 @@ var (
 
 // TargetTablesInEnvironment are the tables the delete API may clear by environment_id.
 var TargetTablesInEnvironment = map[string]bool{
-	"subscription": true, "experiment_result": true, "push": true,
-	"ops_count": true, "auto_ops_rule": true, "segment_user": true,
-	"segment": true, "goal": true, "experiment": true, "tag": true,
-	"ops_progressive_rollout": true, "flag_trigger": true,
-	"code_reference": true, "feature": true, "api_key": true,
-	"audit_log": true, "account_v2": true, "feature_last_used_info": true,
+	"subscription":                     true,
+	"experiment_result":                true,
+	"push":                             true,
+	"ops_count":                        true,
+	"auto_ops_rule":                    true,
+	"segment_user":                     true,
+	"segment":                          true,
+	"goal":                             true,
+	"experiment":                       true,
+	"tag":                              true,
+	"ops_progressive_rollout":          true,
+	"flag_trigger":                     true,
+	"code_reference":                   true,
+	"scheduled_feature_change":         true,
+	"holdout_group_feature":            true,
+	"holdout_group_segment_user":       true,
+	"holdout_group_coverage_dismissal": true,
+	"holdout_group_scheduled_transition_failure": true,
+	"holdout_group":          true,
+	"monthly_summary":        true,
+	"feature":                true,
+	"api_key":                true,
+	"audit_log":              true,
+	"account_v2":             true,
+	"feature_last_used_info": true,
+}
+
+// TargetTablesInOrganization are the tables the delete API may clear by organization_id.
+var TargetTablesInOrganization = map[string]bool{
+	"account_v2": true, "team": true, "audit_log": true,
 }
 
 type EnvironmentStorage interface {

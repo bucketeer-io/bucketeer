@@ -99,6 +99,10 @@ var (
 		pkgErr.NewErrorFailedPrecondition(
 			pkgErr.EnvironmentPackageName,
 			"cannot delete organization"))
+	statusCannotDeleteSystemAdminOrganization = api.NewGRPCStatus(
+		pkgErr.NewErrorFailedPrecondition(
+			pkgErr.EnvironmentPackageName,
+			"cannot delete system admin organization"))
 	statusCannotDeleteEnvironment = api.NewGRPCStatus(
 		pkgErr.NewErrorFailedPrecondition(
 			pkgErr.EnvironmentPackageName,

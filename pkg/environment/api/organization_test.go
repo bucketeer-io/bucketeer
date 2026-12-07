@@ -1481,6 +1481,11 @@ func TestEnvironmentService_DeleteOrganizationData(t *testing.T) {
 		{
 			desc: "success dry",
 			setup: func(s *EnvironmentService) {
+				s.orgStorage.(*storagemock.MockOrganizationStorage).EXPECT().
+					GetOrganization(gomock.Any(), "org-1").
+					Return(&domain.Organization{
+						Organization: &proto.Organization{Id: "org-1"},
+					}, nil)
 				s.environmentStorage.(*storagemock.MockEnvironmentStorage).EXPECT().
 					ListEnvironmentsV2(gomock.Any(), gomock.Any()).
 					Return([]*proto.EnvironmentV2{
@@ -1548,6 +1553,11 @@ func TestEnvironmentService_DeleteOrganizationData(t *testing.T) {
 		{
 			desc: "success force",
 			setup: func(s *EnvironmentService) {
+				s.orgStorage.(*storagemock.MockOrganizationStorage).EXPECT().
+					GetOrganization(gomock.Any(), "org-1").
+					Return(&domain.Organization{
+						Organization: &proto.Organization{Id: "org-1"},
+					}, nil)
 				s.environmentStorage.(*storagemock.MockEnvironmentStorage).EXPECT().
 					ListEnvironmentsV2(gomock.Any(), gomock.Any()).
 					Return([]*proto.EnvironmentV2{
@@ -1634,6 +1644,11 @@ func TestEnvironmentService_DeleteOrganizationData(t *testing.T) {
 		{
 			desc: "success no force",
 			setup: func(s *EnvironmentService) {
+				s.orgStorage.(*storagemock.MockOrganizationStorage).EXPECT().
+					GetOrganization(gomock.Any(), "org-1").
+					Return(&domain.Organization{
+						Organization: &proto.Organization{Id: "org-1"},
+					}, nil)
 				s.environmentStorage.(*storagemock.MockEnvironmentStorage).EXPECT().
 					ListEnvironmentsV2(gomock.Any(), gomock.Any()).
 					Return([]*proto.EnvironmentV2{
@@ -1718,6 +1733,104 @@ func TestEnvironmentService_DeleteOrganizationData(t *testing.T) {
 						OperationsDeleted:           2,
 						FeatureLastUsedInfosDeleted: 2,
 						GoalsDeleted:                2,
+					},
+				},
+			},
+		},
+		{
+			desc:  "err: empty organization id",
+			setup: func(s *EnvironmentService) {},
+			req: &proto.DeleteOrganizationDataRequest{
+				OrganizationIds: []string{"org-1", ""},
+			},
+			expectedErr: statusOrganizationIDRequired.Err(),
+			expected:    nil,
+		},
+		{
+			desc: "err: system admin organization",
+			setup: func(s *EnvironmentService) {
+				s.orgStorage.(*storagemock.MockOrganizationStorage).EXPECT().
+					GetOrganization(gomock.Any(), "org-1").
+					Return(&domain.Organization{
+						Organization: &proto.Organization{Id: "org-1", SystemAdmin: true},
+					}, nil)
+			},
+			req: &proto.DeleteOrganizationDataRequest{
+				OrganizationIds: []string{"org-1"},
+				Force:           true,
+			},
+			expectedErr: statusCannotDeleteSystemAdminOrganization.Err(),
+			expected:    nil,
+		},
+		{
+			desc: "dry run with force only previews",
+			setup: func(s *EnvironmentService) {
+				s.orgStorage.(*storagemock.MockOrganizationStorage).EXPECT().
+					GetOrganization(gomock.Any(), "org-1").
+					Return(&domain.Organization{
+						Organization: &proto.Organization{Id: "org-1"},
+					}, nil)
+				s.environmentStorage.(*storagemock.MockEnvironmentStorage).EXPECT().
+					ListEnvironmentsV2(gomock.Any(), gomock.Any()).
+					Return([]*proto.EnvironmentV2{
+						{Id: "env-1", OrganizationId: "org-1"},
+					}, 0, int64(1), nil)
+				s.environmentStorage.(*storagemock.MockEnvironmentStorage).EXPECT().
+					ListEnvironmentsV2(gomock.Any(), gomock.Any()).
+					Return([]*proto.EnvironmentV2{
+						{Id: "env-1", OrganizationId: "org-1"},
+					}, 0, int64(1), nil)
+				s.projectStorage.(*storagemock.MockProjectStorage).EXPECT().
+					ListProjects(gomock.Any(), gomock.Any()).
+					Return([]*proto.Project{}, 0, int64(0), nil)
+				s.accountStorage.(*accstoragemock.MockAccountStorage).EXPECT().
+					ListAccountsV2(gomock.Any(), gomock.Any()).
+					Return([]*accountproto.AccountV2{
+						{Email: "demo@bucketeer.io", OrganizationId: "org-1"},
+					}, 1, int64(1), nil)
+				s.teamStorage.(*teamstoragemock.MockTeamStorage).EXPECT().
+					ListTeams(gomock.Any(), gomock.Any()).
+					Return([]*teamproto.Team{
+						{Id: "team-1", OrganizationId: "org-1"},
+					}, 0, int64(1), nil)
+				for range 11 {
+					s.orgStorage.(*storagemock.MockOrganizationStorage).EXPECT().
+						CountEnvTargetEntitiesInOrganization(gomock.Any(), gomock.Any(), gomock.Any()).
+						Return(int64(0), nil)
+				}
+				s.dbClient.(*dbmock.MockClient).EXPECT().RunInTransactionV2(
+					gomock.Any(), gomock.Any(),
+				).Do(func(ctx context.Context, fn func(ctx context.Context) error) {
+					_ = fn(ctx)
+				}).Return(nil)
+				s.publisher.(*publishermock.MockPublisher).EXPECT().
+					Publish(gomock.Any(), gomock.Any()).Return(nil).AnyTimes()
+			},
+			expectedErr: nil,
+			req: &proto.DeleteOrganizationDataRequest{
+				OrganizationIds: []string{"org-1"},
+				DryRun:          true,
+				Force:           true,
+			},
+			expected: &proto.DeleteOrganizationDataResponse{
+				Summaries: []*proto.OrganizationDeletionSummary{
+					{
+						OrganizationId:              "org-1",
+						EnvironmentsDeleted:         1,
+						ProjectsDeleted:             0,
+						FeaturesDeleted:             0,
+						AccountsDeleted:             1,
+						ExperimentsDeleted:          0,
+						SubscriptionsDeleted:        0,
+						PushesDeleted:               0,
+						TagsDeleted:                 0,
+						TeamsDeleted:                1,
+						SegmentsDeleted:             0,
+						FlagTriggersDeleted:         0,
+						ApiKeysDeleted:              0,
+						OperationsDeleted:           0,
+						FeatureLastUsedInfosDeleted: 0,
+						GoalsDeleted:                0,
 					},
 				},
 			},

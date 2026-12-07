@@ -61,6 +61,13 @@ var (
 		"ops_progressive_rollout",
 		"flag_trigger",
 		"code_reference",
+		"scheduled_feature_change",
+		"holdout_group_feature",
+		"holdout_group_segment_user",
+		"holdout_group_coverage_dismissal",
+		"holdout_group_scheduled_transition_failure",
+		"holdout_group",
+		"monthly_summary",
 		"feature",
 		"api_key",
 		"audit_log",
@@ -68,6 +75,8 @@ var (
 	}
 	targetEntitiesInOrganization = []string{
 		"account_v2",
+		"team",
+		"audit_log",
 	}
 )
 
@@ -1192,13 +1201,26 @@ func (s *EnvironmentService) DeleteOrganizationData(
 	if err != nil {
 		return nil, err
 	}
-	if len(req.OrganizationIds) == 0 {
+	organizationIDs, ok := uniqueNonEmptyIDs(req.OrganizationIds)
+	if !ok {
 		return nil, statusOrganizationIDRequired.Err()
+	}
+	for _, organizationID := range organizationIDs {
+		organization, err := s.orgStorage.GetOrganization(ctx, organizationID)
+		if err != nil {
+			if errors.Is(err, v2es.ErrOrganizationNotFound) {
+				return nil, statusOrganizationNotFound.Err()
+			}
+			return nil, api.NewGRPCStatus(err).Err()
+		}
+		if organization.SystemAdmin {
+			return nil, statusCannotDeleteSystemAdminOrganization.Err()
+		}
 	}
 
 	// 1. Get all environments for the organization IDs
 	environmentIDs := make([]string, 0)
-	for _, organizationID := range req.OrganizationIds {
+	for _, organizationID := range organizationIDs {
 		environments, _, _, err := s.environmentStorage.ListEnvironmentsV2(ctx, v2es.ListEnvironmentsV2Params{
 			OrganizationID: organizationID,
 		})
@@ -1211,10 +1233,10 @@ func (s *EnvironmentService) DeleteOrganizationData(
 		}
 	}
 
-	deletionSummary := make([]*environmentproto.OrganizationDeletionSummary, 0, len(req.OrganizationIds))
+	deletionSummary := make([]*environmentproto.OrganizationDeletionSummary, 0, len(organizationIDs))
 	err = s.dbClient.RunInTransactionV2(ctx, func(ctxWithTx context.Context) error {
 		// 2. Count all target entities in the organizations
-		for _, orgID := range req.OrganizationIds {
+		for _, orgID := range organizationIDs {
 			targetInOrg, err := s.countTargetDeletionEntitiesInOrganizations(ctxWithTx, orgID)
 			if err != nil {
 				s.logger.Error("Could not count target entities in organization",
@@ -1225,7 +1247,7 @@ func (s *EnvironmentService) DeleteOrganizationData(
 			}
 			deletionSummary = append(deletionSummary, targetInOrg)
 		}
-		if req.DryRun && !req.Force {
+		if req.DryRun {
 			return nil
 		}
 
@@ -1235,7 +1257,7 @@ func (s *EnvironmentService) DeleteOrganizationData(
 			if err != nil {
 				s.logger.Error("Could not check running features in environments",
 					zap.Error(err),
-					zap.Strings("organizationIDs", req.OrganizationIds),
+					zap.Strings("organizationIDs", organizationIDs),
 					zap.Strings("environmentIDs", environmentIDs),
 				)
 				return err
@@ -1254,7 +1276,7 @@ func (s *EnvironmentService) DeleteOrganizationData(
 						zap.Error(err),
 						zap.String("environmentID", environmentID),
 						zap.String("target", target),
-						zap.Strings("organizationIDs", req.OrganizationIds),
+						zap.Strings("organizationIDs", organizationIDs),
 					)
 					return err
 				}
@@ -1266,27 +1288,27 @@ func (s *EnvironmentService) DeleteOrganizationData(
 		if err != nil {
 			s.logger.Error("Could not delete environment",
 				zap.Error(err),
-				zap.Strings("organizationIDs", req.OrganizationIds),
+				zap.Strings("organizationIDs", organizationIDs),
 			)
 			return err
 		}
 
 		// 6. Delete all projects from organizations
-		err = s.projectStorage.DeleteProjects(ctxWithTx, req.OrganizationIds)
+		err = s.projectStorage.DeleteProjects(ctxWithTx, organizationIDs)
 		if err != nil {
 			s.logger.Error("Could not delete projects",
 				zap.Error(err),
-				zap.Strings("organizationIDs", req.OrganizationIds),
+				zap.Strings("organizationIDs", organizationIDs),
 			)
 			return err
 		}
 
 		// 7. Delete all organizations with its data
-		err = s.deleteOrganizations(ctxWithTx, req.OrganizationIds)
+		err = s.deleteOrganizations(ctxWithTx, organizationIDs)
 		if err != nil {
 			s.logger.Error("Failed to delete organizations",
 				zap.Error(err),
-				zap.Strings("organizationIDs", req.OrganizationIds),
+				zap.Strings("organizationIDs", organizationIDs),
 			)
 			return err
 		}
@@ -1295,8 +1317,11 @@ func (s *EnvironmentService) DeleteOrganizationData(
 	if err != nil {
 		s.logger.Error("Failed to delete organizations",
 			zap.Error(err),
-			zap.Strings("organizationIDs", req.OrganizationIds),
+			zap.Strings("organizationIDs", organizationIDs),
 		)
+		if errors.Is(err, v2es.ErrOrganizationNotFound) {
+			return nil, statusOrganizationNotFound.Err()
+		}
 		return nil, err
 	}
 
@@ -1345,6 +1370,9 @@ func (s *EnvironmentService) checkRunningFeaturesInEnvironments(
 	ctx context.Context,
 	environmentIDs []string,
 ) (bool, error) {
+	if len(environmentIDs) == 0 {
+		return false, nil
+	}
 	flui, err := s.fluiStorage.SelectFeatureLastUsedInfos(ctx, ftstorage.SelectFeatureLastUsedInfosParams{
 		EnvironmentIDs: environmentIDs,
 		LastUsedAfter:  time.Now().Add(-featureActiveDays).Unix(),

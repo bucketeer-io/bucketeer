@@ -448,15 +448,28 @@ func (s *EnvironmentService) DeleteEnvironmentData(
 	if err != nil {
 		return nil, err
 	}
-
-	if len(req.EnvironmentIds) == 0 {
+	environmentIDs, ok := uniqueNonEmptyIDs(req.EnvironmentIds)
+	if !ok {
 		return nil, statusEnvironmentIDRequired.Err()
 	}
 
-	deletionSummaries := make([]*environmentproto.EnvironmentDeletionSummary, 0, len(req.EnvironmentIds))
+	// The organization is needed for the audit log and is gone once the environment row is deleted.
+	organizationIDs := make(map[string]string, len(environmentIDs))
+	for _, environmentID := range environmentIDs {
+		environment, err := s.environmentStorage.GetEnvironmentV2(ctx, environmentID)
+		if err != nil {
+			if errors.Is(err, v2es.ErrEnvironmentNotFound) {
+				return nil, statusEnvironmentNotFound.Err()
+			}
+			return nil, api.NewGRPCStatus(err).Err()
+		}
+		organizationIDs[environmentID] = environment.OrganizationId
+	}
+
+	deletionSummaries := make([]*environmentproto.EnvironmentDeletionSummary, 0, len(environmentIDs))
 	err = s.dbClient.RunInTransactionV2(ctx, func(ctxWithTx context.Context) error {
 		// 1. Count all target entities in the environments
-		for _, environmentID := range req.EnvironmentIds {
+		for _, environmentID := range environmentIDs {
 			targetInEnv, err := s.countTargetDeletionEntitiesInEnvironment(ctxWithTx, environmentID)
 			if err != nil {
 				s.logger.Error("Failed to count target entities in environment",
@@ -467,17 +480,17 @@ func (s *EnvironmentService) DeleteEnvironmentData(
 			}
 			deletionSummaries = append(deletionSummaries, targetInEnv)
 		}
-		if req.DryRun && !req.Force {
+		if req.DryRun {
 			return nil
 		}
 
 		// 2. safety checks if features receiving request
 		if !req.Force {
-			isRunning, err := s.checkRunningFeaturesInEnvironments(ctxWithTx, req.EnvironmentIds)
+			isRunning, err := s.checkRunningFeaturesInEnvironments(ctxWithTx, environmentIDs)
 			if err != nil {
 				s.logger.Error("Could not check running features in environments",
 					zap.Error(err),
-					zap.Strings("environmentIDs", req.EnvironmentIds),
+					zap.Strings("environmentIDs", environmentIDs),
 				)
 				return err
 			}
@@ -487,7 +500,7 @@ func (s *EnvironmentService) DeleteEnvironmentData(
 		}
 
 		// 3. Delete all target entities in the environments and the environments
-		for _, environmentID := range req.EnvironmentIds {
+		for _, environmentID := range environmentIDs {
 			for _, target := range targetEntitiesInEnvironment {
 				err := s.environmentStorage.DeleteTargetFromEnvironmentV2(ctxWithTx, environmentID, target)
 				if err != nil {
@@ -495,13 +508,16 @@ func (s *EnvironmentService) DeleteEnvironmentData(
 				}
 			}
 		}
-		return s.environmentStorage.DeleteEnvironmentsV2(ctxWithTx, req.EnvironmentIds)
+		return s.environmentStorage.DeleteEnvironmentsV2(ctxWithTx, environmentIDs)
 	})
 	if err != nil {
 		s.logger.Error("Failed to delete data from environment",
 			zap.Error(err),
-			zap.Strings("environmentId", req.EnvironmentIds),
+			zap.Strings("environmentId", environmentIDs),
 		)
+		if errors.Is(err, v2es.ErrEnvironmentNotFound) {
+			return nil, statusEnvironmentNotFound.Err()
+		}
 		return nil, err
 	}
 	for _, summary := range deletionSummaries {
@@ -510,8 +526,12 @@ func (s *EnvironmentService) DeleteEnvironmentData(
 			eventproto.Event_ENVIRONMENT,
 			summary.EnvironmentId,
 			eventproto.Event_ENVIRONMENT_V2_DELETED,
-			&eventproto.EnvironmentDeletedEvent{},
-			"",
+			&eventproto.EnvironmentV2DeletedEvent{
+				Summary: summary,
+				DryRun:  req.DryRun,
+				Force:   req.Force,
+			},
+			organizationIDs[summary.EnvironmentId],
 			summary,
 			nil,
 		)
@@ -539,6 +559,27 @@ func (s *EnvironmentService) DeleteEnvironmentData(
 	return &environmentproto.DeleteEnvironmentDataResponse{
 		Summaries: deletionSummaries,
 	}, nil
+}
+
+// uniqueNonEmptyIDs drops duplicates and reports false when any ID is empty,
+// because an empty ID would match rows of every environment or organization.
+func uniqueNonEmptyIDs(ids []string) ([]string, bool) {
+	if len(ids) == 0 {
+		return nil, false
+	}
+	seen := make(map[string]struct{}, len(ids))
+	unique := make([]string, 0, len(ids))
+	for _, id := range ids {
+		if id == "" {
+			return nil, false
+		}
+		if _, ok := seen[id]; ok {
+			continue
+		}
+		seen[id] = struct{}{}
+		unique = append(unique, id)
+	}
+	return unique, true
 }
 
 func (s *EnvironmentService) countTargetDeletionEntitiesInEnvironment(

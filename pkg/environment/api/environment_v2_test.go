@@ -19,6 +19,8 @@ import (
 	"strings"
 	"testing"
 
+	protobuf "google.golang.org/protobuf/proto"
+
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/mock/gomock"
@@ -1069,6 +1071,11 @@ func TestDeleteEnvironmentV2Data(t *testing.T) {
 		{
 			desc: "Environment not found",
 			setup: func(s *EnvironmentService) {
+				s.environmentStorage.(*storagemock.MockEnvironmentStorage).EXPECT().
+					GetEnvironmentV2(gomock.Any(), "env-id").
+					Return(&domain.EnvironmentV2{
+						EnvironmentV2: &proto.EnvironmentV2{Id: "env-id", OrganizationId: "org-id"},
+					}, nil)
 				for range 11 {
 					s.environmentStorage.(*storagemock.MockEnvironmentStorage).EXPECT().
 						CountTargetEntitiesInEnvironmentV2(gomock.Any(), gomock.Any(), gomock.Any()).
@@ -1100,6 +1107,11 @@ func TestDeleteEnvironmentV2Data(t *testing.T) {
 		{
 			desc: "success dry run",
 			setup: func(s *EnvironmentService) {
+				s.environmentStorage.(*storagemock.MockEnvironmentStorage).EXPECT().
+					GetEnvironmentV2(gomock.Any(), "env-id").
+					Return(&domain.EnvironmentV2{
+						EnvironmentV2: &proto.EnvironmentV2{Id: "env-id", OrganizationId: "org-id"},
+					}, nil)
 				for range 11 {
 					s.environmentStorage.(*storagemock.MockEnvironmentStorage).EXPECT().
 						CountTargetEntitiesInEnvironmentV2(gomock.Any(), gomock.Any(), gomock.Any()).
@@ -1140,6 +1152,11 @@ func TestDeleteEnvironmentV2Data(t *testing.T) {
 		{
 			desc: "success no force",
 			setup: func(s *EnvironmentService) {
+				s.environmentStorage.(*storagemock.MockEnvironmentStorage).EXPECT().
+					GetEnvironmentV2(gomock.Any(), "env-id").
+					Return(&domain.EnvironmentV2{
+						EnvironmentV2: &proto.EnvironmentV2{Id: "env-id", OrganizationId: "org-id"},
+					}, nil)
 				for range 11 {
 					s.environmentStorage.(*storagemock.MockEnvironmentStorage).EXPECT().
 						CountTargetEntitiesInEnvironmentV2(gomock.Any(), gomock.Any(), gomock.Any()).
@@ -1190,6 +1207,11 @@ func TestDeleteEnvironmentV2Data(t *testing.T) {
 		{
 			desc: "success with force",
 			setup: func(s *EnvironmentService) {
+				s.environmentStorage.(*storagemock.MockEnvironmentStorage).EXPECT().
+					GetEnvironmentV2(gomock.Any(), "env-id").
+					Return(&domain.EnvironmentV2{
+						EnvironmentV2: &proto.EnvironmentV2{Id: "env-id", OrganizationId: "org-id"},
+					}, nil)
 				for range 11 {
 					s.environmentStorage.(*storagemock.MockEnvironmentStorage).EXPECT().
 						CountTargetEntitiesInEnvironmentV2(gomock.Any(), gomock.Any(), gomock.Any()).
@@ -1235,6 +1257,61 @@ func TestDeleteEnvironmentV2Data(t *testing.T) {
 				},
 			},
 		},
+		{
+			desc:  "empty environment id",
+			setup: func(s *EnvironmentService) {},
+			req: &proto.DeleteEnvironmentDataRequest{
+				EnvironmentIds: []string{"env-id", ""},
+			},
+			expectedErr: statusEnvironmentIDRequired.Err(),
+			expected:    nil,
+		},
+		{
+			desc: "dry run with force only previews",
+			setup: func(s *EnvironmentService) {
+				s.environmentStorage.(*storagemock.MockEnvironmentStorage).EXPECT().
+					GetEnvironmentV2(gomock.Any(), "env-id").
+					Return(&domain.EnvironmentV2{
+						EnvironmentV2: &proto.EnvironmentV2{Id: "env-id", OrganizationId: "org-id"},
+					}, nil)
+				for range 11 {
+					s.environmentStorage.(*storagemock.MockEnvironmentStorage).EXPECT().
+						CountTargetEntitiesInEnvironmentV2(gomock.Any(), gomock.Any(), gomock.Any()).
+						Return(int64(1), nil)
+				}
+				s.dbClient.(*dbmock.MockClient).EXPECT().RunInTransactionV2(
+					gomock.Any(), gomock.Any(),
+				).Do(func(ctx context.Context, fn func(ctx context.Context) error) {
+					_ = fn(ctx)
+				}).Return(nil)
+				s.publisher.(*publishermock.MockPublisher).EXPECT().
+					Publish(gomock.Any(), gomock.Any()).Return(nil).AnyTimes()
+			},
+			req: &proto.DeleteEnvironmentDataRequest{
+				EnvironmentIds: []string{"env-id"},
+				DryRun:         true,
+				Force:          true,
+			},
+			expectedErr: nil,
+			expected: &proto.DeleteEnvironmentDataResponse{
+				Summaries: []*proto.EnvironmentDeletionSummary{
+					{
+						EnvironmentId:               "env-id",
+						FeaturesDeleted:             1,
+						ExperimentsDeleted:          1,
+						SubscriptionsDeleted:        1,
+						PushesDeleted:               1,
+						TagsDeleted:                 1,
+						SegmentsDeleted:             1,
+						FlagTriggersDeleted:         1,
+						ApiKeysDeleted:              1,
+						OperationsDeleted:           1,
+						FeatureLastUsedInfosDeleted: 1,
+						GoalsDeleted:                1,
+					},
+				},
+			},
+		},
 	}
 	for _, p := range patterns {
 		t.Run(p.desc, func(t *testing.T) {
@@ -1244,7 +1321,9 @@ func TestDeleteEnvironmentV2Data(t *testing.T) {
 			}
 			resp, err := service.DeleteEnvironmentData(ctx, p.req)
 			assert.Equal(t, p.expectedErr, err)
-			assert.Equal(t, p.expected, resp)
+			if !protobuf.Equal(p.expected, resp) {
+				t.Errorf("expected %+v, got %+v", p.expected, resp)
+			}
 		})
 	}
 }

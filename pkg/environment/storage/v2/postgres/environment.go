@@ -326,8 +326,18 @@ func (s *environmentStorage) DeleteEnvironmentsV2(ctx context.Context, ids []str
 	whereSQL, whereArgs := pgstorage.ConstructWhereSQLString([]pgstorage.WherePart{
 		&pgstorage.InFilter{Column: "id", Values: toInterfaces(ids)},
 	})
-	_, err := s.qe.ExecContext(ctx, fmt.Sprintf(deleteEnvironmentsSQL, whereSQL), whereArgs...)
-	return err
+	result, err := s.qe.ExecContext(ctx, fmt.Sprintf(deleteEnvironmentsSQL, whereSQL), whereArgs...)
+	if err != nil {
+		return err
+	}
+	rowsAffected, err := result.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if rowsAffected != int64(len(ids)) {
+		return v2es.ErrEnvironmentNotFound
+	}
+	return nil
 }
 
 func (s *environmentStorage) CountTargetEntitiesInEnvironmentV2(

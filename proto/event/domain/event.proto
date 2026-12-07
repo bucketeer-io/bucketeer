@@ -952,7 +952,7 @@ message EnvironmentV2UpdatedEvent {
 }
 
 message EnvironmentV2DeletedEvent {
-  bucketeer.environment.OrganizationDeletionSummary summary = 1;
+  bucketeer.environment.EnvironmentDeletionSummary summary = 1;
   bool dry_run = 2;
   bool force = 3;
 }

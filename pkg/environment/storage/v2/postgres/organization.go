@@ -302,8 +302,18 @@ func (s *organizationStorage) DeleteOrganizations(ctx context.Context, ids []str
 	whereSQL, whereArgs := pgstorage.ConstructWhereSQLString([]pgstorage.WherePart{
 		&pgstorage.InFilter{Column: "id", Values: toInterfaces(ids)},
 	})
-	_, err := s.qe.ExecContext(ctx, fmt.Sprintf(deleteOrganizationsSQL, whereSQL), whereArgs...)
-	return err
+	result, err := s.qe.ExecContext(ctx, fmt.Sprintf(deleteOrganizationsSQL, whereSQL), whereArgs...)
+	if err != nil {
+		return err
+	}
+	rowsAffected, err := result.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if rowsAffected != int64(len(ids)) {
+		return v2es.ErrOrganizationNotFound
+	}
+	return nil
 }
 
 func (s *organizationStorage) DeleteOrganizationData(
@@ -311,6 +321,9 @@ func (s *organizationStorage) DeleteOrganizationData(
 	target string,
 	organizationIDs []string,
 ) error {
+	if !v2es.TargetTablesInOrganization[target] {
+		return fmt.Errorf("table %s is not allowed to delete from", target)
+	}
 	if len(organizationIDs) == 0 {
 		return nil
 	}
