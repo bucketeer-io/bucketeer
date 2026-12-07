@@ -35,24 +35,16 @@ import TextArea from 'components/textarea';
 import { Tooltip } from 'components/tooltip';
 import DisabledButtonTooltip from 'elements/disabled-button-tooltip';
 import FormLoading from 'elements/form-loading';
-import { toEnvironmentUpdatePayload } from './utils';
+import {
+  EnvironmentCreateUpdateForm,
+  toEnvironmentUpdatePayload
+} from './utils';
 
 interface EnvironmentCreateUpdateModalProps {
   organizationId: string;
   isOpen: boolean;
   environment?: Environment;
   onClose: () => void;
-}
-
-export interface EnvironmentCreateUpdateForm {
-  projectId: string;
-  name: string;
-  urlCode: string;
-  description?: string;
-  requireComment: boolean;
-  autoArchiveEnabled: boolean;
-  autoArchiveUnusedDays?: number;
-  autoArchiveCheckCodeRefs: boolean;
 }
 
 const formSchema = ({ requiredMessage, translation }: FormSchemaProps) =>

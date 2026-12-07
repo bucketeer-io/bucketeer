@@ -1,13 +1,20 @@
 import { EnvironmentUpdateParams } from '@api/environment';
 
-export interface EnvironmentUpdateFormValues {
+export interface EnvironmentCreateUpdateForm {
+  projectId: string;
   name: string;
+  urlCode: string;
   description?: string;
   requireComment: boolean;
   autoArchiveEnabled: boolean;
   autoArchiveUnusedDays?: number;
   autoArchiveCheckCodeRefs: boolean;
 }
+
+export type EnvironmentUpdateFormValues = Omit<
+  EnvironmentCreateUpdateForm,
+  'projectId' | 'urlCode'
+>;
 
 // The API rejects the other auto-archive fields unless auto-archive ends up enabled
 export const toEnvironmentUpdatePayload = (

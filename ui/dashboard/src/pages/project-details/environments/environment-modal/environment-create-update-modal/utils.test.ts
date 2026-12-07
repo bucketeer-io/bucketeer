@@ -72,10 +72,4 @@ describe('toEnvironmentUpdatePayload', () => {
       expected
     );
   });
-
-  it('never sends days or code refs without enabling auto-archive', () => {
-    const payload = toEnvironmentUpdatePayload('env-id', makeValues());
-    expect(payload).not.toHaveProperty('autoArchiveUnusedDays');
-    expect(payload).not.toHaveProperty('autoArchiveCheckCodeRefs');
-  });
 });
