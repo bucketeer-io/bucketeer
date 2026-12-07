@@ -20,6 +20,14 @@
 // and disable it: they exist to react to an incident and must not be held
 // back. An experiment whose flag was switched under it no longer measures
 // what it was set up to measure, so it is stopped instead.
+//
+// A progressive rollout is different: it cannot be created on a flag that
+// has a waiting or running experiment, and such an experiment cannot be
+// created on a flag that has a progressive rollout. The two checks are not
+// made in one step with the writes, though, so a rollout and an experiment
+// that are created at the same moment can end up on the same flag. A step of
+// such a rollout changes the flag under the experiment, which is then stopped
+// for the same reason.
 package stopper
 
 import (
@@ -41,13 +49,17 @@ const (
 	CauseFlagTrigger Cause = iota
 	// CauseAutoOperation is an auto operation: a schedule or an event rate rule.
 	CauseAutoOperation
+	// CauseProgressiveRollout is a step of a progressive rollout, which
+	// changes the default strategy of the flag and can enable the flag.
+	CauseProgressiveRollout
 )
 
 const (
 	// The comments are recorded in the audit log entry of the stop, where they
 	// tell a stop caused by a flag change from a stop requested by a user.
-	commentFlagTrigger   = "Stopped because a flag trigger changed the feature flag"
-	commentAutoOperation = "Stopped because an auto operation changed the feature flag"
+	commentFlagTrigger        = "Stopped because a flag trigger changed the feature flag"
+	commentAutoOperation      = "Stopped because an auto operation changed the feature flag"
+	commentProgressiveRollout = "Stopped because a progressive rollout changed the feature flag"
 
 	// stopTimeout bounds the whole stop. The flag change is already committed
 	// when the stop starts, so the caller's own deadline no longer applies.
@@ -55,17 +67,25 @@ const (
 )
 
 func (c Cause) comment() string {
-	if c == CauseFlagTrigger {
+	switch c {
+	case CauseFlagTrigger:
 		return commentFlagTrigger
+	case CauseProgressiveRollout:
+		return commentProgressiveRollout
+	default:
+		return commentAutoOperation
 	}
-	return commentAutoOperation
 }
 
 func (c Cause) label() string {
-	if c == CauseFlagTrigger {
+	switch c {
+	case CauseFlagTrigger:
 		return causeLabelFlagTrigger
+	case CauseProgressiveRollout:
+		return causeLabelProgressiveRollout
+	default:
+		return causeLabelAutoOperation
 	}
-	return causeLabelAutoOperation
 }
 
 // ExperimentClient is the part of the experiment service client that the stop

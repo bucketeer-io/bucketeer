@@ -23,8 +23,9 @@ import (
 )
 
 const (
-	causeLabelFlagTrigger   = "flag_trigger"
-	causeLabelAutoOperation = "auto_operation"
+	causeLabelFlagTrigger        = "flag_trigger"
+	causeLabelAutoOperation      = "auto_operation"
+	causeLabelProgressiveRollout = "progressive_rollout"
 
 	// stepList is a failure to list the experiments of the flag: none of them
 	// was stopped.
@@ -37,9 +38,9 @@ var (
 	registerOnce sync.Once
 
 	// stopFailedCounter counts the failures that left an experiment running
-	// after a flag trigger or an auto operation changed its flag. Such a
-	// failure is not reported to the caller, so this counter and the error
-	// log are the only places where it shows.
+	// after a flag trigger, an auto operation or a progressive rollout
+	// changed its flag. Such a failure is not reported to the caller, so this
+	// counter and the error log are the only places where it shows.
 	stopFailedCounter = prometheus.NewCounterVec(
 		prometheus.CounterOpts{
 			Namespace: "bucketeer",

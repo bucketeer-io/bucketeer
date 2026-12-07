@@ -1251,3 +1251,290 @@ func TestExecuteAutoOpsReadsTheRuleUnderTheFlagLock(t *testing.T) {
 		assert.Equal(t, statusAutoOpsRuleNotFound.Err(), err)
 	})
 }
+
+// commentStoppedByProgressiveRollout is the comment that the audit log entry
+// of a stop caused by a progressive rollout carries.
+const commentStoppedByProgressiveRollout = "Stopped because a progressive rollout changed the feature flag"
+
+// newExecutableProgressiveRollout returns a waiting progressive rollout of the
+// flag "fid" that moves the users from "vid-1" to "vid-2" in two steps, 30%
+// and then 100%, and the ID of its first step.
+func newExecutableProgressiveRollout(t *testing.T) (*domain.ProgressiveRollout, string) {
+	t.Helper()
+	rollout, err := domain.NewProgressiveRollout(
+		"fid",
+		&autoopsproto.ProgressiveRolloutManualScheduleClause{
+			ControlVariationId: "vid-1",
+			TargetVariationId:  "vid-2",
+			Schedules: []*autoopsproto.ProgressiveRolloutSchedule{
+				{Weight: 30000},
+				{Weight: 100000},
+			},
+		},
+		nil,
+	)
+	require.NoError(t, err)
+	schedules, err := rollout.ExtractSchedules()
+	require.NoError(t, err)
+	return rollout, schedules[0].ScheduleId
+}
+
+// strategyOfFirstStep is the default strategy that the first step of
+// newExecutableProgressiveRollout gives to the flag.
+func strategyOfFirstStep() *featureproto.Strategy {
+	return &featureproto.Strategy{
+		Type: featureproto.Strategy_ROLLOUT,
+		RolloutStrategy: &featureproto.RolloutStrategy{
+			Variations: []*featureproto.RolloutStrategy_Variation{
+				{Variation: "vid-1", Weight: 70000},
+				{Variation: "vid-2", Weight: 30000},
+			},
+		},
+	}
+}
+
+func TestExecuteProgressiveRolloutStopsExperiments(t *testing.T) {
+	t.Parallel()
+	ctx := createContextWithTokenRoleOwner(t)
+	errStop := errors.New("unavailable")
+
+	// versionBefore is the version of the flag before the rollout changes it.
+	// The change commits the next one.
+	versionBefore := newFeature(true).Version
+	experimentBeforeChange := func(
+		id string,
+		status experimentproto.Experiment_Status,
+	) *experimentproto.Experiment {
+		return &experimentproto.Experiment{Id: id, Status: status, FeatureVersion: versionBefore}
+	}
+	expectTransaction := func(s *AutoOpsService) *gomock.Call {
+		return s.dbClient.(*dbmock.MockClient).EXPECT().RunInTransactionV2(
+			gomock.Any(), gomock.Any(),
+		).DoAndReturn(func(ctx context.Context, fn func(ctx context.Context) error) error {
+			return fn(ctx)
+		})
+	}
+	// expectRead makes the transaction read the rollout and lock the flag.
+	expectRead := func(s *AutoOpsService, rollout *domain.ProgressiveRollout, feature *ftdomain.Feature) {
+		s.prStorage.(*mockAutoOpsStorage.MockProgressiveRolloutStorage).EXPECT().GetProgressiveRollout(
+			gomock.Any(), rollout.Id, "ns0",
+		).Return(rollout, nil)
+		s.featureStorage.(*mockFeatureStorage.MockFeatureStorage).EXPECT().GetFeatureForUpdate(
+			gomock.Any(), "fid", "ns0",
+		).Return(feature, nil)
+	}
+	expectRolloutWrite := func(s *AutoOpsService) {
+		s.prStorage.(*mockAutoOpsStorage.MockProgressiveRolloutStorage).EXPECT().UpdateProgressiveRollout(
+			gomock.Any(), gomock.Any(), "ns0",
+		).Return(nil)
+	}
+	// expectFlagChange makes the step change the flag and commit. It returns
+	// the commit and the publish of the events, so that a case can place the
+	// stop after them.
+	expectFlagChange := func(
+		s *AutoOpsService,
+		rollout *domain.ProgressiveRollout,
+	) (commit, publish *gomock.Call) {
+		commit = expectTransaction(s)
+		expectRead(s, rollout, newFeature(true))
+		expectRolloutWrite(s)
+		s.featureStorage.(*mockFeatureStorage.MockFeatureStorage).EXPECT().UpdateFeature(
+			gomock.Any(), gomock.Any(), "ns0",
+		).DoAndReturn(func(_ context.Context, updated *ftdomain.Feature, _ string) error {
+			// The step changed the flag: it has the next version.
+			assert.Equal(t, versionBefore+1, updated.Version)
+			return nil
+		})
+		publish = s.publisher.(*publishermock.MockPublisher).EXPECT().PublishMulti(
+			gomock.Any(), gomock.Any(),
+		).Return(nil)
+		return commit, publish
+	}
+	listExperiments := func(s *AutoOpsService, experiments ...*experimentproto.Experiment) *gomock.Call {
+		return s.experimentClient.(*experimentclientmock.MockClient).EXPECT().ListExperiments(
+			gomock.Any(), waitingOrRunningExperimentsRequest("fid", "ns0"),
+		).Return(&experimentproto.ListExperimentsResponse{Experiments: experiments}, nil)
+	}
+	stopExperiment := func(s *AutoOpsService, id string, err error) *gomock.Call {
+		return s.experimentClient.(*experimentclientmock.MockClient).EXPECT().UpdateExperiment(
+			gomock.Any(), &experimentproto.UpdateExperimentRequest{
+				Id:            id,
+				EnvironmentId: "ns0",
+				Status: &experimentproto.UpdateExperimentRequest_UpdatedStatus{
+					Status: experimentproto.Experiment_FORCE_STOPPED,
+				},
+				Comment: commentStoppedByProgressiveRollout,
+			},
+		).Return(&experimentproto.UpdateExperimentResponse{}, err)
+	}
+
+	patterns := []struct {
+		desc  string
+		setup func(*AutoOpsService, *domain.ProgressiveRollout, string)
+		// expectedErr is the error of the rollout itself. A failure of the
+		// stop is never one.
+		expectedErr error
+	}{
+		{
+			// The stop comes last, so that it cannot delay the events, and it
+			// names the progressive rollout as its cause.
+			desc: "a step that changes the flag stops the waiting and the running experiment, after the commit and the events",
+			setup: func(s *AutoOpsService, rollout *domain.ProgressiveRollout, _ string) {
+				commit, publish := expectFlagChange(s, rollout)
+				gomock.InOrder(
+					commit,
+					publish,
+					listExperiments(s,
+						experimentBeforeChange("waiting", experimentproto.Experiment_WAITING),
+						experimentBeforeChange("running", experimentproto.Experiment_RUNNING),
+					),
+					stopExperiment(s, "waiting", nil),
+					stopExperiment(s, "running", nil),
+				)
+			},
+		},
+		{
+			// The first step of a rollout enables a disabled flag.
+			desc: "a step that enables the flag stops the experiment too",
+			setup: func(s *AutoOpsService, rollout *domain.ProgressiveRollout, _ string) {
+				expectTransaction(s)
+				disabled := newFeature(false)
+				disabled.DefaultStrategy = strategyOfFirstStep()
+				expectRead(s, rollout, disabled)
+				expectRolloutWrite(s)
+				s.featureStorage.(*mockFeatureStorage.MockFeatureStorage).EXPECT().UpdateFeature(
+					gomock.Any(), gomock.Any(), "ns0",
+				).Return(nil)
+				s.publisher.(*publishermock.MockPublisher).EXPECT().PublishMulti(
+					gomock.Any(), gomock.Any(),
+				).Return(nil)
+				listExperiments(s, experimentBeforeChange("waiting", experimentproto.Experiment_WAITING))
+				stopExperiment(s, "waiting", nil)
+			},
+		},
+		{
+			// An experiment created between the commit and the stop has the
+			// version that the step committed, so the flag did not change
+			// under it: the mock has no expectation for its stop.
+			desc: "an experiment created on the changed flag is not stopped",
+			setup: func(s *AutoOpsService, rollout *domain.ProgressiveRollout, _ string) {
+				expectFlagChange(s, rollout)
+				listExperiments(s,
+					experimentBeforeChange("created-before", experimentproto.Experiment_RUNNING),
+					&experimentproto.Experiment{
+						Id:             "created-after",
+						Status:         experimentproto.Experiment_WAITING,
+						FeatureVersion: versionBefore + 1,
+					},
+				)
+				stopExperiment(s, "created-before", nil)
+			},
+		},
+		{
+			// The rollout still succeeds, and the next experiment is still
+			// stopped.
+			desc: "the stop fails: the rollout succeeds",
+			setup: func(s *AutoOpsService, rollout *domain.ProgressiveRollout, _ string) {
+				expectFlagChange(s, rollout)
+				listExperiments(s,
+					experimentBeforeChange("first", experimentproto.Experiment_RUNNING),
+					experimentBeforeChange("second", experimentproto.Experiment_RUNNING),
+				)
+				stopExperiment(s, "first", errStop)
+				stopExperiment(s, "second", nil)
+			},
+		},
+		{
+			desc: "the experiments cannot be listed: the rollout succeeds",
+			setup: func(s *AutoOpsService, rollout *domain.ProgressiveRollout, _ string) {
+				expectFlagChange(s, rollout)
+				s.experimentClient.(*experimentclientmock.MockClient).EXPECT().ListExperiments(
+					gomock.Any(), gomock.Any(),
+				).Return(nil, errStop)
+			},
+		},
+		{
+			// The flag change is committed whether or not its events are
+			// published, so the experiment is stopped all the same. The
+			// failure of the events is still returned.
+			desc: "the events cannot be published: the experiment is still stopped",
+			setup: func(s *AutoOpsService, rollout *domain.ProgressiveRollout, _ string) {
+				_, publish := expectFlagChange(s, rollout)
+				publish.Return(map[string]error{"id": errStop})
+				listExperiments(s, experimentBeforeChange("running", experimentproto.Experiment_RUNNING))
+				stopExperiment(s, "running", nil)
+			},
+			expectedErr: statusInternal.Err(),
+		},
+		{
+			// The flag already has the strategy of the step and is enabled, so
+			// the flag is not written and its version does not change. The
+			// experiments are not listed and none is stopped: the mock of the
+			// experiment client has no expectation.
+			desc: "a step that leaves the flag as it is stops nothing",
+			setup: func(s *AutoOpsService, rollout *domain.ProgressiveRollout, _ string) {
+				expectTransaction(s)
+				unchanged := newFeature(true)
+				unchanged.DefaultStrategy = strategyOfFirstStep()
+				expectRead(s, rollout, unchanged)
+				expectRolloutWrite(s)
+			},
+		},
+		{
+			desc: "a step that was already triggered stops nothing",
+			setup: func(s *AutoOpsService, rollout *domain.ProgressiveRollout, scheduleID string) {
+				require.NoError(t, rollout.SetTriggeredAt(scheduleID))
+				expectTransaction(s)
+				expectRead(s, rollout, newFeature(true))
+			},
+		},
+		{
+			desc: "a rollout that was stopped stops nothing",
+			setup: func(s *AutoOpsService, rollout *domain.ProgressiveRollout, _ string) {
+				require.NoError(t, rollout.Stop(autoopsproto.ProgressiveRollout_USER))
+				expectTransaction(s)
+				expectRead(s, rollout, newFeature(true))
+			},
+		},
+		{
+			// The flag change is rolled back, so there is nothing to react to.
+			desc: "a flag change that is not committed stops nothing",
+			setup: func(s *AutoOpsService, rollout *domain.ProgressiveRollout, _ string) {
+				s.dbClient.(*dbmock.MockClient).EXPECT().RunInTransactionV2(
+					gomock.Any(), gomock.Any(),
+				).DoAndReturn(func(ctx context.Context, fn func(ctx context.Context) error) error {
+					if err := fn(ctx); err != nil {
+						return err
+					}
+					return errCommit
+				})
+				expectRead(s, rollout, newFeature(true))
+				expectRolloutWrite(s)
+				s.featureStorage.(*mockFeatureStorage.MockFeatureStorage).EXPECT().UpdateFeature(
+					gomock.Any(), gomock.Any(), "ns0",
+				).Return(nil)
+			},
+			expectedErr: api.NewGRPCStatus(errCommit).Err(),
+		},
+	}
+	for _, p := range patterns {
+		t.Run(p.desc, func(t *testing.T) {
+			t.Parallel()
+			s := createAutoOpsService(gomock.NewController(t))
+			rollout, scheduleID := newExecutableProgressiveRollout(t)
+			p.setup(s, rollout, scheduleID)
+
+			resp, err := s.ExecuteProgressiveRollout(ctx, &autoopsproto.ExecuteProgressiveRolloutRequest{
+				Id:            rollout.Id,
+				EnvironmentId: "ns0",
+				ScheduleId:    scheduleID,
+			})
+			if p.expectedErr != nil {
+				assert.Equal(t, p.expectedErr, err)
+				return
+			}
+			require.NoError(t, err)
+			assert.NotNil(t, resp)
+		})
+	}
+}

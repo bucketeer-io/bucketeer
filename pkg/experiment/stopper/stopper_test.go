@@ -120,6 +120,16 @@ func TestStop(t *testing.T) {
 			comment: "Stopped because an auto operation changed the feature flag",
 		},
 		{
+			desc:  "a progressive rollout stops the experiment and is named as the cause",
+			cause: CauseProgressiveRollout,
+			experiments: []*experimentproto.Experiment{
+				{Id: "waiting", Status: experimentproto.Experiment_WAITING},
+				{Id: "running", Status: experimentproto.Experiment_RUNNING},
+			},
+			stopped: []string{"waiting", "running"},
+			comment: "Stopped because a progressive rollout changed the feature flag",
+		},
+		{
 			// The list is asked for flag experiments only. Should a holdout
 			// experiment come back all the same, it is still left alone.
 			desc:  "a holdout experiment is never stopped",
@@ -280,6 +290,51 @@ func TestStopCountsAStopFailureAndGoesOn(t *testing.T) {
 
 	assert.Equal(t, listBefore, failures(causeLabelFlagTrigger, stepList))
 	assert.Equal(t, stopBefore+2, failures(causeLabelFlagTrigger, stepStop))
+}
+
+// A failure after a progressive rollout is counted under its own cause, for
+// the list and for the stop.
+func TestStopCountsTheFailuresOfAProgressiveRolloutUnderItsCause(t *testing.T) {
+	mockController := gomock.NewController(t)
+	client := experimentclientmock.NewMockClient(mockController)
+	gomock.InOrder(
+		client.EXPECT().ListExperiments(gomock.Any(), listRequest()).Return(nil, errors.New("unavailable")),
+		client.EXPECT().ListExperiments(gomock.Any(), listRequest()).Return(
+			&experimentproto.ListExperimentsResponse{Experiments: []*experimentproto.Experiment{
+				{Id: "running", Status: experimentproto.Experiment_RUNNING},
+			}}, nil,
+		),
+		client.EXPECT().UpdateExperiment(
+			gomock.Any(),
+			stopRequest("running", "Stopped because a progressive rollout changed the feature flag"),
+		).Return(nil, errors.New("unavailable")),
+	)
+
+	listBefore := failures(causeLabelProgressiveRollout, stepList)
+	stopBefore := failures(causeLabelProgressiveRollout, stepStop)
+	autoOperationListBefore := failures(causeLabelAutoOperation, stepList)
+	autoOperationStopBefore := failures(causeLabelAutoOperation, stepStop)
+	flagTriggerListBefore := failures(causeLabelFlagTrigger, stepList)
+	flagTriggerStopBefore := failures(causeLabelFlagTrigger, stepStop)
+
+	// The first call cannot list the experiments, the second cannot stop one.
+	Stop(context.Background(), client, zap.NewNop(), flagChange(CauseProgressiveRollout))
+	Stop(context.Background(), client, zap.NewNop(), flagChange(CauseProgressiveRollout))
+
+	assert.Equal(t, listBefore+1, failures(causeLabelProgressiveRollout, stepList))
+	assert.Equal(t, stopBefore+1, failures(causeLabelProgressiveRollout, stepStop))
+	assert.Equal(t, autoOperationListBefore, failures(causeLabelAutoOperation, stepList))
+	assert.Equal(t, autoOperationStopBefore, failures(causeLabelAutoOperation, stepStop))
+	assert.Equal(t, flagTriggerListBefore, failures(causeLabelFlagTrigger, stepList))
+	assert.Equal(t, flagTriggerStopBefore, failures(causeLabelFlagTrigger, stepStop))
+}
+
+// The label is what dashboards and alerts filter on.
+func TestCauseLabels(t *testing.T) {
+	t.Parallel()
+	assert.Equal(t, "flag_trigger", CauseFlagTrigger.label())
+	assert.Equal(t, "auto_operation", CauseAutoOperation.label())
+	assert.Equal(t, "progressive_rollout", CauseProgressiveRollout.label())
 }
 
 func TestStopCountsNothingOnSuccess(t *testing.T) {

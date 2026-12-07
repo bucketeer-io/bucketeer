@@ -246,20 +246,22 @@ func checkExecutionAgainstExperiments(next int64, experiments []*experimentproto
 }
 
 // stopExperimentsAfterFlagChange stops the waiting and running experiments of
-// a flag that an auto operation has just enabled or disabled. It is called
-// after the flag change is committed and never fails: see stopper.Stop.
+// a flag that an auto operation or a progressive rollout has just changed. It
+// is called after the flag change is committed and never fails: see
+// stopper.Stop.
 //
 // featureEvent is the event of the flag change. It carries the ID of the flag
-// and the version that the change committed.
+// and the version that the change committed. cause is what changed the flag.
 func (s *AutoOpsService) stopExperimentsAfterFlagChange(
 	ctx context.Context,
 	environmentID string,
 	featureEvent *eventproto.Event,
+	cause stopper.Cause,
 ) {
 	stopper.Stop(ctx, s.experimentClient, s.logger, stopper.FlagChange{
 		EnvironmentID: environmentID,
 		FeatureID:     featureEvent.EntityId,
 		Version:       featureEvent.GetOptions().GetNewVersion(),
-		Cause:         stopper.CauseAutoOperation,
+		Cause:         cause,
 	})
 }

@@ -35,6 +35,7 @@ import (
 	v2as "github.com/bucketeer-io/bucketeer/v2/pkg/autoops/storage/v2"
 	domainevent "github.com/bucketeer-io/bucketeer/v2/pkg/domainevent/domain"
 	experimentclient "github.com/bucketeer-io/bucketeer/v2/pkg/experiment/client"
+	"github.com/bucketeer-io/bucketeer/v2/pkg/experiment/stopper"
 	v2es "github.com/bucketeer-io/bucketeer/v2/pkg/experiment/storage/v2"
 	featureclient "github.com/bucketeer-io/bucketeer/v2/pkg/feature/client"
 	v2fs "github.com/bucketeer-io/bucketeer/v2/pkg/feature/storage/v2"
@@ -1125,7 +1126,7 @@ func (s *AutoOpsService) ExecuteAutoOps(
 	// events so that it cannot delay them, and it runs whether or not they
 	// were published.
 	if featureEvent != nil {
-		s.stopExperimentsAfterFlagChange(ctx, req.EnvironmentId, featureEvent)
+		s.stopExperimentsAfterFlagChange(ctx, req.EnvironmentId, featureEvent, stopper.CauseAutoOperation)
 	}
 	if publishErr != nil {
 		return nil, publishErr
