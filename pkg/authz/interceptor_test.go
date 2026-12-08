@@ -18,14 +18,12 @@ import (
 	"context"
 	"errors"
 	"io"
-	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus/testutil"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"go.uber.org/mock/gomock"
 	"go.uber.org/zap"
 	"go.uber.org/zap/zapcore"
 	"go.uber.org/zap/zaptest/observer"
@@ -35,13 +33,11 @@ import (
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
 
-	accountclientmock "github.com/bucketeer-io/bucketeer/v2/pkg/account/client/mock"
 	"github.com/bucketeer-io/bucketeer/v2/pkg/rpc"
 	"github.com/bucketeer-io/bucketeer/v2/pkg/token"
 	accountproto "github.com/bucketeer-io/bucketeer/v2/proto/account"
 	eventproto "github.com/bucketeer-io/bucketeer/v2/proto/event/domain"
 	featureproto "github.com/bucketeer-io/bucketeer/v2/proto/feature"
-	subscriptionproto "github.com/bucketeer-io/bucketeer/v2/proto/subscription"
 )
 
 const healthCheck = "/grpc.health.v1.Health/Check"
@@ -415,73 +411,6 @@ func TestShadowCheckTimesOut(t *testing.T) {
 	assert.Equal(t, before+1, testutil.ToFloat64(counter))
 	assert.Equal(t, []loggedEntry{{level: zapcore.ErrorLevel, message: "Rule failed"}}, entries(logs))
 	assert.Equal(t, errShadowTimeout.Error(), logs.All()[0].ContextMap()["error"])
-}
-
-// TestShadowSkipsTheLoaderCalls answers the loader's RPCs the way the
-// account server would: through the interceptor again, with the loader's
-// outgoing metadata and a token the interceptor takes for a user's.
-func TestShadowSkipsTheLoaderCalls(t *testing.T) {
-	t.Parallel()
-	core, logs := observer.New(zapcore.DebugLevel)
-	var interceptor *Interceptor
-	var calls atomic.Int32
-	relay := func(ctx context.Context, method string, handler grpc.UnaryHandler) (interface{}, error) {
-		calls.Add(1)
-		md, _ := metadata.FromOutgoingContext(ctx)
-		inner := metadata.NewIncomingContext(userCtx("service@example.com"), md)
-		return interceptor.Unary()(inner, nil, &grpc.UnaryServerInfo{FullMethod: method}, handler)
-	}
-	accounts := &fakeAccounts{accounts: testAccounts()}
-	client := accountclientmock.NewMockClient(gomock.NewController(t))
-	client.EXPECT().GetMyOrganizationsByEmail(gomock.Any(), gomock.Any()).DoAndReturn(
-		func(
-			ctx context.Context, _ *accountproto.GetMyOrganizationsByEmailRequest, _ ...grpc.CallOption,
-		) (*accountproto.GetMyOrganizationsResponse, error) {
-			resp, err := relay(ctx, "/bucketeer.account.AccountService/GetMyOrganizationsByEmail",
-				func(context.Context, interface{}) (interface{}, error) {
-					return &accountproto.GetMyOrganizationsResponse{}, nil
-				})
-			if err != nil {
-				return nil, err
-			}
-			return resp.(*accountproto.GetMyOrganizationsResponse), nil
-		}).AnyTimes()
-	client.EXPECT().GetAccountV2ByEnvironmentID(gomock.Any(), gomock.Any()).DoAndReturn(
-		func(
-			ctx context.Context, req *accountproto.GetAccountV2ByEnvironmentIDRequest, _ ...grpc.CallOption,
-		) (*accountproto.GetAccountV2ByEnvironmentIDResponse, error) {
-			resp, err := relay(ctx, "/bucketeer.account.AccountService/GetAccountV2ByEnvironmentID",
-				func(context.Context, interface{}) (interface{}, error) {
-					account, err := accounts.Account(ctx, req.Email, ScopeID{Kind: EnvironmentScope, ID: req.EnvironmentId})
-					if err != nil {
-						return nil, err
-					}
-					return &accountproto.GetAccountV2ByEnvironmentIDResponse{Account: account}, nil
-				})
-			if err != nil {
-				return nil, err
-			}
-			return resp.(*accountproto.GetAccountV2ByEnvironmentIDResponse), nil
-		}).AnyTimes()
-	authorizer := New(testRules(guardFunc(func(context.Context, *Access) error { return nil })), NewAccountLoader(client))
-	interceptor = NewInterceptor(authorizer, nil, zap.New(core))
-	// getSubscription: no other test of the interceptor counts this method.
-	counter := shadowDecisionsCounter.WithLabelValues(getSubscription, outcomeAgree)
-	before := testutil.ToFloat64(counter)
-	req := &subscriptionproto.GetSubscriptionRequest{EnvironmentId: "env-1"}
-	handler := func(context.Context, interface{}) (interface{}, error) { return "response", nil }
-
-	resp, err := interceptor.Unary()(
-		userCtx("viewer@example.com"), req, &grpc.UnaryServerInfo{FullMethod: getSubscription}, handler,
-	)
-	interceptor.pending.Wait()
-
-	assert.NoError(t, err)
-	assert.Equal(t, "response", resp)
-	// The system admin lookup and the account of the environment, and nothing started by those.
-	assert.Equal(t, int32(2), calls.Load())
-	assert.Equal(t, before+1, testutil.ToFloat64(counter))
-	assert.Empty(t, entries(logs))
 }
 
 // fakeStream hands the handler the given messages and then io.EOF.

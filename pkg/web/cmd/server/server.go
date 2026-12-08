@@ -1009,8 +1009,8 @@ func (s *server) Run(ctx context.Context, metrics metrics.Metrics, logger *zap.L
 		return err
 	}
 	// authz interceptor: enforced for the services whose handlers no longer check, shadow for the others.
-	authorizer := authz.New(authz.WebRules, authz.NewAccountLoader(accountClient),
-		authz.WithLookups(authz.NewLookups(environmentClient)))
+	authorizer := authz.New(authz.WebRules, authz.NewAccountLoader(accountStorage),
+		authz.WithLookups(authz.NewLookups(projectStorage)))
 	authzInterceptor := authz.NewInterceptor(authorizer, authz.EnforcedWebServices, logger,
 		authz.WithShadowSampleRate(*s.authzShadowSampleRate))
 	// authService
