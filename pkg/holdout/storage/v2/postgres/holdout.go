@@ -55,6 +55,16 @@ var (
 	selectClearedHoldoutUpdatedAtSQL string
 	//go:embed sql/holdout/select_live_feature_targets.sql
 	selectLiveFeatureTargetsSQL string
+	//go:embed sql/holdout/insert_holdout_group_segment_users.sql
+	insertHoldoutGroupSegmentUsersSQL string
+	//go:embed sql/holdout/select_holdout_group_segment_user.sql
+	selectHoldoutGroupSegmentUserSQL string
+	//go:embed sql/holdout/count_segment_users.sql
+	countSegmentUsersSQL string
+	//go:embed sql/holdout/select_measured_groups.sql
+	selectMeasuredGroupsSQL string
+	//go:embed sql/holdout/upsert_scheduled_transition_failure.sql
+	upsertScheduledTransitionFailureSQL string
 )
 
 type holdoutStorage struct {
@@ -276,6 +286,17 @@ func (s *holdoutStorage) ListCurrentFeatures(
 	environmentID string,
 	groupIDs []string,
 ) ([]*domain.HoldoutGroupFeature, error) {
+	return s.listFeatures(ctx, environmentID, groupIDs, " AND removed_at = 0")
+}
+
+// listFeatures returns the target rows of the groups. conditionAndOrder ends
+// the statement after the WHERE conditions; callers pass fixed strings.
+func (s *holdoutStorage) listFeatures(
+	ctx context.Context,
+	environmentID string,
+	groupIDs []string,
+	conditionAndOrder string,
+) ([]*domain.HoldoutGroupFeature, error) {
 	if len(groupIDs) == 0 {
 		return nil, nil
 	}
@@ -289,7 +310,7 @@ func (s *holdoutStorage) ListCurrentFeatures(
 	query := fmt.Sprintf(`SELECT
     id, holdout_group_id, feature_id, environment_id, holdout_variation_id, added_at, removed_at
 FROM holdout_group_feature
-WHERE environment_id = $1 AND removed_at = 0 AND holdout_group_id IN (%s)`, strings.Join(placeholders, ", "))
+WHERE environment_id = $1 AND holdout_group_id IN (%s)%s`, strings.Join(placeholders, ", "), conditionAndOrder)
 	rows, err := s.qe.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, err
@@ -320,6 +341,65 @@ func (s *holdoutStorage) GetEnvironmentSamplingSeed(ctx context.Context, environ
 		return "", err
 	}
 	return seed, nil
+}
+
+func (s *holdoutStorage) CreateSegmentUserSnapshot(
+	ctx context.Context,
+	groupID, segmentID, environmentID string,
+) (int64, error) {
+	result, err := s.qe.ExecContext(
+		ctx,
+		insertHoldoutGroupSegmentUsersSQL,
+		groupID,
+		segmentID,
+		environmentID,
+		int32(proto.SegmentUser_INCLUDED),
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
+func (s *holdoutStorage) IsInSegmentUserSnapshot(
+	ctx context.Context,
+	groupID, environmentID, userID string,
+) (bool, error) {
+	var found int
+	err := s.qe.QueryRowContext(
+		ctx,
+		selectHoldoutGroupSegmentUserSQL,
+		groupID,
+		environmentID,
+		userID,
+	).Scan(&found)
+	if err != nil {
+		if errors.Is(err, pgstorage.ErrNoRows) {
+			return false, nil
+		}
+		return false, err
+	}
+	return true, nil
+}
+
+func (s *holdoutStorage) CountSegmentUsers(
+	ctx context.Context,
+	segmentID, environmentID string,
+	limit int64,
+) (int64, error) {
+	var count int64
+	err := s.qe.QueryRowContext(
+		ctx,
+		countSegmentUsersSQL,
+		segmentID,
+		environmentID,
+		int32(proto.SegmentUser_INCLUDED),
+		limit,
+	).Scan(&count)
+	if err != nil {
+		return 0, err
+	}
+	return count, nil
 }
 
 func (s *holdoutStorage) ListActiveGroups(
@@ -360,6 +440,140 @@ func (s *holdoutStorage) ListActiveGroups(
 		return nil, err
 	}
 	return groups, nil
+}
+
+func (s *holdoutStorage) ListMeasuredGroups(
+	ctx context.Context,
+	environmentID string,
+	endedSince int64,
+) ([]*domain.HoldoutGroup, error) {
+	groups, err := s.selectMeasuredGroups(ctx, environmentID, endedSince)
+	if err != nil || len(groups) == 0 {
+		return nil, err
+	}
+	byID := make(map[string]*domain.HoldoutGroup, len(groups))
+	ids := make([]string, 0, len(groups))
+	for _, group := range groups {
+		byID[group.Id] = group
+		ids = append(ids, group.Id)
+	}
+	features, err := s.listFeatures(ctx, environmentID, ids, " ORDER BY added_at ASC, id ASC")
+	if err != nil {
+		return nil, err
+	}
+	for _, feature := range features {
+		if group, ok := byID[feature.HoldoutGroupId]; ok {
+			group.Features = append(group.Features, feature.HoldoutGroupFeature)
+		}
+	}
+	return groups, nil
+}
+
+func (s *holdoutStorage) selectMeasuredGroups(
+	ctx context.Context,
+	environmentID string,
+	endedSince int64,
+) ([]*domain.HoldoutGroup, error) {
+	rows, err := s.qe.QueryContext(
+		ctx,
+		selectMeasuredGroupsSQL,
+		environmentID,
+		false,
+		int32(proto.HoldoutGroup_RUNNING),
+		int32(proto.HoldoutGroup_ANALYSIS),
+		int32(proto.HoldoutGroup_STOPPED),
+		endedSince,
+		int32(proto.HoldoutGroup_FORCE_STOPPED),
+		endedSince,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var groups []*domain.HoldoutGroup
+	for rows.Next() {
+		group, err := scanHoldoutGroup(rows)
+		if err != nil {
+			return nil, err
+		}
+		groups = append(groups, group)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return groups, nil
+}
+
+func (s *holdoutStorage) UpsertScheduledTransitionFailure(
+	ctx context.Context,
+	failure *domain.ScheduledTransitionFailure,
+) error {
+	_, err := s.qe.ExecContext(
+		ctx,
+		upsertScheduledTransitionFailureSQL,
+		failure.HoldoutGroupID,
+		failure.EnvironmentID,
+		int32(failure.Transition),
+		int32(failure.Reason),
+		failure.ScheduledAt,
+		failure.FirstFailedAt,
+		failure.LastFailedAt,
+		failure.Count,
+		failure.StartMissed,
+	)
+	return err
+}
+
+func (s *holdoutStorage) ListScheduledTransitionFailures(
+	ctx context.Context,
+	environmentID string,
+	groupIDs []string,
+) ([]*domain.ScheduledTransitionFailure, error) {
+	if len(groupIDs) == 0 {
+		return nil, nil
+	}
+	placeholders := make([]string, len(groupIDs))
+	args := make([]interface{}, 0, len(groupIDs)+1)
+	args = append(args, environmentID)
+	for i, id := range groupIDs {
+		placeholders[i] = fmt.Sprintf("$%d", i+2)
+		args = append(args, id)
+	}
+	query := fmt.Sprintf(`SELECT
+    holdout_group_id, environment_id, transition, reason, scheduled_at,
+    first_failed_at, last_failed_at, failure_count, start_missed
+FROM holdout_group_scheduled_transition_failure
+WHERE environment_id = $1 AND holdout_group_id IN (%s)`, strings.Join(placeholders, ", "))
+	rows, err := s.qe.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var failures []*domain.ScheduledTransitionFailure
+	for rows.Next() {
+		failure := &domain.ScheduledTransitionFailure{}
+		var transition, reason int32
+		if err := rows.Scan(
+			&failure.HoldoutGroupID,
+			&failure.EnvironmentID,
+			&transition,
+			&reason,
+			&failure.ScheduledAt,
+			&failure.FirstFailedAt,
+			&failure.LastFailedAt,
+			&failure.Count,
+			&failure.StartMissed,
+		); err != nil {
+			return nil, err
+		}
+		failure.Transition = domain.ScheduledTransition(transition)
+		failure.Reason = domain.ScheduledTransitionFailureReason(reason)
+		failures = append(failures, failure)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return failures, nil
 }
 
 func (s *holdoutStorage) ListLiveFeatureTargets(

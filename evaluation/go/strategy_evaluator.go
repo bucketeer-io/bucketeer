@@ -47,26 +47,16 @@ func (e *strategyEvaluator) rollout(
 	strategy *feature.RolloutStrategy,
 	featureID, userID, samplingSeed string,
 ) (string, error) {
-	b := bucketeer{}
-
-	if strategy.GetAudience() != nil {
-		audience := strategy.GetAudience()
-		if audience.GetPercentage() > 0 && audience.GetPercentage() < 100 {
-			// Use different hash input for traffic control to ensure independence from A/B split
-			trafficInput := fmt.Sprintf("traffic-%s-%s-%s", featureID, userID, samplingSeed)
-			trafficBucket := b.bucket(trafficInput)
-			trafficThreshold := float64(audience.GetPercentage()) / 100.0
-
-			// If user is not in experiment traffic, return default variation
-			if trafficBucket >= trafficThreshold {
-				if audience.GetDefaultVariation() == "" {
-					return "", ErrVariationNotFound
-				}
-				return audience.GetDefaultVariation(), nil
-			}
+	// A user outside the audience is served the default variation of the audience
+	if !IsInAudience(strategy, featureID, userID, samplingSeed) {
+		defaultVariation := strategy.GetAudience().GetDefaultVariation()
+		if defaultVariation == "" {
+			return "", ErrVariationNotFound
 		}
+		return defaultVariation, nil
 	}
 
+	b := bucketeer{}
 	bucket := b.bucket(fmt.Sprintf("%s-%s-%s", featureID, userID, samplingSeed))
 	// Iterate through the variant and increment the threshold by the percentage of each variant.
 	// return the first variant where the bucket is smaller than the threshold.
@@ -78,4 +68,35 @@ func (e *strategyEvaluator) rollout(
 		}
 	}
 	return "", ErrVariationNotFound
+}
+
+// IsInAudience reports whether the user is in the audience of the rollout
+// strategy: the share of the users, audience.percentage, that the rollout
+// splits between its variations. A user outside it is served
+// audience.default_variation.
+//
+// The audience is a gate only when its percentage is between 1 and 99. A
+// strategy without an audience, or with a percentage of 0 or of 100 or more,
+// has every user in it.
+//
+// The user is placed by the hash of "traffic-{featureID}-{userID}-{samplingSeed}".
+// That input differs from the one that splits the users between the
+// variations, so the two do not depend on each other.
+//
+// This is the one implementation of the gate. The evaluator serves by it, and
+// anything that has to find again which users a rollout put in its audience
+// must call it with the feature ID, the user ID and the sampling seed the
+// evaluation had.
+func IsInAudience(
+	strategy *feature.RolloutStrategy,
+	featureID, userID, samplingSeed string,
+) bool {
+	percentage := strategy.GetAudience().GetPercentage()
+	if percentage <= 0 || percentage >= 100 {
+		return true
+	}
+	b := bucketeer{}
+	trafficBucket := b.bucket(fmt.Sprintf("traffic-%s-%s-%s", featureID, userID, samplingSeed))
+	trafficThreshold := float64(percentage) / 100.0
+	return trafficBucket < trafficThreshold
 }

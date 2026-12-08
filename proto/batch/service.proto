@@ -52,6 +52,9 @@ enum BatchJob {
   HoldoutGroupStatusUpdater = 23;
   // Refreshes the per-environment live holdout group used by evaluation.
   HoldoutGroupCacher = 24;
+  // Deletes the users copied for a SEGMENT holdout group once the group has
+  // been stopped for the retention period.
+  HoldoutSegmentSnapshotDeleter = 25;
 }
 
 message BatchJobRequest {

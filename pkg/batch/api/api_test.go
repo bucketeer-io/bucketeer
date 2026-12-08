@@ -50,6 +50,7 @@ import (
 	featureclientmock "github.com/bucketeer-io/bucketeer/v2/pkg/feature/client/mock"
 	featuredomain "github.com/bucketeer-io/bucketeer/v2/pkg/feature/domain"
 	featurestoragemock "github.com/bucketeer-io/bucketeer/v2/pkg/feature/storage/v2/mock"
+	holdoutstoragemock "github.com/bucketeer-io/bucketeer/v2/pkg/holdout/storage/v2/mock"
 	insightsstoragemock "github.com/bucketeer-io/bucketeer/v2/pkg/insights/storage/v2/mock"
 	"github.com/bucketeer-io/bucketeer/v2/pkg/log"
 	opsexecutor "github.com/bucketeer-io/bucketeer/v2/pkg/opsevent/batch/executor/mock"
@@ -858,6 +859,10 @@ func newBatchService(t *testing.T,
 			environmentMockClient,
 			nil,
 			nil,
+			jobs.WithLogger(logger),
+		),
+		holdoutjob.NewHoldoutSegmentSnapshotDeleter(
+			holdoutstoragemock.NewMockHoldoutStorage(mockController),
 			jobs.WithLogger(logger),
 		),
 		logger,

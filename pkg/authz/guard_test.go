@@ -169,7 +169,7 @@ func TestEnvironmentsInOrganization(t *testing.T) {
 			req: &accountproto.CreateAccountV2Request{
 				OrganizationId: "org-1", Email: "new@example.com", EnvironmentRoles: environmentRoles("env-1"),
 			},
-			expectedErr: status.Error(codes.Internal, "authz: authz: invalid rule: EnvironmentsInOrganization needs Lookups"),
+			expectedErr: ErrInternal,
 		},
 	}
 	for _, p := range patterns {
@@ -183,7 +183,7 @@ func TestEnvironmentsInOrganization(t *testing.T) {
 				"root@example.com": true,
 			}}, opts...)
 			_, err := authorizer.Authorize(context.Background(), p.caller, p.method, p.req)
-			assert.Equal(t, p.expectedErr, err)
+			assert.ErrorIs(t, err, p.expectedErr)
 		})
 	}
 }

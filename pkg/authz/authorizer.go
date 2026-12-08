@@ -17,7 +17,6 @@ package authz
 import (
 	"context"
 	"errors"
-	"fmt"
 
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -39,6 +38,27 @@ var (
 	// scope field the request does not have.
 	ErrRule = errors.New("authz: invalid rule")
 )
+
+// denial is ErrPermissionDenied with the permission the caller lacked and the
+// scope it was checked in, for the logs; the client sees ErrPermissionDenied.
+type denial struct {
+	permission Permission
+	scope      ScopeID
+}
+
+func (d *denial) Error() string              { return ErrPermissionDenied.Error() }
+func (d *denial) GRPCStatus() *status.Status { return status.Convert(ErrPermissionDenied) }
+func (d *denial) Is(target error) bool       { return target == ErrPermissionDenied }
+
+// internalError is ErrInternal with its cause, for the logs; the client sees ErrInternal.
+type internalError struct {
+	cause error
+}
+
+func (e *internalError) Error() string              { return ErrInternal.Error() + ": " + e.cause.Error() }
+func (e *internalError) GRPCStatus() *status.Status { return status.Convert(ErrInternal) }
+func (e *internalError) Is(target error) bool       { return target == ErrInternal }
+func (e *internalError) Unwrap() error              { return e.cause }
 
 // Rules is Table 2: the requirement of every RPC, keyed by full method name
 // ("/bucketeer.feature.FeatureService/UpdateFeature").
@@ -210,7 +230,7 @@ func (a *Authorizer) check(ctx context.Context, access *Access, n need, scope Sc
 		}
 	}
 	if !granted(account.AccountV2, scope, n.permission) {
-		return nil, ErrPermissionDenied
+		return nil, &denial{permission: n.permission, scope: scope}
 	}
 	return account, nil
 }
@@ -231,7 +251,7 @@ func statusOf(err error) error {
 	if _, ok := status.FromError(err); ok {
 		return err
 	}
-	return status.Error(codes.Internal, fmt.Sprintf("authz: %v", err))
+	return &internalError{cause: err}
 }
 
 // editorOf names the editor from the account of the scope checked, or from
@@ -294,13 +314,13 @@ func (c *accountCache) systemAdmin(ctx context.Context, email string) (*Account,
 }
 
 // active maps a loader result to an active account, ErrUnauthenticated for
-// a missing or disabled one, or ErrInternal.
+// a missing or disabled one, or ErrInternal with the loader's error as the cause.
 func active(account *accountproto.AccountV2, err error) (*Account, error) {
 	if err != nil {
 		if status.Code(err) == codes.NotFound {
 			return nil, ErrUnauthenticated
 		}
-		return nil, ErrInternal
+		return nil, &internalError{cause: err}
 	}
 	if account == nil || account.Disabled {
 		return nil, ErrUnauthenticated
