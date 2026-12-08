@@ -83,6 +83,9 @@ cronjob:
     - name: holdout-group-status-updater
       jobId: HoldoutGroupStatusUpdater
       schedule: "* * * * *"
+    - name: holdout-segment-snapshot-deleter
+      jobId: HoldoutSegmentSnapshotDeleter
+      schedule: "15 3 * * *"
     - name: experiment-running-watcher
       jobId: ExperimentRunningWatcher
       schedule: "0 1 * * *"

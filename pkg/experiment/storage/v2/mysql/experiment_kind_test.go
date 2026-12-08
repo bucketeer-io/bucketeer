@@ -34,8 +34,8 @@ import (
 // experimentColumnPattern matches a column of the experiment table in a select list.
 var experimentColumnPattern = regexp.MustCompile(`(?m)^\s+ex\.(\w+),$`)
 
-// The position of kind in the select list and in Scan must agree,
-// because Scan reads the columns by position.
+// The positions of kind and enrollment in the select list and in Scan must
+// agree, because Scan reads the columns by position.
 func TestExperimentSelectColumnOrder(t *testing.T) {
 	t.Parallel()
 	for name, query := range map[string]string{
@@ -47,8 +47,8 @@ func TestExperimentSelectColumnOrder(t *testing.T) {
 		for _, m := range matches {
 			columns = append(columns, m[1])
 		}
-		require.Len(t, columns, 20, name)
-		assert.Equal(t, []string{"maintainer", "status", "kind"}, columns[17:], name)
+		require.Len(t, columns, 21, name)
+		assert.Equal(t, []string{"maintainer", "status", "kind", "enrollment"}, columns[17:], name)
 	}
 }
 
@@ -62,7 +62,7 @@ func TestCreateExperimentStoresKind(t *testing.T) {
 	))
 	// The first three fields are "INSERT INTO experiment".
 	columns = columns[3:]
-	require.Equal(t, "kind", columns[len(columns)-1])
+	require.Equal(t, []string{"kind", "enrollment"}, columns[len(columns)-2:])
 
 	for _, kind := range []proto.Experiment_Kind{
 		proto.Experiment_KIND_EXPERIMENT,
@@ -72,9 +72,9 @@ func TestCreateExperimentStoresKind(t *testing.T) {
 		storage.qe.(*mock.MockQueryExecer).EXPECT().ExecContext(
 			gomock.Any(), insertExperimentSQL, gomock.Any(),
 		).DoAndReturn(func(_ context.Context, _ string, args ...interface{}) (mysql.Result, error) {
-			// One argument for each column, and kind is the last one.
+			// One argument for each column, and kind is the one before the last.
 			require.Len(t, args, len(columns))
-			assert.Equal(t, int32(kind), args[len(args)-1])
+			assert.Equal(t, int32(kind), args[len(args)-2])
 			return nil, nil
 		})
 		err := storage.CreateExperiment(
@@ -95,7 +95,7 @@ func TestGetExperimentReadsKind(t *testing.T) {
 	row := mock.NewMockRow(mockController)
 	row.EXPECT().Scan(gomock.Any()).DoAndReturn(func(dest ...interface{}) error {
 		// The destinations follow the select list: status is the 19th and kind the 20th.
-		require.Len(t, dest, 21)
+		require.Len(t, dest, 22)
 		*dest[18].(*int32) = int32(proto.Experiment_STOPPED)
 		*dest[19].(*int32) = int32(proto.Experiment_HOLDOUT)
 		return nil
@@ -123,7 +123,7 @@ func TestListExperimentsReadsKind(t *testing.T) {
 		rows.EXPECT().Next().Return(false),
 	)
 	rows.EXPECT().Scan(gomock.Any()).DoAndReturn(func(dest ...interface{}) error {
-		require.Len(t, dest, 21)
+		require.Len(t, dest, 22)
 		*dest[18].(*int32) = int32(proto.Experiment_RUNNING)
 		*dest[19].(*int32) = int32(proto.Experiment_HOLDOUT)
 		return nil

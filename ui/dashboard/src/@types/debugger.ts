@@ -20,6 +20,8 @@ export interface Evaluation {
 export interface EvaluationReason {
   type: ReasonType;
   ruleId: string;
+  // The group that holds the user out. Set for the HOLDOUT reason only.
+  holdoutGroupId?: string;
 }
 
 export type ReasonType =
@@ -29,6 +31,7 @@ export type ReasonType =
   | 'CLIENT'
   | 'OFF_VARIATION'
   | 'PREREQUISITE'
+  | 'HOLDOUT'
   | 'ERROR_NO_EVALUATIONS'
   | 'ERROR_FLAG_NOT_FOUND'
   | 'ERROR_WRONG_TYPE'

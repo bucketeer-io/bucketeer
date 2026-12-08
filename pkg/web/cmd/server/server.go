@@ -75,6 +75,7 @@ import (
 	eventcounterpostgres "github.com/bucketeer-io/bucketeer/v2/pkg/eventcounter/storage/v2/operational_database/postgres"
 	experimentapi "github.com/bucketeer-io/bucketeer/v2/pkg/experiment/api"
 	experimentclient "github.com/bucketeer-io/bucketeer/v2/pkg/experiment/client"
+	experimentstopper "github.com/bucketeer-io/bucketeer/v2/pkg/experiment/stopper"
 	v2exs "github.com/bucketeer-io/bucketeer/v2/pkg/experiment/storage/v2"
 	experimentmysql "github.com/bucketeer-io/bucketeer/v2/pkg/experiment/storage/v2/mysql"
 	experimentpostgres "github.com/bucketeer-io/bucketeer/v2/pkg/experiment/storage/v2/postgres"
@@ -245,6 +246,7 @@ type server struct {
 	codeReferenceService                    *string
 	accessTokenTTL                          *time.Duration
 	refreshTokenTTL                         *time.Duration
+	maxSignInAge                            *time.Duration
 	emailFilter                             *string
 	oauthConfigPath                         *string
 	oauthPublicKeyPath                      *string
@@ -328,11 +330,11 @@ func RegisterCommand(r cli.CommandRegistry, p cli.ParentCommand) cli.Command {
 			"Is demo site enabled").Default("false").Bool(),
 		operationalDatabaseType: cmd.Flag("storage-type", "Operational database type (mysql, postgres).").
 			Default("mysql").String(),
-		mysqlUser:      cmd.Flag("mysql-user", "MySQL user.").Required().String(),
-		mysqlPass:      cmd.Flag("mysql-pass", "MySQL password.").Required().String(),
-		mysqlHost:      cmd.Flag("mysql-host", "MySQL host.").Required().String(),
-		mysqlPort:      cmd.Flag("mysql-port", "MySQL port.").Required().Int(),
-		mysqlDBName:    cmd.Flag("mysql-db-name", "MySQL database name.").Required().String(),
+		mysqlUser:      cmd.Flag("mysql-user", "MySQL user. Required when storage-type=mysql.").String(),
+		mysqlPass:      cmd.Flag("mysql-pass", "MySQL password.").String(),
+		mysqlHost:      cmd.Flag("mysql-host", "MySQL host. Required when storage-type=mysql.").String(),
+		mysqlPort:      cmd.Flag("mysql-port", "MySQL port. Required when storage-type=mysql.").Int(),
+		mysqlDBName:    cmd.Flag("mysql-db-name", "MySQL database name. Required when storage-type=mysql.").String(),
 		postgresUser:   cmd.Flag("postgres-user", "PostgreSQL user.").String(),
 		postgresPass:   cmd.Flag("postgres-pass", "PostgreSQL password.").String(),
 		postgresHost:   cmd.Flag("postgres-host", "PostgreSQL host.").String(),
@@ -576,6 +578,10 @@ func RegisterCommand(r cli.CommandRegistry, p cli.ParentCommand) cli.Command {
 			"refresh-token-ttl",
 			"TTL for refresh token.",
 		).Default("168h").Duration(),
+		maxSignInAge: cmd.Flag(
+			"max-sign-in-age",
+			"How long after signing in a session can still be refreshed.",
+		).Default("720h").Duration(),
 		emailFilter:     cmd.Flag("email-filter", "Regexp pattern for filtering email.").String(),
 		oauthConfigPath: cmd.Flag("oauth-config-path", "Path to oauth config.").Required().String(),
 		oauthPrivateKeyPath: cmd.Flag(
@@ -685,6 +691,7 @@ func RegisterCommand(r cli.CommandRegistry, p cli.ParentCommand) cli.Command {
 
 func (s *server) Run(ctx context.Context, metrics metrics.Metrics, logger *zap.Logger) error {
 	registerer := metrics.DefaultRegisterer()
+	authz.RegisterMetrics(registerer)
 
 	// dataWarehouse config
 	dataWarehouseConfig, err := s.readDataWarehouseConfig(logger)
@@ -750,12 +757,8 @@ func (s *server) Run(ctx context.Context, metrics metrics.Metrics, logger *zap.L
 		logger.Warn("Stored secrets are not encrypted at rest because encryption-type is none")
 	}
 
-	// TODO: postgres is in development and not fully supported yet.
 	var dbClient database.Client
-	mysqlClient, err := s.createMySQLClient(ctx, registerer, logger)
-	if err != nil {
-		return err
-	}
+	var mysqlClient mysql.Client
 	var pushStorage v2ps.PushStorage
 	var featureStorage v2fs.FeatureStorage
 	var segmentStorage v2fs.SegmentStorage
@@ -817,6 +820,13 @@ func (s *server) Run(ctx context.Context, metrics metrics.Metrics, logger *zap.L
 		scheduledFlagChangeStorage = featurepostgres.NewScheduledFlagChangeStorage(postgresClient)
 		holdoutStorage = holdoutpostgres.NewHoldoutStorage(postgresClient)
 	} else {
+		if *s.mysqlUser == "" || *s.mysqlHost == "" || *s.mysqlPort == 0 || *s.mysqlDBName == "" {
+			return fmt.Errorf("mysql-user, mysql-host, mysql-port, and mysql-db-name are required when storage-type=mysql")
+		}
+		mysqlClient, err = s.createMySQLClient(ctx, registerer, logger)
+		if err != nil {
+			return err
+		}
 		dbClient = database.NewMySQLStorageClient(mysqlClient)
 		pushStorage = v2ps.NewMySQLPushStorage(mysqlClient)
 		featureStorage = featuremysql.NewFeatureStorage(mysqlClient)
@@ -999,8 +1009,8 @@ func (s *server) Run(ctx context.Context, metrics metrics.Metrics, logger *zap.L
 		return err
 	}
 	// authz interceptor: enforced for the services whose handlers no longer check, shadow for the others.
-	authorizer := authz.New(authz.WebRules, authz.NewAccountLoader(accountClient),
-		authz.WithLookups(authz.NewLookups(environmentClient)))
+	authorizer := authz.New(authz.WebRules, authz.NewAccountLoader(accountStorage),
+		authz.WithLookups(authz.NewLookups(projectStorage)))
 	authzInterceptor := authz.NewInterceptor(authorizer, authz.EnforcedWebServices, logger,
 		authz.WithShadowSampleRate(*s.authzShadowSampleRate))
 	// authService
@@ -1069,6 +1079,10 @@ func (s *server) Run(ctx context.Context, metrics metrics.Metrics, logger *zap.L
 	)
 	go auditLogServer.Run()
 
+	// The auto ops service and the feature service stop the experiments of a
+	// flag that an auto operation or a flag trigger changed.
+	experimentstopper.RegisterMetrics(registerer)
+
 	// autoOpsService
 	autoOpsService := autoopsapi.NewAutoOpsService(
 		dbClient,
@@ -1076,6 +1090,7 @@ func (s *server) Run(ctx context.Context, metrics metrics.Metrics, logger *zap.L
 		prStorage,
 		opsCountStorage,
 		featureStorage,
+		experimentStorage,
 		featureClient,
 		experimentClient,
 		authClient,
@@ -1125,7 +1140,7 @@ func (s *server) Run(ctx context.Context, metrics metrics.Metrics, logger *zap.L
 	// (separate from mysqlClient / postgresClient) so the closer is non-nil
 	// for the MySQL/Postgres backends and must be closed on shutdown.
 	eventDWHStorage, dwhCloser, err := s.createDWHEventStorage(
-		ctx, dataWarehouseConfig, bigQueryQuerier, bigQueryDataSet, logger,
+		ctx, dataWarehouseConfig, bigQueryQuerier, bigQueryDataSet, registerer, logger,
 	)
 	if err != nil {
 		return err
@@ -1163,6 +1178,8 @@ func (s *server) Run(ctx context.Context, metrics metrics.Metrics, logger *zap.L
 		dbClient,
 		experimentStorage,
 		goalStorage,
+		featureStorage,
+		autoOpsStorage,
 		domainTopicPublisher,
 		experimentapi.WithLogger(logger),
 	)
@@ -1187,6 +1204,7 @@ func (s *server) Run(ctx context.Context, metrics metrics.Metrics, logger *zap.L
 		flagTriggerStorage,
 		scheduledFlagChangeStorage,
 		holdoutStorage,
+		experimentStorage,
 		accountClient,
 		experimentClient,
 		autoOpsClient,
@@ -1522,7 +1540,9 @@ func (s *server) Run(ctx context.Context, metrics metrics.Metrics, logger *zap.L
 
 		// Close clients
 		// These are fast cleanup operations that can run asynchronously.
-		go mysqlClient.Close()
+		if mysqlClient != nil {
+			go mysqlClient.Close()
+		}
 		if postgresClient != nil {
 			go postgresClient.Close()
 		}
@@ -1706,6 +1726,7 @@ func (s *server) createAuthService(
 		authapi.WithLogger(logger),
 		authapi.WithAccessTokenTTL(*s.accessTokenTTL),
 		authapi.WithRefreshTokenTTL(*s.refreshTokenTTL),
+		authapi.WithMaxSignInAge(*s.maxSignInAge),
 		authapi.WithDemoSiteEnabled(*s.isDemoSiteEnabled),
 		// Sign-in attempts share a bucket per targeted account, so the limit
 		// is deliberately tight. Token exchanges and rejected token refreshes
@@ -1798,6 +1819,7 @@ func (s *server) createFeatureService(
 	flagTriggerStorage v2fs.FlagTriggerStorage,
 	scheduledFlagChangeStorage v2fs.ScheduledFlagChangeStorage,
 	holdoutStorage v2hs.HoldoutStorage,
+	experimentStorage v2exs.ExperimentStorage,
 	accountClient accountclient.Client,
 	experimentClient experimentclient.Client,
 	autoOpsClient autoopsclient.Client,
@@ -1817,6 +1839,7 @@ func (s *server) createFeatureService(
 		flagTriggerStorage,
 		scheduledFlagChangeStorage,
 		holdoutStorage,
+		experimentStorage,
 		accountClient,
 		experimentClient,
 		autoOpsClient,
@@ -1949,13 +1972,14 @@ func (s *server) createDWHEventStorage(
 	config *DataWarehouseConfig,
 	bigQueryQuerier bqquerier.Client,
 	bigQueryDataSet string,
+	registerer metrics.Registerer,
 	logger *zap.Logger,
 ) (dwhdatabase.EventStorage, io.Closer, error) {
 	switch config.Type {
 	case "mysql":
 		clientCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 		defer cancel()
-		client, err := s.createDWHMySQLClient(clientCtx, config.MySQL, logger)
+		client, err := s.createDWHMySQLClient(clientCtx, config.MySQL, registerer, logger)
 		if err != nil {
 			logger.Error("Failed to create MySQL client for data warehouse",
 				zap.Error(err),
@@ -1988,6 +2012,7 @@ func (s *server) createDWHEventStorage(
 func (s *server) createDWHMySQLClient(
 	ctx context.Context,
 	config DataWarehouseMySQLConfig,
+	registerer metrics.Registerer,
 	logger *zap.Logger,
 ) (mysql.Client, error) {
 	user := config.User
@@ -2001,12 +2026,22 @@ func (s *server) createDWHMySQLClient(
 		host = *s.mysqlHost
 		port = *s.mysqlPort
 		database = *s.mysqlDBName
+		if host == "" || database == "" || user == "" {
+			return nil, fmt.Errorf(
+				"data warehouse useMainConnection needs the mysql-user, mysql-host, and mysql-db-name flags",
+			)
+		}
 	}
 	if host == "" || database == "" || user == "" {
 		return nil, fmt.Errorf("mysql host, database, and user are required for data warehouse connection")
 	}
 	if port == 0 {
 		port = 3306
+	}
+	opts := []mysql.Option{mysql.WithLogger(logger)}
+	// The operational MySQL client registers the shared MySQL metrics; register them here only without it.
+	if registerer != nil && *s.operationalDatabaseType == "postgres" {
+		opts = append(opts, mysql.WithMetrics(registerer))
 	}
 	client, err := mysql.NewClient(
 		ctx,
@@ -2015,7 +2050,7 @@ func (s *server) createDWHMySQLClient(
 		host,
 		port,
 		database,
-		mysql.WithLogger(logger),
+		opts...,
 	)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create data warehouse MySQL client: %w", err)
