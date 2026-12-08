@@ -89,13 +89,13 @@ func (s *experimentService) checkFeatureAcceptsExperiment(
 // until it ends, and returns the flag as it is under the lock. It must be the
 // first read of the transaction.
 //
-// The lock is what makes a check on the flag and the write of the experiment
-// one step. Creating or changing a schedule takes the same lock before it
+// The lock is what makes a check and the write of the experiment one step.
+// The period of the experiment is checked under it, and so are the schedules
+// of the flag. Creating or changing a schedule takes the same lock before it
 // looks at the experiments of the flag, and so does every write that changes
-// the flag. Of an experiment and a schedule that are written at the same
-// moment, the second one waits for the first to commit and then sees it.
-// Without the lock both could look before either had written, and both would
-// be accepted.
+// the flag. Of two such writes at the same moment, the second waits for the
+// first to commit and then sees it. Without the lock both could look before
+// either had written, and both would be accepted.
 //
 // It comes first because of what a transaction can see. A plain read can see
 // only what was committed before the first plain read of its transaction, so
@@ -155,21 +155,27 @@ func (s *experimentService) lockUnchangedFlag(
 
 // flagOfPeriodUpdate tells whether the transaction of the update has to lock
 // the flag of the experiment, and returns the ID of that flag. It does when
-// the request sets a period. UpdateExperiment calls it before its
-// transaction, because the transaction must lock the flag before it reads
-// anything, the experiment included: see lockFlag.
+// the update can move the period: the request sets a period, or it changes
+// the status to running, which sets the start time to now. A stop leaves the
+// period as it is and takes no lock.
 //
-// It answers from what never changes in an experiment. Whether the period
-// really moves, and whether that matters, is decided in the transaction, on
-// the experiment as it is under the lock: see checkScheduleOnPeriodChange.
+// UpdateExperiment calls it before its transaction, because the transaction
+// must lock the flag before it reads anything, the experiment included: see
+// lockFlag. The flag of an experiment never changes, so the ID read here is
+// the one the transaction locks. The experiment is read again under the lock.
+//
+// It answers from the request and from what never changes in an experiment.
+// Whether the period really moves is decided in the transaction, on the
+// experiment as it is under the lock.
 //
 // An experiment that does not exist, or that belongs to a holdout group,
-// needs no lock: the transaction rejects both.
+// needs no lock: the transaction rejects both. A holdout experiment has no
+// flag.
 func (s *experimentService) flagOfPeriodUpdate(
 	ctx context.Context,
 	req *proto.UpdateExperimentRequest,
 ) (featureID string, lock bool, err error) {
-	if req.StartAt == nil || req.StopAt == nil {
+	if !updateCanMovePeriod(req) {
 		return "", false, nil
 	}
 	current, err := s.experimentStorage.GetExperiment(ctx, req.Id, req.EnvironmentId)
@@ -193,21 +199,35 @@ func (s *experimentService) flagOfPeriodUpdate(
 	return current.FeatureId, true, nil
 }
 
+// updateCanMovePeriod reports whether the request can move the period. A
+// period set by the request can. So can a change of the status to running,
+// which sets the start time to now. A stop cannot.
+func updateCanMovePeriod(req *proto.UpdateExperimentRequest) bool {
+	if req.StartAt != nil && req.StopAt != nil {
+		return true
+	}
+	return req.Status != nil && req.Status.Status == proto.Experiment_RUNNING
+}
+
 // checkScheduleOnPeriodChange runs the schedule check again when the request
-// moves the period of an experiment that is still waiting or running, because
-// a schedule that was after the old stop time can be before the new one.
-// Only a period set by the request counts. A status change that moves the
-// start time, as when the experiment starts, is never rejected here.
+// sets a period and that period moves, for an experiment that is still
+// waiting or running. A schedule that was after the old stop time can be
+// before the new one.
 //
-// flagLocked is what flagOfPeriodUpdate answered. It is false when the
-// request sets no period, and the transaction then holds no lock.
+// A status change that moves the start time, as when the experiment starts,
+// is never rejected here. The transaction holds the lock of the flag then
+// too, for the period check, but a schedule must not keep an experiment from
+// starting.
+//
+// periodSet is true when the request sets a period. It is false when the
+// request only starts the experiment, and the schedules are not read.
 func (s *experimentService) checkScheduleOnPeriodChange(
 	ctx context.Context,
-	flagLocked bool,
+	periodSet bool,
 	current, updated *domain.Experiment,
 	environmentID string,
 ) error {
-	if !flagLocked {
+	if !periodSet {
 		return nil
 	}
 	if current.StartAt == updated.StartAt && current.StopAt == updated.StopAt {

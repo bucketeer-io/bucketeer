@@ -16,16 +16,13 @@ package api
 
 import (
 	"context"
-	"errors"
 
-	"go.uber.org/zap"
 	pb "google.golang.org/protobuf/proto"
 
 	"github.com/bucketeer-io/bucketeer/v2/pkg/api/api"
 	pkgErr "github.com/bucketeer-io/bucketeer/v2/pkg/error"
 	"github.com/bucketeer-io/bucketeer/v2/pkg/experiment/domain"
 	v2es "github.com/bucketeer-io/bucketeer/v2/pkg/experiment/storage/v2"
-	"github.com/bucketeer-io/bucketeer/v2/pkg/log"
 	proto "github.com/bucketeer-io/bucketeer/v2/proto/experiment"
 	featureproto "github.com/bucketeer-io/bucketeer/v2/proto/feature"
 )
@@ -75,8 +72,7 @@ var (
 )
 
 // bindEnrollmentTarget applies the enrollment target of a create request to
-// the new experiment, and checks that the period of the new experiment can
-// stand beside the other experiments of the flag.
+// the new experiment.
 //
 // With a target, the variations of the experiment become the ones the bound
 // strategy serves. The experiment counts only the users that strategy
@@ -85,13 +81,13 @@ var (
 // values, which waits for every arm to have a conversion, would never run.
 //
 // Without a target the experiment gets no enrollment, keeps every variation
-// of the flag and counts every evaluation of the flag version. The period is
-// checked for it all the same, because another experiment of the flag may
-// have an enrollment.
+// of the flag and counts every evaluation of the flag version.
 //
-// The error it returns is the one to return to the caller.
-func (s *experimentService) bindEnrollmentTarget(
-	ctx context.Context,
+// The period is not checked here. It is checked in the transaction that
+// inserts the experiment, under the lock of the flag, because another
+// experiment of the flag may have an enrollment. The error it returns is the
+// one to return to the caller.
+func bindEnrollmentTarget(
 	experiment *domain.Experiment,
 	feature *featureproto.Feature,
 	req *proto.CreateExperimentRequest,
@@ -104,20 +100,6 @@ func (s *experimentService) bindEnrollmentTarget(
 		experiment.Enrollment = enrollment
 		experiment.Variations = servedVariations(feature, enrollment.RolloutStrategy)
 	}
-	if err := s.checkExperimentPeriodOverlap(ctx, experiment.Experiment, req.EnvironmentId); err != nil {
-		if errors.Is(err, statusExperimentPeriodOverlap.Err()) {
-			return err
-		}
-		s.logger.Error(
-			"Failed to list the experiments of the feature flag",
-			log.FieldsFromIncomingContext(ctx).AddFields(
-				zap.Error(err),
-				zap.String("environmentId", req.EnvironmentId),
-				zap.String("featureId", experiment.FeatureId),
-			)...,
-		)
-		return api.NewGRPCStatus(err).Err()
-	}
 	return nil
 }
 
@@ -125,7 +107,10 @@ func (s *experimentService) bindEnrollmentTarget(
 // against the other experiments of the flag. It does nothing when the update
 // leaves the period as it was.
 //
-// Starting an experiment by hand changes its period: it starts now.
+// Starting an experiment by hand changes its period: it starts now. The
+// caller holds the lock of the flag then and passes the connection of the
+// transaction, so the check sees an experiment written while this one waited
+// for the lock.
 func (s *experimentService) checkExperimentPeriodChange(
 	ctx context.Context,
 	current, updated *domain.Experiment,
@@ -141,6 +126,10 @@ func (s *experimentService) checkExperimentPeriodChange(
 // another experiment of the flag that is not finished has a period that
 // overlaps the period of the experiment, and one of the two has an
 // enrollment.
+//
+// It runs on the connection of the transaction that writes the experiment,
+// after the row of the flag is locked. Which experiments are compared is the
+// waiting and running experiments of the flag.
 //
 // The rows of an evaluation carry the flag version and no experiment ID. An
 // experiment with an enrollment counts the rows of its window, so the rows of

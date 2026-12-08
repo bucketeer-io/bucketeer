@@ -207,14 +207,20 @@ func (s *experimentService) CreateExperiment(
 		)
 		return nil, api.NewGRPCStatus(err).Err()
 	}
-	if err := s.bindEnrollmentTarget(ctx, experiment, getFeatureResp.Feature, req); err != nil {
+	if err := bindEnrollmentTarget(experiment, getFeatureResp.Feature, req); err != nil {
 		return nil, err
 	}
 	var event *eventproto.Event
 	err = s.dbClient.RunInTransactionV2(ctx, func(ctxWithTx context.Context) error {
+		// The lock is the first read. On MySQL a transaction that read before
+		// it waited for the lock would not see what the other one committed,
+		// so the version and the period are both checked after it is held.
 		if err := s.lockUnchangedFlag(
 			ctxWithTx, experiment.FeatureId, req.EnvironmentId, experiment.FeatureVersion,
 		); err != nil {
+			return err
+		}
+		if err := s.checkExperimentPeriodOverlap(ctxWithTx, experiment.Experiment, req.EnvironmentId); err != nil {
 			return err
 		}
 		if err := s.checkNoScheduleBeforeStop(
@@ -273,6 +279,9 @@ func (s *experimentService) CreateExperiment(
 		}
 		if errors.Is(err, statusScheduleBeforeExperimentStop.Err()) {
 			return nil, statusScheduleBeforeExperimentStop.Err()
+		}
+		if errors.Is(err, statusExperimentPeriodOverlap.Err()) {
+			return nil, statusExperimentPeriodOverlap.Err()
 		}
 		if errors.Is(err, statusFeatureChanged.Err()) {
 			return nil, statusFeatureChanged.Err()
@@ -357,6 +366,10 @@ func (s *experimentService) UpdateExperiment(
 	var experimentPb *proto.Experiment
 	var event *eventproto.Event
 	err = s.dbClient.RunInTransactionV2(ctx, func(ctxWithTx context.Context) error {
+		// The flag is locked before anything else is read when the update can
+		// move the period: a period set by the request, or a start, which
+		// sets the start time to now. A stop does not, and neither does an
+		// experiment of a holdout group, which has no flag.
 		if lockFlag {
 			if _, err := s.lockFlag(ctxWithTx, flagID, req.EnvironmentId); err != nil {
 				return err
@@ -390,7 +403,7 @@ func (s *experimentService) UpdateExperiment(
 			return err
 		}
 		if err := s.checkScheduleOnPeriodChange(
-			ctxWithTx, lockFlag, experiment, updated, req.EnvironmentId,
+			ctxWithTx, req.StartAt != nil && req.StopAt != nil, experiment, updated, req.EnvironmentId,
 		); err != nil {
 			return err
 		}
