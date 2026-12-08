@@ -55,6 +55,11 @@ type ExperimentStorage interface {
 	CreateExperiment(ctx context.Context, e *domain.Experiment, environmentId string) error
 	UpdateExperiment(ctx context.Context, e *domain.Experiment, environmentId string) error
 	GetExperiment(ctx context.Context, id, environmentId string) (*domain.Experiment, error)
+	// GetExperimentForUpdate locks the experiment row, then reads it, so that
+	// the writers of an experiment serialize on it: the second one reads what
+	// the first one committed, and not what was there before. Call it in a
+	// transaction, before any read that does not lock.
+	GetExperimentForUpdate(ctx context.Context, id, environmentId string) (*domain.Experiment, error)
 	ListExperiments(
 		ctx context.Context,
 		params ListExperimentsParams,
