@@ -1,4 +1,4 @@
-TAG := v1.34.1
+TAG := v1.40.2
 
 .PHONY: docker-build
 docker-build:

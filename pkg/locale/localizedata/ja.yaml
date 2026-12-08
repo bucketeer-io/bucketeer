@@ -77,6 +77,7 @@ Team: "チーム"
 ScheduledFlagChange: "スケジュールフラグ変更"
 HoldoutGroup: "ホールドアウトグループ"
 HoldoutGroupAnalysis: "ホールドアウトグループの分析"
+HoldoutGroupCoverageEntry: "ホールドアウトグループのカバレッジレポートの項目"
 
 # Error sentences
 RequiredField: "{{ .Field_1 }}は必須です"
@@ -152,6 +153,8 @@ Cancelled: "{{ .Field_1 }}がキャンセルされました"
 Failed: "{{ .Field_1 }}が失敗しました"
 Skipped: "{{ .Field_1 }}がスキップされました"
 AppliedNow: "{{ .Field_1 }}が即時適用されました"
+Dismissed: "{{ .Field_1 }}が却下されました"
+Restored: "{{ .Field_1 }}が復元されました"
 
 #############################
 # Subscription Notifications

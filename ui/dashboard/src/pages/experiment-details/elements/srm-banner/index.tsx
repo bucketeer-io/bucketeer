@@ -1,80 +1,11 @@
 import { useMemo, useState } from 'react';
 import { useTranslation } from 'i18n';
 import { Experiment, SrmResult, SrmStatus } from '@types';
+import { getSrmSkipReason, isHoldoutExperiment } from 'utils/experiment-result';
 import { cn } from 'utils/style';
 import { IconAlert, IconChevronDown, IconInfoFilled } from '@icons';
 import Icon from 'components/icon';
 import SrmVariationsTable from './srm-variations-table';
-
-// Canonical skip-reason prefixes emitted by the backend SRM pipeline.
-// Reasons live in two files:
-//   - pkg/experimentcalculator/experimentcalc/srm.go            (errSRM*)
-//   - pkg/experimentcalculator/experimentcalc/experiment_calculator.go
-//     (no-goal-results / feature-fetch-failed pre-checks)
-// Most entries match the full canonical string so the localized text is
-// shown verbatim. Only `insufficient-samples` and `small-expected-cell`
-// append a genuinely dynamic numeric suffix (e.g. "... (got 37, need >=
-// 100)"); for those the prefix matches only the canonical part and the
-// suffix is appended verbatim. When extending this list, mirror the
-// matching strategy to whichever style the backend emits.
-const SKIP_REASON_KEYS: { prefix: string; key: string }[] = [
-  {
-    prefix: 'feature definition not available',
-    key: 'table:results.srm.reason.feature-missing'
-  },
-  {
-    prefix: 'could not fetch feature definition',
-    key: 'table:results.srm.reason.feature-fetch-failed'
-  },
-  {
-    prefix: 'no goal results available to derive observed traffic split',
-    key: 'table:results.srm.reason.no-goal-results'
-  },
-  {
-    prefix: 'feature has no default strategy',
-    key: 'table:results.srm.reason.no-default-strategy'
-  },
-  {
-    // Full canonical string (including the fixed parenthetical) — the
-    // backend's errSRM* strings carry these clarifiers as static text,
-    // not as dynamic context. Matching only the leading portion would
-    // leave the clarifier dangling in English after the localized
-    // translation, producing mixed-language output. Only the
-    // *insufficient-samples* and *small-expected-cell* skip reasons
-    // append genuinely dynamic numeric context — they keep prefix-only
-    // matches below.
-    prefix:
-      'feature default strategy is not a rollout (no per-variation weights to test against)',
-    key: 'table:results.srm.reason.not-rollout-strategy'
-  },
-  {
-    prefix: 'feature rollout strategy has no variations',
-    key: 'table:results.srm.reason.no-rollout-variations'
-  },
-  {
-    prefix: 'all rollout weights are zero',
-    key: 'table:results.srm.reason.all-zero-weights'
-  },
-  {
-    prefix:
-      'audience default_variation is not one of the rollout variations (cannot compute expected split)',
-    key: 'table:results.srm.reason.audience-default-not-in-rollout'
-  },
-  {
-    prefix:
-      'total observed users below the minimum required for a reliable chi-square test',
-    key: 'table:results.srm.reason.insufficient-samples'
-  },
-  {
-    prefix:
-      'smallest expected per-variation count below the chi-square reliability floor',
-    key: 'table:results.srm.reason.small-expected-cell'
-  },
-  {
-    prefix: 'fewer than 2 variations with positive expected user counts',
-    key: 'table:results.srm.reason.too-few-cells'
-  }
-];
 
 const formatPValue = (p: number) => {
   if (!Number.isFinite(p) || p <= 0) return '0';
@@ -95,13 +26,14 @@ const SrmBanner = ({
 
   const localizedSkipReason = useMemo(() => {
     if (!srmResult?.skipReason) return '';
-    const match = SKIP_REASON_KEYS.find(({ prefix }) =>
-      srmResult.skipReason.startsWith(prefix)
-    );
-    if (!match) return srmResult.skipReason;
-    const suffix = srmResult.skipReason.slice(match.prefix.length);
-    return `${t(match.key)}${suffix}`;
+    const { key, suffix } = getSrmSkipReason(srmResult.skipReason);
+    return key ? `${t(key)}${suffix}` : suffix;
   }, [srmResult?.skipReason, t]);
+
+  // The expected split of the internal experiment of a holdout group is not
+  // a rollout: its two variations are expected to have the same number of
+  // users, so a mismatch is described in those terms.
+  const isHoldout = isHoldoutExperiment(experiment);
 
   if (!srmResult || srmResult.status === SrmStatus.Unknown) {
     return null;
@@ -131,12 +63,22 @@ const SrmBanner = ({
           </div>
           <p className="typo-para-small text-gray-700 pl-7">
             {chiSquareFired
-              ? t('table:results.srm.mismatch-desc', {
-                  pValue: formatPValue(srmResult.pValue),
-                  threshold: formatPValue(srmResult.threshold)
-                })
+              ? t(
+                  isHoldout
+                    ? 'table:results.holdout.srm.mismatch-desc'
+                    : 'table:results.srm.mismatch-desc',
+                  {
+                    pValue: formatPValue(srmResult.pValue),
+                    threshold: formatPValue(srmResult.threshold)
+                  }
+                )
               : t('table:results.srm.mismatch-desc-leak')}
           </p>
+          {isHoldout && chiSquareFired && (
+            <p className="typo-para-small text-gray-700 pl-7">
+              {t('table:results.holdout.srm.mismatch-cause')}
+            </p>
+          )}
           <button
             type="button"
             onClick={() => setIsDetailsOpen(prev => !prev)}
@@ -165,6 +107,7 @@ const SrmBanner = ({
             <SrmVariationsTable
               variations={srmResult.variations}
               experimentVariations={experiment.variations}
+              isHoldout={isHoldout}
             />
           </div>
         )}
@@ -217,6 +160,7 @@ const SrmBanner = ({
             <SrmVariationsTable
               variations={srmResult.variations}
               experimentVariations={experiment.variations}
+              isHoldout={isHoldout}
             />
           </div>
         </div>

@@ -210,7 +210,21 @@
         "audience-default-not-in-rollout": "audience default variation is not one of the rollout variations (cannot compute expected allocation)",
         "insufficient-samples": "total observed users below the minimum required for a reliable chi-square test",
         "small-expected-cell": "smallest expected variation count is below the minimum threshold for a reliable chi-square test",
-        "too-few-cells": "the rollout is sending all traffic to a single variation, so there is no split to test"
+        "too-few-cells": "the rollout is sending all traffic to a single variation, so there is no split to test",
+        "holdout-group-missing": "holdout group not available",
+        "holdout-group-fetch-failed": "could not fetch the holdout group",
+        "holdout-not-hash": "the holdout group holds out a user segment, so there is no expected split to test against"
+      }
+    },
+    "holdout": {
+      "evaluation-user-tooltip": "The number of unique users of this variation who evaluated at least one target flag of the holdout group in the period the result covers. A user is counted once, whatever the number of flags and of evaluations.",
+      "no-goal-events": "No goal event of this goal has been counted yet. The users of each variation are shown below.",
+      "status-safe": "Enough evidence",
+      "srm": {
+        "mismatch-desc": "The held-out users and the users they are compared with are expected to be equal in number, and the observed numbers differ significantly (chi-square p = {{pValue}}, threshold = {{threshold}}). Inspect the per-variation breakdown.",
+        "mismatch-cause": "A known cause: a target flag is evaluated by the Android, iOS or Flutter SDK. These SDKs hold the user out but do not report the reason HOLDOUT, so their held-out users are not counted, while their users in the comparison range are. The result is then not valid.",
+        "expected-users-tooltip": "Half of the observed users: the held-out range and the comparison range of the group have the same size.",
+        "expected-weight-tooltip": "The held-out range and the comparison range of the group have the same size, so each variation is expected to have 50% of the users, whatever the percentage of the group."
       }
     }
   },
@@ -231,6 +245,18 @@
     "code-references": "Code Refs",
     "experiments": "Experiments",
     "history": "History",
+    "environment-switcher": {
+      "title": "Switch environment",
+      "on": "ON",
+      "off": "OFF",
+      "more": "More",
+      "flag-on": "The flag is ON in this environment.",
+      "flag-off": "The flag is OFF in this environment.",
+      "flag-archived": "The flag is archived in this environment.",
+      "no-other-environment": "This flag hasn't been created in any other environment.",
+      "not-available": "This flag is not available in any other environment.",
+      "load-failed": "The other environments of this flag could not be loaded."
+    },
     "when-targeting": "When targeting is {{state}}",
     "serve": "Serve",
     "add-rule": "Add Rule",
@@ -268,6 +294,11 @@
   "audit-log-title": "<b>{{username}}</b> {{action}} the {{entityType}} <highlight>{{entityName}}</highlight>",
   "no-data-change": "No data change",
   "audit-log-title-no-entity": "<b>{{username}}</b> {{action}} a {{entityType}}",
+  "audit-log-title-holdout-feature-added": "<b>{{username}}</b> added a target flag to the {{entityType}} <highlight>{{entityName}}</highlight>",
+  "audit-log-title-holdout-feature-removed": "<b>{{username}}</b> removed a target flag from the {{entityType}} <highlight>{{entityName}}</highlight>",
+  "audit-log-title-holdout-analysis-started": "<b>{{username}}</b> started the analysis period of the {{entityType}} <highlight>{{entityName}}</highlight>",
+  "audit-log-title-holdout-coverage-entry-dismissed": "<b>{{username}}</b> dismissed the coverage report entry <highlight>{{entityName}}</highlight> of a {{entityType}}",
+  "audit-log-title-holdout-coverage-entry-restored": "<b>{{username}}</b> restored the coverage report entry <highlight>{{entityName}}</highlight> of a {{entityType}}",
   "copy-entry-link": "Copy entry details link",
   "show-entry": "Show entry details",
   "reason": "Reason",
