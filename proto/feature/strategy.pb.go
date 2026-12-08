@@ -132,9 +132,9 @@ type Audience struct {
 	sizeCache     protoimpl.SizeCache
 	unknownFields protoimpl.UnknownFields
 
-	// Percentage of traffic to include in experiment (0-100)
+	// Percentage of traffic included in the rollout (0-100)
 	Percentage int32 `protobuf:"varint,1,opt,name=percentage,proto3" json:"percentage"`
-	// Variation to serve to users not in experiment
+	// Variation served to users not included in the rollout
 	DefaultVariation string `protobuf:"bytes,2,opt,name=default_variation,json=defaultVariation,proto3" json:"default_variation"`
 }
 
