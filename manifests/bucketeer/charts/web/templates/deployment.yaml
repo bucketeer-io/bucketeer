@@ -21,6 +21,7 @@ spec:
       annotations:
         checksum/config: {{ include (print $.Template.BasePath "/envoy-configmap.yaml") . | sha256sum }}
         checksum/db-credentials: {{ include (print $.Template.BasePath "/db-credentials-secret.yaml") . | sha256sum }}
+        checksum/env-js: {{ include (print $.Template.BasePath "/env-js-configmap.yaml") . | sha256sum }}
     spec:
       terminationGracePeriodSeconds: {{ .Values.terminationGracePeriodSeconds | default 30 }}
       {{- with .Values.global.image.imagePullSecrets }}
@@ -316,6 +317,8 @@ spec:
               value: "{{ .Values.env.accessTokenTTL }}"
             - name: BUCKETEER_WEB_REFRESH_TOKEN_TTL
               value: "{{ .Values.env.refreshTokenTTL }}"
+            - name: BUCKETEER_WEB_MAX_SIGN_IN_AGE
+              value: "{{ .Values.env.maxSignInAge }}"
             {{- if .Values.env.aichat.openaiApiKeySecret.name }}
             - name: BUCKETEER_WEB_OPENAI_API_KEY
               valueFrom:

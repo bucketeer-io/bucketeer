@@ -1,5 +1,6 @@
 export * from './features-fetch';
 export * from './feature-fetch';
+export * from './feature-environments-fetch';
 export * from './feature-creator';
 export * from './feature-clone';
 export * from './feature-updater';
