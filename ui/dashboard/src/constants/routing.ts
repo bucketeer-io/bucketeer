@@ -4,10 +4,14 @@ export const ID_EDIT = 'edit';
 
 export const PAGE_PATH_ROOT = '/';
 export const PAGE_PATH_NEW = '/' + ID_NEW;
+// The create URL of any page, e.g. /goals/new.
+export const PAGE_PATH_ANY_NEW = '/:any' + PAGE_PATH_NEW;
 export const PAGE_PATH_EDIT = '/' + ID_EDIT;
 export const PAGE_PATH_FEATURES = '/features';
 export const PAGE_PATH_ADMIN = '/admin';
 export const PAGE_PATH_EXPERIMENTS = '/experiments';
+export const PAGE_PATH_HOLDOUTS = '/holdouts';
+export const PAGE_PATH_HOLDOUTS_NEW = PAGE_PATH_HOLDOUTS + PAGE_PATH_NEW;
 export const PAGE_PATH_GOALS = '/goals';
 export const PAGE_PATH_APIKEYS = '/api-keys';
 export const PAGE_PATH_USER_SEGMENTS = '/segments';
