@@ -16,9 +16,12 @@ package authz
 
 import (
 	"context"
+	"fmt"
 
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+
+	accountproto "github.com/bucketeer-io/bucketeer/v2/proto/account"
 )
 
 // Target returns the account of email in the organization of the request's
@@ -46,4 +49,53 @@ func (c *accountCache) target(ctx context.Context, email string, scope ScopeID) 
 		return nil, nil
 	}
 	return &Account{AccountV2: account}, nil
+}
+
+type noPrivilegeChange struct{}
+
+// NoPrivilegeChange holds when an UpdateAccountV2 request leaves the
+// organization role, the environment roles and the disabled state of the
+// caller's own account as they are: with Self, a member updates its profile
+// and nothing else. Environment roles left empty count as unchanged.
+func NoPrivilegeChange() Condition {
+	return noPrivilegeChange{}
+}
+
+func (noPrivilegeChange) Holds(ctx context.Context, access *Access) (bool, error) {
+	req, ok := access.Request.(*accountproto.UpdateAccountV2Request)
+	if !ok {
+		return false, fmt.Errorf(
+			"%w: NoPrivilegeChange does not apply to %s", ErrRule, access.Request.ProtoReflect().Descriptor().FullName(),
+		)
+	}
+	if len(access.Scopes) == 0 {
+		return false, ErrMissingScope
+	}
+	account, err := access.Account(ctx, access.Scopes[0])
+	if err != nil {
+		return false, err
+	}
+	if req.OrganizationRole != nil && req.OrganizationRole.Role != account.OrganizationRole {
+		return false, nil
+	}
+	if req.Disabled != nil && req.Disabled.Value != account.Disabled {
+		return false, nil
+	}
+	return len(req.EnvironmentRoles) == 0 || sameEnvironmentRoles(req.EnvironmentRoles, account.EnvironmentRoles), nil
+}
+
+func sameEnvironmentRoles(requested, existing []*accountproto.AccountV2_EnvironmentRole) bool {
+	if len(requested) != len(existing) {
+		return false
+	}
+	roles := make(map[string]accountproto.AccountV2_Role_Environment, len(existing))
+	for _, r := range existing {
+		roles[r.EnvironmentId] = r.Role
+	}
+	for _, r := range requested {
+		if role, ok := roles[r.EnvironmentId]; !ok || role != r.Role {
+			return false
+		}
+	}
+	return true
 }

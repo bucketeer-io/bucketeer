@@ -66,8 +66,9 @@ var WebRules = merge(
 		"CreateAccountV2":           Need(AccountManage, InOrg("organization_id")),
 		"EnableAccountV2":           Need(AccountManage, InOrg("organization_id")),
 		"DisableAccountV2":          Need(AccountManage, InOrg("organization_id")),
-		// A member may update its own account; the owner protection stays in the handler.
-		"UpdateAccountV2":             Need(AccountManage, InOrg("organization_id")).Or(Self("email")),
+		// A member may update its own profile; the owner protection stays in the handler.
+		"UpdateAccountV2": Need(AccountManage, InOrg("organization_id")).
+			Or(Self("email"), NoPrivilegeChange()),
 		"DeleteAccountV2":             Need(AccountManage, InOrg("organization_id")),
 		"GetAccountV2":                Need(AccountRead, InOrg("organization_id")),
 		"GetAccountV2ByEnvironmentID": Need(AccountRead, InOrgOfEnv("environment_id")),
