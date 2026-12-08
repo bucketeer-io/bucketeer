@@ -1,6 +1,7 @@
 import { useMemo } from 'react';
 import { useTranslation } from 'i18n';
 import { Experiment, FeatureVariationType, GoalResult } from '@types';
+import { getEvaluationUserTooltipKey } from 'utils/experiment-result';
 import { ResultCell, ResultHeaderCell } from './goal-results-table-element';
 import { DatasetReduceType } from './timeseries-area-line-chart';
 
@@ -52,6 +53,11 @@ const EvaluationTable = ({
 }) => {
   const { t } = useTranslation(['common', 'table']);
 
+  const getTooltipKey = (name: string, tooltipKey: string) =>
+    name === 'evaluation-user'
+      ? getEvaluationUserTooltipKey(experiment)
+      : tooltipKey;
+
   const evaluationData = useMemo(
     () =>
       goalResult?.variationResults?.map(item => {
@@ -74,7 +80,11 @@ const EvaluationTable = ({
             key={index}
             text={t(`table:results.${item.name}`)}
             tooltip={
-              item.tooltipKey ? t(`table:results.${item.tooltipKey}`) : ''
+              item.tooltipKey
+                ? t(
+                    `table:results.${getTooltipKey(item.name, item.tooltipKey)}`
+                  )
+                : ''
             }
             isShowIcon={index > 0}
             minSize={item.minSize}

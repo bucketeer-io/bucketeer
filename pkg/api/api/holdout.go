@@ -308,7 +308,11 @@ func HoldoutServingSnapshot(
 		return nil, err
 	}
 	if len(live.HoldoutGroups) > 0 {
-		return live.HoldoutGroups[0], nil
+		group := live.HoldoutGroups[0]
+		// The feature service adds the last scheduled-transition failure to
+		// the groups it returns. The serving snapshot does not have it.
+		group.LastScheduledTransitionFailure = nil
+		return group, nil
 	}
 	stopped, err := client.ListHoldoutGroups(ctx, &featureproto.ListHoldoutGroupsRequest{
 		EnvironmentId:  environmentID,
