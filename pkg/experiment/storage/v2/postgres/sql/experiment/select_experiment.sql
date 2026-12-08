@@ -19,6 +19,7 @@ SELECT
     ex.maintainer,
     ex.status,
     ex.kind,
+    ex.enrollment,
     (
         SELECT
             jsonb_agg(jsonb_build_object('id', goal.id, 'name', goal.name))

@@ -26,7 +26,7 @@ import (
 // metadata keyed by the lower-cased header name. Every other header is
 // dropped.
 //
-// Unlike runtime.DefaultHeaderMatcher, it never maps "Grpc-Metadata-*"
+// Unlike runtime.LegacyHeaderMatcher, it never maps "Grpc-Metadata-*"
 // headers, so HTTP clients cannot set gRPC metadata that is reserved for
 // internal callers.
 func AllowedIncomingHeaderMatcher(headers ...string) runtime.HeaderMatcherFunc {

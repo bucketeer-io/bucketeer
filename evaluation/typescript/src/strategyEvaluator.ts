@@ -31,26 +31,16 @@ class StrategyEvaluator {
     featureID: string,
     samplingSeed: string,
   ): string {
-    const bucketeer = new Bucketeer();
-    
-    const audience = strategy.getAudience();
-    if (audience !== undefined) {
-      if (audience.getPercentage() > 0 && audience.getPercentage() < 100) {
-        // Use different hash input for audience control to ensure independence from A/B split
-        const trafficInput = `traffic-${featureID}-${userID}-${samplingSeed}`;
-        const trafficBucket = bucketeer.bucket(trafficInput);
-        const trafficThreshold = audience.getPercentage() / 100.0;
-        
-        // If user is not in experiment traffic, return default variation
-        if (trafficBucket >= trafficThreshold) {
-          if (audience.getDefaultVariation() === '') {
-            throw new Error('Variation not found');
-          }
-          return audience.getDefaultVariation();
-        }
+    // A user outside the audience is served the default variation of the audience
+    if (!isInAudience(strategy, featureID, userID, samplingSeed)) {
+      const defaultVariation = strategy.getAudience()?.getDefaultVariation() ?? '';
+      if (defaultVariation === '') {
+        throw new Error('Variation not found');
       }
+      return defaultVariation;
     }
-    
+
+    const bucketeer = new Bucketeer();
     const input = `${featureID}-${userID}-${samplingSeed}`;
     const bucket = bucketeer.bucket(input);
 
@@ -74,4 +64,34 @@ class StrategyEvaluator {
   }
 }
 
-export { StrategyEvaluator };
+// isInAudience matches evaluation/go IsInAudience. It reports whether the user
+// is in the audience of the rollout strategy: the share of the users,
+// audience.percentage, that the rollout splits between its variations. A user
+// outside it is served audience.default_variation.
+//
+// The audience is a gate only when its percentage is between 1 and 99. A
+// strategy without an audience, or with a percentage of 0 or of 100 or more,
+// has every user in it.
+//
+// The user is placed by the hash of "traffic-{featureID}-{userID}-{samplingSeed}".
+// That input differs from the one that splits the users between the
+// variations, so the two do not depend on each other.
+//
+// This is the one implementation of the gate. The evaluator serves by it.
+function isInAudience(
+  strategy: RolloutStrategy,
+  featureID: string,
+  userID: string,
+  samplingSeed: string,
+): boolean {
+  const percentage = strategy.getAudience()?.getPercentage() ?? 0;
+  if (percentage <= 0 || percentage >= 100) {
+    return true;
+  }
+  const bucketeer = new Bucketeer();
+  const trafficBucket = bucketeer.bucket(`traffic-${featureID}-${userID}-${samplingSeed}`);
+  const trafficThreshold = percentage / 100.0;
+  return trafficBucket < trafficThreshold;
+}
+
+export { StrategyEvaluator, isInAudience };

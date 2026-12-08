@@ -17,9 +17,12 @@ package authz
 import (
 	"context"
 	"errors"
+	"fmt"
 	"math/rand"
 	"runtime/debug"
 	"strings"
+	"sync"
+	"time"
 
 	"go.uber.org/zap"
 	"google.golang.org/grpc"
@@ -41,14 +44,24 @@ const (
 	Enforce
 )
 
+// defaultShadowTimeout bounds a shadow check, so that a stalled database
+// does not keep it running for good.
+const defaultShadowTimeout = time.Second
+
+// errShadowTimeout is the result of a shadow check that did not finish in time.
+var errShadowTimeout = status.Error(codes.DeadlineExceeded, "authz: shadow check timed out")
+
 // Interceptor authorizes every RPC of a server with Table 2: it enforces the
 // decision for the services listed in enforced and shadows the others.
 type Interceptor struct {
-	authorizer *Authorizer
-	enforced   map[string]bool
-	sampleRate float64
-	random     func() float64
-	logger     *zap.Logger
+	authorizer    *Authorizer
+	enforced      map[string]bool
+	sampleRate    float64
+	random        func() float64
+	shadowTimeout time.Duration
+	logger        *zap.Logger
+	// pending counts the shadow checks still running, for tests to wait for.
+	pending sync.WaitGroup
 }
 
 type InterceptorOption func(*Interceptor)
@@ -72,11 +85,12 @@ func NewInterceptor(
 		set[service] = true
 	}
 	i := &Interceptor{
-		authorizer: authorizer,
-		enforced:   set,
-		sampleRate: 1,
-		random:     rand.Float64,
-		logger:     logger.Named("authz"),
+		authorizer:    authorizer,
+		enforced:      set,
+		sampleRate:    1,
+		random:        rand.Float64,
+		shadowTimeout: defaultShadowTimeout,
+		logger:        logger.Named("authz"),
 	}
 	for _, opt := range opts {
 		opt(i)
@@ -133,15 +147,16 @@ func (i *Interceptor) Unary() grpc.UnaryServerInterceptor {
 			return handler(ctx, req)
 		}
 		caller := CallerFromContext(ctx)
-		editor, authzErr := i.authorize(ctx, caller, info.FullMethod, req)
 		if mode == Enforce {
-			if authzErr != nil {
-				return nil, authzErr
+			editor, err := i.authorize(ctx, caller, info.FullMethod, req)
+			if err != nil {
+				return nil, err
 			}
 			return handler(WithEditor(ctx, editor), req)
 		}
+		record := i.shadow(ctx, caller, info.FullMethod, req)
 		resp, err := handler(ctx, req)
-		i.logDisagreement(caller, info.FullMethod, authzErr, err)
+		record(err)
 		return resp, err
 	}
 }
@@ -166,8 +181,8 @@ func (i *Interceptor) Stream() grpc.StreamServerInterceptor {
 		if stream.denied != nil {
 			return stream.denied
 		}
-		if mode == Shadow && stream.checked {
-			i.logDisagreement(stream.caller, info.FullMethod, stream.authzErr, err)
+		if stream.record != nil {
+			stream.record(err)
 		}
 		return err
 	}
@@ -180,8 +195,9 @@ type authorizedStream struct {
 	ctx         context.Context
 	caller      Caller
 	checked     bool
-	authzErr    error
-	denied      error
+	// record reports the handler's result to the shadow check, once made.
+	record func(handlerErr error)
+	denied error
 }
 
 func (s *authorizedStream) Context() context.Context {
@@ -201,11 +217,11 @@ func (s *authorizedStream) RecvMsg(m interface{}) error {
 	s.checked = true
 	ctx := s.ServerStream.Context()
 	s.caller = CallerFromContext(ctx)
-	editor, err := s.interceptor.authorize(ctx, s.caller, s.method, m)
-	s.authzErr = err
 	if s.interceptor.mode(s.method) != Enforce {
+		s.record = s.interceptor.shadow(ctx, s.caller, s.method, m)
 		return nil
 	}
+	editor, err := s.interceptor.authorize(ctx, s.caller, s.method, m)
 	if err != nil {
 		s.denied = err
 		return err
@@ -213,6 +229,9 @@ func (s *authorizedStream) RecvMsg(m interface{}) error {
 	s.ctx = WithEditor(ctx, editor)
 	return nil
 }
+
+// errRulePanicked is the cause of the ErrInternal a panic in a rule is answered with.
+var errRulePanicked = errors.New("rule panicked")
 
 // authorize decides the request; a panic in a rule is logged and answered
 // with ErrInternal, so that it cannot take the whole server down.
@@ -229,7 +248,7 @@ func (i *Interceptor) authorize(
 				zap.Any("panic", r),
 				zap.String("stack", string(debug.Stack())),
 			)
-			editor, err = nil, ErrInternal
+			editor, err = nil, &internalError{cause: fmt.Errorf("%w: %v", errRulePanicked, r)}
 		}
 	}()
 	msg, ok := req.(proto.Message)
@@ -239,8 +258,59 @@ func (i *Interceptor) authorize(
 	return i.authorizer.Authorize(ctx, caller, method, msg)
 }
 
-// logDisagreement logs a decision that disagrees with the handler's success, Unauthenticated or PermissionDenied.
-func (i *Interceptor) logDisagreement(caller Caller, method string, authzErr, handlerErr error) {
+// shadow checks the request beside the handler, off the response path, with
+// its own deadline in place of the request's: a slow account or environment
+// service neither delays the handler nor uses up its time. The returned
+// function takes the handler's result, and the decision is recorded once
+// both are in. The result of a request whose client left is not recorded:
+// its errors say the client left, not what the rule decided.
+func (i *Interceptor) shadow(ctx context.Context, caller Caller, method string, req interface{}) func(error) {
+	// The handler may change the request while the check reads it.
+	if msg, ok := req.(proto.Message); ok {
+		req = proto.Clone(msg)
+	}
+	handled := make(chan error, 1)
+	i.pending.Go(func() {
+		authzErr := i.check(context.WithoutCancel(ctx), caller, method, req)
+		if handlerErr, ok := <-handled; ok {
+			i.recordDecision(caller, method, authzErr, handlerErr)
+		}
+	})
+	return func(handlerErr error) {
+		if ctx.Err() != nil {
+			close(handled)
+			return
+		}
+		handled <- handlerErr
+	}
+}
+
+// check runs the authorizer under the shadow timeout; a check that runs out
+// of time is a failed check.
+func (i *Interceptor) check(ctx context.Context, caller Caller, method string, req interface{}) error {
+	ctx, cancel := context.WithTimeout(ctx, i.shadowTimeout)
+	defer cancel()
+	_, err := i.authorize(ctx, caller, method, req)
+	if err != nil && errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		return errShadowTimeout
+	}
+	return err
+}
+
+// decided says whether the authorizer reached a decision; a failure of the
+// account or project lookup on the way is a failed check, not a denial.
+func decided(err error) bool {
+	switch status.Code(err) {
+	case codes.OK, codes.PermissionDenied, codes.Unauthenticated, codes.InvalidArgument, codes.NotFound:
+		return true
+	}
+	return false
+}
+
+// recordDecision counts a shadow decision by its outcome and logs one that
+// disagrees with the handler's success, Unauthenticated or PermissionDenied.
+func (i *Interceptor) recordDecision(caller Caller, method string, authzErr, handlerErr error) {
+	outcome := func(o string) { shadowDecisionsCounter.WithLabelValues(method, o).Inc() }
 	fields := []zap.Field{
 		zap.String("method", method),
 		zap.String("email", caller.Email),
@@ -248,26 +318,41 @@ func (i *Interceptor) logDisagreement(caller Caller, method string, authzErr, ha
 		zap.Bool("publicAPI", caller.PublicAPI != nil),
 	}
 	if errors.Is(authzErr, ErrNoRule) {
+		outcome(outcomeNoRule)
 		i.logger.Error("No rule for method", fields...)
 		return
 	}
 	authzDenied := authzErr != nil
 	if authzDenied {
 		fields = append(fields, zap.Error(authzErr))
-		if status.Code(authzErr) == codes.Internal {
-			i.logger.Error("Rule failed", fields...)
+		var d *denial
+		if errors.As(authzErr, &d) {
+			fields = append(fields, zap.String("permission", string(d.permission)), zap.Stringer("scope", d.scope))
+		}
+		if !decided(authzErr) {
+			outcome(outcomeFailed)
+			// A panic was already logged with its stack.
+			if !errors.Is(authzErr, errRulePanicked) {
+				i.logger.Error("Rule failed", fields...)
+			}
 			return
 		}
 	}
 	switch status.Code(handlerErr) {
 	case codes.OK:
-		if authzDenied {
-			i.logger.Warn("Would deny", fields...)
-		}
-	case codes.Unauthenticated, codes.PermissionDenied:
 		if !authzDenied {
-			i.logger.Warn("Would allow", append(fields, zap.Error(handlerErr))...)
+			outcome(outcomeAgree)
+			return
 		}
+		outcome(outcomeWouldDeny)
+		i.logger.Warn("Would deny", fields...)
+	case codes.Unauthenticated, codes.PermissionDenied:
+		if authzDenied {
+			outcome(outcomeAgree)
+			return
+		}
+		outcome(outcomeWouldAllow)
+		i.logger.Warn("Would allow", append(fields, zap.Error(handlerErr))...)
 	}
 }
 

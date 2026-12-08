@@ -993,6 +993,7 @@ const TargetingPage = ({
           feature={feature}
           activeFeatures={activeFeatures}
           targetingRule={getValues()}
+          isDisablingFlag={feature.enabled && !getValues().enabled}
           isOpen={isOpenConfirmModal}
           isShowScheduleSelect={SCHEDULED_FLAG_CHANGES_ENABLED}
           onSegmentRuleChannge={handleSegmentRuleChangeDiscard}

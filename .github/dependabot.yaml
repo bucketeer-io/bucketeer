@@ -32,6 +32,8 @@ updates:
     ignore:
       - dependency-name: "*"
         update-types: ["version-update:semver-major"]
+      # HCSEC-2026-64: keep the current HashiCorp modules until signing credentials are rotated.
+      - dependency-name: "github.com/hashicorp/*"
   - package-ecosystem: "gomod"
     # Each tool under hack/ is its own Go module, so use a glob to match them all.
     directories:
@@ -50,6 +52,8 @@ updates:
     ignore:
       - dependency-name: "*"
         update-types: ["version-update:semver-major"]
+      # HCSEC-2026-64: keep the current HashiCorp modules until signing credentials are rotated.
+      - dependency-name: "github.com/hashicorp/*"
   - package-ecosystem: "npm"
     directory: "/ui/dashboard"
     schedule:
