@@ -1516,9 +1516,9 @@ func TestEnvironmentService_DeleteOrganizationData(t *testing.T) {
 				}
 				s.dbClient.(*dbmock.MockClient).EXPECT().RunInTransactionV2(
 					gomock.Any(), gomock.Any(),
-				).Do(func(ctx context.Context, fn func(ctx context.Context) error) {
-					_ = fn(ctx)
-				}).Return(nil)
+				).DoAndReturn(func(ctx context.Context, fn func(ctx context.Context) error) error {
+					return fn(ctx)
+				})
 				s.publisher.(*publishermock.MockPublisher).EXPECT().
 					Publish(gomock.Any(), gomock.Any()).Return(nil).AnyTimes()
 			},
@@ -1608,9 +1608,9 @@ func TestEnvironmentService_DeleteOrganizationData(t *testing.T) {
 					Return(nil)
 				s.dbClient.(*dbmock.MockClient).EXPECT().RunInTransactionV2(
 					gomock.Any(), gomock.Any(),
-				).Do(func(ctx context.Context, fn func(ctx context.Context) error) {
-					_ = fn(ctx)
-				}).Return(nil)
+				).DoAndReturn(func(ctx context.Context, fn func(ctx context.Context) error) error {
+					return fn(ctx)
+				})
 				s.publisher.(*publishermock.MockPublisher).EXPECT().
 					Publish(gomock.Any(), gomock.Any()).Return(nil).AnyTimes()
 			},
@@ -1703,9 +1703,9 @@ func TestEnvironmentService_DeleteOrganizationData(t *testing.T) {
 					Return(nil)
 				s.dbClient.(*dbmock.MockClient).EXPECT().RunInTransactionV2(
 					gomock.Any(), gomock.Any(),
-				).Do(func(ctx context.Context, fn func(ctx context.Context) error) {
-					_ = fn(ctx)
-				}).Return(nil)
+				).DoAndReturn(func(ctx context.Context, fn func(ctx context.Context) error) error {
+					return fn(ctx)
+				})
 				s.publisher.(*publishermock.MockPublisher).EXPECT().
 					Publish(gomock.Any(), gomock.Any()).Return(nil).AnyTimes()
 			},
@@ -1800,9 +1800,9 @@ func TestEnvironmentService_DeleteOrganizationData(t *testing.T) {
 				}
 				s.dbClient.(*dbmock.MockClient).EXPECT().RunInTransactionV2(
 					gomock.Any(), gomock.Any(),
-				).Do(func(ctx context.Context, fn func(ctx context.Context) error) {
-					_ = fn(ctx)
-				}).Return(nil)
+				).DoAndReturn(func(ctx context.Context, fn func(ctx context.Context) error) error {
+					return fn(ctx)
+				})
 				s.publisher.(*publishermock.MockPublisher).EXPECT().
 					Publish(gomock.Any(), gomock.Any()).Return(nil).AnyTimes()
 			},
