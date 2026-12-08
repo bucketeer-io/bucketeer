@@ -621,11 +621,12 @@ func TestCreateExperimentRejectedByFlagOperation(t *testing.T) {
 			enabled: true,
 			setup: func(s *experimentService) {
 				expectNoProgressiveRollout(s)
-				expectNoOtherExperiment(s)
 				expectCreateTransaction(s)
-				// The schedules are read under the lock of the flag.
+				// The other experiments and the schedules are read under the
+				// lock of the flag, the experiments first.
 				gomock.InOrder(
 					expectFlagLock(s, "fid", "ns0"),
+					expectNoOtherExperimentCall(s),
 					expectAutoOpsRules(s,
 						scheduleRule(autoopsproto.AutoOpsStatus_WAITING, oneTimeClause(t, "c", guardStopAt, 0)),
 					),
@@ -636,11 +637,11 @@ func TestCreateExperimentRejectedByFlagOperation(t *testing.T) {
 		{
 			// A flag trigger or an auto operation that changed the flag after
 			// it was read has already looked for the experiments to stop.
+			// The experiments of the flag are not listed: the version differs.
 			desc:    "err: the flag was changed after it was read, its schedules are not read",
 			enabled: true,
 			setup: func(s *experimentService) {
 				expectNoProgressiveRollout(s)
-				expectNoOtherExperiment(s)
 				expectCreateTransaction(s)
 				expectFlagLock(s, "fid", "ns0").Return(lockedFlag(guardFlagVersion+1), nil)
 			},
@@ -651,7 +652,6 @@ func TestCreateExperimentRejectedByFlagOperation(t *testing.T) {
 			enabled: true,
 			setup: func(s *experimentService) {
 				expectNoProgressiveRollout(s)
-				expectNoOtherExperiment(s)
 				expectCreateTransaction(s)
 				expectFlagLock(s, "fid", "ns0").Return(nil, v2fs.ErrFeatureNotFound)
 			},
@@ -659,12 +659,12 @@ func TestCreateExperimentRejectedByFlagOperation(t *testing.T) {
 		},
 		{
 			// Deleting a flag does not change its version, so the flag under
-			// the lock is at the version that was read.
+			// the lock is at the version that was read. The experiments of
+			// the flag are not listed.
 			desc:    "err: the flag is marked as deleted when it is locked, its schedules are not read",
 			enabled: true,
 			setup: func(s *experimentService) {
 				expectNoProgressiveRollout(s)
-				expectNoOtherExperiment(s)
 				expectCreateTransaction(s)
 				expectFlagLock(s, "fid", "ns0").Return(deletedFlag(guardFlagVersion), nil)
 			},
@@ -675,7 +675,6 @@ func TestCreateExperimentRejectedByFlagOperation(t *testing.T) {
 			enabled: true,
 			setup: func(s *experimentService) {
 				expectNoProgressiveRollout(s)
-				expectNoOtherExperiment(s)
 				expectCreateTransaction(s)
 				expectFlagLock(s, "fid", "ns0").Return(nil, errStorage)
 			},
@@ -686,9 +685,11 @@ func TestCreateExperimentRejectedByFlagOperation(t *testing.T) {
 			enabled: true,
 			setup: func(s *experimentService) {
 				expectNoProgressiveRollout(s)
-				expectNoOtherExperiment(s)
 				expectCreateTransaction(s)
-				expectFlagLock(s, "fid", "ns0")
+				gomock.InOrder(
+					expectFlagLock(s, "fid", "ns0"),
+					expectNoOtherExperimentCall(s),
+				)
 				expectAutoOpsRules(s).Return(nil, 0, errStorage)
 			},
 			expectedErr: api.NewGRPCStatus(errStorage).Err(),
@@ -727,17 +728,18 @@ func TestCreateExperimentRejectedByFlagOperation(t *testing.T) {
 	}
 }
 
-// The lock of the flag is what makes the schedule check and the write of the
-// experiment one step, so the transaction takes it before anything else, and
-// writes the experiment only after it has read the schedules.
-func TestCreateExperimentChecksTheSchedulesUnderTheFlagLock(t *testing.T) {
+// The lock of the flag is what makes the period check, the schedule check
+// and the write of the experiment one step. The transaction takes it before
+// anything else, lists the other experiments of the flag under it, and writes
+// the experiment only after it has read the schedules.
+func TestCreateExperimentChecksThePeriodAndTheSchedulesUnderTheFlagLock(t *testing.T) {
 	t.Parallel()
 	s := createExperimentService(gomock.NewController(t), nil, nil, nil)
 	expectNoProgressiveRollout(s)
-	expectNoOtherExperiment(s)
 	expectCreateTransaction(s)
 	gomock.InOrder(
 		expectFlagLock(s, "fid", "ns0"),
+		expectNoOtherExperimentCall(s),
 		expectAutoOpsRules(s,
 			scheduleRule(autoopsproto.AutoOpsStatus_WAITING, oneTimeClause(t, "c", guardStopAt+1, 0)),
 		),
@@ -974,14 +976,16 @@ func TestUpdateExperimentScheduleCheck(t *testing.T) {
 			expectedErr: nil,
 		},
 		{
-			// Starting an experiment moves its start time to now. That is not a
-			// period set by the request, so it must not be checked: a schedule
-			// would otherwise keep the experiment from ever starting.
-			desc: "success: starting the experiment, the flag is not locked",
+			// Starting an experiment moves its start time to now. The flag is
+			// locked so the period check and the write are one step. The
+			// schedules are not looked up: a schedule would otherwise keep
+			// the experiment from ever starting.
+			desc: "success: starting the experiment locks the flag and does not look up the schedules",
 			setup: func(s *experimentService) {
-				expectTransaction(s, newExperiment(experimentproto.Experiment_WAITING), nil)
-				expectNoOtherExperiment(s)
-				expectWrite(s)
+				expectReadBeforeTransaction(s, newExperiment(experimentproto.Experiment_WAITING), nil)
+				read := expectLockedTransaction(s, newExperiment(experimentproto.Experiment_WAITING))
+				list := expectNoOtherExperimentCall(s).After(read)
+				expectWrite(s, list)
 			},
 			req: &experimentproto.UpdateExperimentRequest{
 				Id:            "id-1",
@@ -996,9 +1000,11 @@ func TestUpdateExperimentScheduleCheck(t *testing.T) {
 			// The batch starts an experiment that it listed as waiting. When
 			// the experiment was stopped in the meantime, the update reads
 			// it stopped under the lock of its row, and does not start it.
+			// The flag is still locked first: the request asks to start it.
 			desc: "err: starting an experiment that another update has just stopped, the experiment is not written",
 			setup: func(s *experimentService) {
-				expectTransaction(s, newExperiment(experimentproto.Experiment_FORCE_STOPPED), nil)
+				expectReadBeforeTransaction(s, newExperiment(experimentproto.Experiment_WAITING), nil)
+				expectLockedTransaction(s, newExperiment(experimentproto.Experiment_FORCE_STOPPED))
 			},
 			req: &experimentproto.UpdateExperimentRequest{
 				Id:            "id-1",
@@ -1078,6 +1084,28 @@ func TestUpdateExperimentScheduleCheck(t *testing.T) {
 				EnvironmentId: "ns0",
 				StartAt:       wrapperspb.Int64(startAt),
 				StopAt:        wrapperspb.Int64(scheduleAt + 1),
+			},
+			expectedErr: statusExperimentOwnedByHoldoutGroup.Err(),
+		},
+		{
+			// A start can move the period, but an experiment of a holdout
+			// group has no flag, so the transaction takes no lock.
+			desc: "err: starting an experiment of a holdout group, the flag is not locked",
+			setup: func(s *experimentService) {
+				holdout := func() *domain.Experiment {
+					e := newExperiment(experimentproto.Experiment_WAITING)
+					e.Kind = experimentproto.Experiment_HOLDOUT
+					return e
+				}
+				expectReadBeforeTransaction(s, holdout(), nil)
+				expectTransaction(s, holdout(), nil)
+			},
+			req: &experimentproto.UpdateExperimentRequest{
+				Id:            "id-1",
+				EnvironmentId: "ns0",
+				Status: &experimentproto.UpdateExperimentRequest_UpdatedStatus{
+					Status: experimentproto.Experiment_RUNNING,
+				},
 			},
 			expectedErr: statusExperimentOwnedByHoldoutGroup.Err(),
 		},

@@ -39,7 +39,15 @@ import (
 // expectNoOtherExperiment answers the list of the experiments of the flag
 // that are not finished with an empty list, once.
 func expectNoOtherExperiment(s *experimentService) {
-	expectOtherExperiments(s)
+	expectNoOtherExperimentCall(s)
+}
+
+// expectNoOtherExperimentCall is expectNoOtherExperiment for a test that
+// orders the call, so the lock of the flag comes before it.
+func expectNoOtherExperimentCall(s *experimentService) *gomock.Call {
+	return s.experimentStorage.(*storagemock.MockExperimentStorage).EXPECT().ListExperiments(
+		gomock.Any(), gomock.Any(),
+	).Return(nil, 0, int64(0), nil)
 }
 
 // expectOtherExperiments answers the list of the experiments of the flag
@@ -48,6 +56,27 @@ func expectOtherExperiments(s *experimentService, others ...*experimentproto.Exp
 	s.experimentStorage.(*storagemock.MockExperimentStorage).EXPECT().ListExperiments(
 		gomock.Any(), gomock.Any(),
 	).Return(others, len(others), int64(len(others)), nil)
+}
+
+// expectExperimentsUnderFlagLock is the transaction of a creation that
+// reaches the period check. It locks the flag at the version the experiment
+// was built from, and then lists the experiments of the flag. The experiment
+// is not written.
+func expectExperimentsUnderFlagLock(
+	s *experimentService,
+	others []*experimentproto.Experiment,
+	listErr error,
+) {
+	expectCreateTransaction(s)
+	lock := expectFlagLock(s, "fid", "ns0").Return(lockedFlag(newEnrollmentFeature().Version), nil)
+	list := s.experimentStorage.(*storagemock.MockExperimentStorage).EXPECT().ListExperiments(
+		gomock.Any(), gomock.Any(),
+	).After(lock)
+	if listErr != nil {
+		list.Return(nil, 0, int64(0), listErr)
+		return
+	}
+	list.Return(others, len(others), int64(len(others)), nil)
 }
 
 func newEnrollmentRollout(percentage int32) *featureproto.RolloutStrategy {
@@ -650,7 +679,9 @@ func TestCreateExperimentWithEnrollmentTarget(t *testing.T) {
 		{
 			desc: "a target, in the period of an experiment without an enrollment",
 			setup: func(s *experimentService, _ **domain.Experiment) {
-				expectOtherExperiments(s, &experimentproto.Experiment{Id: "other", StartAt: 2000, StopAt: 3000})
+				expectExperimentsUnderFlagLock(s, []*experimentproto.Experiment{
+					{Id: "other", StartAt: 2000, StopAt: 3000},
+				}, nil)
 			},
 			req:         newRequest(&experimentproto.EnrollmentTarget{}, "variation-a-id"),
 			expectedErr: statusExperimentPeriodOverlap.Err(),
@@ -658,9 +689,9 @@ func TestCreateExperimentWithEnrollmentTarget(t *testing.T) {
 		{
 			desc: "no target, in the period of an experiment with an enrollment",
 			setup: func(s *experimentService, _ **domain.Experiment) {
-				expectOtherExperiments(s,
-					&experimentproto.Experiment{Id: "other", StartAt: 500, StopAt: 1000, Enrollment: bound},
-				)
+				expectExperimentsUnderFlagLock(s, []*experimentproto.Experiment{
+					{Id: "other", StartAt: 500, StopAt: 1000, Enrollment: bound},
+				}, nil)
 			},
 			req:         newRequest(nil, "variation-a-id"),
 			expectedErr: statusExperimentPeriodOverlap.Err(),
@@ -668,9 +699,7 @@ func TestCreateExperimentWithEnrollmentTarget(t *testing.T) {
 		{
 			desc: "the experiments of the flag cannot be listed",
 			setup: func(s *experimentService, _ **domain.Experiment) {
-				s.experimentStorage.(*storagemock.MockExperimentStorage).EXPECT().ListExperiments(
-					gomock.Any(), gomock.Any(),
-				).Return(nil, 0, int64(0), errStorage)
+				expectExperimentsUnderFlagLock(s, nil, errStorage)
 			},
 			req:         newRequest(&experimentproto.EnrollmentTarget{}, "variation-a-id"),
 			expectedErr: api.NewGRPCStatus(errStorage).Err(),
@@ -717,10 +746,13 @@ func TestCreateExperimentWithEnrollmentTarget(t *testing.T) {
 }
 
 // The experiments a new experiment is checked against are the experiments of
-// its flag that are waiting or running.
+// its flag that are waiting or running. The list runs under the lock of the
+// flag, and the experiment is not written when the periods overlap.
 func TestCreateExperimentListsTheExperimentsOfTheFlag(t *testing.T) {
 	t.Parallel()
 	s := createEnrollmentExperimentService(gomock.NewController(t))
+	expectCreateTransaction(s)
+	lock := expectFlagLock(s, "fid", "ns0").Return(lockedFlag(newEnrollmentFeature().Version), nil)
 	s.experimentStorage.(*storagemock.MockExperimentStorage).EXPECT().ListExperiments(
 		gomock.Any(),
 		v2es.ListExperimentsParams{
@@ -734,7 +766,7 @@ func TestCreateExperimentListsTheExperimentsOfTheFlag(t *testing.T) {
 		},
 	).Return([]*experimentproto.Experiment{{
 		Id: "other", StartAt: 1, StopAt: 5000, Enrollment: &experimentproto.Enrollment{},
-	}}, 1, int64(1), nil)
+	}}, 1, int64(1), nil).After(lock)
 	_, err := s.CreateExperiment(createContextWithToken(), &experimentproto.CreateExperimentRequest{
 		EnvironmentId:   "ns0",
 		FeatureId:       "fid",
@@ -775,10 +807,12 @@ func TestUpdateExperimentPeriodOverlap(t *testing.T) {
 			gomock.Any(), "id-1", "ns0",
 		).Return(&domain.Experiment{Experiment: current}, nil)
 	}
-	// expectReadBeforeTransaction is what a request that sets a period does
-	// more: it reads the experiment before the transaction, to know which
-	// flag the transaction locks. A period that moves is then checked
-	// against the schedules of the flag, after the other experiments.
+	// expectReadBeforeTransaction is what a request that can move the period
+	// does more: it reads the experiment before the transaction, to know
+	// which flag the transaction locks. A period set by the request that
+	// moves is then checked against the schedules of the flag, after the
+	// other experiments. A start locks the flag and does not read the
+	// schedules.
 	expectReadBeforeTransaction := func(s *experimentService, current *experimentproto.Experiment) {
 		s.experimentStorage.(*storagemock.MockExperimentStorage).EXPECT().GetExperiment(
 			gomock.Any(), "id-1", "ns0",
@@ -905,6 +939,7 @@ func TestUpdateExperimentPeriodOverlap(t *testing.T) {
 		{
 			desc: "started by hand, which starts it now, in the period of another",
 			setup: func(s *experimentService, _ **domain.Experiment) {
+				expectReadBeforeTransaction(s, newCurrent(bound))
 				expectRead(s, newCurrent(bound))
 				expectOtherExperiments(s, newCurrent(bound), &experimentproto.Experiment{
 					Id: "other", FeatureId: "fid", StartAt: now - day, StopAt: now + day - 1,
@@ -922,6 +957,7 @@ func TestUpdateExperimentPeriodOverlap(t *testing.T) {
 		{
 			desc: "started by hand with no other experiment",
 			setup: func(s *experimentService, stored **domain.Experiment) {
+				expectReadBeforeTransaction(s, newCurrent(bound))
 				expectRead(s, newCurrent(bound))
 				expectOtherExperiments(s, newCurrent(bound))
 				expectUpdated(s, stored)
