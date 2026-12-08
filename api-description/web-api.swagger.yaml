@@ -962,6 +962,72 @@ paths:
           type: string
       tags:
         - Account
+  /v1/account/system_admin_account:
+    get:
+      summary: Get System Admin Account
+      description: Get the enabled account of the email in a system admin organization. To call this API, you need a SYSTEM ADMIN role.
+      operationId: web.v1.account.system_admin_account
+      responses:
+        "200":
+          description: A successful response.
+          schema:
+            $ref: '#/definitions/accountGetSystemAdminAccountResponse'
+        "400":
+          description: Returned for bad requests that may have failed validation.
+          schema:
+            $ref: '#/definitions/googlerpcStatus'
+          examples:
+            application/json:
+              code: 3
+              details: []
+              message: invalid arguments error
+        "401":
+          description: Request could not be authenticated (authentication required).
+          schema:
+            $ref: '#/definitions/googlerpcStatus'
+          examples:
+            application/json:
+              code: 16
+              details: []
+              message: not authenticated
+        "403":
+          description: Request does not have permission to access the resource.
+          schema:
+            $ref: '#/definitions/googlerpcStatus'
+          examples:
+            application/json:
+              code: 7
+              details: []
+              message: not authorized
+        "404":
+          description: Returned when the email has no enabled account in a system admin organization.
+          schema:
+            $ref: '#/definitions/googlerpcStatus'
+          examples:
+            application/json:
+              code: 5
+              details: []
+              message: not found
+        "503":
+          description: Returned for internal errors.
+          schema:
+            $ref: '#/definitions/googlerpcStatus'
+          examples:
+            application/json:
+              code: 13
+              details: []
+              message: internal
+        default:
+          description: An unexpected error response.
+          schema:
+            $ref: '#/definitions/googlerpcStatus'
+      parameters:
+        - name: email
+          in: query
+          required: false
+          type: string
+      tags:
+        - Account
   /v1/account/update_account:
     post:
       summary: Update
@@ -10896,6 +10962,11 @@ definitions:
         items:
           type: object
           $ref: '#/definitions/bucketeerenvironmentOrganization'
+  accountGetSystemAdminAccountResponse:
+    type: object
+    properties:
+      account:
+        $ref: '#/definitions/accountAccountV2'
   accountListAPIKeysRequestOrderBy:
     type: string
     enum:

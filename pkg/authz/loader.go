@@ -72,26 +72,13 @@ func (l *accountServiceLoader) Account(
 
 // SystemAdmin loads the caller's enabled account in a system admin organization.
 func (l *accountServiceLoader) SystemAdmin(ctx context.Context, email string) (*accountproto.AccountV2, error) {
-	resp, err := l.client.GetMyOrganizationsByEmail(markLoaderCall(ctx), &accountproto.GetMyOrganizationsByEmailRequest{
+	resp, err := l.client.GetSystemAdminAccount(markLoaderCall(ctx), &accountproto.GetSystemAdminAccountRequest{
 		Email: email,
 	})
 	if err != nil {
 		return nil, err
 	}
-	for _, org := range resp.Organizations {
-		if !org.SystemAdmin {
-			continue
-		}
-		account, err := l.Account(ctx, email, ScopeID{Kind: OrganizationScope, ID: org.Id})
-		if status.Code(err) == codes.NotFound || (err == nil && account.GetDisabled()) {
-			continue
-		}
-		if err != nil {
-			return nil, err
-		}
-		return account, nil
-	}
-	return nil, status.Error(codes.NotFound, "authz: no system admin account")
+	return resp.GetAccount(), nil
 }
 
 type lookups struct {

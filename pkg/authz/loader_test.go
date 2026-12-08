@@ -109,12 +109,6 @@ func TestAccountLoader(t *testing.T) {
 func TestAccountLoaderSystemAdmin(t *testing.T) {
 	t.Parallel()
 	account := &accountproto.AccountV2{Email: "admin@example.com", OrganizationId: "org-admin"}
-	unavailable := status.Error(codes.Unavailable, "account service")
-	organizations := func(c *accountclientmock.MockClient, orgs ...*environmentproto.Organization) {
-		c.EXPECT().GetMyOrganizationsByEmail(gomock.Any(), &accountproto.GetMyOrganizationsByEmailRequest{
-			Email: "admin@example.com",
-		}).Return(&accountproto.GetMyOrganizationsResponse{Organizations: orgs}, nil)
-	}
 	patterns := []struct {
 		desc         string
 		setup        func(*accountclientmock.MockClient)
@@ -124,57 +118,25 @@ func TestAccountLoaderSystemAdmin(t *testing.T) {
 		{
 			desc: "loads the account of the system admin organization",
 			setup: func(c *accountclientmock.MockClient) {
-				organizations(c,
-					&environmentproto.Organization{Id: "org-1"},
-					&environmentproto.Organization{Id: "org-admin", SystemAdmin: true},
-				)
-				c.EXPECT().GetAccountV2(gomock.Any(), &accountproto.GetAccountV2Request{
-					Email: "admin@example.com", OrganizationId: "org-admin",
-				}).Return(&accountproto.GetAccountV2Response{Account: account}, nil)
+				c.EXPECT().GetSystemAdminAccount(gomock.Any(), &accountproto.GetSystemAdminAccountRequest{
+					Email: "admin@example.com",
+				}).Return(&accountproto.GetSystemAdminAccountResponse{Account: account}, nil)
 			},
 			expected: account,
 		},
 		{
-			desc: "skips a system admin organization without an account or with a disabled one",
+			desc: "no system admin account",
 			setup: func(c *accountclientmock.MockClient) {
-				organizations(c,
-					&environmentproto.Organization{Id: "org-none", SystemAdmin: true},
-					&environmentproto.Organization{Id: "org-disabled", SystemAdmin: true},
-					&environmentproto.Organization{Id: "org-admin", SystemAdmin: true},
-				)
-				c.EXPECT().GetAccountV2(gomock.Any(), &accountproto.GetAccountV2Request{
-					Email: "admin@example.com", OrganizationId: "org-none",
-				}).Return(nil, status.Error(codes.NotFound, "account not found"))
-				c.EXPECT().GetAccountV2(gomock.Any(), &accountproto.GetAccountV2Request{
-					Email: "admin@example.com", OrganizationId: "org-disabled",
-				}).Return(&accountproto.GetAccountV2Response{
-					Account: &accountproto.AccountV2{Email: "admin@example.com", Disabled: true},
-				}, nil)
-				c.EXPECT().GetAccountV2(gomock.Any(), &accountproto.GetAccountV2Request{
-					Email: "admin@example.com", OrganizationId: "org-admin",
-				}).Return(&accountproto.GetAccountV2Response{Account: account}, nil)
-			},
-			expected: account,
-		},
-		{
-			desc: "no system admin organization",
-			setup: func(c *accountclientmock.MockClient) {
-				organizations(c, &environmentproto.Organization{Id: "org-1"})
+				c.EXPECT().GetSystemAdminAccount(gomock.Any(), gomock.Any()).
+					Return(nil, status.Error(codes.NotFound, "account not found"))
 			},
 			expectedCode: codes.NotFound,
 		},
 		{
-			desc: "account error",
+			desc: "account service error",
 			setup: func(c *accountclientmock.MockClient) {
-				organizations(c, &environmentproto.Organization{Id: "org-admin", SystemAdmin: true})
-				c.EXPECT().GetAccountV2(gomock.Any(), gomock.Any()).Return(nil, unavailable)
-			},
-			expectedCode: codes.Unavailable,
-		},
-		{
-			desc: "organizations error",
-			setup: func(c *accountclientmock.MockClient) {
-				c.EXPECT().GetMyOrganizationsByEmail(gomock.Any(), gomock.Any()).Return(nil, unavailable)
+				c.EXPECT().GetSystemAdminAccount(gomock.Any(), gomock.Any()).
+					Return(nil, status.Error(codes.Unavailable, "account service"))
 			},
 			expectedCode: codes.Unavailable,
 		},
@@ -273,10 +235,10 @@ func TestLoaderMarksItsCalls(t *testing.T) {
 			call: func(t *testing.T, ctrl *gomock.Controller) bool {
 				var got context.Context
 				c := accountclientmock.NewMockClient(ctrl)
-				c.EXPECT().GetMyOrganizationsByEmail(gomock.Any(), gomock.Any()).DoAndReturn(
-					func(ctx context.Context, _ *accountproto.GetMyOrganizationsByEmailRequest, _ ...grpc.CallOption) (*accountproto.GetMyOrganizationsResponse, error) {
+				c.EXPECT().GetSystemAdminAccount(gomock.Any(), gomock.Any()).DoAndReturn(
+					func(ctx context.Context, _ *accountproto.GetSystemAdminAccountRequest, _ ...grpc.CallOption) (*accountproto.GetSystemAdminAccountResponse, error) {
 						got = ctx
-						return &accountproto.GetMyOrganizationsResponse{}, nil
+						return nil, status.Error(codes.NotFound, "account not found")
 					})
 				_, err := NewAccountLoader(c).SystemAdmin(context.Background(), "a@example.com")
 				require.Equal(t, codes.NotFound, status.Code(err))

@@ -433,18 +433,15 @@ func TestShadowSkipsTheLoaderCalls(t *testing.T) {
 	}
 	accounts := &fakeAccounts{accounts: testAccounts()}
 	client := accountclientmock.NewMockClient(gomock.NewController(t))
-	client.EXPECT().GetMyOrganizationsByEmail(gomock.Any(), gomock.Any()).DoAndReturn(
+	client.EXPECT().GetSystemAdminAccount(gomock.Any(), gomock.Any()).DoAndReturn(
 		func(
-			ctx context.Context, _ *accountproto.GetMyOrganizationsByEmailRequest, _ ...grpc.CallOption,
-		) (*accountproto.GetMyOrganizationsResponse, error) {
-			resp, err := relay(ctx, "/bucketeer.account.AccountService/GetMyOrganizationsByEmail",
+			ctx context.Context, _ *accountproto.GetSystemAdminAccountRequest, _ ...grpc.CallOption,
+		) (*accountproto.GetSystemAdminAccountResponse, error) {
+			_, err := relay(ctx, "/bucketeer.account.AccountService/GetSystemAdminAccount",
 				func(context.Context, interface{}) (interface{}, error) {
-					return &accountproto.GetMyOrganizationsResponse{}, nil
+					return nil, status.Error(codes.NotFound, "account not found")
 				})
-			if err != nil {
-				return nil, err
-			}
-			return resp.(*accountproto.GetMyOrganizationsResponse), nil
+			return nil, err
 		}).AnyTimes()
 	client.EXPECT().GetAccountV2ByEnvironmentID(gomock.Any(), gomock.Any()).DoAndReturn(
 		func(

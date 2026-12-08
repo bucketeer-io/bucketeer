@@ -400,6 +400,39 @@ func (s *AccountService) GetMyOrganizationsByEmail(
 	return &accountproto.GetMyOrganizationsResponse{Organizations: myOrgs}, nil
 }
 
+func (s *AccountService) GetSystemAdminAccount(
+	ctx context.Context,
+	req *accountproto.GetSystemAdminAccountRequest,
+) (*accountproto.GetSystemAdminAccountResponse, error) {
+	_, err := s.checkSystemAdminRole(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if !verifyEmailFormat(req.Email) {
+		s.logger.Error(
+			"Email inside request has an invalid format",
+			log.FieldsFromIncomingContext(ctx).AddFields(zap.String("email", req.Email))...,
+		)
+		return nil, statusInvalidEmail.Err()
+	}
+	accountsWithOrg, err := s.accountStorage.GetAccountsWithOrganization(ctx, req.Email)
+	if err != nil {
+		s.logger.Error(
+			"Failed to get accounts with organization",
+			log.FieldsFromIncomingContext(ctx).AddFields(zap.Error(err))...,
+		)
+		return nil, api.NewGRPCStatus(err).Err()
+	}
+	for _, accWithOrg := range accountsWithOrg {
+		org := accWithOrg.Organization
+		if !org.SystemAdmin || org.Disabled || org.Archived || accWithOrg.AccountV2.Disabled {
+			continue
+		}
+		return &accountproto.GetSystemAdminAccountResponse{Account: accWithOrg.AccountV2}, nil
+	}
+	return nil, statusAccountNotFound.Err()
+}
+
 func (s *AccountService) getMyOrganizations(
 	ctx context.Context,
 	email string,
