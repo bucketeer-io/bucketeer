@@ -29,6 +29,7 @@ import (
 	"github.com/bucketeer-io/bucketeer/v2/pkg/autoops/domain"
 	v2as "github.com/bucketeer-io/bucketeer/v2/pkg/autoops/storage/v2"
 	domainevent "github.com/bucketeer-io/bucketeer/v2/pkg/domainevent/domain"
+	"github.com/bucketeer-io/bucketeer/v2/pkg/experiment/stopper"
 	"github.com/bucketeer-io/bucketeer/v2/pkg/log"
 	"github.com/bucketeer-io/bucketeer/v2/pkg/pubsub/publisher"
 	accountproto "github.com/bucketeer-io/bucketeer/v2/proto/account"
@@ -338,6 +339,9 @@ func (s *AutoOpsService) ExecuteProgressiveRollout(
 		return nil, err
 	}
 	var events []publisher.Message
+	// featureEvent is the event of the flag change. It stays nil when the
+	// execution was skipped or left the flag as it was.
+	var featureEvent *eventproto.Event
 	err = s.dbClient.RunInTransactionV2(ctx, func(contextWithTx context.Context) error {
 		progressiveRollout, err := s.prStorage.GetProgressiveRollout(contextWithTx, req.Id, req.EnvironmentId)
 		if err != nil {
@@ -476,6 +480,7 @@ func (s *AutoOpsService) ExecuteProgressiveRollout(
 			return err
 		}
 		events = []publisher.Message{executeAutoOpsEvent, updateFeatureEvent}
+		featureEvent = updateFeatureEvent
 		return nil
 	})
 	if err != nil {
@@ -492,6 +497,7 @@ func (s *AutoOpsService) ExecuteProgressiveRollout(
 		}
 		return nil, api.NewGRPCStatus(err).Err()
 	}
+	var publishErr error
 	if len(events) > 0 {
 		if errs := s.publisher.PublishMulti(ctx, events); len(errs) > 0 {
 			s.logger.Error(
@@ -501,8 +507,23 @@ func (s *AutoOpsService) ExecuteProgressiveRollout(
 					zap.String("environmentId", req.EnvironmentId),
 				)...,
 			)
-			return nil, statusInternal.Err()
+			publishErr = statusInternal.Err()
 		}
+	}
+	// A progressive rollout is not created on a flag that has a waiting or
+	// running experiment, but that check and the creation of an experiment
+	// are not one step, so the flag can have such an experiment all the same.
+	// The rollout has just changed the flag under it, so it is stopped.
+	//
+	// The experiments are stopped only when the rollout changed the flag, and
+	// only now that the change is committed. The stop comes after the events
+	// so that it cannot delay them, and it runs whether or not they were
+	// published. It never fails the rollout.
+	if featureEvent != nil {
+		s.stopExperimentsAfterFlagChange(ctx, req.EnvironmentId, featureEvent, stopper.CauseProgressiveRollout)
+	}
+	if publishErr != nil {
+		return nil, publishErr
 	}
 	return &autoopsproto.ExecuteProgressiveRolloutResponse{}, nil
 }
@@ -573,7 +594,7 @@ func (s *AutoOpsService) validateCreateProgressiveRolloutRequest(
 	if err != nil {
 		return api.NewGRPCStatus(err).Err()
 	}
-	if err := s.validateTargetFeature(ctx, f); err != nil {
+	if err := s.validateTargetFeature(ctx, req.EnvironmentId, f); err != nil {
 		return err
 	}
 	if req.ProgressiveRolloutManualScheduleClause == nil &&
@@ -668,12 +689,13 @@ func (s *AutoOpsService) getFeature(
 
 func (s *AutoOpsService) validateTargetFeature(
 	ctx context.Context,
+	environmentID string,
 	f *featureproto.Feature,
 ) error {
 	if len(f.Variations) < 2 {
 		return statusProgressiveRolloutInsufficientVariations.Err()
 	}
-	if err := s.checkIfHasExperiment(ctx, f.Id); err != nil {
+	if err := s.checkIfHasExperiment(ctx, environmentID, f.Id); err != nil {
 		return err
 	}
 	return nil
@@ -681,11 +703,16 @@ func (s *AutoOpsService) validateTargetFeature(
 
 func (s *AutoOpsService) checkIfHasExperiment(
 	ctx context.Context,
+	environmentID string,
 	featureID string,
 ) error {
-	// Check if the feature has scheduled or running experiment
+	// Check if the feature has scheduled or running experiment.
+	// The experiments are listed in the environment of the flag: a list
+	// without the environment finds no experiment in any environment that
+	// has an ID.
 	resp, err := s.experimentClient.ListExperiments(ctx, &exprpto.ListExperimentsRequest{
-		FeatureId: featureID,
+		FeatureId:     featureID,
+		EnvironmentId: environmentID,
 		Statuses: []exprpto.Experiment_Status{
 			exprpto.Experiment_WAITING,
 			exprpto.Experiment_RUNNING,

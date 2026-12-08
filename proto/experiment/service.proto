@@ -175,6 +175,14 @@ message CreateExperimentRequest {
   string name = 8 [(google.api.field_behavior) = REQUIRED];
   string description = 9;
   string base_variation_id = 10 [(google.api.field_behavior) = REQUIRED];
+  // The strategy of the flag that enrolls users. Unset creates an experiment
+  // that counts every evaluation of the flag version.
+  EnrollmentTarget enrollment_target = 11;
+}
+
+message EnrollmentTarget {
+  // ID of a rule of the flag. Empty selects the default strategy.
+  string rule_id = 1;
 }
 
 message CreateExperimentResponse {
@@ -204,6 +212,8 @@ message UpdateExperimentRequest {
         description: "if true, the experiment will be archived"
       }];
   UpdatedStatus status = 14;
+  // The reason for the update. It is recorded in the audit log.
+  string comment = 15;
 }
 
 message UpdateExperimentResponse {

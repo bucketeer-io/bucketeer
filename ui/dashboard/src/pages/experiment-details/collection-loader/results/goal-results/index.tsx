@@ -4,6 +4,7 @@ import { featureUpdater } from '@api/features';
 import { useToast, useToggleOpen } from 'hooks';
 import { Experiment, Feature, GoalResult, StrategyType } from '@types';
 import { getData, getTimeSeries } from 'utils/chart';
+import { getGoalResultPresentation } from 'utils/experiment-result';
 import { cn } from 'utils/style';
 import { IconChevronDown, IconInfo, IconOutperformed } from '@icons';
 import Icon from 'components/icon';
@@ -60,6 +61,9 @@ const GoalResultItem = ({
 
   const [isOpenRolloutVariant, onOpenRolloutVariant, onCloseRolloutVariant] =
     useToggleOpen(false);
+
+  const { showVerdict, showPrimaryBadge, canRollout, showNoGoalEvents } =
+    getGoalResultPresentation(experiment, isPrimary, goalResult);
 
   // Pick the best-variations list and the safe-to-stop flag that match the
   // currently selected chart type (driven by chartType, not the tab — value
@@ -156,7 +160,7 @@ const GoalResultItem = ({
             {experiment?.goals?.find(goal => goal.id === goalResult?.goalId)
               ?.name || ''}
           </p>
-          {isPrimary && (
+          {showPrimaryBadge && (
             <Tooltip
               content={t('table:results.primary-badge-tooltip')}
               trigger={
@@ -191,13 +195,23 @@ const GoalResultItem = ({
           />
         </div>
       </div>
-      {isPrimary
+      {showNoGoalEvents && !isNarrow && (
+        <div className="flex items-center w-full gap-x-2 rounded-lg border-l-4 border-gray-300 bg-gray-100 px-4 py-2">
+          <Icon icon={IconInfo} size="xxs" color="gray-600" />
+          <p className="typo-para-small text-gray-600">
+            {t('table:results.holdout.no-goal-events')}
+          </p>
+        </div>
+      )}
+      {showVerdict
         ? activeBestVariations.length > 0 && (
             <ConfidenceVariants
               bestVariations={activeBestVariations}
               variations={experiment.variations}
               safeToStop={safeToStop}
-              onOpenRolloutVariant={onOpenRolloutVariant}
+              onOpenRolloutVariant={
+                canRollout ? onOpenRolloutVariant : undefined
+              }
             />
           )
         : !isNarrow && (
@@ -208,7 +222,7 @@ const GoalResultItem = ({
               </p>
             </div>
           )}
-      {isPrimary && isOpenRolloutVariant && (
+      {canRollout && isOpenRolloutVariant && (
         <RolloutVariantModal
           isOpen={isOpenRolloutVariant}
           variations={experiment.variations}

@@ -21,10 +21,14 @@ const formatNumber = (value: number, fractionDigits = 1) =>
 const SrmVariationsTable = ({
   variations,
   experimentVariations,
+  isHoldout = false,
   className
 }: {
   variations: SrmVariation[];
   experimentVariations: FeatureVariation[];
+  // Whether the variations are those of the internal experiment of a holdout
+  // group. Their expected split comes from the group, not from a rollout.
+  isHoldout?: boolean;
   className?: string;
 }) => {
   const { t } = useTranslation(['table']);
@@ -43,16 +47,20 @@ const SrmVariationsTable = ({
       },
       {
         name: 'srm.table.expected-users',
-        tooltipKey: 'srm.table.expected-users-tooltip',
+        tooltipKey: isHoldout
+          ? 'holdout.srm.expected-users-tooltip'
+          : 'srm.table.expected-users-tooltip',
         minSize: NUMERIC_MIN_SIZE
       },
       {
         name: 'srm.table.expected-weight',
-        tooltipKey: 'srm.table.expected-weight-tooltip',
+        tooltipKey: isHoldout
+          ? 'holdout.srm.expected-weight-tooltip'
+          : 'srm.table.expected-weight-tooltip',
         minSize: NUMERIC_MIN_SIZE
       }
     ],
-    []
+    [isHoldout]
   );
 
   const variationIndexById = useMemo(() => {
