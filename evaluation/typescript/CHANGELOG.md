@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.0.11] (2026-12-08)
+
+### Fix
+
+- fix(evaluation): hash non-ASCII user IDs as UTF-8 in the TypeScript evaluator
+
 ## [0.0.10] (2026-11-19)
 
 ### Features
