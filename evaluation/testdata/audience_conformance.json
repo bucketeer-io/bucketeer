@@ -254,6 +254,38 @@
       "userId": "user-1-with-separators-in-it",
       "percentage": 29,
       "expected": true
+    },
+    {
+      "desc": "Latin ü in the user ID: in at 50 percent",
+      "featureId": "f",
+      "samplingSeed": "seed",
+      "userId": "jürgen",
+      "percentage": 50,
+      "expected": true
+    },
+    {
+      "desc": "Japanese user ID: out at 30 percent",
+      "featureId": "feature-1",
+      "samplingSeed": "seed-1",
+      "userId": "ユーザー",
+      "percentage": 30,
+      "expected": false
+    },
+    {
+      "desc": "emoji user ID: in at 50 percent",
+      "featureId": "feature-1",
+      "samplingSeed": "seed-1",
+      "userId": "😀",
+      "percentage": 50,
+      "expected": true
+    },
+    {
+      "desc": "user ID mixing ASCII and ü: out at 40 percent",
+      "featureId": "feature-1",
+      "samplingSeed": "seed-1",
+      "userId": "user-ü-123",
+      "percentage": 40,
+      "expected": false
     }
   ]
 }
