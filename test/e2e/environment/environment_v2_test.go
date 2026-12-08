@@ -208,6 +208,13 @@ func TestCreateDeleteEnvironmentV2(t *testing.T) {
 	if createFfResp == nil || createFfResp.Feature == nil {
 		t.Fatal("create feature response or feature is nil")
 	}
+	if _, err := ftc.UpdateFeature(ctx, &featureproto.UpdateFeatureRequest{
+		Id:            createFfResp.Feature.Id,
+		EnvironmentId: envID,
+		Enabled:       wrapperspb.Bool(true),
+	}); err != nil {
+		t.Fatal(err)
+	}
 
 	// 2.2 create goals
 	createGoalResp, err := expc.CreateGoal(ctx, &experimentproto.CreateGoalRequest{
@@ -266,7 +273,7 @@ func TestCreateDeleteEnvironmentV2(t *testing.T) {
 		OpsType:       autoopsproto.OpsType_SCHEDULE,
 		DatetimeClauses: []*autoopsproto.DatetimeClause{
 			{
-				Time:       time.Now().Add(2 * time.Hour).Unix(),
+				Time:       time.Now().Add(48 * time.Hour).Unix(),
 				ActionType: autoopsproto.ActionType_ENABLE,
 			},
 		},
