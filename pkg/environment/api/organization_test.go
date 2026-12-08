@@ -1519,8 +1519,6 @@ func TestEnvironmentService_DeleteOrganizationData(t *testing.T) {
 				).DoAndReturn(func(ctx context.Context, fn func(ctx context.Context) error) error {
 					return fn(ctx)
 				})
-				s.publisher.(*publishermock.MockPublisher).EXPECT().
-					Publish(gomock.Any(), gomock.Any()).Return(nil).AnyTimes()
 			},
 			expectedErr: nil,
 			req: &proto.DeleteOrganizationDataRequest{
@@ -1803,8 +1801,6 @@ func TestEnvironmentService_DeleteOrganizationData(t *testing.T) {
 				).DoAndReturn(func(ctx context.Context, fn func(ctx context.Context) error) error {
 					return fn(ctx)
 				})
-				s.publisher.(*publishermock.MockPublisher).EXPECT().
-					Publish(gomock.Any(), gomock.Any()).Return(nil).AnyTimes()
 			},
 			expectedErr: nil,
 			req: &proto.DeleteOrganizationDataRequest{

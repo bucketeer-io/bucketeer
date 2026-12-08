@@ -1333,44 +1333,42 @@ func (s *EnvironmentService) DeleteOrganizationData(
 	}
 	if !req.DryRun {
 		s.evictSDKCaches(cacheEntries)
-	}
-
-	// 8. send audit log event for organization deletion
-	for _, summary := range deletionSummary {
-		event, err := domainevent.NewAdminEvent(
-			editor,
-			eventproto.Event_ORGANIZATION,
-			summary.OrganizationId,
-			eventproto.Event_ORGANIZATION_DELETED,
-			&eventproto.OrganizationDeletedEvent{
-				Summary: summary,
-				DryRun:  req.DryRun,
-				Forced:  req.Force,
-			},
-			summary.OrganizationId,
-			summary,
-			nil,
-		)
-		if err != nil {
-			s.logger.Error("Failed to create organization event",
-				zap.Error(err),
-				zap.Any("summary", summary),
-				zap.Bool("dryRun", req.DryRun),
-				zap.Bool("forced", req.Force),
+		// 8. send audit log event for organization deletion
+		for _, summary := range deletionSummary {
+			event, err := domainevent.NewAdminEvent(
+				editor,
+				eventproto.Event_ORGANIZATION,
+				summary.OrganizationId,
+				eventproto.Event_ORGANIZATION_DELETED,
+				&eventproto.OrganizationDeletedEvent{
+					Summary: summary,
+					DryRun:  req.DryRun,
+					Forced:  req.Force,
+				},
+				summary.OrganizationId,
+				summary,
+				nil,
 			)
-			return nil, api.NewGRPCStatus(err).Err()
-		}
-		if err = s.publisher.Publish(ctx, event); err != nil {
-			s.logger.Error("failed to publish event",
-				zap.Error(err),
-				zap.Any("event", event),
-				zap.Bool("dryRun", req.DryRun),
-				zap.Bool("forced", req.Force),
-			)
-			return nil, api.NewGRPCStatus(err).Err()
+			if err != nil {
+				s.logger.Error("Failed to create organization event",
+					zap.Error(err),
+					zap.Any("summary", summary),
+					zap.Bool("dryRun", req.DryRun),
+					zap.Bool("forced", req.Force),
+				)
+				return nil, api.NewGRPCStatus(err).Err()
+			}
+			if err = s.publisher.Publish(ctx, event); err != nil {
+				s.logger.Error("failed to publish event",
+					zap.Error(err),
+					zap.Any("event", event),
+					zap.Bool("dryRun", req.DryRun),
+					zap.Bool("forced", req.Force),
+				)
+				return nil, api.NewGRPCStatus(err).Err()
+			}
 		}
 	}
-
 	return &environmentproto.DeleteOrganizationDataResponse{
 		Summaries: deletionSummary,
 	}, nil

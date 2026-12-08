@@ -12,9 +12,8 @@ package mock
 import (
 	reflect "reflect"
 
-	gomock "go.uber.org/mock/gomock"
-
 	feature "github.com/bucketeer-io/bucketeer/v2/proto/feature"
+	gomock "go.uber.org/mock/gomock"
 )
 
 // MockSegmentUsersCache is a mock of SegmentUsersCache interface.
@@ -52,6 +51,20 @@ func (m *MockSegmentUsersCache) Evict(segmentID, environmentId string) error {
 func (mr *MockSegmentUsersCacheMockRecorder) Evict(segmentID, environmentId any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Evict", reflect.TypeOf((*MockSegmentUsersCache)(nil).Evict), segmentID, environmentId)
+}
+
+// EvictAll mocks base method.
+func (m *MockSegmentUsersCache) EvictAll(environmentId string) error {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "EvictAll", environmentId)
+	ret0, _ := ret[0].(error)
+	return ret0
+}
+
+// EvictAll indicates an expected call of EvictAll.
+func (mr *MockSegmentUsersCacheMockRecorder) EvictAll(environmentId any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "EvictAll", reflect.TypeOf((*MockSegmentUsersCache)(nil).EvictAll), environmentId)
 }
 
 // Get mocks base method.

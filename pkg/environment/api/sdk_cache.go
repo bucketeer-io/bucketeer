@@ -37,7 +37,6 @@ type sdkCaches struct {
 type sdkCacheEntries struct {
 	environmentID string
 	apiKeys       []string
-	segmentIDs    []string
 }
 
 func (s *EnvironmentService) collectSDKCacheEntries(
@@ -59,20 +58,9 @@ func (s *EnvironmentService) collectSDKCacheEntries(
 			)
 			return nil, err
 		}
-		segmentUsers, err := s.sdkCaches.segmentUsers.GetAll(environmentID)
-		if err != nil {
-			s.logger.Error("Failed to list cached segment users of environment",
-				zap.Error(err),
-				zap.String("environmentID", environmentID),
-			)
-			return nil, err
-		}
 		entry := sdkCacheEntries{environmentID: environmentID}
 		for _, apiKey := range apiKeys {
 			entry.apiKeys = append(entry.apiKeys, apiKey.ApiKey)
-		}
-		for _, su := range segmentUsers {
-			entry.segmentIDs = append(entry.segmentIDs, su.SegmentId)
 		}
 		entries = append(entries, entry)
 	}
@@ -90,14 +78,11 @@ func (s *EnvironmentService) evictSDKCaches(entries []sdkCacheEntries) {
 				)
 			}
 		}
-		for _, segmentID := range entry.segmentIDs {
-			if err := s.sdkCaches.segmentUsers.Evict(segmentID, entry.environmentID); err != nil {
-				s.logger.Error("Failed to evict segment users cache of deleted environment",
-					zap.Error(err),
-					zap.String("environmentID", entry.environmentID),
-					zap.String("segmentID", segmentID),
-				)
-			}
+		if err := s.sdkCaches.segmentUsers.EvictAll(entry.environmentID); err != nil {
+			s.logger.Error("Failed to evict segment users cache of deleted environment",
+				zap.Error(err),
+				zap.String("environmentID", entry.environmentID),
+			)
 		}
 		if err := s.sdkCaches.features.Evict(entry.environmentID); err != nil {
 			s.logger.Error("Failed to evict features cache of deleted environment",

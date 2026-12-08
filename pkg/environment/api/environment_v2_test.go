@@ -29,6 +29,7 @@ import (
 
 	acmock "github.com/bucketeer-io/bucketeer/v2/pkg/account/client/mock"
 	accdomain "github.com/bucketeer-io/bucketeer/v2/pkg/account/domain"
+	v2acc "github.com/bucketeer-io/bucketeer/v2/pkg/account/storage/v2"
 	accstoragemock "github.com/bucketeer-io/bucketeer/v2/pkg/account/storage/v2/mock"
 	"github.com/bucketeer-io/bucketeer/v2/pkg/api/api"
 	cachev3mock "github.com/bucketeer-io/bucketeer/v2/pkg/cache/v3/mock"
@@ -1124,8 +1125,6 @@ func TestDeleteEnvironmentV2Data(t *testing.T) {
 				).DoAndReturn(func(ctx context.Context, fn func(ctx context.Context) error) error {
 					return fn(ctx)
 				})
-				s.publisher.(*publishermock.MockPublisher).EXPECT().
-					Publish(gomock.Any(), gomock.Any()).Return(nil).AnyTimes()
 			},
 			req: &proto.DeleteEnvironmentDataRequest{
 				EnvironmentIds: []string{"env-id"},
@@ -1175,6 +1174,9 @@ func TestDeleteEnvironmentV2Data(t *testing.T) {
 				s.environmentStorage.(*storagemock.MockEnvironmentStorage).EXPECT().
 					DeleteEnvironmentsV2(gomock.Any(), gomock.Any()).
 					Return(nil)
+				s.accountStorage.(*accstoragemock.MockAccountStorage).EXPECT().
+					ListAccountsV2(gomock.Any(), gomock.Any()).
+					Return([]*accountproto.AccountV2{}, 0, int64(0), nil)
 				s.dbClient.(*dbmock.MockClient).EXPECT().RunInTransactionV2(
 					gomock.Any(), gomock.Any(),
 				).DoAndReturn(func(ctx context.Context, fn func(ctx context.Context) error) error {
@@ -1258,6 +1260,24 @@ func TestDeleteEnvironmentV2Data(t *testing.T) {
 				s.environmentStorage.(*storagemock.MockEnvironmentStorage).EXPECT().
 					DeleteEnvironmentsV2(gomock.Any(), gomock.Any()).
 					Return(nil)
+				s.accountStorage.(*accstoragemock.MockAccountStorage).EXPECT().
+					ListAccountsV2(gomock.Any(), gomock.Any()).
+					Return([]*accountproto.AccountV2{{
+						Email:          "demo@bucketeer.io",
+						OrganizationId: "org-id",
+						EnvironmentRoles: []*accountproto.AccountV2_EnvironmentRole{
+							{EnvironmentId: "env-id", Role: accountproto.AccountV2_Role_Environment_EDITOR},
+							{EnvironmentId: "env-2", Role: accountproto.AccountV2_Role_Environment_VIEWER},
+						},
+					}}, 1, int64(1), nil)
+				s.accountStorage.(*accstoragemock.MockAccountStorage).EXPECT().
+					UpdateAccountV2(gomock.Any(), gomock.Any()).
+					DoAndReturn(func(_ context.Context, a *accdomain.AccountV2) error {
+						assert.Equal(t, "demo@bucketeer.io", a.Email)
+						require.Len(t, a.EnvironmentRoles, 1)
+						assert.Equal(t, "env-2", a.EnvironmentRoles[0].EnvironmentId)
+						return nil
+					})
 				s.dbClient.(*dbmock.MockClient).EXPECT().RunInTransactionV2(
 					gomock.Any(), gomock.Any(),
 				).DoAndReturn(func(ctx context.Context, fn func(ctx context.Context) error) error {
@@ -1317,8 +1337,6 @@ func TestDeleteEnvironmentV2Data(t *testing.T) {
 				).DoAndReturn(func(ctx context.Context, fn func(ctx context.Context) error) error {
 					return fn(ctx)
 				})
-				s.publisher.(*publishermock.MockPublisher).EXPECT().
-					Publish(gomock.Any(), gomock.Any()).Return(nil).AnyTimes()
 			},
 			req: &proto.DeleteEnvironmentDataRequest{
 				EnvironmentIds: []string{"env-id"},
@@ -1346,6 +1364,55 @@ func TestDeleteEnvironmentV2Data(t *testing.T) {
 			},
 		},
 		{
+			desc: "the stored ids replace the requested ones",
+			setup: func(s *EnvironmentService) {
+				for _, requested := range []string{"ENV-ID", "env-id"} {
+					s.environmentStorage.(*storagemock.MockEnvironmentStorage).EXPECT().
+						GetEnvironmentV2(gomock.Any(), requested).
+						Return(&domain.EnvironmentV2{
+							EnvironmentV2: &proto.EnvironmentV2{Id: "env-id", OrganizationId: "org-id"},
+						}, nil)
+				}
+				for range 11 {
+					s.environmentStorage.(*storagemock.MockEnvironmentStorage).EXPECT().
+						CountTargetEntitiesInEnvironmentV2(gomock.Any(), "env-id", gomock.Any()).
+						Return(int64(0), nil)
+				}
+				for _, target := range targetEntitiesInEnvironment {
+					s.environmentStorage.(*storagemock.MockEnvironmentStorage).EXPECT().
+						DeleteTargetFromEnvironmentV2(gomock.Any(), "env-id", target).
+						Return(nil)
+				}
+				s.environmentStorage.(*storagemock.MockEnvironmentStorage).EXPECT().
+					DeleteEnvironmentsV2(gomock.Any(), []string{"env-id"}).
+					Return(nil)
+				s.accountStorage.(*accstoragemock.MockAccountStorage).EXPECT().
+					ListAccountsV2(gomock.Any(), gomock.Any()).
+					DoAndReturn(func(_ context.Context, params v2acc.ListAccountsV2Params) (
+						[]*accountproto.AccountV2, int, int64, error,
+					) {
+						assert.Equal(t, "org-id", params.OrganizationID)
+						assert.Equal(t, "env-id", *params.EnvironmentID)
+						return []*accountproto.AccountV2{}, 0, int64(0), nil
+					})
+				s.dbClient.(*dbmock.MockClient).EXPECT().RunInTransactionV2(
+					gomock.Any(), gomock.Any(),
+				).DoAndReturn(func(ctx context.Context, fn func(ctx context.Context) error) error {
+					return fn(ctx)
+				})
+				s.publisher.(*publishermock.MockPublisher).EXPECT().
+					Publish(gomock.Any(), gomock.Any()).Return(nil).Times(1)
+			},
+			req: &proto.DeleteEnvironmentDataRequest{
+				EnvironmentIds: []string{"ENV-ID", "env-id"},
+				Force:          true,
+			},
+			expectedErr: nil,
+			expected: &proto.DeleteEnvironmentDataResponse{
+				Summaries: []*proto.EnvironmentDeletionSummary{{EnvironmentId: "env-id"}},
+			},
+		},
+		{
 			desc: "success with force evicts sdk caches",
 			setup: func(s *EnvironmentService) {
 				featuresCache := cachev3mock.NewMockFeaturesCache(mockController)
@@ -1365,10 +1432,8 @@ func TestDeleteEnvironmentV2Data(t *testing.T) {
 				s.accountStorage.(*accstoragemock.MockAccountStorage).EXPECT().
 					ListAPIKeys(gomock.Any(), gomock.Any()).
 					Return([]*accountproto.APIKey{{Id: "key-1", ApiKey: "secret-1"}}, 0, int64(1), nil)
-				segmentUsersCache.EXPECT().GetAll("env-id").
-					Return([]*ftproto.SegmentUsers{{SegmentId: "seg-1"}}, nil)
 				apiKeyCache.EXPECT().Evict("secret-1").Return(nil)
-				segmentUsersCache.EXPECT().Evict("seg-1", "env-id").Return(nil)
+				segmentUsersCache.EXPECT().EvictAll("env-id").Return(nil)
 				featuresCache.EXPECT().Evict("env-id").Return(nil)
 				experimentsCache.EXPECT().Evict("env-id").Return(nil)
 				holdoutGroupCache.EXPECT().Evict("env-id").Return(nil)
@@ -1391,6 +1456,9 @@ func TestDeleteEnvironmentV2Data(t *testing.T) {
 				s.environmentStorage.(*storagemock.MockEnvironmentStorage).EXPECT().
 					DeleteEnvironmentsV2(gomock.Any(), gomock.Any()).
 					Return(nil)
+				s.accountStorage.(*accstoragemock.MockAccountStorage).EXPECT().
+					ListAccountsV2(gomock.Any(), gomock.Any()).
+					Return([]*accountproto.AccountV2{}, 0, int64(0), nil)
 				s.dbClient.(*dbmock.MockClient).EXPECT().RunInTransactionV2(
 					gomock.Any(), gomock.Any(),
 				).DoAndReturn(func(ctx context.Context, fn func(ctx context.Context) error) error {
