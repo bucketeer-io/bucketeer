@@ -921,15 +921,15 @@ func TestExecuteAutoOpsStopsExperiments(t *testing.T) {
 	listExperiments := func(s *AutoOpsService, experiments ...*experimentproto.Experiment) *gomock.Call {
 		return s.experimentClient.(*experimentclientmock.MockClient).EXPECT().ListExperiments(
 			gomock.Any(), &experimentproto.ListExperimentsRequest{
-			FeatureId:     "fid",
-			EnvironmentId: "ns0",
-			Statuses: []experimentproto.Experiment_Status{
-				experimentproto.Experiment_RUNNING,
+				FeatureId:     "fid",
+				EnvironmentId: "ns0",
+				Statuses: []experimentproto.Experiment_Status{
+					experimentproto.Experiment_RUNNING,
+				},
+				Kinds: []experimentproto.Experiment_Kind{
+					experimentproto.Experiment_KIND_EXPERIMENT,
+				},
 			},
-			Kinds: []experimentproto.Experiment_Kind{
-				experimentproto.Experiment_KIND_EXPERIMENT,
-			},
-		},
 		).Return(&experimentproto.ListExperimentsResponse{Experiments: experiments}, nil)
 	}
 	stopExperiment := func(s *AutoOpsService, id string, err error) *gomock.Call {
@@ -1361,15 +1361,15 @@ func TestExecuteProgressiveRolloutStopsExperiments(t *testing.T) {
 	listExperiments := func(s *AutoOpsService, experiments ...*experimentproto.Experiment) *gomock.Call {
 		return s.experimentClient.(*experimentclientmock.MockClient).EXPECT().ListExperiments(
 			gomock.Any(), &experimentproto.ListExperimentsRequest{
-			FeatureId:     "fid",
-			EnvironmentId: "ns0",
-			Statuses: []experimentproto.Experiment_Status{
-				experimentproto.Experiment_RUNNING,
+				FeatureId:     "fid",
+				EnvironmentId: "ns0",
+				Statuses: []experimentproto.Experiment_Status{
+					experimentproto.Experiment_RUNNING,
+				},
+				Kinds: []experimentproto.Experiment_Kind{
+					experimentproto.Experiment_KIND_EXPERIMENT,
+				},
 			},
-			Kinds: []experimentproto.Experiment_Kind{
-				experimentproto.Experiment_KIND_EXPERIMENT,
-			},
-		},
 		).Return(&experimentproto.ListExperimentsResponse{Experiments: experiments}, nil)
 	}
 	stopExperiment := func(s *AutoOpsService, id string, err error) *gomock.Call {
