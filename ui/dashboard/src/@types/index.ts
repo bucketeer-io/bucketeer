@@ -13,6 +13,7 @@ export * from './tag';
 export * from './goal';
 export * from './user-segment';
 export * from './experiment';
+export * from './holdout-group';
 export * from './goal';
 export * from './experiment-result';
 export * from './feature';

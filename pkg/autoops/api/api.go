@@ -35,6 +35,8 @@ import (
 	v2as "github.com/bucketeer-io/bucketeer/v2/pkg/autoops/storage/v2"
 	domainevent "github.com/bucketeer-io/bucketeer/v2/pkg/domainevent/domain"
 	experimentclient "github.com/bucketeer-io/bucketeer/v2/pkg/experiment/client"
+	"github.com/bucketeer-io/bucketeer/v2/pkg/experiment/stopper"
+	v2es "github.com/bucketeer-io/bucketeer/v2/pkg/experiment/storage/v2"
 	featureclient "github.com/bucketeer-io/bucketeer/v2/pkg/feature/client"
 	v2fs "github.com/bucketeer-io/bucketeer/v2/pkg/feature/storage/v2"
 	"github.com/bucketeer-io/bucketeer/v2/pkg/log"
@@ -62,18 +64,21 @@ func WithLogger(l *zap.Logger) Option {
 }
 
 type AutoOpsService struct {
-	dbClient         database.Client
-	opsCountStorage  v2os.OpsCountStorage
-	autoOpsStorage   v2as.AutoOpsRuleStorage
-	prStorage        v2as.ProgressiveRolloutStorage
-	featureStorage   v2fs.FeatureStorage
-	featureClient    featureclient.Client
-	experimentClient experimentclient.Client
-	accountClient    accountclient.Client
-	authClient       authclient.Client
-	publisher        publisher.Publisher
-	opts             *options
-	logger           *zap.Logger
+	dbClient        database.Client
+	opsCountStorage v2os.OpsCountStorage
+	autoOpsStorage  v2as.AutoOpsRuleStorage
+	prStorage       v2as.ProgressiveRolloutStorage
+	featureStorage  v2fs.FeatureStorage
+	// experimentStorage is read in the transactions that write a schedule,
+	// to check the schedule against the experiments of its flag.
+	experimentStorage v2es.ExperimentStorage
+	featureClient     featureclient.Client
+	experimentClient  experimentclient.Client
+	accountClient     accountclient.Client
+	authClient        authclient.Client
+	publisher         publisher.Publisher
+	opts              *options
+	logger            *zap.Logger
 }
 
 func NewAutoOpsService(
@@ -82,6 +87,7 @@ func NewAutoOpsService(
 	prStorage v2as.ProgressiveRolloutStorage,
 	opsCountStorage v2os.OpsCountStorage,
 	featureStorage v2fs.FeatureStorage,
+	experimentStorage v2es.ExperimentStorage,
 	featureClient featureclient.Client,
 	experimentClient experimentclient.Client,
 	accountClient accountclient.Client,
@@ -96,18 +102,19 @@ func NewAutoOpsService(
 		opt(dopts)
 	}
 	return &AutoOpsService{
-		dbClient:         dbClient,
-		opsCountStorage:  opsCountStorage,
-		featureStorage:   featureStorage,
-		autoOpsStorage:   autoOpsStorage,
-		prStorage:        prStorage,
-		featureClient:    featureClient,
-		experimentClient: experimentClient,
-		accountClient:    accountClient,
-		authClient:       authClient,
-		publisher:        publisher,
-		opts:             dopts,
-		logger:           dopts.logger.Named("api"),
+		dbClient:          dbClient,
+		opsCountStorage:   opsCountStorage,
+		featureStorage:    featureStorage,
+		experimentStorage: experimentStorage,
+		autoOpsStorage:    autoOpsStorage,
+		prStorage:         prStorage,
+		featureClient:     featureClient,
+		experimentClient:  experimentClient,
+		accountClient:     accountClient,
+		authClient:        authClient,
+		publisher:         publisher,
+		opts:              dopts,
+		logger:            dopts.logger.Named("api"),
 	}
 }
 
@@ -172,6 +179,9 @@ func (s *AutoOpsService) CreateAutoOpsRule(
 
 	var event *eventproto.Event
 	err = s.dbClient.RunInTransactionV2(ctx, func(contextWithTx context.Context) error {
+		if err := s.checkScheduleAgainstExperiments(contextWithTx, autoOpsRule, req.EnvironmentId); err != nil {
+			return err
+		}
 		var err error
 		event, err = domainevent.NewEvent(
 			editor,
@@ -198,6 +208,9 @@ func (s *AutoOpsService) CreateAutoOpsRule(
 	if err != nil {
 		if errors.Is(err, v2as.ErrAutoOpsRuleAlreadyExists) {
 			return nil, statusAlreadyExists.Err()
+		}
+		if errors.Is(err, statusScheduleBeforeExperimentStop.Err()) {
+			return nil, statusScheduleBeforeExperimentStop.Err()
 		}
 		s.logger.Error(
 			"Failed to create autoOps",
@@ -611,8 +624,20 @@ func (s *AutoOpsService) UpdateAutoOpsRule(
 			return nil, statusOpsEventRateClauseGoalNotFound.Err()
 		}
 	}
+	flagID, lockFlag, err := s.flagOfScheduleUpdate(ctx, req)
+	if err != nil {
+		return nil, err
+	}
 	var event *eventproto.Event
 	err = s.dbClient.RunInTransactionV2(ctx, func(contextWithTx context.Context) error {
+		var experiments []*experimentproto.Experiment
+		if lockFlag {
+			var err error
+			experiments, err = s.lockFlagAndListExperiments(contextWithTx, flagID, req.EnvironmentId)
+			if err != nil {
+				return err
+			}
+		}
 		autoOpsRule, err := s.autoOpsStorage.GetAutoOpsRule(contextWithTx, req.Id, req.EnvironmentId)
 		if err != nil {
 			return err
@@ -710,6 +735,11 @@ func (s *AutoOpsService) UpdateAutoOpsRule(
 		if err != nil {
 			return err
 		}
+		if err := s.checkUpdatedScheduleAgainstExperiments(
+			ctx, req, updated, req.EnvironmentId, experiments,
+		); err != nil {
+			return err
+		}
 
 		event, err = domainevent.NewEvent(
 			editor,
@@ -747,7 +777,7 @@ func (s *AutoOpsService) returnUpdateAutoOpsRuleError(
 	if errors.Is(err, v2as.ErrAutoOpsRuleNotFound) || errors.Is(err, v2as.ErrAutoOpsRuleUnexpectedAffectedRows) {
 		return statusAutoOpsRuleNotFound.Err()
 	}
-	if status.Code(err) == codes.InvalidArgument {
+	if code := status.Code(err); code == codes.InvalidArgument || code == codes.FailedPrecondition {
 		return err
 	}
 	s.logger.Error(
@@ -923,7 +953,10 @@ func (s *AutoOpsService) ExecuteAutoOps(
 	if err := s.validateExecuteAutoOpsRequest(req); err != nil {
 		return nil, err
 	}
-	triggered, err := s.checkIfHasAlreadyTriggered(ctx, req.Id, req.EnvironmentId)
+	// The rule is read here, before the transaction, for the ID of its flag,
+	// which never changes: the transaction locks the flag before it reads
+	// the rule.
+	flagID, triggered, err := s.checkIfHasAlreadyTriggered(ctx, req.Id, req.EnvironmentId)
 	if err != nil {
 		return nil, err
 	}
@@ -934,10 +967,35 @@ func (s *AutoOpsService) ExecuteAutoOps(
 	// featureEvent is nil when the flag was already in the requested state.
 	// event is nil when the rule row was not updated (no rows affected).
 	var event, featureEvent *eventproto.Event
+	// endedMeanwhile is set when the rule was finished, stopped or deleted
+	// after it was read above.
+	var endedMeanwhile bool
 	err = s.dbClient.RunInTransactionV2(ctx, func(contextWithTx context.Context) error {
+		// The lock of the flag is the first read of the transaction, and the
+		// rule is read under it.
+		//
+		// The execution writes the whole flag row and all the clauses of the
+		// rule. A locking read returns the latest committed flag, so the save
+		// of the flag cannot drop a variation that a concurrent request added
+		// and enrolled in a holdout. An update of a schedule holds the same
+		// lock, so the rule read here has the clauses of every update that
+		// was committed, and the save of the rule cannot write back a clause
+		// that an update moved out of the way of an experiment. A rule read
+		// before the lock could be older than such an update.
+		feature, err := s.featureStorage.GetFeatureForUpdate(contextWithTx, flagID, req.EnvironmentId)
+		if err != nil {
+			return err
+		}
 		autoOpsRule, err := s.autoOpsStorage.GetAutoOpsRule(contextWithTx, req.Id, req.EnvironmentId)
 		if err != nil {
 			return err
+		}
+		// A rule that ended in the meantime is not executed. Executing it
+		// would change the flag, and put the rule back to running, after an
+		// experiment was accepted because the rule had ended.
+		if hasEnded(autoOpsRule) {
+			endedMeanwhile = true
+			return nil
 		}
 
 		var executeClause *autoopsproto.Clause
@@ -954,13 +1012,6 @@ func (s *AutoOpsService) ExecuteAutoOps(
 		// Check if the clause is already executed
 		if executeClause.ExecutedAt != 0 {
 			return statusClauseAlreadyExecuted.Err()
-		}
-		// Enable and disable write the whole flag row. A locking read returns
-		// the latest committed flag, so this save cannot drop a variation that
-		// a concurrent request added and enrolled in a holdout.
-		feature, err := s.featureStorage.GetFeatureForUpdate(contextWithTx, autoOpsRule.FeatureId, req.EnvironmentId)
-		if err != nil {
-			return err
 		}
 		// Stop the running progressive rollout if the operation type is disable
 		if executeClause.ActionType == autoopsproto.ActionType_DISABLE {
@@ -1059,8 +1110,26 @@ func (s *AutoOpsService) ExecuteAutoOps(
 		)
 		return nil, api.NewGRPCStatus(err).Err()
 	}
-	if err := s.publishDomainEvents(ctx, featureEvent, event); err != nil {
-		return nil, err
+	if endedMeanwhile {
+		s.logger.Warn(
+			"Auto Ops Rule ended before it was executed",
+			log.FieldsFromIncomingContext(ctx).AddFields(
+				zap.String("ruleID", req.Id),
+				zap.String("environmentId", req.EnvironmentId),
+			)...,
+		)
+		return &autoopsproto.ExecuteAutoOpsResponse{AlreadyTriggered: true}, nil
+	}
+	publishErr := s.publishDomainEvents(ctx, featureEvent, event)
+	// The experiments are stopped only when the operation changed the flag,
+	// and only now that the change is committed. The stop comes after the
+	// events so that it cannot delay them, and it runs whether or not they
+	// were published.
+	if featureEvent != nil {
+		s.stopExperimentsAfterFlagChange(ctx, req.EnvironmentId, featureEvent, stopper.CauseAutoOperation)
+	}
+	if publishErr != nil {
+		return nil, publishErr
 	}
 	return &autoopsproto.ExecuteAutoOpsResponse{AlreadyTriggered: false}, nil
 }
@@ -1170,11 +1239,13 @@ func (s *AutoOpsService) validateExecuteAutoOpsRequest(
 	return nil
 }
 
+// checkIfHasAlreadyTriggered tells whether the rule has ended and so has
+// nothing left to execute. It also returns the ID of the flag of the rule.
 func (s *AutoOpsService) checkIfHasAlreadyTriggered(
 	ctx context.Context,
 	ruleID,
 	environmentId string,
-) (bool, error) {
+) (featureID string, triggered bool, err error) {
 	autoOpsRule, err := s.autoOpsStorage.GetAutoOpsRule(ctx, ruleID, environmentId)
 	if err != nil {
 		if errors.Is(err, v2as.ErrAutoOpsRuleNotFound) {
@@ -1186,7 +1257,7 @@ func (s *AutoOpsService) checkIfHasAlreadyTriggered(
 					zap.String("environmentId", environmentId),
 				)...,
 			)
-			return false, statusAutoOpsRuleNotFound.Err()
+			return "", false, statusAutoOpsRuleNotFound.Err()
 		}
 		s.logger.Error(
 			"Failed to get auto ops rule",
@@ -1195,9 +1266,9 @@ func (s *AutoOpsService) checkIfHasAlreadyTriggered(
 				zap.String("environmentId", environmentId),
 			)...,
 		)
-		return false, api.NewGRPCStatus(err).Err()
+		return "", false, api.NewGRPCStatus(err).Err()
 	}
-	if autoOpsRule.IsFinished() || autoOpsRule.IsStopped() || autoOpsRule.Deleted {
+	if hasEnded(autoOpsRule) {
 		s.logger.Warn(
 			"Auto Ops Rule already triggered",
 			log.FieldsFromIncomingContext(ctx).AddFields(
@@ -1206,9 +1277,14 @@ func (s *AutoOpsService) checkIfHasAlreadyTriggered(
 				zap.String("environmentId", environmentId),
 			)...,
 		)
-		return true, nil
+		return autoOpsRule.FeatureId, true, nil
 	}
-	return false, nil
+	return autoOpsRule.FeatureId, false, nil
+}
+
+// hasEnded tells whether the rule is finished, stopped or deleted.
+func hasEnded(rule *domain.AutoOpsRule) bool {
+	return rule.IsFinished() || rule.IsStopped() || rule.Deleted
 }
 
 func (s *AutoOpsService) ListOpsCounts(
