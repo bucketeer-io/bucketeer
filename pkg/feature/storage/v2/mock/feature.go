@@ -132,6 +132,21 @@ func (mr *MockFeatureStorageMockRecorder) ListAllEnvironmentFeatures(ctx any) *g
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ListAllEnvironmentFeatures", reflect.TypeOf((*MockFeatureStorage)(nil).ListAllEnvironmentFeatures), ctx)
 }
 
+// ListFeatureEnvironmentStates mocks base method.
+func (m *MockFeatureStorage) ListFeatureEnvironmentStates(ctx context.Context, id string, environmentIDs []string) ([]*v2.FeatureEnvironmentState, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "ListFeatureEnvironmentStates", ctx, id, environmentIDs)
+	ret0, _ := ret[0].([]*v2.FeatureEnvironmentState)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// ListFeatureEnvironmentStates indicates an expected call of ListFeatureEnvironmentStates.
+func (mr *MockFeatureStorageMockRecorder) ListFeatureEnvironmentStates(ctx, id, environmentIDs any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ListFeatureEnvironmentStates", reflect.TypeOf((*MockFeatureStorage)(nil).ListFeatureEnvironmentStates), ctx, id, environmentIDs)
+}
+
 // ListFeatures mocks base method.
 func (m *MockFeatureStorage) ListFeatures(ctx context.Context, p v2.ListFeaturesParams) ([]*feature.Feature, int, int64, error) {
 	m.ctrl.T.Helper()
