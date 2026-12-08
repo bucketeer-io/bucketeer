@@ -19,6 +19,9 @@ import (
 	"time"
 
 	"go.uber.org/zap"
+	"google.golang.org/genproto/googleapis/rpc/errdetails"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/types/known/wrapperspb"
 
 	"github.com/bucketeer-io/bucketeer/v2/pkg/batch/jobs"
@@ -134,12 +137,36 @@ func (u *experimentStatusUpdater) updateToRunning(
 		},
 	})
 	if err != nil {
+		if experimentStartSkipped(err) {
+			u.logger.Info("Skipped starting the experiment because the feature flag is disabled",
+				zap.Error(err),
+				zap.String("environmentId", environmentId),
+				zap.String("id", experiment.Id))
+			return nil
+		}
 		u.logger.Error("Failed to update status to running", zap.Error(err),
 			zap.String("environmentId", environmentId),
 			zap.String("id", experiment.Id))
 		return err
 	}
 	return nil
+}
+
+// experimentStartSkipped reports whether the start was rejected because the
+// flag is disabled. The experiment stays waiting and the job tries again
+// later. Any other rejection is a failure of the job.
+func experimentStartSkipped(err error) bool {
+	st, ok := status.FromError(err)
+	if !ok || st.Code() != codes.FailedPrecondition {
+		return false
+	}
+	for _, detail := range st.Details() {
+		info, ok := detail.(*errdetails.ErrorInfo)
+		if ok && info.Metadata["messageKey"] == "ExperimentFeatureFlagDisabled" {
+			return true
+		}
+	}
+	return false
 }
 
 func (u *experimentStatusUpdater) updateToStopped(

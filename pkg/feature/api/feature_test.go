@@ -33,7 +33,7 @@ import (
 	cachev3mock "github.com/bucketeer-io/bucketeer/v2/pkg/cache/v3/mock"
 	envclientmock "github.com/bucketeer-io/bucketeer/v2/pkg/environment/client/mock"
 	pkgErr "github.com/bucketeer-io/bucketeer/v2/pkg/error"
-	exprclientmock "github.com/bucketeer-io/bucketeer/v2/pkg/experiment/client/mock"
+	experimentstoragemock "github.com/bucketeer-io/bucketeer/v2/pkg/experiment/storage/v2/mock"
 	"github.com/bucketeer-io/bucketeer/v2/pkg/feature/domain"
 	v2fs "github.com/bucketeer-io/bucketeer/v2/pkg/feature/storage/v2"
 	"github.com/bucketeer-io/bucketeer/v2/pkg/feature/storage/v2/mock"
@@ -44,7 +44,6 @@ import (
 	"github.com/bucketeer-io/bucketeer/v2/pkg/uuid"
 	accountproto "github.com/bucketeer-io/bucketeer/v2/proto/account"
 	envproto "github.com/bucketeer-io/bucketeer/v2/proto/environment"
-	exprproto "github.com/bucketeer-io/bucketeer/v2/proto/experiment"
 	featureproto "github.com/bucketeer-io/bucketeer/v2/proto/feature"
 	userproto "github.com/bucketeer-io/bucketeer/v2/proto/user"
 )
@@ -2801,11 +2800,28 @@ func TestUpdateFeature(t *testing.T) {
 			expectedErr: statusMissingID.Err(),
 		},
 		{
-			desc: "fail: validateFeatureStatus",
+			desc: "fail: the experiments of the flag cannot be listed",
 			setup: func(s *FeatureService) {
-				s.experimentClient.(*exprclientmock.MockClient).EXPECT().ListExperiments(gomock.Any(), gomock.Any()).Return(
-					nil, pkgErr.NewErrorInternal(pkgErr.FeaturePackageName, "internal"),
+				s.environmentClient.(*envclientmock.MockClient).EXPECT().GetEnvironmentV2(
+					gomock.Any(),
+					&envproto.GetEnvironmentV2Request{Id: "eid"},
+				).Return(
+					&envproto.GetEnvironmentV2Response{Environment: &envproto.EnvironmentV2{RequireComment: true}},
+					nil,
 				)
+				s.dbClient.(*databasemock.MockClient).EXPECT().RunInTransactionV2(
+					gomock.Any(), gomock.Any(),
+				).DoAndReturn(func(ctx context.Context, fn func(ctx context.Context) error) error {
+					return fn(ctx)
+				})
+				s.featureStorage.(*mock.MockFeatureStorage).EXPECT().GetFeatureForUpdate(
+					gomock.Any(), "fid", gomock.Any(),
+				).Return(&domain.Feature{Feature: &featureproto.Feature{Id: "fid"}}, nil)
+				experiments := experimentstoragemock.NewMockExperimentStorage(gomock.NewController(t))
+				experiments.EXPECT().ListExperiments(gomock.Any(), gomock.Any()).Return(
+					nil, 0, int64(0), pkgErr.NewErrorInternal(pkgErr.FeaturePackageName, "internal"),
+				)
+				s.experimentStorage = experiments
 			},
 			ctx: createContextWithToken(),
 			input: &featureproto.UpdateFeatureRequest{
@@ -2820,9 +2836,6 @@ func TestUpdateFeature(t *testing.T) {
 		{
 			desc: "fail: validateEnvironmentSettings",
 			setup: func(s *FeatureService) {
-				s.experimentClient.(*exprclientmock.MockClient).EXPECT().ListExperiments(gomock.Any(), gomock.Any()).Return(
-					&exprproto.ListExperimentsResponse{}, nil,
-				)
 				s.environmentClient.(*envclientmock.MockClient).EXPECT().GetEnvironmentV2(
 					gomock.Any(),
 					&envproto.GetEnvironmentV2Request{Id: "eid"},
@@ -2841,10 +2854,6 @@ func TestUpdateFeature(t *testing.T) {
 		{
 			desc: "fail: publish domain event",
 			setup: func(s *FeatureService) {
-				s.experimentClient.(*exprclientmock.MockClient).EXPECT().ListExperiments(gomock.Any(), gomock.Any()).Return(
-					&exprproto.ListExperimentsResponse{},
-					nil,
-				)
 				s.environmentClient.(*envclientmock.MockClient).EXPECT().GetEnvironmentV2(
 					gomock.Any(),
 					&envproto.GetEnvironmentV2Request{Id: "eid"},
@@ -2876,10 +2885,6 @@ func TestUpdateFeature(t *testing.T) {
 				targetVID2 := newUUID(t)
 				dependentVID1 := newUUID(t)
 				dependentVID2 := newUUID(t)
-				s.experimentClient.(*exprclientmock.MockClient).EXPECT().ListExperiments(gomock.Any(), gomock.Any()).Return(
-					&exprproto.ListExperimentsResponse{},
-					nil,
-				)
 				s.environmentClient.(*envclientmock.MockClient).EXPECT().GetEnvironmentV2(
 					gomock.Any(),
 					&envproto.GetEnvironmentV2Request{Id: "eid"},
@@ -2985,10 +2990,6 @@ func TestUpdateFeature(t *testing.T) {
 			// checks keyed on the request ID are never skipped.
 			desc: "fail: case-variant feature id is rejected as not found",
 			setup: func(s *FeatureService) {
-				s.experimentClient.(*exprclientmock.MockClient).EXPECT().ListExperiments(gomock.Any(), gomock.Any()).Return(
-					&exprproto.ListExperimentsResponse{},
-					nil,
-				)
 				s.environmentClient.(*envclientmock.MockClient).EXPECT().GetEnvironmentV2(
 					gomock.Any(),
 					&envproto.GetEnvironmentV2Request{Id: "eid"},
@@ -3023,10 +3024,6 @@ func TestUpdateFeature(t *testing.T) {
 			setup: func(s *FeatureService) {
 				vID1 := newUUID(t)
 				vID2 := newUUID(t)
-				s.experimentClient.(*exprclientmock.MockClient).EXPECT().ListExperiments(gomock.Any(), gomock.Any()).Return(
-					&exprproto.ListExperimentsResponse{},
-					nil,
-				)
 				s.environmentClient.(*envclientmock.MockClient).EXPECT().GetEnvironmentV2(
 					gomock.Any(),
 					&envproto.GetEnvironmentV2Request{Id: "eid"},
@@ -3113,10 +3110,6 @@ func TestUpdateFeature(t *testing.T) {
 				vID2 := newUUID(t)
 				rID := newUUID(t)
 				cID := newUUID(t)
-				s.experimentClient.(*exprclientmock.MockClient).EXPECT().ListExperiments(gomock.Any(), gomock.Any()).Return(
-					&exprproto.ListExperimentsResponse{},
-					nil,
-				)
 				s.environmentClient.(*envclientmock.MockClient).EXPECT().GetEnvironmentV2(
 					gomock.Any(),
 					&envproto.GetEnvironmentV2Request{Id: "eid"},

@@ -1,0 +1,339 @@
+// Copyright 2026 The Bucketeer Authors.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+package api
+
+import (
+	"context"
+	"fmt"
+
+	"google.golang.org/grpc/codes"
+	"google.golang.org/protobuf/proto"
+
+	"github.com/bucketeer-io/bucketeer/v2/pkg/api/api"
+	domainevent "github.com/bucketeer-io/bucketeer/v2/pkg/domainevent/domain"
+	"github.com/bucketeer-io/bucketeer/v2/pkg/experiment/domain"
+	featuredomain "github.com/bucketeer-io/bucketeer/v2/pkg/feature/domain"
+	eventproto "github.com/bucketeer-io/bucketeer/v2/proto/event/domain"
+	experimentproto "github.com/bucketeer-io/bucketeer/v2/proto/experiment"
+	featureproto "github.com/bucketeer-io/bucketeer/v2/proto/feature"
+)
+
+// replaceWaitingRollout sets the rollout and the variations of a waiting
+// experiment from the target. The rule stays the one the experiment has.
+// The caller holds the lock of the flag, which is the flag the checks read.
+func replaceWaitingRollout(
+	feature *featuredomain.Feature,
+	current, updated *domain.Experiment,
+	target *experimentproto.EnrollmentTarget,
+) error {
+	if current.Status != experimentproto.Experiment_WAITING || !domain.HasEnrollment(current.Experiment) {
+		return statusEnrollmentNotReplaceable.Err()
+	}
+	if target.GetRuleId() != current.Enrollment.GetRuleId() {
+		return statusEnrollmentRuleDiffers.Err()
+	}
+	if target.GetRolloutStrategy() == nil {
+		return statusEnrollmentRolloutRequired.Err()
+	}
+	if feature == nil || feature.Deleted {
+		return statusFeatureNotFound.Err()
+	}
+	rollout, err := rolloutForFlag(feature.Feature, target.RolloutStrategy, updated.BaseVariationId)
+	if err != nil {
+		return err
+	}
+	updated.Enrollment = proto.Clone(updated.Enrollment).(*experimentproto.Enrollment)
+	updated.Enrollment.RolloutStrategy = rollout
+	updated.Variations = servedVariations(feature.Feature, rollout)
+	return nil
+}
+
+// startOnFlag records the flag the experiment starts on.
+//
+// An experiment with an enrollment writes its rollout onto the bound
+// strategy, then takes the flag version that write produced, the variations
+// the rollout serves, and the sampling seed of the flag. An experiment
+// without an enrollment writes nothing and takes the version and the
+// variations of the locked flag.
+//
+// A disabled flag rejects the start and the experiment stays waiting. The
+// returned event is the flag event to publish after the commit. It is nil
+// when the flag was not changed.
+func (s *experimentService) startOnFlag(
+	ctx context.Context,
+	editor *eventproto.Editor,
+	feature *featuredomain.Feature,
+	updated *domain.Experiment,
+	environmentID string,
+) (*eventproto.Event, error) {
+	if feature == nil || feature.Deleted {
+		return nil, statusFeatureNotFound.Err()
+	}
+	if !feature.Enabled {
+		return nil, statusFeatureDisabled.Err()
+	}
+	if !flagHasVariation(feature.Feature, updated.BaseVariationId) {
+		return nil, domain.ErrBaseVariationNotFound
+	}
+	if !domain.HasEnrollment(updated.Experiment) {
+		updated.FeatureVersion = feature.Version
+		updated.Variations = feature.Variations
+		return nil, nil
+	}
+	if _, ok := enrollmentTargetStrategy(feature.Feature, updated.Enrollment.RuleId); !ok {
+		return nil, statusEnrollmentRuleNotFound.Err()
+	}
+	rollout, err := alignRollout(feature.Feature, updated.Enrollment.RolloutStrategy)
+	if err != nil {
+		return nil, err
+	}
+	if err := acceptRollout(feature.Feature, rollout, updated.BaseVariationId); err != nil {
+		return nil, err
+	}
+	written, event, err := s.writeBoundStrategy(
+		ctx, editor, feature, environmentID, updated.Enrollment.RuleId,
+		rolloutStrategy(rollout),
+		fmt.Sprintf("Experiment %q (%s) started", updated.Name, updated.Id),
+	)
+	if err != nil {
+		return nil, err
+	}
+	updated.Enrollment = proto.Clone(updated.Enrollment).(*experimentproto.Enrollment)
+	updated.Enrollment.RolloutStrategy = rollout
+	updated.Enrollment.SamplingSeed = written.GetSamplingSeed()
+	updated.FeatureVersion = written.Version
+	updated.Variations = servedVariations(written.Feature, rollout)
+	return event, nil
+}
+
+// stopOnVariation sets the bound strategy to one variation and leaves the
+// experiment on the flag version it ran with. The caller has already checked
+// that the experiment is running and has an enrollment. The returned event
+// is nil when the flag already served that variation.
+func (s *experimentService) stopOnVariation(
+	ctx context.Context,
+	editor *eventproto.Editor,
+	feature *featuredomain.Feature,
+	updated *domain.Experiment,
+	variationID, environmentID string,
+) (*eventproto.Event, error) {
+	if feature == nil || feature.Deleted {
+		return nil, statusFeatureNotFound.Err()
+	}
+	if !flagHasVariation(feature.Feature, variationID) {
+		return nil, statusRuleVariationUnknown.Err()
+	}
+	_, event, err := s.writeBoundStrategy(
+		ctx, editor, feature, environmentID, updated.Enrollment.RuleId,
+		fixedStrategy(variationID),
+		fmt.Sprintf("Experiment %q (%s) stopped", updated.Name, updated.Id),
+	)
+	return event, err
+}
+
+// writeBoundStrategy replaces the bound strategy and saves the flag when the
+// strategy changed. The version stays when the strategy was already the one
+// asked for, and then no event is returned.
+func (s *experimentService) writeBoundStrategy(
+	ctx context.Context,
+	editor *eventproto.Editor,
+	feature *featuredomain.Feature,
+	environmentID, ruleID string,
+	strategy *featureproto.Strategy,
+	comment string,
+) (*featuredomain.Feature, *eventproto.Event, error) {
+	updated, err := replaceStrategy(feature, ruleID, strategy)
+	if err != nil {
+		return nil, nil, err
+	}
+	if updated.Version == feature.Version {
+		return feature, nil, nil
+	}
+	if err := s.featureStorage.UpdateFeature(ctx, updated, environmentID); err != nil {
+		return nil, nil, err
+	}
+	event, err := domainevent.NewEvent(
+		editor,
+		eventproto.Event_FEATURE,
+		updated.Id,
+		eventproto.Event_FEATURE_UPDATED,
+		&eventproto.FeatureUpdatedEvent{Id: updated.Id},
+		environmentID,
+		updated.Feature,
+		feature.Feature,
+		domainevent.WithComment(comment),
+		domainevent.WithNewVersion(updated.Version),
+	)
+	if err != nil {
+		return nil, nil, err
+	}
+	return updated, event, nil
+}
+
+func replaceStrategy(
+	feature *featuredomain.Feature,
+	ruleID string,
+	strategy *featureproto.Strategy,
+) (*featuredomain.Feature, error) {
+	if ruleID == "" {
+		return feature.Update(
+			nil, nil, nil, nil, nil,
+			strategy,
+			nil, false,
+			nil, nil, nil, nil, nil, nil, nil, nil,
+		)
+	}
+	var rule *featureproto.Rule
+	for _, candidate := range feature.Rules {
+		if candidate.GetId() == ruleID {
+			rule = proto.Clone(candidate).(*featureproto.Rule)
+			break
+		}
+	}
+	if rule == nil {
+		return nil, statusEnrollmentRuleNotFound.Err()
+	}
+	rule.Strategy = strategy
+	return feature.Update(
+		nil, nil, nil, nil, nil,
+		nil,
+		nil, false,
+		nil, nil,
+		[]*featureproto.RuleChange{{
+			ChangeType: featureproto.ChangeType_UPDATE,
+			Rule:       rule,
+		}},
+		nil, nil, nil, nil, nil,
+	)
+}
+
+func rolloutStrategy(rollout *featureproto.RolloutStrategy) *featureproto.Strategy {
+	return &featureproto.Strategy{
+		Type:            featureproto.Strategy_ROLLOUT,
+		RolloutStrategy: proto.Clone(rollout).(*featureproto.RolloutStrategy),
+	}
+}
+
+func fixedStrategy(variationID string) *featureproto.Strategy {
+	return &featureproto.Strategy{
+		Type:          featureproto.Strategy_FIXED,
+		FixedStrategy: &featureproto.FixedStrategy{Variation: variationID},
+	}
+}
+
+// rolloutForFlag checks a rollout sent by a caller and returns it with every
+// variation of the flag, the ones it did not list filled with weight 0, in
+// the order of the flag.
+func rolloutForFlag(
+	feature *featureproto.Feature,
+	rollout *featureproto.RolloutStrategy,
+	baseVariationID string,
+) (*featureproto.RolloutStrategy, error) {
+	if err := acceptRollout(feature, rollout, baseVariationID); err != nil {
+		return nil, err
+	}
+	return alignRollout(feature, rollout)
+}
+
+// acceptRollout is the part of a rollout check that reads the flag: the
+// rollout is one the flag accepts, it serves at least two variations, and
+// the base variation is one of them.
+func acceptRollout(
+	feature *featureproto.Feature,
+	rollout *featureproto.RolloutStrategy,
+	baseVariationID string,
+) error {
+	if err := featuredomain.ValidateRolloutStrategy(rollout, feature.GetVariations()); err != nil {
+		if api.NewGRPCStatus(err).Code() == codes.NotFound {
+			return statusEnrollmentRolloutInvalid.Err()
+		}
+		return api.NewGRPCStatus(err).Err()
+	}
+	if duplicateRolloutVariation(rollout) {
+		return statusEnrollmentRolloutInvalid.Err()
+	}
+	if len(servedVariations(feature, rollout)) < 2 {
+		return statusEnrollmentRolloutServesOneVariation.Err()
+	}
+	if !servesVariation(rollout, baseVariationID) {
+		return statusEnrollmentBaseVariationNotInRollout.Err()
+	}
+	return nil
+}
+
+// alignRollout returns the rollout with one entry per variation of the flag,
+// in the order of the flag. A variation the rollout does not list is added
+// with weight 0. A variation with weight 0 that the flag no longer has is
+// dropped. A variation with a weight above 0 that the flag no longer has is
+// kept, so the rollout check rejects it.
+func alignRollout(
+	feature *featureproto.Feature,
+	rollout *featureproto.RolloutStrategy,
+) (*featureproto.RolloutStrategy, error) {
+	weights := make(map[string]int32, len(rollout.GetVariations()))
+	for _, v := range rollout.GetVariations() {
+		weights[v.GetVariation()] = v.GetWeight()
+	}
+	onFlag := make(map[string]struct{}, len(feature.GetVariations()))
+	aligned := &featureproto.RolloutStrategy{}
+	if rollout.GetAudience() != nil {
+		aligned.Audience = proto.Clone(rollout.Audience).(*featureproto.Audience)
+	}
+	for _, variation := range feature.GetVariations() {
+		onFlag[variation.GetId()] = struct{}{}
+		aligned.Variations = append(aligned.Variations, &featureproto.RolloutStrategy_Variation{
+			Variation: variation.GetId(),
+			Weight:    weights[variation.GetId()],
+		})
+	}
+	for _, v := range rollout.GetVariations() {
+		if _, ok := onFlag[v.GetVariation()]; ok || v.GetWeight() == 0 {
+			continue
+		}
+		aligned.Variations = append(aligned.Variations, proto.Clone(v).(*featureproto.RolloutStrategy_Variation))
+	}
+	return aligned, nil
+}
+
+func duplicateRolloutVariation(rollout *featureproto.RolloutStrategy) bool {
+	seen := make(map[string]struct{}, len(rollout.GetVariations()))
+	for _, v := range rollout.GetVariations() {
+		if _, ok := seen[v.GetVariation()]; ok {
+			return true
+		}
+		seen[v.GetVariation()] = struct{}{}
+	}
+	return false
+}
+
+func flagHasVariation(feature *featureproto.Feature, variationID string) bool {
+	for _, v := range feature.GetVariations() {
+		if v.GetId() == variationID {
+			return true
+		}
+	}
+	return false
+}
+
+// updateNeedsFlagLock reports whether the transaction has to lock the flag
+// before it reads the experiment. A period that can move does. So does a
+// rollout replacement, and a stop that sets the variation of the bound
+// strategy: each of them reads the flag under the lock.
+func updateNeedsFlagLock(req *experimentproto.UpdateExperimentRequest) bool {
+	if req.EnrollmentTarget != nil || req.RuleVariationId != nil {
+		return true
+	}
+	return updateCanMovePeriod(req)
+}

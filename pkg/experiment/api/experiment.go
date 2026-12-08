@@ -28,6 +28,7 @@ import (
 	domainevent "github.com/bucketeer-io/bucketeer/v2/pkg/domainevent/domain"
 	"github.com/bucketeer-io/bucketeer/v2/pkg/experiment/domain"
 	v2es "github.com/bucketeer-io/bucketeer/v2/pkg/experiment/storage/v2"
+	featuredomain "github.com/bucketeer-io/bucketeer/v2/pkg/feature/domain"
 	"github.com/bucketeer-io/bucketeer/v2/pkg/log"
 	accountproto "github.com/bucketeer-io/bucketeer/v2/proto/account"
 	eventproto "github.com/bucketeer-io/bucketeer/v2/proto/event/domain"
@@ -365,13 +366,17 @@ func (s *experimentService) UpdateExperiment(
 
 	var experimentPb *proto.Experiment
 	var event *eventproto.Event
+	var featureEvent *eventproto.Event
+	var locked *featuredomain.Feature
 	err = s.dbClient.RunInTransactionV2(ctx, func(ctxWithTx context.Context) error {
-		// The flag is locked before anything else is read when the update can
-		// move the period: a period set by the request, or a start, which
-		// sets the start time to now. A stop does not, and neither does an
-		// experiment of a holdout group, which has no flag.
+		// The flag is locked before anything else is read when the update
+		// reads it: a period that can move, a rollout replacement, or a stop
+		// that sets the variation of the bound strategy. A stop that leaves
+		// the flag as it is takes no lock, and neither does an experiment of
+		// a holdout group, which has no flag.
 		if lockFlag {
-			if _, err := s.lockFlag(ctxWithTx, flagID, req.EnvironmentId); err != nil {
+			locked, err = s.lockFlag(ctxWithTx, flagID, req.EnvironmentId)
+			if err != nil {
 				return err
 			}
 		}
@@ -387,6 +392,13 @@ func (s *experimentService) UpdateExperiment(
 		}
 		if experiment.Kind == proto.Experiment_HOLDOUT {
 			return statusExperimentOwnedByHoldoutGroup.Err()
+		}
+		// A variation for the bound strategy is only accepted for a running
+		// experiment that has an enrollment. Checked before the status
+		// changes, so a waiting experiment is not stopped.
+		if req.RuleVariationId != nil &&
+			(experiment.Status != proto.Experiment_RUNNING || !domain.HasEnrollment(experiment.Experiment)) {
+			return statusRuleVariationNotAccepted.Err()
 		}
 		updated, err := experiment.Update(
 			req.Name,
@@ -406,6 +418,25 @@ func (s *experimentService) UpdateExperiment(
 			ctxWithTx, req.StartAt != nil && req.StopAt != nil, experiment, updated, req.EnvironmentId,
 		); err != nil {
 			return err
+		}
+		if req.EnrollmentTarget != nil {
+			if err := replaceWaitingRollout(locked, experiment, updated, req.EnrollmentTarget); err != nil {
+				return err
+			}
+		}
+		if experiment.Status == proto.Experiment_WAITING && updated.Status == proto.Experiment_RUNNING {
+			featureEvent, err = s.startOnFlag(ctxWithTx, editor, locked, updated, req.EnvironmentId)
+			if err != nil {
+				return err
+			}
+		}
+		if req.RuleVariationId != nil {
+			featureEvent, err = s.stopOnVariation(
+				ctxWithTx, editor, locked, updated, req.RuleVariationId.Value, req.EnvironmentId,
+			)
+			if err != nil {
+				return err
+			}
 		}
 
 		var eventMsg pb.Message
@@ -465,8 +496,17 @@ func (s *experimentService) UpdateExperiment(
 		)
 		return nil, api.NewGRPCStatus(err).Err()
 	}
-	if err := s.publishDomainEvent(ctx, event); err != nil {
-		return nil, err
+	// The experiment event goes out first. A failure still tries the flag
+	// event: both writes are already committed, and the cache is rebuilt
+	// from the storage.
+	publishErr := s.publishDomainEvent(ctx, event)
+	if featureEvent != nil {
+		if err := s.publishDomainEvent(ctx, featureEvent); err != nil && publishErr == nil {
+			publishErr = err
+		}
+	}
+	if publishErr != nil {
+		return nil, publishErr
 	}
 	return &proto.UpdateExperimentResponse{
 		Experiment: experimentPb,
@@ -492,6 +532,17 @@ func validateUpdateExperimentRequest(
 			req.StopAt.Value,
 		); err != nil {
 			return err
+		}
+	}
+	if req.EnrollmentTarget != nil && req.Status != nil {
+		return statusEnrollmentAndStatus.Err()
+	}
+	if req.RuleVariationId != nil {
+		if req.Status == nil || req.Status.Status != proto.Experiment_FORCE_STOPPED {
+			return statusRuleVariationStatus.Err()
+		}
+		if req.RuleVariationId.Value == "" {
+			return statusRuleVariationUnknown.Err()
 		}
 	}
 	return nil

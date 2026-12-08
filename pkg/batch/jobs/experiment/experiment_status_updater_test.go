@@ -21,8 +21,12 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	"go.uber.org/mock/gomock"
 	"go.uber.org/zap"
+	"google.golang.org/genproto/googleapis/rpc/errdetails"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 
 	"github.com/bucketeer-io/bucketeer/v2/pkg/batch/jobs"
 	envmock "github.com/bucketeer-io/bucketeer/v2/pkg/environment/client/mock"
@@ -172,6 +176,23 @@ func TestRunListsOnlyExperimentsOnFeatureFlags(t *testing.T) {
 	).Return(&experimentproto.UpdateExperimentResponse{}, nil)
 
 	assert.NoError(t, updater.Run(context.Background()))
+}
+
+func TestExperimentStartSkipped(t *testing.T) {
+	t.Parallel()
+	disabled, err := status.New(codes.FailedPrecondition, "feature flag is disabled").WithDetails(
+		&errdetails.ErrorInfo{Metadata: map[string]string{"messageKey": "ExperimentFeatureFlagDisabled"}},
+	)
+	require.NoError(t, err)
+	assert.True(t, experimentStartSkipped(disabled.Err()))
+
+	overlap, err := status.New(codes.FailedPrecondition, "overlap").WithDetails(
+		&errdetails.ErrorInfo{Metadata: map[string]string{"messageKey": "ExperimentPeriodOverlap"}},
+	)
+	require.NoError(t, err)
+	assert.False(t, experimentStartSkipped(overlap.Err()))
+	assert.False(t, experimentStartSkipped(status.Error(codes.NotFound, "missing base variation")))
+	assert.False(t, experimentStartSkipped(errors.New("no status")))
 }
 
 func newMockExperimentStatusUpdater(t *testing.T, c *gomock.Controller) *experimentStatusUpdater {

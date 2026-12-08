@@ -513,6 +513,14 @@ func validateStrategy(strategy *feature.Strategy, variations []*feature.Variatio
 	}
 }
 
+// ValidateRolloutStrategy reports whether a rollout is one the flag accepts:
+// every variation it lists is a variation of the flag, the weights add up to
+// the total, and an audience between 1 and 99 names a default variation of
+// the flag.
+func ValidateRolloutStrategy(strategy *feature.RolloutStrategy, variations []*feature.Variation) error {
+	return validateRolloutStrategy(strategy, variations)
+}
+
 func validateRolloutStrategy(strategy *feature.RolloutStrategy, variations []*feature.Variation) error {
 	for _, v := range strategy.Variations {
 		if _, err := findVariation(v.Variation, variations); err != nil {
