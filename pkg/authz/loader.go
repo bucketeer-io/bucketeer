@@ -27,12 +27,12 @@ import (
 )
 
 type accountStorageLoader struct {
-	accounts v2as.AccountStorage
+	accountStorage v2as.AccountStorage
 }
 
 // NewAccountLoader loads accounts from the account storage.
-func NewAccountLoader(accounts v2as.AccountStorage) AccountLoader {
-	return &accountStorageLoader{accounts: accounts}
+func NewAccountLoader(accountStorage v2as.AccountStorage) AccountLoader {
+	return &accountStorageLoader{accountStorage: accountStorage}
 }
 
 func (l *accountStorageLoader) Account(
@@ -42,13 +42,13 @@ func (l *accountStorageLoader) Account(
 ) (*accountproto.AccountV2, error) {
 	switch scope.Kind {
 	case OrganizationScope:
-		account, err := l.accounts.GetAccountV2(ctx, email, scope.ID)
+		account, err := l.accountStorage.GetAccountV2(ctx, email, scope.ID)
 		if err != nil {
 			return nil, notFoundStatus(err, v2as.ErrAccountNotFound)
 		}
 		return account.AccountV2, nil
 	case EnvironmentScope, OrganizationOfEnvironmentScope:
-		account, err := l.accounts.GetAccountV2ByEnvironmentID(ctx, email, scope.ID)
+		account, err := l.accountStorage.GetAccountV2ByEnvironmentID(ctx, email, scope.ID)
 		if err != nil {
 			return nil, notFoundStatus(err, v2as.ErrAccountNotFound)
 		}
@@ -60,7 +60,7 @@ func (l *accountStorageLoader) Account(
 
 // SystemAdmin loads the caller's enabled account in a system admin organization.
 func (l *accountStorageLoader) SystemAdmin(ctx context.Context, email string) (*accountproto.AccountV2, error) {
-	accountsWithOrg, err := l.accounts.GetAccountsWithOrganization(ctx, email)
+	accountsWithOrg, err := l.accountStorage.GetAccountsWithOrganization(ctx, email)
 	if err != nil {
 		return nil, err
 	}
@@ -81,16 +81,16 @@ func (l *accountStorageLoader) SystemAdmin(ctx context.Context, email string) (*
 }
 
 type projectStorageLookups struct {
-	projects v2es.ProjectStorage
+	projectStorage v2es.ProjectStorage
 }
 
 // NewLookups finds scopes in the environment storage.
-func NewLookups(projects v2es.ProjectStorage) Lookups {
-	return &projectStorageLookups{projects: projects}
+func NewLookups(projectStorage v2es.ProjectStorage) Lookups {
+	return &projectStorageLookups{projectStorage: projectStorage}
 }
 
 func (l *projectStorageLookups) OrganizationOfProject(ctx context.Context, projectID string) (string, error) {
-	project, err := l.projects.GetProject(ctx, projectID)
+	project, err := l.projectStorage.GetProject(ctx, projectID)
 	if err != nil {
 		return "", notFoundStatus(err, v2es.ErrProjectNotFound)
 	}
