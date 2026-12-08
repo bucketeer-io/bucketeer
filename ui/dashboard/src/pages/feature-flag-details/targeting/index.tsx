@@ -2,6 +2,7 @@ import { useCallback, useMemo, useState } from 'react';
 import { FormProvider, useFieldArray, useForm } from 'react-hook-form';
 import { featureUpdater } from '@api/features';
 import { yupResolver } from '@hookform/resolvers/yup';
+import { useQueryExperiments } from '@queries/experiments';
 import { updateFeatureCache } from '@queries/feature-details';
 import { useQueryFeatures } from '@queries/features';
 import { useQueryRollouts } from '@queries/rollouts';
@@ -26,6 +27,7 @@ import {
   ScheduledChangePayload
 } from '@types';
 import { isEmpty, isNotEmpty } from 'utils/data-type';
+import { activeEnrollmentExperiment } from 'utils/experiment-enrollment';
 import { checkFieldDirty } from 'utils/function';
 import { IconDebugger } from '@icons';
 import { AddDebuggerFormType } from 'pages/debugger/form-schema';
@@ -155,6 +157,20 @@ const TargetingPage = ({
     rolloutCollection?.progressiveRollouts?.filter(item =>
       ['WAITING', 'RUNNING'].includes(item.status)
     ) || [];
+
+  const { data: experimentCollection } = useQueryExperiments({
+    params: {
+      cursor: String(0),
+      environmentId: currentEnvironment.id,
+      featureId: feature.id,
+      statuses: ['WAITING', 'RUNNING'],
+      kinds: ['KIND_EXPERIMENT'],
+      archived: false
+    }
+  });
+  const enrollmentExperiment = activeEnrollmentExperiment(
+    experimentCollection?.experiments
+  );
 
   const features = useMemo(() => collection?.features || [], [collection]);
 
@@ -897,6 +913,7 @@ const TargetingPage = ({
                     <TargetSegmentRule
                       feature={feature}
                       features={activeFeatures}
+                      enrollmentExperiment={enrollmentExperiment}
                       segmentRules={segmentRules}
                       isDisableAddPrerequisite={prerequisitesWatch?.length > 0}
                       isDisableAddIndividualRules={individualRules?.length > 0}
@@ -936,6 +953,7 @@ const TargetingPage = ({
                   urlCode={currentEnvironment.urlCode}
                   feature={feature}
                   waitingRunningRollouts={waitingRunningRollouts}
+                  enrollmentExperiment={enrollmentExperiment}
                   handleDiscardChanges={handleDiscardChanges}
                   handleCheckEdit={checkEditRule}
                 />

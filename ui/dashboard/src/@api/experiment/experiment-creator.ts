@@ -10,6 +10,11 @@ export interface ExperimentCreatorParams {
   name: string;
   baseVariationId: string;
   description?: string;
+  // Binds the experiment to one rollout of the flag. An empty ruleId selects
+  // the default strategy.
+  enrollmentTarget?: {
+    ruleId: string;
+  };
 }
 
 export interface ExperimentCreateUpdateResponse {

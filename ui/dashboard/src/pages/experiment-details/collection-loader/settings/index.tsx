@@ -1,7 +1,6 @@
 import { useMemo } from 'react';
 import {
   Control,
-  ControllerRenderProps,
   FormProvider,
   SubmitHandler,
   useForm,
@@ -32,6 +31,7 @@ import DisabledButtonTooltip from 'elements/disabled-button-tooltip';
 import DropdownMenuWithSearch from 'elements/dropdown-with-search';
 import SelectedGoalsList from 'elements/selected-goals-list';
 import VariationLabel from 'elements/variation-label';
+import EnrollmentPanel from './enrollment-panel';
 
 export interface ExperimentSettingsForm {
   id?: string;
@@ -41,21 +41,9 @@ export interface ExperimentSettingsForm {
   startAt: string;
   stopAt: string;
   startType: 'manual' | 'schedule';
-  audience?: {
-    rule: string;
-    inExperiment: number;
-    notInExperiment: number;
-    served: boolean;
-    variationReassignment: boolean;
-  };
   featureId: string;
   goalIds: string[];
 }
-
-export type DefineAudienceField = ControllerRenderProps<
-  ExperimentSettingsForm,
-  'audience'
->;
 
 interface FeatureFlagOption {
   value: string;
@@ -221,13 +209,6 @@ const ExperimentSettings = ({ experiment }: { experiment: Experiment }) => {
       startAt: experiment.startAt,
       stopAt: experiment.stopAt,
       startType: 'manual',
-      audience: {
-        rule: '',
-        inExperiment: 5,
-        notInExperiment: 95,
-        served: true,
-        variationReassignment: false
-      },
       featureId: experiment.featureId,
       goalIds: experiment.goalIds
     },
@@ -460,6 +441,7 @@ const ExperimentSettings = ({ experiment }: { experiment: Experiment }) => {
               control={form.control}
               featureFlagOptions={featureFlagOptions}
             />
+            <EnrollmentPanel experiment={experiment} />
             <div className="flex flex-col w-full gap-y-5 p-5 shadow-card rounded-lg bg-white">
               <p className="text-gray-800 typo-head-bold-small">
                 {t('common:goals')}

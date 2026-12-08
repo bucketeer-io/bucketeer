@@ -8,13 +8,15 @@ import {
   PAGE_PATH_FEATURES
 } from 'constants/routing';
 import { useTranslation } from 'i18n';
-import { Feature, Rollout, StrategyType } from '@types';
+import { Experiment, Feature, Rollout, StrategyType } from '@types';
+import { hasEnrollment } from 'utils/experiment-enrollment';
 import { IconInfo, IconInfoFilled, IconPercentage } from '@icons';
 import Card from 'pages/feature-flag-details/elements/card';
 import Form from 'components/form';
 import Icon from 'components/icon';
 import { Tooltip } from 'components/tooltip';
 import VariationLabel from 'elements/variation-label';
+import ExperimentBadge from '../experiment-badge';
 import { DefaultRuleSchema, TargetingSchema } from '../form-schema';
 import Strategy from '../segment-rule/strategy';
 import { VariationOption } from '../segment-rule/variation';
@@ -25,6 +27,7 @@ const DefaultRule = ({
   urlCode,
   feature,
   waitingRunningRollouts,
+  enrollmentExperiment,
   handleDiscardChanges,
   handleCheckEdit
 }: {
@@ -32,6 +35,7 @@ const DefaultRule = ({
   urlCode: string;
   feature: Feature;
   waitingRunningRollouts: Rollout[];
+  enrollmentExperiment?: Experiment;
   handleDiscardChanges: (type: DiscardChangesType) => void;
   handleCheckEdit?: (type: RuleCategory) => boolean;
 }) => {
@@ -109,6 +113,10 @@ const DefaultRule = ({
             <p className="typo-para-medium text-gray-700">
               {t('targeting.default-rule')}
             </p>
+            {hasEnrollment(enrollmentExperiment?.enrollment) &&
+              enrollmentExperiment.enrollment.ruleId === '' && (
+                <ExperimentBadge experiment={enrollmentExperiment} />
+              )}
             <Tooltip
               align="start"
               alignOffset={-68}

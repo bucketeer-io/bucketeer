@@ -81,11 +81,20 @@ export const createExperimentFormSchema = ({
         count: EXPERIMENT_DESCRIPTION_MAX_LENGTH
       })
     ),
-    audience: yup.mixed(),
     featureId: yup.string().required(requiredMessage),
     goalIds: yup
       .array()
       .min(EXPERIMENT_GOAL_MIN_LENGTH)
       .max(EXPERIMENT_GOAL_MAX_LENGTH)
       .required(requiredMessage)
+  });
+
+// An empty ruleId is the default strategy, so "not chosen yet" is null.
+export const createExperimentPageSchema = (props: FormSchemaProps) =>
+  createExperimentFormSchema(props).shape({
+    ruleId: yup
+      .string()
+      .defined()
+      .nullable()
+      .test('selected', props.requiredMessage, value => value !== null)
   });
