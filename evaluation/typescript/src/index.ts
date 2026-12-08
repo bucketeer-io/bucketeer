@@ -1,6 +1,7 @@
 import { Evaluator, getFeatureIDsDependsOn } from './evaluation';
 import { HoldoutAssignment, HoldoutMembership, holdoutSegmentIds, isHeldOut } from './bucketeer';
 import type { HoldoutFeature, HoldoutGroup } from './bucketeer';
+import { isInAudience } from './strategyEvaluator';
 import { SegmentUser, SegmentUsers } from './proto/feature/segment_pb';
 import { Feature } from './proto/feature/feature_pb';
 import { NewUserEvaluations } from './userEvaluation';
@@ -36,6 +37,7 @@ import {
 export { Evaluator, NewUserEvaluations, Evaluation, UserEvaluations, getFeatureIDsDependsOn };
 export { HoldoutAssignment, HoldoutMembership, holdoutSegmentIds, isHeldOut };
 export type { HoldoutFeature, HoldoutGroup };
+export { isInAudience };
 export { User, SegmentUser, SegmentUsers, Feature };
 export { Strategy, Clause, Reason, Rule, Target, Variation, Prerequisite, FeatureLastUsedInfo };
 export { SourceId };

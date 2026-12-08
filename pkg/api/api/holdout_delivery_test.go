@@ -173,6 +173,36 @@ func TestSDKHoldoutGroups(t *testing.T) {
 		assert.Empty(t, groups[0].Features)
 	})
 
+	// The feature service returns a group with the last failure of its
+	// scheduled transitions. No snapshot is built with it, and if one ever
+	// were, the SDK would neither receive it nor fetch again because of it.
+	t.Run("a scheduled-transition failure is not delivered and changes no id", func(t *testing.T) {
+		t.Parallel()
+		stored := storedHoldoutGroup("env", 50)
+		failing := storedHoldoutGroup("env", 50)
+		failing.LastScheduledTransitionFailure = &featureproto.HoldoutGroupScheduledTransitionFailure{
+			Transition:    featureproto.HoldoutGroupScheduledTransitionFailure_STOP,
+			Reason:        featureproto.HoldoutGroupScheduledTransitionFailure_INTERNAL,
+			FirstFailedAt: 210,
+			LastFailedAt:  270,
+			Count:         3,
+		}
+
+		groups := sdkHoldoutGroups(failing)
+
+		require.Len(t, groups, 1)
+		assert.Nil(t, groups[0].LastScheduledTransitionFailure)
+		assert.True(t, proto.Equal(deliveredHoldoutGroup("env", 50), groups[0]), "got %v", groups[0])
+		assert.Equal(t,
+			evaluation.GenerateFeaturesID(nil, stored),
+			evaluation.GenerateFeaturesID(nil, failing),
+		)
+		assert.Equal(t,
+			evaluation.UserEvaluationsID("user", map[string]string{"k": "v"}, nil, stored),
+			evaluation.UserEvaluationsID("user", map[string]string{"k": "v"}, nil, failing),
+		)
+	})
+
 	t.Run("the delivered group has the same id input as the stored one", func(t *testing.T) {
 		t.Parallel()
 		stored := storedHoldoutGroup("env", 50)

@@ -172,15 +172,16 @@ var WebRules = merge(
 		"DeleteExperiment": Need(ExperimentWrite, InEnv("environment_id")),
 	}),
 	rows(FeatureService, map[string]Requirement{
-		"GetFeature":            Need(FeatureRead, InEnv("environment_id")),
-		"GetFeatures":           Need(FeatureRead, InEnv("environment_id")),
-		"ListFeatures":          Need(FeatureRead, InEnv("environment_id")),
-		"ListEnabledFeatures":   Need(FeatureRead, InEnv("environment_id")),
-		"CreateFeature":         Need(FeatureWrite, InEnv("environment_id")),
-		"UpdateFeature":         Need(FeatureWrite, InEnv("environment_id")),
-		"DeleteFeature":         Need(FeatureWrite, InEnv("environment_id")),
-		"EvaluateFeatures":      Need(FeatureRead, InEnv("environment_id")),
-		"DebugEvaluateFeatures": Need(FeatureRead, InEnv("environment_id")),
+		"GetFeature":              Need(FeatureRead, InEnv("environment_id")),
+		"GetFeatures":             Need(FeatureRead, InEnv("environment_id")),
+		"ListFeatures":            Need(FeatureRead, InEnv("environment_id")),
+		"ListEnabledFeatures":     Need(FeatureRead, InEnv("environment_id")),
+		"ListFeatureEnvironments": Need(FeatureRead, InEnv("environment_id")),
+		"CreateFeature":           Need(FeatureWrite, InEnv("environment_id")),
+		"UpdateFeature":           Need(FeatureWrite, InEnv("environment_id")),
+		"DeleteFeature":           Need(FeatureWrite, InEnv("environment_id")),
+		"EvaluateFeatures":        Need(FeatureRead, InEnv("environment_id")),
+		"DebugEvaluateFeatures":   Need(FeatureRead, InEnv("environment_id")),
 		"CloneFeature": Need(FeatureRead, InEnv("environment_id")).
 			And(Need(FeatureWrite, InEnv("target_environment_id"))),
 		"BulkCloneFeature": Need(FeatureRead, InEnv("environment_id")).
@@ -219,6 +220,10 @@ var WebRules = merge(
 		"DeleteHoldoutGroup":            Need(HoldoutGroupManage, InOrgOfEnv("environment_id")),
 		"AddHoldoutGroupFeatures":       Need(HoldoutGroupManage, InOrgOfEnv("environment_id")),
 		"RemoveHoldoutGroupFeatures":    Need(HoldoutGroupManage, InOrgOfEnv("environment_id")),
+
+		"GetHoldoutGroupCoverageReport":    Need(HoldoutGroupRead, InEnv("environment_id")),
+		"DismissHoldoutGroupCoverageEntry": Need(HoldoutGroupManage, InOrgOfEnv("environment_id")),
+		"RestoreHoldoutGroupCoverageEntry": Need(HoldoutGroupManage, InOrgOfEnv("environment_id")),
 	}),
 	rows(InsightsService, map[string]Requirement{
 		"GetInsightsMonthlySummary": Need(InsightsRead, EachEnv("environment_ids")),
