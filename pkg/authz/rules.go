@@ -63,7 +63,6 @@ var WebRules = merge(
 		"GetMe":                     Need(AccountRead, InOrg("organization_id")),
 		"GetMyOrganizations":        Authenticated(),
 		"GetMyOrganizationsByEmail": SystemAdminOnly(),
-		"GetSystemAdminAccount":     SystemAdminOnly(),
 		"CreateAccountV2":           Need(AccountManage, InOrg("organization_id")),
 		"EnableAccountV2":           Need(AccountManage, InOrg("organization_id")),
 		"DisableAccountV2":          Need(AccountManage, InOrg("organization_id")),

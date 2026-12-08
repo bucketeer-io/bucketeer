@@ -27,7 +27,6 @@ import (
 	"go.uber.org/zap"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
-	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
 
@@ -45,8 +44,8 @@ const (
 	Enforce
 )
 
-// defaultShadowTimeout bounds a shadow check, so that a stalled account or
-// environment service does not keep it running for good.
+// defaultShadowTimeout bounds a shadow check, so that a stalled database
+// does not keep it running for good.
 const defaultShadowTimeout = time.Second
 
 // errShadowTimeout is the result of a shadow check that did not finish in time.
@@ -144,7 +143,7 @@ func (i *Interceptor) Unary() grpc.UnaryServerInterceptor {
 			return handler(ctx, req)
 		}
 		mode := i.mode(info.FullMethod)
-		if mode == Shadow && (fromLoader(ctx) || !i.sampled()) {
+		if mode == Shadow && !i.sampled() {
 			return handler(ctx, req)
 		}
 		caller := CallerFromContext(ctx)
@@ -174,7 +173,7 @@ func (i *Interceptor) Stream() grpc.StreamServerInterceptor {
 			return handler(srv, ss)
 		}
 		mode := i.mode(info.FullMethod)
-		if mode == Shadow && (fromLoader(ss.Context()) || !i.sampled()) {
+		if mode == Shadow && !i.sampled() {
 			return handler(srv, ss)
 		}
 		stream := &authorizedStream{ServerStream: ss, interceptor: i, method: info.FullMethod}
@@ -299,7 +298,7 @@ func (i *Interceptor) check(ctx context.Context, caller Caller, method string, r
 }
 
 // decided says whether the authorizer reached a decision; a failure of the
-// account or environment service on the way is a failed check, not a denial.
+// account or project lookup on the way is a failed check, not a denial.
 func decided(err error) bool {
 	switch status.Code(err) {
 	case codes.OK, codes.PermissionDenied, codes.Unauthenticated, codes.InvalidArgument, codes.NotFound:
@@ -355,12 +354,6 @@ func (i *Interceptor) recordDecision(caller Caller, method string, authzErr, han
 		outcome(outcomeWouldAllow)
 		i.logger.Warn("Would allow", append(fields, zap.Error(handlerErr))...)
 	}
-}
-
-// fromLoader is true for an RPC the authorizer's own loader made; shadowing it would start another.
-func fromLoader(ctx context.Context) bool {
-	md, ok := metadata.FromIncomingContext(ctx)
-	return ok && len(md.Get(loaderMark)) > 0
 }
 
 // isGRPCInternal is true for the methods gRPC itself serves, such as the health check.

@@ -334,26 +334,6 @@ func (mr *MockClientMockRecorder) GetMyOrganizationsByEmail(ctx, in any, opts ..
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetMyOrganizationsByEmail", reflect.TypeOf((*MockClient)(nil).GetMyOrganizationsByEmail), varargs...)
 }
 
-// GetSystemAdminAccount mocks base method.
-func (m *MockClient) GetSystemAdminAccount(ctx context.Context, in *account.GetSystemAdminAccountRequest, opts ...grpc.CallOption) (*account.GetSystemAdminAccountResponse, error) {
-	m.ctrl.T.Helper()
-	varargs := []any{ctx, in}
-	for _, a := range opts {
-		varargs = append(varargs, a)
-	}
-	ret := m.ctrl.Call(m, "GetSystemAdminAccount", varargs...)
-	ret0, _ := ret[0].(*account.GetSystemAdminAccountResponse)
-	ret1, _ := ret[1].(error)
-	return ret0, ret1
-}
-
-// GetSystemAdminAccount indicates an expected call of GetSystemAdminAccount.
-func (mr *MockClientMockRecorder) GetSystemAdminAccount(ctx, in any, opts ...any) *gomock.Call {
-	mr.mock.ctrl.T.Helper()
-	varargs := append([]any{ctx, in}, opts...)
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetSystemAdminAccount", reflect.TypeOf((*MockClient)(nil).GetSystemAdminAccount), varargs...)
-}
-
 // ListAPIKeys mocks base method.
 func (m *MockClient) ListAPIKeys(ctx context.Context, in *account.ListAPIKeysRequest, opts ...grpc.CallOption) (*account.ListAPIKeysResponse, error) {
 	m.ctrl.T.Helper()
