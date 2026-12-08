@@ -1831,6 +1831,55 @@ func TestEnvironmentService_DeleteOrganizationData(t *testing.T) {
 				},
 			},
 		},
+		{
+			desc: "success dry with case variant ids",
+			setup: func(s *EnvironmentService) {
+				for _, id := range []string{"org-1", "ORG-1"} {
+					s.orgStorage.(*storagemock.MockOrganizationStorage).EXPECT().
+						GetOrganization(gomock.Any(), id).
+						Return(&domain.Organization{
+							Organization: &proto.Organization{Id: "org-1"},
+						}, nil)
+				}
+				s.environmentStorage.(*storagemock.MockEnvironmentStorage).EXPECT().
+					ListEnvironmentsV2(gomock.Any(), gomock.Any()).
+					Return([]*proto.EnvironmentV2{
+						{Id: "env-1", OrganizationId: "org-1"},
+					}, 0, int64(1), nil).Times(2)
+				s.projectStorage.(*storagemock.MockProjectStorage).EXPECT().
+					ListProjects(gomock.Any(), gomock.Any()).
+					Return([]*proto.Project{}, 0, int64(0), nil)
+				s.accountStorage.(*accstoragemock.MockAccountStorage).EXPECT().
+					ListAccountsV2(gomock.Any(), gomock.Any()).
+					Return([]*accountproto.AccountV2{}, 0, int64(0), nil)
+				s.teamStorage.(*teamstoragemock.MockTeamStorage).EXPECT().
+					ListTeams(gomock.Any(), gomock.Any()).
+					Return([]*teamproto.Team{}, 0, int64(0), nil)
+				for range 11 {
+					s.orgStorage.(*storagemock.MockOrganizationStorage).EXPECT().
+						CountEnvTargetEntitiesInOrganization(gomock.Any(), gomock.Any(), gomock.Any()).
+						Return(int64(0), nil)
+				}
+				s.dbClient.(*dbmock.MockClient).EXPECT().RunInTransactionV2(
+					gomock.Any(), gomock.Any(),
+				).DoAndReturn(func(ctx context.Context, fn func(ctx context.Context) error) error {
+					return fn(ctx)
+				})
+			},
+			expectedErr: nil,
+			req: &proto.DeleteOrganizationDataRequest{
+				OrganizationIds: []string{"org-1", "ORG-1"},
+				DryRun:          true,
+			},
+			expected: &proto.DeleteOrganizationDataResponse{
+				Summaries: []*proto.OrganizationDeletionSummary{
+					{
+						OrganizationId:      "org-1",
+						EnvironmentsDeleted: 1,
+					},
+				},
+			},
+		},
 	}
 	for _, p := range patterns {
 		t.Run(p.desc, func(t *testing.T) {

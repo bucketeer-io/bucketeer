@@ -1204,6 +1204,9 @@ func (s *EnvironmentService) DeleteOrganizationData(
 	if !ok {
 		return nil, statusOrganizationIDRequired.Err()
 	}
+	// The stored ID replaces the requested one, which the lookup matches regardless of case.
+	storedIDs := make([]string, 0, len(organizationIDs))
+	seen := make(map[string]struct{}, len(organizationIDs))
 	for _, organizationID := range organizationIDs {
 		organization, err := s.orgStorage.GetOrganization(ctx, organizationID)
 		if err != nil {
@@ -1215,7 +1218,13 @@ func (s *EnvironmentService) DeleteOrganizationData(
 		if organization.SystemAdmin {
 			return nil, statusCannotDeleteSystemAdminOrganization.Err()
 		}
+		if _, ok := seen[organization.Id]; ok {
+			continue
+		}
+		seen[organization.Id] = struct{}{}
+		storedIDs = append(storedIDs, organization.Id)
 	}
+	organizationIDs = storedIDs
 
 	// 1. Get all environments for the organization IDs
 	environmentIDs := make([]string, 0)
