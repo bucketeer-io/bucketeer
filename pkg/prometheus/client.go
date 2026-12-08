@@ -70,12 +70,15 @@ func NewClient(baseURL string, opts ...Option) (Client, error) {
 }
 
 func (c *client) QueryInstant(ctx context.Context, query string, ts time.Time) (model.Vector, error) {
-	result, warnings, err := c.api.Query(ctx, query, ts)
+	result, warnings, infos, err := c.api.Query(ctx, query, ts)
 	if err != nil {
 		return nil, err
 	}
 	if len(warnings) > 0 {
 		c.logger.Warn("Prometheus warnings", zap.Strings("warnings", warnings))
+	}
+	if len(infos) > 0 {
+		c.logger.Info("Prometheus infos", zap.Strings("infos", infos))
 	}
 	vector, ok := result.(model.Vector)
 	if !ok {
@@ -91,12 +94,15 @@ func (c *client) QueryRange(
 	step time.Duration,
 ) (model.Matrix, error) {
 	r := promv1.Range{Start: start, End: end, Step: step}
-	result, warnings, err := c.api.QueryRange(ctx, query, r)
+	result, warnings, infos, err := c.api.QueryRange(ctx, query, r)
 	if err != nil {
 		return nil, err
 	}
 	if len(warnings) > 0 {
 		c.logger.Warn("Prometheus warnings", zap.Strings("warnings", warnings))
+	}
+	if len(infos) > 0 {
+		c.logger.Info("Prometheus infos", zap.Strings("infos", infos))
 	}
 	matrix, ok := result.(model.Matrix)
 	if !ok {

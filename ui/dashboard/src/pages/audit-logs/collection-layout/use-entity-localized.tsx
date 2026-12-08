@@ -13,6 +13,8 @@ const useEntityLocalized = () => {
           return (result = t('source-type.feature-flag'));
         case 'APIKEY':
           return (result = t('source-type.api-key'));
+        case 'HOLDOUT_GROUP':
+          return (result = t('source-type.holdout-group'));
         case 'GOAL':
         case 'EXPERIMENT':
         case 'PROJECT':

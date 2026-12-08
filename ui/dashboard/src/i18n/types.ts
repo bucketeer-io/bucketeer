@@ -8,6 +8,7 @@ export type Namespace =
   | 'common'
   | 'auth'
   | 'form'
+  | 'holdout'
   | 'table'
   | 'message'
   | 'backend'
