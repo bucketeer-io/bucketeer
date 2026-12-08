@@ -245,6 +245,18 @@
     "code-references": "コードリファレンス",
     "experiments": "エクスペリメント",
     "history": "履歴",
+    "environment-switcher": {
+      "title": "環境を切り替える",
+      "on": "ON",
+      "off": "OFF",
+      "more": "その他",
+      "flag-on": "この環境ではフラグはONです。",
+      "flag-off": "この環境ではフラグはOFFです。",
+      "flag-archived": "この環境ではフラグはアーカイブ済みです。",
+      "no-other-environment": "このフラグは他の環境には作成されていません。",
+      "not-available": "このフラグは他の環境では利用できません。",
+      "load-failed": "このフラグの他の環境を読み込めませんでした。"
+    },
     "when-targeting": "ターゲティングが{{state}}の時",
     "serve": "配信",
     "add-rule": "ルールを追加",

@@ -30,11 +30,15 @@ export const URL_TO_KEYS: readonly CacheInvalidationRule[] = [
   // Feature flags (create / update / clone / bulk_clone). The coverage report
   // of a holdout group lists the flags created during its period that are
   // not archived, with whether each is enabled, so a flag write changes it.
+  // The environment switcher on the flag details page lists the environments
+  // where the flag exists with whether it is enabled and archived in each, so
+  // a flag write or a clone changes it too.
   {
     match: /\/v1\/feature(\/clone|\/bulk_clone)?(\?|$)/,
     keys: [
       'features',
       'feature-details',
+      'feature-environments',
       'holdout-group-coverage-report',
       'experiments',
       'experiment-details',
@@ -76,10 +80,12 @@ export const URL_TO_KEYS: readonly CacheInvalidationRule[] = [
   // archive it, and the first step of a rollout enables it. The coverage
   // report of a holdout group shows the flag as it is now, so it goes stale
   // with the flag. Creating, changing or deleting the schedule or the
-  // rollout writes no flag.
+  // rollout writes no flag. The environment switcher on the flag details
+  // page shows whether the flag is enabled and archived, so it goes stale the
+  // same way.
   {
     match: /\/v1\/(scheduled_flag_change|progressive_rollout)\/execute(\?|$)/,
-    keys: ['holdout-group-coverage-report']
+    keys: ['holdout-group-coverage-report', 'feature-environments']
   },
 
   // Legacy schedule flag (create / update / delete)

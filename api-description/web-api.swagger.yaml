@@ -5610,6 +5610,67 @@ paths:
             $ref: '#/definitions/featureCloneFeatureRequest'
       tags:
         - Feature
+  /v1/feature/environments:
+    get:
+      summary: List Feature Flag Environments
+      description: List the environments in the same project where the feature flag exists and the caller has access. To call this API, you need at least a VIEWER role in the specified environment.
+      operationId: web.v1.feature.environments.list
+      responses:
+        "200":
+          description: A successful response.
+          schema:
+            $ref: '#/definitions/featureListFeatureEnvironmentsResponse'
+        "400":
+          description: Returned for bad requests that may have failed validation.
+          schema:
+            $ref: '#/definitions/googlerpcStatus'
+          examples:
+            application/json:
+              code: 3
+              details: []
+              message: invalid arguments error
+        "401":
+          description: Request could not be authenticated (authentication required).
+          schema:
+            $ref: '#/definitions/googlerpcStatus'
+          examples:
+            application/json:
+              code: 16
+              details: []
+              message: not authenticated
+        "403":
+          description: Request does not have permission to access the resource.
+          schema:
+            $ref: '#/definitions/googlerpcStatus'
+          examples:
+            application/json:
+              code: 7
+              details: []
+              message: not authorized
+        "503":
+          description: Returned for internal errors.
+          schema:
+            $ref: '#/definitions/googlerpcStatus'
+          examples:
+            application/json:
+              code: 13
+              details: []
+              message: internal
+        default:
+          description: An unexpected error response.
+          schema:
+            $ref: '#/definitions/googlerpcStatus'
+      parameters:
+        - name: id
+          in: query
+          required: true
+          type: string
+        - name: environmentId
+          in: query
+          required: true
+          type: string
+      tags:
+        - Feature
   /v1/feature/user-attribute-keys:
     get:
       summary: Get User Attribute Keys
@@ -13480,6 +13541,11 @@ definitions:
         type: string
       baseVariationId:
         type: string
+      enrollmentTarget:
+        $ref: '#/definitions/experimentEnrollmentTarget'
+        description: |-
+          The strategy of the flag that enrolls users. Unset creates an experiment
+          that counts every evaluation of the flag version.
     required:
       - environmentId
       - featureId
@@ -13519,6 +13585,28 @@ definitions:
     type: object
   experimentDeleteGoalResponse:
     type: object
+  experimentEnrollment:
+    type: object
+    properties:
+      ruleId:
+        type: string
+        description: ID of the bound rule. Empty means the default strategy.
+      samplingSeed:
+        type: string
+        description: The sampling seed of the flag when the experiment was created.
+      rolloutStrategy:
+        $ref: '#/definitions/featureRolloutStrategy'
+        description: The rollout strategy of the bound rule when the experiment was created.
+    description: |-
+      Enrollment binds an experiment to one strategy of its flag. It keeps what
+      that strategy was when the experiment was created, so that whether a user
+      was enrolled can be decided later without reading the flag.
+  experimentEnrollmentTarget:
+    type: object
+    properties:
+      ruleId:
+        type: string
+        description: ID of a rule of the flag. Empty selects the default strategy.
   experimentExperiment:
     type: object
     properties:
@@ -13578,6 +13666,12 @@ definitions:
           $ref: '#/definitions/ExperimentGoalReference'
       kind:
         $ref: '#/definitions/ExperimentKind'
+      enrollment:
+        $ref: '#/definitions/experimentEnrollment'
+        description: |-
+          Set when the experiment counts only the users one strategy of the flag
+          enrolled. Unset for an experiment that counts every evaluation of the
+          flag version.
   experimentExperimentStatus:
     type: string
     enum:
@@ -13725,6 +13819,9 @@ definitions:
         description: if true, the experiment will be archived
       status:
         $ref: '#/definitions/UpdateExperimentRequestUpdatedStatus'
+      comment:
+        type: string
+        description: The reason for the update. It is recorded in the audit log.
     required:
       - id
       - environmentId
@@ -13797,10 +13894,10 @@ definitions:
       percentage:
         type: integer
         format: int32
-        title: Percentage of traffic to include in experiment (0-100)
+        title: Percentage of traffic included in the rollout (0-100)
       defaultVariation:
         type: string
-        title: Variation to serve to users not in experiment
+        title: Variation served to users not included in the rollout
   featureAutoOpsSummary:
     type: object
     properties:
@@ -14267,6 +14364,22 @@ definitions:
         $ref: '#/definitions/featureAutoOpsSummary'
       variationValueSchema:
         $ref: '#/definitions/featureVariationValueSchema'
+  featureFeatureEnvironment:
+    type: object
+    properties:
+      environmentId:
+        type: string
+      environmentName:
+        type: string
+      environmentUrlCode:
+        type: string
+      projectId:
+        type: string
+      enabled:
+        type: boolean
+      archived:
+        type: boolean
+    description: FeatureEnvironment describes the state of a feature flag in one environment.
   featureFeatureLastUsedInfo:
     type: object
     properties:
@@ -14641,6 +14754,14 @@ definitions:
           $ref: '#/definitions/featureFeature'
       cursor:
         type: string
+  featureListFeatureEnvironmentsResponse:
+    type: object
+    properties:
+      environments:
+        type: array
+        items:
+          type: object
+          $ref: '#/definitions/featureFeatureEnvironment'
   featureListFeaturesRequestOrderBy:
     type: string
     enum:

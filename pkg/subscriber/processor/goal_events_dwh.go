@@ -393,6 +393,9 @@ type goalLink struct {
 	// that contain the goal event.
 	startAt int64
 	stopAt  int64
+	// experiment is the experiment of the flag. It is nil for a holdout
+	// group.
+	experiment *exproto.Experiment
 }
 
 // rowID returns the ID of the goal_event row of the link for a goal event.
@@ -468,6 +471,7 @@ func (w *goalEvtWriter) goalLinks(
 				featureVersion: exp.FeatureVersion,
 				startAt:        exp.StartAt,
 				stopAt:         exp.StopAt,
+				experiment:     exp,
 			})
 			continue
 		}
@@ -504,6 +508,17 @@ func (w *goalEvtWriter) goalLinks(
 // evaluation events of such a user are not written for the experiment, so
 // the link can never be made.
 //
+// An experiment that is bound to one strategy of its flag has rows for the
+// users that strategy enrolled only, so a goal event is linked to it only for
+// an enrolled user. A user outside the audience of the bound strategy can
+// never be enrolled, and is left out before the lookup: the answer needs only
+// the user ID and the experiment, and it does not change. Without it, at an
+// audience of 10 percent, about 90 percent of the goal events of the goal
+// would be stored and looked up again until the retry period ends. A user
+// inside the audience without a row is pending like any other: the bound
+// strategy may not have served the user, or the evaluation may not have
+// arrived yet, and the goal event cannot tell which.
+//
 // A holdout group is linked through the latest row derived for the user
 // under the ID of the group, inside the windows of its internal experiments.
 // A user who can have no such row is left out of the group; any other user
@@ -530,6 +545,16 @@ func (w *goalEvtWriter) linkGoalEventByExperiment(
 	for _, link := range links {
 		if link.holdout && holdouts.isNeverMeasured(ctx, link.featureID, userID) {
 			subscriberHandledCounter.WithLabelValues(w.subscriberType, codeGoalEventNotMeasuredByHoldout).Inc()
+			continue
+		}
+		if !link.holdout && !experimentdomain.IsInEnrollmentAudience(link.experiment, userID) {
+			w.logger.Debug("Goal event of a user outside the audience of the experiment, not linking it",
+				zap.String("environmentId", environmentID),
+				zap.String("experimentId", link.key),
+				zap.String("featureId", link.featureID),
+				zap.Any("goalEvent", event),
+			)
+			subscriberHandledCounter.WithLabelValues(w.subscriberType, codeGoalEventOutOfAudience).Inc()
 			continue
 		}
 		// Get the user evaluation using the experiment info
