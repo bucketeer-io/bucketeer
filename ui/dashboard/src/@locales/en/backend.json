@@ -160,6 +160,7 @@
         "VariationInUseByIndividualTargetingError": "This variation cannot be deleted because users are assigned to it in the individual targeting. Remove those users first.",
         "VariationInUseByPrerequisiteError": "This variation cannot be deleted because the flag \"{{featureName}}\" uses it as a prerequisite. Remove the prerequisite from that flag first.",
         "VariationInUseByFeatureFlagRuleError": "This variation cannot be deleted because the flag \"{{featureName}}\" uses it in a targeting rule. Remove the rule from that flag first.",
+        "VariationInUseByHoldoutError": "This variation cannot be deleted because the holdout group \"{{holdoutGroupName}}\" serves it to the users it holds out. An organization admin has to remove the flag from the group first.",
         "StartAtIsAfterEndAt": "Start at must be before end at",
         "PeriodOutOfRange": "The period must be within the last 30 days",
         "ProjectDisabled": "Project is disabled",
@@ -170,7 +171,12 @@
         "ScheduledFlagChangeNotPending": "Scheduled flag change is not in pending status",
         "NotificationAlreadyPublished": "Notification has already been published",
         "TagInUse": "Tag cannot be deleted because it is in use",
-        "ProgressiveRolloutVariationsMustBeDifferent": "Control and target variations must be different for a progressive rollout"
+        "ProgressiveRolloutVariationsMustBeDifferent": "Control and target variations must be different for a progressive rollout",
+        "ExperimentFeatureFlagDisabled": "An experiment cannot be created on a disabled feature flag. Please enable the flag first",
+        "ExperimentWaitingOrRunningProgressiveRolloutExists": "There is a progressive rollout scheduled to start or running. Please stop the progressive rollout before creating the experiment",
+        "ExperimentScheduledOperationBeforeStop": "A scheduled operation of the feature flag runs before the experiment ends. Please delete the schedule, or end the experiment before it runs",
+        "ExperimentFeatureFlagChanged": "The feature flag was changed while the experiment was being created. Please try again",
+        "AutoOpsScheduleBeforeExperimentStop": "The schedule runs before a scheduled or running experiment of the feature flag ends. Please stop the experiment, or schedule the operation after it ends"
     },
     "domainEvents": {
         "UnknownOperation": "An unknown operation occurred",

@@ -27,7 +27,11 @@ import { Tooltip } from 'components/tooltip';
 import DateTooltip from 'elements/date-tooltip';
 import { useAuditLogDataPatterns } from '../../../hooks/use-audit-log-data-patterns';
 import { AuditLogTab } from '../types';
-import { getActionText } from '../utils';
+import {
+  getActionText,
+  resolveAuditLogEntityId,
+  resolveAuditLogEntityName
+} from '../utils';
 import AuditLogAvatar from './audit-log-avatar';
 import AuditLogTitle from './audit-log-title';
 import AuditLogJSONCompare from './json-compare';
@@ -158,11 +162,13 @@ const AuditLogItem = memo(
             >
               <AuditLogTitle
                 isHaveEntityData={isHaveEntityData}
-                entityId={parsedEntityData?.id}
+                entityId={resolveAuditLogEntityId(auditLog, parsedEntityData)}
                 action={getActionText(type, isLanguageJapanese)}
-                entityName={
-                  parsedEntityData?.name || parsedEntityData?.feature_name || ''
-                }
+                entityName={resolveAuditLogEntityName(
+                  auditLog,
+                  parsedEntityData
+                )}
+                type={type}
                 entityType={entityType}
                 urlCode={currentEnvironment.urlCode}
                 username={editor.name || editor.email}

@@ -37,6 +37,8 @@ interface Props {
   feature?: Feature;
   features?: Feature[];
   sdkAttributeKeys: string[];
+  /** True shows the clauses without letting any of them be changed. */
+  disabled?: boolean;
 }
 
 export const getSegmentSummary = (
@@ -61,7 +63,8 @@ const RuleClausesForm = ({
   usedAttributeKeys = [],
   feature,
   features,
-  sdkAttributeKeys
+  sdkAttributeKeys,
+  disabled = false
 }: Props) => {
   const { t } = useTranslation(['form', 'common', 'table']);
   const { conditionerCompareOptions, conditionerDateOptions } = useOptions();
@@ -183,6 +186,7 @@ const RuleClausesForm = ({
             sdkAttributeKeys={sdkAttributeKeys}
             conditionerDateOptions={conditionerDateOptions}
             conditionerCompareOptions={conditionerCompareOptions}
+            disabled={disabled}
             onCreateOption={value =>
               setCreatedOptionList(prev => [...prev, value].sort())
             }
@@ -195,6 +199,7 @@ const RuleClausesForm = ({
       <Button
         type="button"
         variant={'text'}
+        disabled={disabled}
         className="w-fit gap-x-2 h-6 !p-0"
         onClick={() =>
           append({
