@@ -111,8 +111,14 @@ func TestAllowedIncomingHeaderMatcherAnnotateContext(t *testing.T) {
 		expectedAbsent  []string
 	}{
 		{
-			desc:            "default matcher forwards grpc-metadata prefixed headers",
+			desc:            "default matcher forwards permanent HTTP headers only",
 			muxOpts:         nil,
+			expectedPresent: []string{"authorization", "grpcgateway-cookie"},
+			expectedAbsent:  []string{"apikey-token", "apikey-maintainer", "apikey-name"},
+		},
+		{
+			desc:            "legacy matcher forwards grpc-metadata prefixed headers",
+			muxOpts:         []runtime.ServeMuxOption{runtime.WithLegacyHeaderMatching()},
 			expectedPresent: []string{"authorization", "apikey-token", "apikey-maintainer", "apikey-name", "grpcgateway-cookie"},
 			expectedAbsent:  nil,
 		},

@@ -29,6 +29,7 @@ import (
 	"github.com/bucketeer-io/bucketeer/v2/pkg/api/api"
 	"github.com/bucketeer-io/bucketeer/v2/pkg/authz"
 	domainevent "github.com/bucketeer-io/bucketeer/v2/pkg/domainevent/domain"
+	"github.com/bucketeer-io/bucketeer/v2/pkg/experiment/stopper"
 	"github.com/bucketeer-io/bucketeer/v2/pkg/feature/domain"
 	v2fs "github.com/bucketeer-io/bucketeer/v2/pkg/feature/storage/v2"
 	"github.com/bucketeer-io/bucketeer/v2/pkg/log"
@@ -407,10 +408,23 @@ func (s *FeatureService) FlagTriggerWebhook(
 		)
 		return nil, api.NewGRPCStatus(err).Err()
 	}
+	// An experiment does not block a trigger, so the experiments of a flag
+	// that the trigger changed are stopped instead. The stop is the last thing
+	// the webhook does: it waits for the experiment service, and it must not
+	// use up the caller's deadline before the usage of the trigger is
+	// recorded. It runs on every return below, because the flag change is
+	// committed whatever happens after it. A failure to stop an experiment is
+	// logged and counted there, and does not fail the trigger.
+	var flagChange *stopper.FlagChange
+	defer func() {
+		if flagChange != nil {
+			stopper.Stop(ctx, s.experimentClient, s.logger, *flagChange)
+		}
+	}()
 	if trigger.GetAction() == featureproto.FlagTrigger_Action_ON {
 		// check if feature is already enabled
 		if !feature.GetEnabled() {
-			err := s.updateEnableFeature(ctx, trigger.GetFeatureId(), trigger.GetEnvironmentId(), true)
+			flagChange, err = s.updateEnableFeature(ctx, trigger.GetFeatureId(), trigger.GetEnvironmentId(), true)
 			if err != nil {
 				return nil, statusTriggerEnableFailed.Err()
 			}
@@ -418,7 +432,7 @@ func (s *FeatureService) FlagTriggerWebhook(
 	} else if trigger.GetAction() == featureproto.FlagTrigger_Action_OFF {
 		// check if feature is already disabled
 		if feature.GetEnabled() {
-			err := s.updateEnableFeature(ctx, trigger.GetFeatureId(), trigger.GetEnvironmentId(), false)
+			flagChange, err = s.updateEnableFeature(ctx, trigger.GetFeatureId(), trigger.GetEnvironmentId(), false)
 			if err != nil {
 				return nil, statusTriggerDisableFailed.Err()
 			}
@@ -502,12 +516,19 @@ func (s *FeatureService) updateTriggerUsageInfo(
 	return nil
 }
 
+// updateEnableFeature enables or disables the flag for a flag trigger.
+//
+// It returns the change of the flag when it committed one, and nil when the
+// flag was already in the requested state. The change is also returned with
+// the error when the event of a committed change could not be published.
 func (s *FeatureService) updateEnableFeature(
 	ctx context.Context,
 	featureId, environmentId string,
 	enabled bool,
-) error {
+) (*stopper.FlagChange, error) {
 	var event *eventproto.Event
+	// The version of the flag after the change. It is set with the event.
+	var newVersion int32
 	err := s.dbClient.RunInTransactionV2(ctx, func(contextWithTx context.Context) error {
 		// Enable and disable write the whole flag row. Lock the row on read so
 		// this save cannot replace a variation enrolled after the snapshot.
@@ -541,6 +562,7 @@ func (s *FeatureService) updateEnableFeature(
 		if updated.Version == feature.Version {
 			return nil
 		}
+		newVersion = updated.Version
 		eventType := eventproto.Event_FEATURE_DISABLED
 		var eventData pb.Message = &eventproto.FeatureDisabledEvent{Id: featureId}
 		if enabled {
@@ -575,10 +597,16 @@ func (s *FeatureService) updateEnableFeature(
 				zap.String("environmentId", environmentId),
 			)...,
 		)
-		return err
+		return nil, err
 	}
 	if event == nil {
-		return nil
+		return nil, nil
+	}
+	flagChange := &stopper.FlagChange{
+		EnvironmentID: environmentId,
+		FeatureID:     featureId,
+		Version:       newVersion,
+		Cause:         stopper.CauseFlagTrigger,
 	}
 	err = s.domainPublisher.Publish(ctx, event)
 	if err != nil {
@@ -586,9 +614,9 @@ func (s *FeatureService) updateEnableFeature(
 			"Failed to publish event",
 			log.FieldsFromIncomingContext(ctx).AddFields(zap.Error(err))...,
 		)
-		return err
+		return flagChange, err
 	}
-	return nil
+	return flagChange, nil
 }
 
 func (s *FeatureService) generateTriggerURL(
