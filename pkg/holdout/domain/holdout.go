@@ -37,6 +37,12 @@ const (
 	maxPercentage = 50.0
 	// Bucket starts are stored as DECIMAL(6,3) on [0, 100).
 	bucketMilliUnits = 100000
+
+	// Message keys of the errors that ReasonOfScheduledTransitionFailure
+	// tells apart.
+	periodOverlapMessageKey      = "HoldoutPeriodOverlap"
+	servingGroupExistsMessageKey = "HoldoutServingGroupExists"
+	segmentTooLargeMessageKey    = "HoldoutSegmentTooLarge"
 )
 
 var (
@@ -116,6 +122,16 @@ var (
 	ErrGoalIDRequired = pkgErr.NewErrorInvalidArgEmpty(
 		pkgErr.HoldoutPackageName, "goal_id is required", "goal_id",
 	).WithMessageKey("HoldoutGoalIDRequired")
+	// ErrSegmentNotFound is the segment of a SEGMENT group that does not
+	// exist or is deleted.
+	ErrSegmentNotFound = pkgErr.NewErrorNotFound(
+		pkgErr.HoldoutPackageName, "segment not found", "segment_id",
+	)
+	// ErrSegmentUploading is the segment of a SEGMENT group that cannot be
+	// read at the start of the group because users are being uploaded to it.
+	ErrSegmentUploading = pkgErr.NewErrorFailedPrecondition(
+		pkgErr.FeaturePackageName, "segment users already uploading",
+	).WithMessageKey("SegmentUsersAlreadyUploading")
 
 	randomBucketStart = defaultRandomBucketStart
 	newSamplingSeed   = defaultNewSamplingSeed
@@ -412,14 +428,14 @@ func NewPeriodOverlapError(other GroupSnapshot) error {
 	return pkgErr.NewErrorFailedPrecondition(
 		pkgErr.HoldoutPackageName,
 		fmt.Sprintf("period overlaps holdout group %s (%s)", other.Name, other.ID),
-	).WithMessageKey("HoldoutPeriodOverlap")
+	).WithMessageKey(periodOverlapMessageKey)
 }
 
 func NewServingGroupExistsError(other GroupSnapshot) error {
 	return pkgErr.NewErrorFailedPrecondition(
 		pkgErr.HoldoutPackageName,
 		fmt.Sprintf("holdout group %s (%s) is already serving", other.Name, other.ID),
-	).WithMessageKey("HoldoutServingGroupExists")
+	).WithMessageKey(servingGroupExistsMessageKey)
 }
 
 func NewFeatureInUseError(featureID string, target FeatureTarget) error {
@@ -456,6 +472,22 @@ func NewFeatureTargetedError(featureID string, target FeatureTarget) error {
 			featureID, target.GroupName, target.GroupID,
 		),
 	).WithMessageKey("HoldoutFeatureTargeted")
+}
+
+// MaxSegmentUsers is the largest number of included users the segment of a
+// SEGMENT group may have. The users are copied when the group starts, so the
+// time and the locks of the start grow with the segment.
+const MaxSegmentUsers = 100_000
+
+func NewSegmentTooLargeError(segmentID string) error {
+	return pkgErr.NewErrorFailedPrecondition(
+		pkgErr.HoldoutPackageName,
+		fmt.Sprintf(
+			"segment %s includes more than %d users, the limit for a holdout group; "+
+				"use the HASH assignment type for a larger population",
+			segmentID, MaxSegmentUsers,
+		),
+	).WithMessageKey(segmentTooLargeMessageKey)
 }
 
 func NewSegmentLockedError(segmentID string, group GroupSnapshot) error {

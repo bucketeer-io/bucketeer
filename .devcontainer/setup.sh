@@ -259,8 +259,10 @@ rebuild_hack_tools() {
     for tool_info in "${HACK_TOOLS_TO_BUILD[@]}"; do
         IFS='|' read -r tool_dir tool_name <<< "$tool_info"
 
+        # Same as each tool's `make deps`: tidy alone leaves vendor/ behind
+        # go.mod, and `go build` then fails with "inconsistent vendoring".
         print_status "Syncing dependencies for $tool_name..."
-        (cd "$tool_dir" && go mod tidy) || {
+        (cd "$tool_dir" && go mod tidy && go mod vendor) || {
             print_error "Failed to sync dependencies for $tool_name"
             continue
         }

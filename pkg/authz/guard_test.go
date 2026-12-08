@@ -174,7 +174,7 @@ func TestNoPrivilegeChange(t *testing.T) {
 			t.Parallel()
 			loader := &fakeAccounts{accounts: testAccounts(), systemAdmins: map[string]bool{}}
 			editor, err := New(WebRules, loader).Authorize(context.Background(), p.caller, updateAccount, p.req)
-			assert.Equal(t, p.expectedErr, err)
+			assert.ErrorIs(t, err, p.expectedErr)
 			assert.Equal(t, p.expectedErr == nil, editor != nil)
 		})
 	}

@@ -43,8 +43,9 @@ const (
 	sseEventError     = "error"
 	sseEventHeartbeat = "heartbeat"
 
-	// Set longer timeouts for put and patch to prevent flaky tests.
-	initialPutTimeout = 30 * time.Second
+	// Match gatewayCachePropagationTimeout: the initial PUT must wait for flags
+	// written by parallel tests to reach the gateway L1 cache.
+	initialPutTimeout = gatewayCachePropagationTimeout
 	patchTimeout      = 60 * time.Second
 	// The server heartbeat interval defaults to 25s (charts/api/values.yaml).
 	heartbeatTimeout = 40 * time.Second
@@ -73,9 +74,7 @@ func TestStreamInitialPut(t *testing.T) {
 	createFeatureWithTag(t, tag, featureID)
 
 	userID := newUserID(t, uuid)
-	// Connect and receive PUT
-	stream := connectStream(t, newStreamBody(tag, userID))
-	put := stream.waitForEvent(t, sseEventPut, initialPutTimeout, nil)
+	put := waitForStreamInitialPut(t, tag, userID, featureID)
 	if put.UserEvaluationsId == "" {
 		t.Fatal("UserEvaluationsId is empty")
 	}
@@ -590,6 +589,68 @@ func (s *sseStream) readLoop() {
 func (s *sseStream) close() {
 	s.cancel()
 	s.resp.Body.Close()
+}
+
+// waitForStreamInitialPut opens a new SSE connection until the initial PUT
+// carries an evaluation for featureID. A stale PUT cannot be followed by
+// another PUT on the same connection, so each failed attempt closes the stream
+// and reconnects within gatewayCachePropagationTimeout.
+func waitForStreamInitialPut(
+	t *testing.T,
+	tag, userID, featureID string,
+) *gatewayproto.StreamEvaluationsEvent {
+	t.Helper()
+	deadline := time.Now().Add(gatewayCachePropagationTimeout)
+	perAttempt := 30 * time.Second
+	for {
+		if time.Now().After(deadline) {
+			t.Fatalf("timed out waiting for stream PUT containing feature %s", featureID)
+		}
+		stream := connectStream(t, newStreamBody(tag, userID))
+		put, ok := stream.firstPutContainingFeature(t, featureID, perAttempt)
+		if ok {
+			return put
+		}
+		stream.close()
+		time.Sleep(2 * time.Second)
+	}
+}
+
+func (s *sseStream) firstPutContainingFeature(
+	t *testing.T,
+	featureID string,
+	timeout time.Duration,
+) (*gatewayproto.StreamEvaluationsEvent, bool) {
+	t.Helper()
+	deadline := time.After(timeout)
+	for {
+		select {
+		case ev, ok := <-s.events:
+			if !ok {
+				return nil, false
+			}
+			if ev.event == sseEventError {
+				t.Logf("stream error while waiting for PUT: %s", ev.data)
+				return nil, false
+			}
+			if ev.event != sseEventPut {
+				continue
+			}
+			evt := &gatewayproto.StreamEvaluationsEvent{}
+			if err := protojson.Unmarshal([]byte(ev.data), evt); err != nil {
+				t.Fatalf("Failed to unmarshal put event: %v", err)
+			}
+			if _, err := findFeature(evt.Evaluations.Evaluations, featureID); err != nil {
+				return nil, false
+			}
+			return evt, true
+		case err := <-s.errs:
+			t.Logf("stream read error while waiting for PUT: %v", err)
+			return nil, false
+		case <-deadline:
+			return nil, false
+		}
+	}
 }
 
 // waitForEvent returns the next event of the given type accepted by match,

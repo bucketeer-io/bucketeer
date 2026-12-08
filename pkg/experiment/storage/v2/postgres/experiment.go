@@ -29,6 +29,8 @@ import (
 var (
 	//go:embed sql/experiment/select_experiment.sql
 	selectExperimentSQL string
+	//go:embed sql/experiment/lock_experiment.sql
+	lockExperimentSQL string
 	//go:embed sql/experiment/select_experiments.sql
 	selectExperimentsSQL string
 	//go:embed sql/experiment/count_experiment.sql
@@ -78,6 +80,7 @@ func (s *experimentStorage) CreateExperiment(
 		e.Maintainer,
 		environmentId,
 		int32(e.Kind),
+		v2es.EnrollmentJSON{Val: e.Enrollment},
 	)
 	if err != nil {
 		if errors.Is(err, pgstorage.ErrDuplicateEntry) {
@@ -130,6 +133,23 @@ func (s *experimentStorage) UpdateExperiment(
 	return nil
 }
 
+// GetExperimentForUpdate locks the experiment row first because the read
+// query aggregates the goals of the experiment in a subquery, which cannot
+// carry FOR UPDATE portably.
+func (s *experimentStorage) GetExperimentForUpdate(
+	ctx context.Context,
+	id, environmentId string,
+) (*domain.Experiment, error) {
+	var lockedID string
+	if err := s.qe.QueryRowContext(ctx, lockExperimentSQL, id, environmentId).Scan(&lockedID); err != nil {
+		if errors.Is(err, pgstorage.ErrNoRows) {
+			return nil, v2es.ErrExperimentNotFound
+		}
+		return nil, err
+	}
+	return s.GetExperiment(ctx, id, environmentId)
+}
+
 func (s *experimentStorage) GetExperiment(
 	ctx context.Context,
 	id, environmentId string,
@@ -162,6 +182,7 @@ func (s *experimentStorage) GetExperiment(
 		&experiment.Maintainer,
 		&status,
 		&kind,
+		v2es.EnrollmentJSONScanner{Val: &experiment.Enrollment},
 		&pgstorage.JSONObject{Val: &experiment.Goals},
 	)
 	if err != nil {
@@ -216,6 +237,7 @@ func (s *experimentStorage) ListExperiments(
 			&experiment.Maintainer,
 			&status,
 			&kind,
+			v2es.EnrollmentJSONScanner{Val: &experiment.Enrollment},
 			&pgstorage.JSONObject{Val: &experiment.Goals},
 		)
 		if err != nil {
