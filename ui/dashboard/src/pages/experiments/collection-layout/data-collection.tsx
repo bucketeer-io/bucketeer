@@ -22,6 +22,7 @@ import {
 import Icon from 'components/icon';
 import DateTooltip from 'elements/date-tooltip';
 import DisabledPopoverTooltip from 'elements/disabled-popover-tooltip';
+import { HoldoutExperimentBadge } from 'elements/holdout-indicator/experiment-indicators';
 import NameWithTooltip from 'elements/name-with-tooltip';
 import { ExperimentActionsType } from '../types';
 
@@ -94,7 +95,7 @@ export const useColumns = ({
         const experiment = row.original;
         const { id, name } = experiment;
         return (
-          <div className="flex flex-col gap-0.5">
+          <div className="flex items-center gap-x-2">
             <NameWithTooltip
               id={id}
               content={<NameWithTooltip.Content content={name} id={id} />}
@@ -110,6 +111,7 @@ export const useColumns = ({
                 </Link>
               }
             />
+            <HoldoutExperimentBadge experiment={experiment} />
           </div>
         );
       }
