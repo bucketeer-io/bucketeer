@@ -134,21 +134,21 @@ func (s FieldScope) Resolve(_ context.Context, req proto.Message, _ Lookups) ([]
 	return ids, nil
 }
 
-// ProjectScope scopes the check to the organization that owns the project named by field.
-type ProjectScope struct {
+// OrgOfProjectScope scopes the check to the organization that owns the project named by field.
+type OrgOfProjectScope struct {
 	field string
 }
 
 // InOrgOfProject scopes the check to the organization that owns the project named by field.
-func InOrgOfProject(field string) ProjectScope {
-	return ProjectScope{field: field}
+func InOrgOfProject(field string) OrgOfProjectScope {
+	return OrgOfProjectScope{field: field}
 }
 
-func (s ProjectScope) Kinds() []ScopeKind {
+func (s OrgOfProjectScope) Kinds() []ScopeKind {
 	return []ScopeKind{OrganizationScope}
 }
 
-func (s ProjectScope) Resolve(ctx context.Context, req proto.Message, lookups Lookups) ([]ScopeID, error) {
+func (s OrgOfProjectScope) Resolve(ctx context.Context, req proto.Message, lookups Lookups) ([]ScopeID, error) {
 	ids, err := InOrg(s.field).Resolve(ctx, req, lookups)
 	if err != nil {
 		return nil, err

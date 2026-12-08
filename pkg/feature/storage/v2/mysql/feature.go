@@ -18,6 +18,7 @@ import (
 	"context"
 	_ "embed"
 	"errors"
+	"fmt"
 	"strconv"
 	"time"
 
@@ -42,6 +43,8 @@ var (
 	selectAllEnvironmentFeaturesSQLQuery string
 	//go:embed sql/feature/select_features_by_environment.sql
 	selectFeaturesByEnvironmentSQLQuery string
+	//go:embed sql/feature/select_feature_environment_states.sql
+	selectFeatureEnvironmentStatesSQLQuery string
 	//go:embed sql/feature/select_features.sql
 	selectFeaturesSQLQuery string
 	//go:embed sql/feature/select_features_by_experiment.sql
@@ -707,6 +710,50 @@ func (s *featureStorage) ListFeaturesByEnvironment(
 		return nil, rows.Err()
 	}
 	return features, nil
+}
+
+func (s *featureStorage) ListFeatureEnvironmentStates(
+	ctx context.Context,
+	id string,
+	environmentIDs []string,
+) ([]*v2fs.FeatureEnvironmentState, error) {
+	// An empty IN filter is dropped from the WHERE clause, which would match
+	// the flag ID in every environment. Return early instead.
+	if len(environmentIDs) == 0 {
+		return []*v2fs.FeatureEnvironmentState{}, nil
+	}
+	inFilterEnvironmentIDs := make([]interface{}, 0, len(environmentIDs))
+	for _, environmentID := range environmentIDs {
+		inFilterEnvironmentIDs = append(inFilterEnvironmentIDs, environmentID)
+	}
+	whereParts := []mysqlstorage.WherePart{
+		mysqlstorage.NewFilter("id", "=", id),
+		mysqlstorage.NewInFilter("environment_id", inFilterEnvironmentIDs),
+		mysqlstorage.NewFilter("deleted", "=", false),
+	}
+	whereSQL, whereArgs := mysqlstorage.ConstructWhereSQLString(whereParts)
+	query := fmt.Sprintf(selectFeatureEnvironmentStatesSQLQuery, whereSQL)
+	rows, err := s.qe.QueryContext(ctx, query, whereArgs...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	states := make([]*v2fs.FeatureEnvironmentState, 0, len(environmentIDs))
+	for rows.Next() {
+		state := v2fs.FeatureEnvironmentState{}
+		if err := rows.Scan(
+			&state.EnvironmentID,
+			&state.Enabled,
+			&state.Archived,
+		); err != nil {
+			return nil, err
+		}
+		states = append(states, &state)
+	}
+	if rows.Err() != nil {
+		return nil, rows.Err()
+	}
+	return states, nil
 }
 
 func (s *featureStorage) ListAllEnvironmentFeatures(

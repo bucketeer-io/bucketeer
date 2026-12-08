@@ -21,8 +21,10 @@ import (
 	"google.golang.org/grpc"
 
 	autoopsclient "github.com/bucketeer-io/bucketeer/v2/pkg/autoops/client"
+	v2as "github.com/bucketeer-io/bucketeer/v2/pkg/autoops/storage/v2"
 	storage "github.com/bucketeer-io/bucketeer/v2/pkg/experiment/storage/v2"
 	featureclient "github.com/bucketeer-io/bucketeer/v2/pkg/feature/client"
+	v2fs "github.com/bucketeer-io/bucketeer/v2/pkg/feature/storage/v2"
 	"github.com/bucketeer-io/bucketeer/v2/pkg/log"
 	"github.com/bucketeer-io/bucketeer/v2/pkg/pubsub/publisher"
 	"github.com/bucketeer-io/bucketeer/v2/pkg/rpc"
@@ -49,9 +51,14 @@ type experimentService struct {
 	dbClient          database.Client
 	experimentStorage storage.ExperimentStorage
 	goalStorage       storage.GoalStorage
-	publisher         publisher.Publisher
-	opts              *options
-	logger            *zap.Logger
+	// featureStorage and autoOpsRuleStorage are read in the transactions that
+	// write an experiment: the first to lock the flag, the second to check
+	// the schedules of the flag under that lock.
+	featureStorage     v2fs.FeatureStorage
+	autoOpsRuleStorage v2as.AutoOpsRuleStorage
+	publisher          publisher.Publisher
+	opts               *options
+	logger             *zap.Logger
 }
 
 func NewExperimentService(
@@ -60,6 +67,8 @@ func NewExperimentService(
 	dbClient database.Client,
 	experimentStorage storage.ExperimentStorage,
 	goalStorage storage.GoalStorage,
+	featureStorage v2fs.FeatureStorage,
+	autoOpsRuleStorage v2as.AutoOpsRuleStorage,
 	publisher publisher.Publisher,
 	opts ...Option,
 ) rpc.Service {
@@ -70,14 +79,16 @@ func NewExperimentService(
 		opt(dopts)
 	}
 	return &experimentService{
-		featureClient:     featureClient,
-		autoOpsClient:     autoOpsClient,
-		dbClient:          dbClient,
-		experimentStorage: experimentStorage,
-		goalStorage:       goalStorage,
-		publisher:         publisher,
-		opts:              dopts,
-		logger:            dopts.logger.Named("api"),
+		featureClient:      featureClient,
+		autoOpsClient:      autoOpsClient,
+		dbClient:           dbClient,
+		experimentStorage:  experimentStorage,
+		goalStorage:        goalStorage,
+		featureStorage:     featureStorage,
+		autoOpsRuleStorage: autoOpsRuleStorage,
+		publisher:          publisher,
+		opts:               dopts,
+		logger:             dopts.logger.Named("api"),
 	}
 }
 

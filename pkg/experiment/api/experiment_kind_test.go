@@ -147,7 +147,7 @@ func TestUpdateExperimentRejectsHoldoutKind(t *testing.T) {
 			).DoAndReturn(func(ctx context.Context, fn func(ctx context.Context) error) error {
 				return fn(ctx)
 			})
-			service.experimentStorage.(*storagemock.MockExperimentStorage).EXPECT().GetExperiment(
+			service.experimentStorage.(*storagemock.MockExperimentStorage).EXPECT().GetExperimentForUpdate(
 				gomock.Any(), "id-1", "ns0",
 			).Return(&domain.Experiment{
 				Experiment: &experimentproto.Experiment{
@@ -178,7 +178,7 @@ func TestDeleteExperimentRejectsHoldoutKind(t *testing.T) {
 	).DoAndReturn(func(ctx context.Context, fn func(ctx context.Context) error) error {
 		return fn(ctx)
 	})
-	service.experimentStorage.(*storagemock.MockExperimentStorage).EXPECT().GetExperiment(
+	service.experimentStorage.(*storagemock.MockExperimentStorage).EXPECT().GetExperimentForUpdate(
 		gomock.Any(), "id-1", "ns0",
 	).Return(&domain.Experiment{
 		Experiment: &experimentproto.Experiment{
