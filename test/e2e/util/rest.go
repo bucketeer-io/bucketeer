@@ -16,6 +16,7 @@ package util
 
 import (
 	"bytes"
+	"context"
 	"crypto/tls"
 	"encoding/json"
 	"fmt"
@@ -83,6 +84,115 @@ type Event struct {
 	Event         json.RawMessage `json:"event,omitempty"`
 	EnvironmentId string          `json:"environment_id,omitempty"`
 	Type          gwapi.EventType `json:"type,omitempty"`
+}
+
+// postGatewayJSON posts a JSON body to the gateway without failing the test on
+// HTTP error status codes; callers decide whether to retry.
+func postGatewayJSON(ctx context.Context, url string, body interface{}, apiKeyPath string) (int, []byte, error) {
+	data, err := os.ReadFile(apiKeyPath)
+	if err != nil {
+		return 0, nil, err
+	}
+	encoded, err := json.Marshal(body)
+	if err != nil {
+		return 0, nil, err
+	}
+	req, err := http.NewRequestWithContext(ctx, "POST", url, bytes.NewBuffer(encoded))
+	if err != nil {
+		return 0, nil, err
+	}
+	req.Header.Add(authorizationKey, string(data))
+	req.Header.Add("Content-Type", "application/json")
+	client := &http.Client{
+		Transport: &http.Transport{
+			TLSClientConfig: &tls.Config{InsecureSkipVerify: true},
+		},
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return 0, nil, err
+	}
+	defer resp.Body.Close()
+	responseBody, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return resp.StatusCode, nil, err
+	}
+	return resp.StatusCode, responseBody, nil
+}
+
+func isRetryableGatewayHTTPStatus(status int) bool {
+	return status >= http.StatusInternalServerError
+}
+
+// TryGetEvaluations is like GetEvaluations but returns an error instead of
+// calling t.Fatal, so e2e tests can retry transient gateway failures.
+func TryGetEvaluations(
+	ctx context.Context,
+	tag, userID, gatewayAddr, apiKeyPath string,
+) (*getEvaluationsResponse, error) {
+	url := fmt.Sprintf("https://%s%s%s%s",
+		gatewayAddr,
+		version,
+		service,
+		evaluationsAPI,
+	)
+	req := &getEvaluationsRequest{
+		Tag: tag,
+		User: &userproto.User{
+			Id: userID,
+		},
+	}
+	status, body, err := postGatewayJSON(ctx, url, req, apiKeyPath)
+	if err != nil {
+		return nil, err
+	}
+	if isRetryableGatewayHTTPStatus(status) {
+		return nil, fmt.Errorf("retryable gateway HTTP status %d", status)
+	}
+	if status != http.StatusOK {
+		return nil, fmt.Errorf("gateway HTTP status %d: %s", status, string(body))
+	}
+	var wrapper successResponse
+	if err := json.Unmarshal(body, &wrapper); err != nil {
+		return nil, err
+	}
+	var ger getEvaluationsResponse
+	if err := json.Unmarshal(wrapper.Data, &ger); err != nil {
+		return nil, err
+	}
+	return &ger, nil
+}
+
+// TryGetEvaluationsRaw is like GetEvaluationsRaw but returns an error instead of
+// calling t.Fatal on retryable gateway failures.
+func TryGetEvaluationsRaw(
+	ctx context.Context,
+	requestBody map[string]interface{},
+	gatewayAddr,
+	apiKeyPath string,
+) (*getEvaluationsResponse, error) {
+	url := fmt.Sprintf("https://%s%s",
+		gatewayAddr,
+		getEvaluationsAPI,
+	)
+	status, body, err := postGatewayJSON(ctx, url, requestBody, apiKeyPath)
+	if err != nil {
+		return nil, err
+	}
+	if isRetryableGatewayHTTPStatus(status) {
+		return nil, fmt.Errorf("retryable gateway HTTP status %d", status)
+	}
+	if status != http.StatusOK {
+		return nil, fmt.Errorf("gateway HTTP status %d: %s", status, string(body))
+	}
+	var gatewayResp gwproto.GetEvaluationsResponse
+	if err := protojson.Unmarshal(body, &gatewayResp); err != nil {
+		return nil, fmt.Errorf("unmarshal gateway response: %w", err)
+	}
+	return &getEvaluationsResponse{
+		Evaluations:       gatewayResp.Evaluations,
+		UserEvaluationsID: gatewayResp.UserEvaluationsId,
+	}, nil
 }
 
 func GetEvaluations(t *testing.T, tag, userID, gatewayAddr, apiKeyPath string) *getEvaluationsResponse {

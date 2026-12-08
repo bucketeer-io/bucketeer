@@ -42,8 +42,17 @@ class Bucketeer {
   // Computes MurmurHash3 (128-bit) hash and returns the high and low parts.
   // The high and low parts of the hash are returned in big-endian format,
   // which is crucial for consistency with the Go implementation that also uses big-endian.
+  //
+  // Go hashes the UTF-8 bytes of the input. murmurhash3js hashes the low byte
+  // of each UTF-16 code unit, so a character outside ASCII would not match.
+  // Encode to UTF-8 and pass one character per byte. ASCII is unchanged.
   private murmur128(input: string): { high: bigint; low: bigint } {
-    const hash = murmurHash3.x64.hash128(input);
+    const bytes = new TextEncoder().encode(input);
+    let encoded = '';
+    for (const byte of bytes) {
+      encoded += String.fromCharCode(byte);
+    }
+    const hash = murmurHash3.x64.hash128(encoded);
     // Convert the hash from hexadecimal to BigInt.
     // The first 16 characters represent the high part (most significant bits),
     // and the last 16 characters represent the low part (least significant bits).
