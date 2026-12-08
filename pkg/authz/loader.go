@@ -104,3 +104,20 @@ func notFoundStatus(err, notFound error) error {
 	}
 	return err
 }
+
+// CountActiveOwners counts the enabled OWNER accounts of the organization
+// through the account list, without loading them.
+func (l *accountStorageLoader) CountActiveOwners(ctx context.Context, organizationID string) (int, error) {
+	owner := int32(accountproto.AccountV2_Role_Organization_OWNER)
+	enabled := false
+	_, _, total, err := l.accountStorage.ListAccountsV2(ctx, v2as.ListAccountsV2Params{
+		OrganizationID:   organizationID,
+		OrganizationRole: &owner,
+		Disabled:         &enabled,
+		PageSize:         1,
+	})
+	if err != nil {
+		return 0, err
+	}
+	return int(total), nil
+}

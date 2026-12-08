@@ -70,13 +70,15 @@ type Account struct {
 	*accountproto.AccountV2
 }
 
-// AccountLoader fetches the caller's accounts. Both methods return a
-// NotFound status when the caller has no such account.
+// AccountLoader fetches accounts. Account and SystemAdmin return a NotFound
+// status when there is no such account.
 type AccountLoader interface {
-	// Account is the caller's account in the organization that owns scope.
+	// Account is the account of email in the organization that owns scope.
 	Account(ctx context.Context, email string, scope ScopeID) (*accountproto.AccountV2, error)
-	// SystemAdmin is the caller's account in a system admin organization.
+	// SystemAdmin is the account of email in a system admin organization.
 	SystemAdmin(ctx context.Context, email string) (*accountproto.AccountV2, error)
+	// CountActiveOwners is the number of enabled accounts with the OWNER role in the organization.
+	CountActiveOwners(ctx context.Context, organizationID string) (int, error)
 }
 
 // Authorizer applies Table 1 and Table 2 to a request.

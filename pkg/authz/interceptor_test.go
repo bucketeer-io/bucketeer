@@ -379,6 +379,11 @@ func (stalledAccounts) SystemAdmin(ctx context.Context, _ string) (*accountproto
 	return nil, status.Error(codes.DeadlineExceeded, ctx.Err().Error())
 }
 
+func (stalledAccounts) CountActiveOwners(ctx context.Context, _ string) (int, error) {
+	<-ctx.Done()
+	return 0, status.Error(codes.DeadlineExceeded, ctx.Err().Error())
+}
+
 // TestShadowCheckTimesOut stalls the account lookup under a request deadline
 // shorter than the shadow timeout: the handler runs at once with its deadline
 // intact, and the check is recorded as failed when its own timeout ends it.

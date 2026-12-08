@@ -234,3 +234,46 @@ func TestLookups(t *testing.T) {
 		})
 	}
 }
+
+func TestCountActiveOwners(t *testing.T) {
+	t.Parallel()
+	owner := int32(accountproto.AccountV2_Role_Organization_OWNER)
+	enabled := false
+	params := v2as.ListAccountsV2Params{
+		OrganizationID:   "org-1",
+		OrganizationRole: &owner,
+		Disabled:         &enabled,
+		PageSize:         1,
+	}
+	unavailable := errors.New("down")
+	patterns := []struct {
+		desc        string
+		setup       func(*accountstoragemock.MockAccountStorage)
+		expected    int
+		expectedErr error
+	}{
+		{
+			desc: "counts the enabled owners",
+			setup: func(s *accountstoragemock.MockAccountStorage) {
+				s.EXPECT().ListAccountsV2(gomock.Any(), params).Return(nil, 0, int64(2), nil)
+			},
+			expected: 2,
+		},
+		{
+			desc: "error",
+			setup: func(s *accountstoragemock.MockAccountStorage) {
+				s.EXPECT().ListAccountsV2(gomock.Any(), params).Return(nil, 0, int64(0), unavailable)
+			},
+			expectedErr: unavailable,
+		},
+	}
+	for _, p := range patterns {
+		t.Run(p.desc, func(t *testing.T) {
+			storage := accountstoragemock.NewMockAccountStorage(gomock.NewController(t))
+			p.setup(storage)
+			actual, err := NewAccountLoader(storage).CountActiveOwners(context.Background(), "org-1")
+			assert.Equal(t, p.expectedErr, err)
+			assert.Equal(t, p.expected, actual)
+		})
+	}
+}
