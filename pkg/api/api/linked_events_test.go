@@ -279,6 +279,7 @@ func TestCacheInvalidatorEvictsLinkedTargets(t *testing.T) {
 	for _, entityType := range []domaineventproto.Event_EntityType{
 		domaineventproto.Event_EXPERIMENT,
 		domaineventproto.Event_AUTOOPS_RULE,
+		domaineventproto.Event_HOLDOUT_GROUP,
 	} {
 		t.Run(entityType.String(), func(t *testing.T) {
 			t.Parallel()
