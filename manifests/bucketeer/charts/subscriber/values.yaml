@@ -114,7 +114,7 @@ hpa:
 envoy:
   image:
     repository: envoyproxy/envoy
-    tag: v1.34.1
+    tag: v1.40.2
     pullPolicy: IfNotPresent
   lbPolicy: LEAST_REQUEST
   config:

@@ -70,8 +70,71 @@ message HoldoutGroup {
   int64 updated_at = 22;
   bool archived = 23;
   bool deleted = 24;
-  // Current targets (removed_at = 0). Populated on read; not a column.
+  // The target flags. Populated on read; not a column. The API and the
+  // serving snapshot carry the current targets (removed_at = 0). The list
+  // of measured groups carries every target row, removed ones included.
   repeated HoldoutGroupFeature features = 25;
+  // The last failed scheduled transition of the group. It is set while the
+  // group is still in a status that transition starts from and still has
+  // the time the transition failed at, and on a STOPPED group that was
+  // stopped without ever starting, where it is the failure of the start.
+  // Populated on read by the holdout group RPCs of the web API; not a
+  // column of the group. It is never set in the serving snapshot, in the
+  // list of measured groups, in what the gateway sends to an SDK, or in the
+  // group an audit log entry carries.
+  HoldoutGroupScheduledTransitionFailure last_scheduled_transition_failure = 26;
+}
+
+// HoldoutGroupScheduledTransitionFailure tells which scheduled transition of
+// a holdout group failed, when, and why. Only a transition requested in
+// SCHEDULED mode leaves one: the caller of a MANUAL transition gets the
+// error itself.
+message HoldoutGroupScheduledTransitionFailure {
+  enum Transition {
+    TRANSITION_UNSPECIFIED = 0;
+    // WAITING to RUNNING at start_at.
+    START = 1;
+    // RUNNING to ANALYSIS at start_analysis_at.
+    START_ANALYSIS = 2;
+    // WAITING, RUNNING or ANALYSIS to STOPPED at stop_at.
+    STOP = 3;
+  }
+  enum FailureReason {
+    // An error that is none of the reasons below. The error itself is in the
+    // log of the service, not here.
+    INTERNAL = 0;
+    // The segment of a SEGMENT group does not exist.
+    SEGMENT_NOT_FOUND = 1;
+    // Users are being uploaded to the segment of a SEGMENT group.
+    SEGMENT_UPLOADING = 2;
+    // The segment of a SEGMENT group includes more users than a holdout
+    // group accepts.
+    SEGMENT_TOO_LARGE = 3;
+    // Another holdout group of the environment is serving.
+    SERVING_GROUP_EXISTS = 4;
+    // The period of the group overlaps the period of another waiting or
+    // serving group of the environment.
+    PERIOD_OVERLAP = 5;
+    // The request of the transition ended before the transition finished:
+    // it timed out or was cancelled.
+    TIMED_OUT = 6;
+  }
+  Transition transition = 1;
+  // Why the last attempt failed.
+  FailureReason reason = 2;
+  // When the transition first failed for the time it is scheduled at.
+  // Unix seconds.
+  int64 first_failed_at = 3;
+  // When the transition last failed. Unix seconds.
+  int64 last_failed_at = 4;
+  // How many times the transition has failed since first_failed_at.
+  int32 count = 5;
+}
+
+// HoldoutGroups is the list of the holdout groups of one environment that
+// the analytics pipeline measures, as the cache stores it.
+message HoldoutGroups {
+  repeated HoldoutGroup holdout_groups = 1;
 }
 
 message HoldoutGroupFeature {
@@ -251,3 +314,77 @@ message RemoveHoldoutGroupFeaturesRequest {
 message RemoveHoldoutGroupFeaturesResponse {
   HoldoutGroup holdout_group = 1;
 }
+
+// HoldoutGroupCoverageEntry is a flag in the coverage report of a holdout
+// group: a flag created in the environment during the period of the group
+// that is not archived or deleted and is not a current target of the group.
+message HoldoutGroupCoverageEntry {
+  string feature_id = 1;
+  string feature_name = 2;
+  int64 feature_created_at = 3;
+  // Whether the flag is enabled now. When it was enabled is not stored.
+  bool feature_enabled = 4;
+  string feature_maintainer = 5;
+  // When the flag was last removed from the group. 0 means the flag has
+  // never been a target of the group.
+  int64 removed_at = 6;
+  // Another WAITING, RUNNING or ANALYSIS group that has the flag as a
+  // current target. Empty when there is none. AddHoldoutGroupFeatures
+  // rejects the flag while it is set.
+  string other_holdout_group_id = 7;
+  string other_holdout_group_name = 8;
+  // Unset when the entry is not dismissed.
+  HoldoutGroupCoverageDismissal dismissal = 9;
+}
+
+message HoldoutGroupCoverageDismissal {
+  string holdout_group_id = 1;
+  string feature_id = 2;
+  string environment_id = 3;
+  string note = 4;
+  string dismissed_by = 5;
+  int64 dismissed_at = 6;
+}
+
+message GetHoldoutGroupCoverageReportRequest {
+  string id = 1 [(google.api.field_behavior) = REQUIRED];
+  string environment_id = 2 [(google.api.field_behavior) = REQUIRED];
+  // 0 returns the maximum page size.
+  int64 page_size = 3;
+  string cursor = 4;
+  // Unset returns every entry, true the dismissed entries, and false the
+  // entries that are not dismissed.
+  google.protobuf.BoolValue dismissed = 5;
+}
+
+message GetHoldoutGroupCoverageReportResponse {
+  // The report covers the flags created in [period_start_at, period_end_at).
+  // The two are equal when the period has not begun.
+  int64 period_start_at = 1;
+  int64 period_end_at = 2;
+  // Newest flag first.
+  repeated HoldoutGroupCoverageEntry entries = 3;
+  string cursor = 4;
+  int64 total_count = 5;
+}
+
+message DismissHoldoutGroupCoverageEntryRequest {
+  string id = 1 [(google.api.field_behavior) = REQUIRED];
+  string environment_id = 2 [(google.api.field_behavior) = REQUIRED];
+  string feature_id = 3 [(google.api.field_behavior) = REQUIRED];
+  // Why the flag is left out of the group. Dismissing an entry that is
+  // already dismissed replaces its note.
+  string note = 4 [(google.api.field_behavior) = REQUIRED];
+}
+
+message DismissHoldoutGroupCoverageEntryResponse {
+  HoldoutGroupCoverageDismissal dismissal = 1;
+}
+
+message RestoreHoldoutGroupCoverageEntryRequest {
+  string id = 1 [(google.api.field_behavior) = REQUIRED];
+  string environment_id = 2 [(google.api.field_behavior) = REQUIRED];
+  string feature_id = 3 [(google.api.field_behavior) = REQUIRED];
+}
+
+message RestoreHoldoutGroupCoverageEntryResponse {}

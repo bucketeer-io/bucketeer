@@ -19,9 +19,10 @@ INSERT INTO experiment (
     status,
     maintainer,
     environment_id,
-    kind
+    kind,
+    enrollment
 ) VALUES (
     ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
     ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
-    ?
+    ?, ?
 )

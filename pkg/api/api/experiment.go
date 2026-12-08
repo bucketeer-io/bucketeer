@@ -158,6 +158,8 @@ func (s *grpcGatewayService) CreateExperiment(
 		StartAt:         req.StartAt,
 		StopAt:          req.StopAt,
 		BaseVariationId: req.BaseVariationId,
+		// Unset creates an experiment that counts every evaluation of the flag version.
+		EnrollmentTarget: req.EnrollmentTarget,
 	})
 	if err != nil {
 		s.logger.Error("Failed to create experiment",

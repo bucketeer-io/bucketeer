@@ -1,4 +1,5 @@
 import { useEffect } from 'react';
+import { IconDonutLargeOutlined } from 'react-icons-material-design';
 import { Link, useLocation, useNavigate } from 'react-router';
 import logoIcon from 'assets/logos/logo-icon.svg';
 import logo from 'assets/logos/logo-white.svg';
@@ -10,6 +11,7 @@ import { useTranslation } from 'i18n';
 import compact from 'lodash/compact';
 import flatMapDeep from 'lodash/flatMapDeep';
 import { setNavigationCollapsedStorage } from 'storage/navigation';
+import { getHoldoutGroupNavigationPath } from 'utils/holdout-console';
 import { cn } from 'utils/style';
 import * as IconSystem from '@icons';
 import Divider from 'components/divider';
@@ -143,7 +145,16 @@ const Navigation = ({ isCollapsed, onToggleCollapsed }: NavigationProps) => {
           label: t(`navigation.experiments`),
           icon: IconSystem.IconProton,
           href: `/${envUrlCode}${ROUTING.PAGE_PATH_EXPERIMENTS}`
-        }
+        },
+        ...(envUrlCode
+          ? [
+              {
+                label: t(`navigation.holdout-groups`),
+                icon: IconDonutLargeOutlined,
+                href: getHoldoutGroupNavigationPath(envUrlCode)
+              }
+            ]
+          : [])
       ]
     }
   ];
