@@ -1248,6 +1248,21 @@ func TestGetSystemAdminAccountMySQL(t *testing.T) {
 			input:    &accountproto.GetSystemAdminAccountRequest{Email: "bucketeer@example.com"},
 			expected: &accountproto.GetSystemAdminAccountResponse{Account: admin},
 		},
+		{
+			desc: "success: the smallest organization ID of two system admin organizations",
+			ctx:  ctx,
+			setup: func(s *AccountService) {
+				s.accountStorage.(*accstoragemock.MockAccountStorage).EXPECT().GetAccountsWithOrganization(
+					gomock.Any(), "bucketeer@example.com",
+				).Return([]*domain.AccountWithOrganization{
+					withOrg(&accountproto.AccountV2{Email: "bucketeer@example.com", OrganizationId: "org-admin-2"},
+						&environmentproto.Organization{Id: "org-admin-2", SystemAdmin: true}),
+					withOrg(admin, &environmentproto.Organization{Id: "org-admin", SystemAdmin: true}),
+				}, nil)
+			},
+			input:    &accountproto.GetSystemAdminAccountRequest{Email: "bucketeer@example.com"},
+			expected: &accountproto.GetSystemAdminAccountResponse{Account: admin},
+		},
 	}
 	for _, p := range patterns {
 		t.Run(p.desc, func(t *testing.T) {

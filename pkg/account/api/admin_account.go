@@ -423,14 +423,20 @@ func (s *AccountService) GetSystemAdminAccount(
 		)
 		return nil, api.NewGRPCStatus(err).Err()
 	}
+	var account *accountproto.AccountV2
 	for _, accWithOrg := range accountsWithOrg {
 		org := accWithOrg.Organization
 		if !org.SystemAdmin || org.Disabled || org.Archived || accWithOrg.AccountV2.Disabled {
 			continue
 		}
-		return &accountproto.GetSystemAdminAccountResponse{Account: accWithOrg.AccountV2}, nil
+		if account == nil || org.Id < account.OrganizationId {
+			account = accWithOrg.AccountV2
+		}
 	}
-	return nil, statusAccountNotFound.Err()
+	if account == nil {
+		return nil, statusAccountNotFound.Err()
+	}
+	return &accountproto.GetSystemAdminAccountResponse{Account: account}, nil
 }
 
 func (s *AccountService) getMyOrganizations(
