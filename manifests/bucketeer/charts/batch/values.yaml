@@ -126,7 +126,7 @@ hpa:
 envoy:
   image:
     repository: envoyproxy/envoy
-    tag: v1.34.1
+    tag: v1.40.2
     pullPolicy: IfNotPresent
   lbPolicy: LEAST_REQUEST
   config:
@@ -241,6 +241,9 @@ cronjob:
     - name: holdout-group-cacher
       jobId: HoldoutGroupCacher
       schedule: "* * * * *"
+    - name: holdout-segment-snapshot-deleter
+      jobId: HoldoutSegmentSnapshotDeleter
+      schedule: "15 3 * * *"
     - name: auto-ops-rules-cacher
       jobId: AutoOpsRulesCacher
       schedule: "* * * * *"

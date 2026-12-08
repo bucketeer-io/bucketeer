@@ -198,6 +198,38 @@ func rootEditor() *eventproto.Editor {
 	return &eventproto.Editor{Email: "root@example.com", Name: "Root", IsAdmin: true}
 }
 
+func TestErrorsKeepTheirCause(t *testing.T) {
+	t.Parallel()
+	patterns := []struct {
+		desc            string
+		err             error
+		expectedIs      error
+		expectedMessage string
+	}{
+		{
+			desc:            "denial names the permission and scope for the logs only",
+			err:             &denial{permission: FeatureRead, scope: ScopeID{Kind: EnvironmentScope, ID: "env-1"}},
+			expectedIs:      ErrPermissionDenied,
+			expectedMessage: "rpc error: code = PermissionDenied desc = authz: permission denied",
+		},
+		{
+			desc:            "internal error keeps the cause for the logs only",
+			err:             &internalError{cause: errors.New("db down")},
+			expectedIs:      ErrInternal,
+			expectedMessage: "rpc error: code = Internal desc = authz: internal: db down",
+		},
+	}
+	for _, p := range patterns {
+		t.Run(p.desc, func(t *testing.T) {
+			t.Parallel()
+			assert.ErrorIs(t, p.err, p.expectedIs)
+			assert.Equal(t, status.Code(p.expectedIs), status.Code(p.err))
+			assert.Equal(t, status.Convert(p.expectedIs).Message(), status.Convert(p.err).Message())
+			assert.Equal(t, p.expectedMessage, p.err.Error())
+		})
+	}
+}
+
 func TestAuthorize(t *testing.T) {
 	t.Parallel()
 	patterns := []struct {
@@ -612,7 +644,7 @@ func TestAuthorize(t *testing.T) {
 				require.Error(t, err)
 				assert.Equal(t, p.expectedCode, status.Code(err))
 			} else {
-				assert.Equal(t, p.expectedErr, err)
+				assert.ErrorIs(t, err, p.expectedErr)
 			}
 			assert.Equal(t, p.expected, editor)
 			assert.Equal(t, p.expectedCalls, loader.calls)
@@ -708,7 +740,7 @@ func TestAuthorizeEditorOfTheTargetScope(t *testing.T) {
 func TestAccessAccountIsCached(t *testing.T) {
 	t.Parallel()
 	loader := &fakeAccounts{accounts: testAccounts()}
-	access := &Access{Caller: Caller{Email: "editor@example.com"}, accounts: &accountCache{loader: loader}}
+	access := &Access{Caller: Caller{Email: "editor@example.com"}, accounts: &accountCache{accountLoader: loader}}
 	scope := ScopeID{Kind: EnvironmentScope, ID: "env-1"}
 	first, err := access.Account(context.Background(), scope)
 	require.NoError(t, err)
@@ -758,11 +790,11 @@ func TestCallerRelayed(t *testing.T) {
 	}
 }
 
-func TestCallerFullAccess(t *testing.T) {
+func TestCallerHasFullAccess(t *testing.T) {
 	t.Parallel()
-	assert.True(t, service().FullAccess())
-	assert.False(t, relayed("editor@example.com").FullAccess())
-	assert.False(t, user("editor@example.com").FullAccess())
+	assert.True(t, service().HasFullAccess())
+	assert.False(t, relayed("editor@example.com").HasFullAccess())
+	assert.False(t, user("editor@example.com").HasFullAccess())
 }
 
 func TestAuthorizeWithLookups(t *testing.T) {

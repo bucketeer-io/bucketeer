@@ -63,8 +63,14 @@ var (
 	// environment). Rows are matched by environment, children before
 	// parents, then the environments themselves are deleted.
 	holdoutEnvironmentTables = []string{
+		"holdout_group_coverage_dismissal",
 		"holdout_group_feature",
+		"holdout_group_segment_user",
+		"holdout_group_scheduled_transition_failure",
 		"holdout_group",
+		"experiment_result",
+		"experiment",
+		"goal",
 		"segment_user",
 		"segment",
 		"tag",
