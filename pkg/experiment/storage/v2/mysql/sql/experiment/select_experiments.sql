@@ -19,6 +19,7 @@ SELECT
     ex.maintainer,
     ex.status,
     ex.kind,
+    ex.enrollment,
     (
         SELECT
             JSON_ARRAYAGG(JSON_OBJECT('id', goal.id, 'name', goal.name))

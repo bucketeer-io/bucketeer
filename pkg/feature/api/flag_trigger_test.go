@@ -687,7 +687,7 @@ func TestUpdateEnableFeature(t *testing.T) {
 			var stored *domain.Feature
 			var published *eventproto.Event
 			p.setup(s, &stored, &published)
-			err := s.updateEnableFeature(ctx, featureID, envID, p.enabled)
+			_, err := s.updateEnableFeature(ctx, featureID, envID, p.enabled)
 			assert.Equal(t, p.expectedErr, err)
 			if stored == nil {
 				return

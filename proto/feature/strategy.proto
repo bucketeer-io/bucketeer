@@ -22,9 +22,9 @@ message FixedStrategy {
 }
 
 message Audience {
-  // Percentage of traffic to include in experiment (0-100)
+  // Percentage of traffic included in the rollout (0-100)
   int32 percentage = 1;
-  // Variation to serve to users not in experiment
+  // Variation served to users not included in the rollout
   string default_variation = 2;
 }
 

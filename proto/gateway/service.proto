@@ -977,6 +977,9 @@ message CreateExperimentRequest {
   string name = 5 [(google.api.field_behavior) = REQUIRED];
   string description = 6;
   string base_variation_id = 7 [(google.api.field_behavior) = REQUIRED];
+  // The strategy of the flag that enrolls users. Unset creates an experiment
+  // that counts every evaluation of the flag version.
+  experiment.EnrollmentTarget enrollment_target = 11;
 }
 
 message CreateExperimentResponse {

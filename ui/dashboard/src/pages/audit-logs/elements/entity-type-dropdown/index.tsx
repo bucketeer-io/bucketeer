@@ -30,6 +30,7 @@ const EntityTypeDropdown = memo(
         FEATURE,
         GOAL,
         EXPERIMENT,
+        HOLDOUT_GROUP,
         SEGMENT,
         ACCOUNT,
         APIKEY,
@@ -72,6 +73,10 @@ const EntityTypeDropdown = memo(
         {
           labelKey: 'source-type.experiment',
           value: EXPERIMENT
+        },
+        {
+          labelKey: 'source-type.holdout-group',
+          value: HOLDOUT_GROUP
         },
         {
           labelKey: 'navigation.user-segment',

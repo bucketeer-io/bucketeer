@@ -161,6 +161,7 @@ const PageLoader = () => {
       {openConfirmModal && selectedFlag && (
         <ArchiveModal
           isArchiving={isArchiving}
+          feature={selectedFlag}
           isOpen={openConfirmModal}
           isLoading={mutation.isPending}
           dependentFlags={dependentFlags}
@@ -208,6 +209,7 @@ const PageLoader = () => {
           isOpen={openConfirmRequiredModal}
           feature={selectedFlag}
           isShowRolloutWarning={selectedFlag.enabled}
+          isDisablingFlag={selectedFlag.enabled}
           onClose={onCloseConfirmRequiredModal}
           onSubmit={handleToggleFeatureState}
         />
