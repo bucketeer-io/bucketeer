@@ -116,7 +116,7 @@ Every flag change is blocked while an iteration runs, including ones unrelated t
 
 ### 4.4 Event linking
 
-`existExperiment` in `pkg/subscriber/processor` matches `feature_id` + `feature_version` against `Experiment.feature_version`. It changes to match against the `feature_version` of **any iteration** of the experiment whose `stopped_at` is within the late-event window (`StoppedExperimentEventWindow`, 2 days), or which is running.
+`existExperiment` in `pkg/subscriber/processor` matches `feature_id` + `feature_version` against `Experiment.feature_version`. It changes to match against the `feature_version` of **any iteration** of the experiment whose `stopped_at` is within the late-event window (`StoppedExperimentEventWindow`, 2 days), or which is running. When two iterations share a version, the event timestamp picks the one whose period contains it.
 
 So after iteration N stops and the flag moves to a new version, late events for iteration N are still kept. The goal-event join (`QueryUserEvaluation`) is called with the matched iteration's version and period instead of the experiment's.
 
@@ -126,7 +126,7 @@ The data warehouse tables (`evaluation_event`, `goal_event`) are unchanged.
 
 ### 4.5 Calculation and results
 
-- The calculator runs per iteration: for the running iteration, and for stopped iterations still in the late-event window. Each count request uses the iteration's `feature_version` and `[start_at, stopped_at]`.
+- The calculator runs per iteration: for the running iteration, and for stopped iterations still in the late-event window. Each count request uses the iteration's `feature_version` and `[start_at, end]`: `end` is `stopped_at` once stopped, or the earlier of now and `stop_at` while running.
 - SRM reads intended weights from the iteration, not the live flag: the rollout strategy in `enrollment` for an iteration with a rule, `feature_snapshot` otherwise.
 - `experiment_result.id` becomes the iteration ID; `experiment_id` stays a column with an index. No primary key change.
 - `GetExperimentResult` gains an optional `iteration_id`; when it is empty, the result of the latest iteration is returned.
@@ -172,7 +172,7 @@ Because `experiment_result.id` already equals the experiment ID, existing result
 ## 5. Rollout plan
 
 1. Migrations: `experiment_iteration` table, backfill (§4.8), `experiment_result` index.
-2. Backend: iteration domain, RPCs, lifecycle hooks on experiment start/stop.
+2. Backend: iteration domain, RPCs, lifecycle hooks on experiment start/stop. Start/stop iteration stays disabled until step 3 is fully deployed.
 3. Subscriber linking, enrollment checks and calculator changes (§4.4, §4.5, §4.7).
 4. Flag lock change (§4.3). Until this ships, flag edits stay blocked for the whole experiment, as today.
 5. Dashboard: Results/Iterations tabs, start/stop actions, flag-page notice.
