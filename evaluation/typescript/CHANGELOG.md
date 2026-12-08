@@ -4,7 +4,7 @@
 
 ### Fix
 
-- fix(evaluation): hash non-ASCII user IDs as UTF-8 in the TypeScript evaluator
+- fix(evaluation): hash non-ASCII user IDs as UTF-8 in the TypeScript evaluator [#3116](https://github.com/bucketeer-io/bucketeer/pull/3116)
 
 ## [0.0.10] (2026-11-19)
 
