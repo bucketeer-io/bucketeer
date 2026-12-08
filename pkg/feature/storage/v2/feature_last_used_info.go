@@ -19,7 +19,6 @@ import (
 	"context"
 
 	"github.com/bucketeer-io/bucketeer/v2/pkg/feature/domain"
-	proto "github.com/bucketeer-io/bucketeer/v2/proto/feature"
 )
 
 type FeatureLastUsedInfoStorage interface {
@@ -33,13 +32,4 @@ type FeatureLastUsedInfoStorage interface {
 		featureLastUsedInfos *domain.FeatureLastUsedInfo,
 		environmentId string,
 	) error
-	SelectFeatureLastUsedInfos(
-		ctx context.Context,
-		params SelectFeatureLastUsedInfosParams,
-	) ([]*proto.FeatureLastUsedInfo, error)
-}
-
-type SelectFeatureLastUsedInfosParams struct {
-	EnvironmentIDs []string
-	LastUsedAfter  int64
 }

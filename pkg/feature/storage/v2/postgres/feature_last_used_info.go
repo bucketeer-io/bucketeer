@@ -30,8 +30,6 @@ var (
 	selectFeatureLastUsedInfosSQL string
 	//go:embed sql/feature_last_used_info/upsert_feature_last_used_info.sql
 	upsertFeatureLastUsedInfoSQL string
-	//go:embed sql/feature_last_used_info/list_feature_last_used_infos.sql
-	listFeatureLastUsedInfosSQL string
 )
 
 type featureLastUsedInfoStorage struct {
@@ -116,45 +114,4 @@ func (s *featureLastUsedInfoStorage) UpsertFeatureLastUsedInfo(
 		return err
 	}
 	return nil
-}
-
-func (s *featureLastUsedInfoStorage) SelectFeatureLastUsedInfos(
-	ctx context.Context,
-	params v2fs.SelectFeatureLastUsedInfosParams,
-) ([]*proto.FeatureLastUsedInfo, error) {
-	environmentIDs := make([]interface{}, 0, len(params.EnvironmentIDs))
-	for _, id := range params.EnvironmentIDs {
-		environmentIDs = append(environmentIDs, id)
-	}
-	options := &pgstorage.ListOptions{
-		Filters: []*pgstorage.Filter{
-			{Column: "last_used_at", Operator: pgstorage.OperatorGreaterThanOrEqual, Value: params.LastUsedAfter},
-		},
-		InFilters: []*pgstorage.InFilter{{Column: "environment_id", Values: environmentIDs}},
-	}
-	query, whereArgs := pgstorage.ConstructQueryAndWhereArgs(listFeatureLastUsedInfosSQL, options)
-	rows, err := s.qe.QueryContext(ctx, query, whereArgs...)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	infos := make([]*proto.FeatureLastUsedInfo, 0)
-	for rows.Next() {
-		info := proto.FeatureLastUsedInfo{}
-		if err := rows.Scan(
-			&info.FeatureId,
-			&info.Version,
-			&info.LastUsedAt,
-			&info.ClientOldestVersion,
-			&info.ClientLatestVersion,
-			&info.CreatedAt,
-		); err != nil {
-			return nil, err
-		}
-		infos = append(infos, &info)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return infos, nil
 }

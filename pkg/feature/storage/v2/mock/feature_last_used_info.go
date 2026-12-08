@@ -16,8 +16,6 @@ import (
 	gomock "go.uber.org/mock/gomock"
 
 	domain "github.com/bucketeer-io/bucketeer/v2/pkg/feature/domain"
-	v2 "github.com/bucketeer-io/bucketeer/v2/pkg/feature/storage/v2"
-	feature "github.com/bucketeer-io/bucketeer/v2/proto/feature"
 )
 
 // MockFeatureLastUsedInfoStorage is a mock of FeatureLastUsedInfoStorage interface.
@@ -56,21 +54,6 @@ func (m *MockFeatureLastUsedInfoStorage) GetFeatureLastUsedInfos(ctx context.Con
 func (mr *MockFeatureLastUsedInfoStorageMockRecorder) GetFeatureLastUsedInfos(ctx, ids, environmentId any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetFeatureLastUsedInfos", reflect.TypeOf((*MockFeatureLastUsedInfoStorage)(nil).GetFeatureLastUsedInfos), ctx, ids, environmentId)
-}
-
-// SelectFeatureLastUsedInfos mocks base method.
-func (m *MockFeatureLastUsedInfoStorage) SelectFeatureLastUsedInfos(ctx context.Context, params v2.SelectFeatureLastUsedInfosParams) ([]*feature.FeatureLastUsedInfo, error) {
-	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "SelectFeatureLastUsedInfos", ctx, params)
-	ret0, _ := ret[0].([]*feature.FeatureLastUsedInfo)
-	ret1, _ := ret[1].(error)
-	return ret0, ret1
-}
-
-// SelectFeatureLastUsedInfos indicates an expected call of SelectFeatureLastUsedInfos.
-func (mr *MockFeatureLastUsedInfoStorageMockRecorder) SelectFeatureLastUsedInfos(ctx, params any) *gomock.Call {
-	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "SelectFeatureLastUsedInfos", reflect.TypeOf((*MockFeatureLastUsedInfoStorage)(nil).SelectFeatureLastUsedInfos), ctx, params)
 }
 
 // UpsertFeatureLastUsedInfo mocks base method.
