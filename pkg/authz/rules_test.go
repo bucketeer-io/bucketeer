@@ -173,7 +173,8 @@ func TestEnforcedWebRules(t *testing.T) {
 	}
 	for _, p := range patterns {
 		t.Run(p.desc, func(t *testing.T) {
-			authorizer := New(WebRules, &fakeAccounts{accounts: testAccounts()})
+			accounts := &fakeAccounts{accounts: testAccounts(), systemAdmins: map[string]bool{"root@example.com": true}}
+			authorizer := New(WebRules, accounts, WithLookups(fakeLookups{"proj-1": "org-1"}))
 			interceptor := NewInterceptor(authorizer, EnforcedWebServices, zap.NewNop())
 			handled := false
 			handler := func(ctx context.Context, req interface{}) (interface{}, error) {
