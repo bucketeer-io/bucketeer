@@ -99,6 +99,7 @@ var WebRules = merge(
 		"SignIn":               Public(),
 		"SwitchOrganization":   Public(),
 		"GetDemoSiteStatus":    Public(),
+		"ExchangeAPIKey":       Public(),
 	}),
 	rows(AutoOpsService, map[string]Requirement{
 		"GetAutoOpsRule":            Need(AutoOpsRuleRead, InEnv("environment_id")).ViaAPIKey(ReadOnlyKey),
