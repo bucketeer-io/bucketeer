@@ -80,6 +80,15 @@ func TestAuthUnaryServerInterceptor(t *testing.T) {
 		ID:       "token-2",
 	})
 	require.NoError(t, err)
+	expiredServiceToken, err := signer.SignServiceToken(&token.ServiceToken{
+		Issuer:   issuer,
+		Subject:  "batch",
+		Audience: audience,
+		Expiry:   now.Add(-time.Hour),
+		IssuedAt: now.Add(-2 * time.Hour),
+		ID:       "token-3",
+	})
+	require.NoError(t, err)
 	refreshToken, err := signer.SignRefreshToken(&token.RefreshToken{
 		Email:    email,
 		Expiry:   now.Add(time.Hour),
@@ -92,6 +101,7 @@ func TestAuthUnaryServerInterceptor(t *testing.T) {
 		authorization string
 		expected      *token.AccessToken
 		expectedCode  codes.Code
+		expectedErr   string
 	}{
 		{
 			desc:          "success: access token",
@@ -142,6 +152,12 @@ func TestAuthUnaryServerInterceptor(t *testing.T) {
 			},
 		},
 		{
+			desc:          "err: expired service token reports the expiry",
+			authorization: "bearer " + expiredServiceToken,
+			expectedCode:  codes.Unauthenticated,
+			expectedErr:   "service token: token is expired",
+		},
+		{
 			desc:          "err: refresh token",
 			authorization: "bearer " + refreshToken,
 			expectedCode:  codes.Unauthenticated,
@@ -173,6 +189,9 @@ func TestAuthUnaryServerInterceptor(t *testing.T) {
 			if p.expectedCode != codes.OK {
 				require.Error(t, err)
 				assert.Equal(t, p.expectedCode, status.Code(err))
+				if p.expectedErr != "" {
+					assert.Contains(t, err.Error(), p.expectedErr)
+				}
 				assert.Nil(t, got)
 				return
 			}
