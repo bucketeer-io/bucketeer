@@ -180,7 +180,8 @@ func (r Requirement) Or(conditions ...Condition) Requirement {
 }
 
 // And requires other as well, for requests that carry several scopes with
-// different permissions (a source and a target environment).
+// different permissions (a source and a target environment). The stricter
+// key role of the two wins.
 func (r Requirement) And(other Requirement) Requirement {
 	r = r.composable("And")
 	other = other.composable("And")
@@ -189,7 +190,7 @@ func (r Requirement) And(other Requirement) Requirement {
 	}
 	r.needs = append(append([]need(nil), r.needs...), other.needs...)
 	r.guards = append(append([]Guard(nil), r.guards...), other.guards...)
-	if len(r.keyRoles) == 0 {
+	if len(r.keyRoles) == 0 || (len(other.keyRoles) > 0 && other.keyRoles[0] > r.keyRoles[0]) {
 		r.keyRoles = other.keyRoles
 	}
 	return r

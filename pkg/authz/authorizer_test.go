@@ -200,13 +200,27 @@ func relayed(maintainer string) Caller {
 
 // keyed is a request relayed with the key's role and scope known, for env-1 of org-1 unless told otherwise.
 func keyed(maintainer string, role KeyRole, scope ...string) Caller {
+	c := relayed(maintainer)
+	c.Key = apiKey(role, scope...)
+	return c
+}
+
+// keyOnly is a request carrying the key without the relay metadata.
+func keyOnly(maintainer string, role KeyRole, scope ...string) Caller {
+	return Caller{Email: maintainer, Key: apiKey(role, scope...)}
+}
+
+// serviceWithKey is a service request carrying the key of maintainer.
+func serviceWithKey(maintainer string, role KeyRole, scope ...string) Caller {
+	return Caller{Email: maintainer, Service: APIService, Key: apiKey(role, scope...)}
+}
+
+func apiKey(role KeyRole, scope ...string) *APIKey {
 	key := &APIKey{Role: role, EnvironmentID: "env-1", OrganizationID: "org-1"}
 	if len(scope) == 2 {
 		key.EnvironmentID, key.OrganizationID = scope[0], scope[1]
 	}
-	c := relayed(maintainer)
-	c.Key = key
-	return c
+	return key
 }
 
 func publicAPIEditor(maintainer string) *eventproto.Editor_PublicAPIEditor {
@@ -668,6 +682,36 @@ func TestAuthorize(t *testing.T) {
 			expectedErr: ErrPermissionDenied,
 		},
 		{
+			desc:          "key without the relay metadata acts as the maintainer",
+			caller:        keyOnly("editor@example.com", WriteKey),
+			method:        updateFeature,
+			req:           &featureproto.UpdateFeatureRequest{EnvironmentId: "env-1"},
+			expected:      memberEditor("editor@example.com"),
+			expectedCalls: 1,
+		},
+		{
+			desc:        "key without the relay metadata below the role of the row",
+			caller:      keyOnly("editor@example.com", ReadOnlyKey),
+			method:      updateFeature,
+			req:         &featureproto.UpdateFeatureRequest{EnvironmentId: "env-1"},
+			expectedErr: ErrPermissionDenied,
+		},
+		{
+			desc:        "service with a key below the role of the row",
+			caller:      serviceWithKey("editor@example.com", ReadOnlyKey),
+			method:      updateFeature,
+			req:         &featureproto.UpdateFeatureRequest{EnvironmentId: "env-1"},
+			expectedErr: ErrPermissionDenied,
+		},
+		{
+			desc:          "service with a key outside its environment",
+			caller:        serviceWithKey("editor@example.com", WriteKey, "env-2", "org-1"),
+			method:        updateFeature,
+			req:           &featureproto.UpdateFeatureRequest{EnvironmentId: "env-1"},
+			expectedErr:   ErrKeyScope,
+			expectedCalls: 1,
+		},
+		{
 			desc:          "key is still judged as the maintainer",
 			caller:        keyed("viewer@example.com", WriteKey),
 			method:        updateFeature,
@@ -882,7 +926,8 @@ func TestInvalidCompositions(t *testing.T) {
 	assert.NoError(t, need.Or(Self("email")).And(need).Guard(guard).err)
 	assert.NoError(t, need.ViaAPIKey(WriteKey).And(need).Guard(guard).err)
 	assert.Equal(t, []KeyRole{WriteKey}, need.And(need.ViaAPIKey(WriteKey)).keyRoles)
-	assert.Equal(t, []KeyRole{ReadOnlyKey}, need.ViaAPIKey(ReadOnlyKey).And(need.ViaAPIKey(WriteKey)).keyRoles)
+	assert.Equal(t, []KeyRole{WriteKey}, need.ViaAPIKey(ReadOnlyKey).And(need.ViaAPIKey(WriteKey)).keyRoles)
+	assert.Equal(t, []KeyRole{WriteKey}, need.ViaAPIKey(WriteKey).And(need.ViaAPIKey(ReadOnlyKey)).keyRoles)
 }
 
 // scopedAccounts answers per scope, like a caller who is a member of two
@@ -996,6 +1041,8 @@ func TestCallerHasFullAccess(t *testing.T) {
 	assert.True(t, service().HasFullAccess())
 	assert.False(t, relayed("editor@example.com").HasFullAccess())
 	assert.False(t, user("editor@example.com").HasFullAccess())
+	assert.False(t, keyOnly("editor@example.com", AdminKey).HasFullAccess())
+	assert.False(t, serviceWithKey("editor@example.com", AdminKey).HasFullAccess())
 }
 
 func TestAuthorizeWithLookups(t *testing.T) {
