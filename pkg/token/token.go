@@ -26,13 +26,14 @@ import (
 // A demo-creation token must carry the claim: an access token has the same
 // issuer, audience, and email, and the two cannot be told apart without it.
 const (
-	TokenUseAccess  = "access"
-	TokenUseRefresh = "refresh"
-	TokenUseDemo    = "demo"
-	TokenUseService = "service"
+	TokenUseAccess    = "access"
+	TokenUseRefresh   = "refresh"
+	TokenUseDemo      = "demo"
+	TokenUseService   = "service"
+	TokenUseDelegated = "delegated"
 )
 
-// Claims is shared by the service and demo-creation tokens; each kind is a named type over it.
+// Claims is shared by the service, demo-creation and delegated tokens; each kind is a type over it.
 type Claims struct {
 	Issuer   string    `json:"iss"`
 	Subject  string    `json:"sub,omitempty"`
@@ -94,3 +95,17 @@ func signedInAt(authTime, issuedAt time.Time) time.Time {
 type ServiceToken Claims
 
 type DemoCreationToken Claims
+
+// DelegatedToken is issued for an API key and names the key's maintainer in
+// Subject and Email. The web services judge the request as the maintainer,
+// within the key's role and scope (RFC 0050).
+type DelegatedToken struct {
+	Claims
+	APIKeyID   string `json:"api_key_id"`
+	APIKeyName string `json:"api_key_name"`
+	// APIKeyToken is the obfuscated key, as the audit log records it.
+	APIKeyToken    string `json:"api_key_token"`
+	APIKeyRole     string `json:"api_key_role"`
+	EnvironmentID  string `json:"environment_id"`
+	OrganizationID string `json:"organization_id"`
+}

@@ -64,6 +64,10 @@ func (m *mockVerifier) VerifyDemoCreationToken(string) (*token.DemoCreationToken
 	return nil, nil
 }
 
+func (m *mockVerifier) VerifyDelegatedToken(string) (*token.DelegatedToken, error) {
+	return nil, errors.New("not a delegated token")
+}
+
 func TestChatHTTPServiceValidation(t *testing.T) {
 	t.Parallel()
 

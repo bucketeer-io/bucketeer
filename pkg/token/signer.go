@@ -30,6 +30,7 @@ type Signer interface {
 	SignRefreshToken(*RefreshToken) (string, error)
 	SignServiceToken(*ServiceToken) (string, error)
 	SignDemoCreationToken(*DemoCreationToken) (string, error)
+	SignDelegatedToken(*DelegatedToken) (string, error)
 }
 
 type signer struct {
@@ -89,6 +90,12 @@ func (s *signer) SignServiceToken(token *ServiceToken) (string, error) {
 
 func (s *signer) SignDemoCreationToken(token *DemoCreationToken) (string, error) {
 	return s.signClaims(Claims(*token), TokenUseDemo)
+}
+
+func (s *signer) SignDelegatedToken(token *DelegatedToken) (string, error) {
+	claims := *token
+	claims.TokenUse = TokenUseDelegated
+	return jwt.Signed(s.sig).Claims(claims).Serialize()
 }
 
 func (s *signer) signClaims(claims Claims, tokenUse string) (string, error) {
