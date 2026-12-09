@@ -41,7 +41,7 @@ import (
 	_ "github.com/bucketeer-io/bucketeer/v2/proto/feature"
 	_ "github.com/bucketeer-io/bucketeer/v2/proto/gateway"
 	_ "github.com/bucketeer-io/bucketeer/v2/proto/insights"
-	_ "github.com/bucketeer-io/bucketeer/v2/proto/notification"
+	notificationproto "github.com/bucketeer-io/bucketeer/v2/proto/notification"
 	_ "github.com/bucketeer-io/bucketeer/v2/proto/push"
 	_ "github.com/bucketeer-io/bucketeer/v2/proto/subscription"
 	_ "github.com/bucketeer-io/bucketeer/v2/proto/tag"
@@ -268,6 +268,46 @@ func TestEnforcedWebRules(t *testing.T) {
 			desc: "team: a request without an organization", method: "/bucketeer.team.TeamService/ListTeams",
 			ctx: userCtx("member@example.com"), req: &teamproto.ListTeamsRequest{},
 			expectedCode: codes.InvalidArgument,
+		},
+		{
+			desc: "notification: no token", method: "/bucketeer.notification.NotificationService/ListNotifications",
+			ctx: context.Background(), req: &notificationproto.ListNotificationsRequest{},
+			expectedCode: codes.Unauthenticated,
+		},
+		{
+			desc: "notification: a member lists the notifications", method: "/bucketeer.notification.NotificationService/ListNotifications",
+			ctx: userCtx("member@example.com"), req: &notificationproto.ListNotificationsRequest{},
+		},
+		{
+			desc: "notification: a member reads the unread count", method: "/bucketeer.notification.NotificationService/GetNotificationUnreadCount",
+			ctx: userCtx("member@example.com"), req: &notificationproto.GetNotificationUnreadCountRequest{},
+		},
+		{
+			desc: "notification: a member marks the notifications as read", method: "/bucketeer.notification.NotificationService/MarkAllNotificationsAsRead",
+			ctx: userCtx("member@example.com"), req: &notificationproto.MarkAllNotificationsAsReadRequest{},
+		},
+		{
+			desc: "notification: an admin lists the draft admin notifications", method: "/bucketeer.notification.NotificationService/ListDraftAdminNotifications",
+			ctx: userCtx("admin@example.com"), req: &notificationproto.ListDraftAdminNotificationsRequest{},
+			expectedCode: codes.PermissionDenied,
+		},
+		{
+			desc: "notification: an admin creates an admin notification", method: "/bucketeer.notification.NotificationService/CreateAdminNotification",
+			ctx: userCtx("admin@example.com"), req: &notificationproto.CreateAdminNotificationRequest{},
+			expectedCode: codes.PermissionDenied,
+		},
+		{
+			desc: "notification: a system admin creates an admin notification", method: "/bucketeer.notification.NotificationService/CreateAdminNotification",
+			ctx: userCtx("root@example.com"), req: &notificationproto.CreateAdminNotificationRequest{},
+		},
+		{
+			desc: "notification: a system admin publishes an admin notification", method: "/bucketeer.notification.NotificationService/PublishAdminNotification",
+			ctx: userCtx("root@example.com"), req: &notificationproto.PublishAdminNotificationRequest{},
+		},
+		{
+			desc: "notification: a member deletes an admin notification", method: "/bucketeer.notification.NotificationService/DeleteAdminNotification",
+			ctx: userCtx("member@example.com"), req: &notificationproto.DeleteAdminNotificationRequest{},
+			expectedCode: codes.PermissionDenied,
 		},
 	}
 	for _, p := range patterns {
