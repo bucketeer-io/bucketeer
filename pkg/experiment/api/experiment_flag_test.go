@@ -317,6 +317,33 @@ func TestStartOnFlagWritesWhenTheOtherRunningExperimentHasEnded(t *testing.T) {
 	assert.Equal(t, int32(5), experiment.FeatureVersion)
 }
 
+func TestRequestsFlagWrite(t *testing.T) {
+	t.Parallel()
+	waiting := &domain.Experiment{Experiment: &experimentproto.Experiment{
+		Status: experimentproto.Experiment_WAITING,
+	}}
+	running := &domain.Experiment{Experiment: &experimentproto.Experiment{
+		Status: experimentproto.Experiment_RUNNING,
+	}}
+	start := &experimentproto.UpdateExperimentRequest{
+		Status: &experimentproto.UpdateExperimentRequest_UpdatedStatus{
+			Status: experimentproto.Experiment_RUNNING,
+		},
+	}
+	stop := &experimentproto.UpdateExperimentRequest{
+		Status: &experimentproto.UpdateExperimentRequest_UpdatedStatus{
+			Status: experimentproto.Experiment_STOPPED,
+		},
+	}
+	variation := &experimentproto.UpdateExperimentRequest{
+		RuleVariationId: wrapperspb.String("variation-b-id"),
+	}
+	assert.True(t, requestsFlagWrite(waiting, start))
+	assert.False(t, requestsFlagWrite(running, start))
+	assert.False(t, requestsFlagWrite(waiting, stop))
+	assert.True(t, requestsFlagWrite(running, variation))
+}
+
 func TestStartOnFlagRejectsADeletedOrArchivedExperiment(t *testing.T) {
 	t.Parallel()
 	enrollment := &experimentproto.Enrollment{

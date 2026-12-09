@@ -331,6 +331,20 @@ func validateCreateExperimentRequest(
 	return nil
 }
 
+// requestsFlagWrite reports whether the request would change the flag: a
+// waiting experiment starting, or a stop that sets the bound variation.
+func requestsFlagWrite(
+	current *domain.Experiment,
+	req *proto.UpdateExperimentRequest,
+) bool {
+	if req.RuleVariationId != nil {
+		return true
+	}
+	return current.Status == proto.Experiment_WAITING &&
+		req.Status != nil &&
+		req.Status.Status == proto.Experiment_RUNNING
+}
+
 // statusToApply is the status the update stores. A scheduled stop of an
 // experiment that is still waiting after its stop time is stored as
 // force-stopped: the row is read under the lock, so a period extended after
@@ -422,6 +436,11 @@ func (s *experimentService) UpdateExperiment(
 		}
 		if experiment.Kind == proto.Experiment_HOLDOUT {
 			return statusExperimentOwnedByHoldoutGroup.Err()
+		}
+		// A deleted experiment is absent from the flag lock and the caches.
+		// Reject it before a start or a variation stop can change the flag.
+		if experiment.Deleted && requestsFlagWrite(experiment, req) {
+			return statusExperimentNotFound.Err()
 		}
 		// A variation for the bound strategy is only accepted for a running
 		// experiment that has an enrollment. Checked before the status

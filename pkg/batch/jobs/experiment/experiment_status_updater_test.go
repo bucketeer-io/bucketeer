@@ -27,7 +27,6 @@ import (
 	"google.golang.org/genproto/googleapis/rpc/errdetails"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
-	"google.golang.org/protobuf/types/known/wrapperspb"
 
 	"github.com/bucketeer-io/bucketeer/v2/pkg/batch/jobs"
 	envmock "github.com/bucketeer-io/bucketeer/v2/pkg/environment/client/mock"
@@ -179,7 +178,6 @@ func TestRunListsOnlyExperimentsOnFeatureFlags(t *testing.T) {
 			Kinds: []experimentproto.Experiment_Kind{
 				experimentproto.Experiment_KIND_EXPERIMENT,
 			},
-			Archived: &wrapperspb.BoolValue{Value: false},
 		},
 	).Return(&experimentproto.ListExperimentsResponse{
 		Experiments: []*experimentproto.Experiment{{

@@ -236,9 +236,6 @@ func (u *experimentStatusUpdater) listExperiments(
 			Kinds: []experimentproto.Experiment_Kind{
 				experimentproto.Experiment_KIND_EXPERIMENT,
 			},
-			// An archived experiment is not counted. Starting it would lock
-			// the flag for a run that the caches never read.
-			Archived: &wrapperspb.BoolValue{Value: false},
 		})
 		if err != nil {
 			return nil, err
