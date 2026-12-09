@@ -17,6 +17,7 @@ package api
 import (
 	"context"
 	"errors"
+	"strings"
 
 	"go.uber.org/zap"
 
@@ -192,7 +193,7 @@ func (s *AccountService) checkSearchFilterOwner(
 	editor *eventproto.Editor,
 	email, environmentID string,
 ) error {
-	if email == editor.Email {
+	if strings.EqualFold(email, editor.Email) {
 		return nil
 	}
 	s.logger.Warn(

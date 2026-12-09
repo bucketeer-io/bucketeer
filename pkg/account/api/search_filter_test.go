@@ -216,6 +216,50 @@ func TestCreateSearchFilter(t *testing.T) {
 			expectedErr: nil,
 		},
 		{
+			desc: "success: email differs from the editor's only by case",
+			setup: func(s *AccountService) {
+				s.accountStorage.(*accstoragemock.MockAccountStorage).EXPECT().GetAccountV2ByEnvironmentID(
+					gomock.Any(), gomock.Any(), gomock.Any(),
+				).Return(&domain.AccountV2{
+					AccountV2: &accountproto.AccountV2{
+						Email:            "email",
+						OrganizationRole: accountproto.AccountV2_Role_Organization_MEMBER,
+						EnvironmentRoles: []*accountproto.AccountV2_EnvironmentRole{
+							{
+								EnvironmentId: "envID0",
+								Role:          accountproto.AccountV2_Role_Environment_VIEWER,
+							},
+						},
+					},
+				}, nil)
+
+				s.accountStorage.(*accstoragemock.MockAccountStorage).EXPECT().GetSystemAdminAccountV2(
+					gomock.Any(), gomock.Any(),
+				).Return(nil, v2as.ErrSystemAdminAccountNotFound)
+
+				s.dbClient.(*dbmock.MockClient).EXPECT().RunInTransactionV2(
+					gomock.Any(), gomock.Any(),
+				).Do(func(ctx context.Context, fn func(ctx context.Context) error) {
+					_ = fn(ctx)
+				}).Return(nil)
+				s.publisher.(*mock.MockPublisher).EXPECT().Publish(gomock.Any(), gomock.Any()).Return(nil)
+				s.accountStorage.(*accstoragemock.MockAccountStorage).EXPECT().UpdateAccountV2(gomock.Any(), gomock.Any()).Return(nil)
+			},
+			req: &accountproto.CreateSearchFilterRequest{
+				Email:          "Email",
+				OrganizationId: "org0",
+				EnvironmentId:  "envID0",
+				Command: &accountproto.CreateSearchFilterCommand{
+					Name:             "filter",
+					Query:            "query",
+					FilterTargetType: accountproto.FilterTargetType_FEATURE_FLAG,
+					EnvironmentId:    "envID0",
+					DefaultFilter:    false,
+				},
+			},
+			expectedErr: nil,
+		},
+		{
 			desc: "success: system admin account",
 			setup: func(s *AccountService) {
 				email := "email"
@@ -538,6 +582,61 @@ func TestUpdateSearchFilter(t *testing.T) {
 			expectedErr: nil,
 		},
 		{
+			desc: "success: email differs from the editor's only by case",
+			setup: func(s *AccountService) {
+				s.accountStorage.(*accstoragemock.MockAccountStorage).EXPECT().GetAccountV2ByEnvironmentID(
+					gomock.Any(), gomock.Any(), gomock.Any(),
+				).Return(&domain.AccountV2{
+					AccountV2: &accountproto.AccountV2{
+						Email:            "email",
+						OrganizationRole: accountproto.AccountV2_Role_Organization_MEMBER,
+						EnvironmentRoles: []*accountproto.AccountV2_EnvironmentRole{
+							{
+								EnvironmentId: "envID0",
+								Role:          accountproto.AccountV2_Role_Environment_VIEWER,
+							},
+						},
+						SearchFilters: []*accountproto.SearchFilter{
+							{
+								Id: "tesID",
+							},
+						},
+					},
+				}, nil)
+
+				s.accountStorage.(*accstoragemock.MockAccountStorage).EXPECT().GetSystemAdminAccountV2(
+					gomock.Any(), gomock.Any(),
+				).Return(nil, v2as.ErrSystemAdminAccountNotFound)
+
+				s.dbClient.(*dbmock.MockClient).EXPECT().RunInTransactionV2(
+					gomock.Any(), gomock.Any(),
+				).Do(func(ctx context.Context, fn func(ctx context.Context) error) {
+					err := fn(ctx)
+					assert.NoError(t, err)
+				}).Return(nil)
+				s.publisher.(*mock.MockPublisher).EXPECT().Publish(gomock.Any(), gomock.Any()).Return(nil).AnyTimes()
+				s.accountStorage.(*accstoragemock.MockAccountStorage).EXPECT().UpdateAccountV2(gomock.Any(), gomock.Any()).Return(nil)
+			},
+			req: &accountproto.UpdateSearchFilterRequest{
+				Email:          "Email",
+				OrganizationId: "org0",
+				EnvironmentId:  "envID0",
+				ChangeNameCommand: &accountproto.ChangeSearchFilterNameCommand{
+					Id:   "tesID",
+					Name: "update-name",
+				},
+				ChangeQueryCommand: &accountproto.ChangeSearchFilterQueryCommand{
+					Id:    "tesID",
+					Query: "query",
+				},
+				ChangeDefaultFilterCommand: &accountproto.ChangeDefaultSearchFilterCommand{
+					Id:            "tesID",
+					DefaultFilter: true,
+				},
+			},
+			expectedErr: nil,
+		},
+		{
 			desc: "success: system admin account",
 			setup: func(s *AccountService) {
 				email := "email"
@@ -799,6 +898,56 @@ func TestDeleteSearchFilter(t *testing.T) {
 			},
 			req: &accountproto.DeleteSearchFilterRequest{
 				Email:          "email",
+				OrganizationId: "org0",
+				EnvironmentId:  "envID0",
+				Command: &accountproto.DeleteSearchFilterCommand{
+					Id: "filterID",
+				},
+			},
+			expectedErr: nil,
+		},
+		{
+			desc: "success: email differs from the editor's only by case",
+			setup: func(s *AccountService) {
+				s.accountStorage.(*accstoragemock.MockAccountStorage).EXPECT().GetAccountV2ByEnvironmentID(
+					gomock.Any(), gomock.Any(), gomock.Any(),
+				).Return(&domain.AccountV2{
+					AccountV2: &accountproto.AccountV2{
+						Email:            "email",
+						OrganizationRole: accountproto.AccountV2_Role_Organization_MEMBER,
+						EnvironmentRoles: []*accountproto.AccountV2_EnvironmentRole{
+							{
+								EnvironmentId: "envID0",
+								Role:          accountproto.AccountV2_Role_Environment_VIEWER,
+							},
+						},
+						SearchFilters: []*accountproto.SearchFilter{
+							{
+								Id:               "filterID",
+								Name:             "filter",
+								Query:            "query",
+								FilterTargetType: accountproto.FilterTargetType_FEATURE_FLAG,
+								EnvironmentId:    "envID0",
+								DefaultFilter:    true,
+							},
+						},
+					},
+				}, nil)
+
+				s.accountStorage.(*accstoragemock.MockAccountStorage).EXPECT().GetSystemAdminAccountV2(
+					gomock.Any(), gomock.Any(),
+				).Return(nil, v2as.ErrSystemAdminAccountNotFound)
+
+				s.dbClient.(*dbmock.MockClient).EXPECT().RunInTransactionV2(
+					gomock.Any(), gomock.Any(),
+				).Do(func(ctx context.Context, fn func(ctx context.Context) error) {
+					_ = fn(ctx)
+				}).Return(nil)
+				s.publisher.(*mock.MockPublisher).EXPECT().Publish(gomock.Any(), gomock.Any()).Return(nil)
+				s.accountStorage.(*accstoragemock.MockAccountStorage).EXPECT().UpdateAccountV2(gomock.Any(), gomock.Any()).Return(nil)
+			},
+			req: &accountproto.DeleteSearchFilterRequest{
+				Email:          "Email",
 				OrganizationId: "org0",
 				EnvironmentId:  "envID0",
 				Command: &accountproto.DeleteSearchFilterCommand{

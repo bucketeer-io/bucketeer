@@ -238,13 +238,6 @@ func (s *AccountService) UpdateAccountV2(
 	req *accountproto.UpdateAccountV2Request,
 ) (*accountproto.UpdateAccountV2Response, error) {
 	editor := authz.EditorFrom(ctx)
-	// selfServiceUpdate is true when the caller is not an organization admin and is
-	// only permitted to edit their own account. Such callers may change profile
-	// fields but must never change privilege fields (organization role, environment
-	// roles, disabled state); otherwise any member could promote themselves to
-	// owner.
-	selfServiceUpdate := !canReadAllAccounts(editor)
-
 	err := validateUpdateAccountV2Request(req)
 	if err != nil {
 		return nil, err
@@ -254,6 +247,13 @@ func (s *AccountService) UpdateAccountV2(
 	if err != nil {
 		return nil, err
 	}
+	// selfServiceUpdate is true when the caller is not an organization admin and is
+	// only permitted to edit their own account. Such callers may change profile
+	// fields but must never change privilege fields (organization role, environment
+	// roles, disabled state); otherwise any member could promote themselves to
+	// owner. A system admin updating their own account has the authority of that
+	// account, as the request is admitted as a self-update.
+	selfServiceUpdate := !canReadAllAccounts(editor) || systemAdminSelfUpdate(editor, existing)
 	organizationRole := req.OrganizationRole
 	environmentRoles := req.EnvironmentRoles
 	disabled := req.Disabled
@@ -1134,6 +1134,12 @@ func (s *AccountService) checkNotOrganizationOwner(
 		)...,
 	)
 	return statusPermissionDenied.Err()
+}
+
+func systemAdminSelfUpdate(editor *eventproto.Editor, existing *domain.AccountV2) bool {
+	return editor.IsAdmin &&
+		strings.EqualFold(editor.Email, existing.Email) &&
+		existing.OrganizationRole < accountproto.AccountV2_Role_Organization_ADMIN
 }
 
 func selfServicePrivilegeChangeAttempted(
