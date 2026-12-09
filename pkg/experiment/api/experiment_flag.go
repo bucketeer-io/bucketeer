@@ -23,7 +23,9 @@ import (
 
 	"github.com/bucketeer-io/bucketeer/v2/pkg/api/api"
 	domainevent "github.com/bucketeer-io/bucketeer/v2/pkg/domainevent/domain"
+	pkgErr "github.com/bucketeer-io/bucketeer/v2/pkg/error"
 	"github.com/bucketeer-io/bucketeer/v2/pkg/experiment/domain"
+	v2es "github.com/bucketeer-io/bucketeer/v2/pkg/experiment/storage/v2"
 	featuredomain "github.com/bucketeer-io/bucketeer/v2/pkg/feature/domain"
 	eventproto "github.com/bucketeer-io/bucketeer/v2/proto/event/domain"
 	experimentproto "github.com/bucketeer-io/bucketeer/v2/proto/experiment"
@@ -78,6 +80,12 @@ func (s *experimentService) startOnFlag(
 	updated *domain.Experiment,
 	environmentID string,
 ) (*eventproto.Event, error) {
+	// A waiting experiment whose stop time has passed ends without running.
+	// Starting it would set the start at now, after the stop, and write its
+	// rollout onto the flag for a window that has no evaluations.
+	if updated.StopAt > 0 && updated.StartAt >= updated.StopAt {
+		return nil, experimentPeriodEnded(updated)
+	}
 	if feature == nil || feature.Deleted {
 		return nil, statusFeatureNotFound.Err()
 	}
@@ -135,6 +143,12 @@ func (s *experimentService) stopOnVariation(
 	if !flagHasVariation(feature.Feature, variationID) {
 		return nil, statusRuleVariationUnknown.Err()
 	}
+	// A later experiment on the same strategy already wrote its own rollout.
+	// Setting a variation here would replace that rollout while the later
+	// experiment is still running.
+	if err := s.laterExperimentOwnsTheStrategy(ctx, updated, environmentID); err != nil {
+		return nil, err
+	}
 	_, event, err := s.writeBoundStrategy(
 		ctx, editor, feature, environmentID, updated.Enrollment.RuleId,
 		fixedStrategy(variationID),
@@ -180,6 +194,66 @@ func (s *experimentService) writeBoundStrategy(
 		return nil, nil, err
 	}
 	return updated, event, nil
+}
+
+// laterExperimentOwnsTheStrategy rejects a variation stop when another
+// running experiment, bound to the same strategy, started at the same time
+// or later. That experiment owns the rollout the flag serves now.
+func (s *experimentService) laterExperimentOwnsTheStrategy(
+	ctx context.Context,
+	updated *domain.Experiment,
+	environmentID string,
+) error {
+	if !domain.HasEnrollment(updated.Experiment) {
+		return nil
+	}
+	others, _, _, err := s.experimentStorage.ListExperiments(ctx, v2es.ListExperimentsParams{
+		EnvironmentID: environmentID,
+		FeatureID:     updated.FeatureId,
+		Statuses:      []experimentproto.Experiment_Status{experimentproto.Experiment_RUNNING},
+		Kinds:         []experimentproto.Experiment_Kind{experimentproto.Experiment_KIND_EXPERIMENT},
+	})
+	if err != nil {
+		return err
+	}
+	ruleID := updated.Enrollment.GetRuleId()
+	for _, other := range others {
+		if other.GetDeleted() || other.GetId() == updated.Id || !domain.HasEnrollment(other) {
+			continue
+		}
+		if other.Enrollment.GetRuleId() != ruleID || other.GetStartAt() < updated.StartAt {
+			continue
+		}
+		return statusLaterExperimentOwnsTheStrategy(other)
+	}
+	return nil
+}
+
+func experimentPeriodEnded(experiment *domain.Experiment) error {
+	return api.NewGRPCStatus(pkgErr.NewErrorFailedPrecondition(
+		pkgErr.ExperimentPackageName,
+		fmt.Sprintf(
+			"experiment %q (%s) is still waiting after its stop time",
+			experiment.Name, experiment.Id,
+		),
+	).WithMessageKey("ExperimentPeriodEnded").WithEmbeddedKeyValues(experimentKeyValues(experiment.Experiment))).Err()
+}
+
+func statusLaterExperimentOwnsTheStrategy(experiment *experimentproto.Experiment) error {
+	return api.NewGRPCStatus(pkgErr.NewErrorFailedPrecondition(
+		pkgErr.ExperimentPackageName,
+		fmt.Sprintf(
+			"the bound strategy is already used by experiment %q (%s)",
+			experiment.Name, experiment.Id,
+		),
+	).WithMessageKey("LaterExperimentOwnsTheStrategy").WithEmbeddedKeyValues(experimentKeyValues(experiment))).Err()
+}
+
+func experimentKeyValues(experiment *experimentproto.Experiment) map[string]string {
+	return map[string]string{
+		"experimentId":   experiment.GetId(),
+		"experimentName": experiment.GetName(),
+	}
 }
 
 func replaceStrategy(

@@ -104,6 +104,28 @@ func TestUpdateStatus(t *testing.T) {
 			expected: nil,
 		},
 		{
+			desc: "success: a waiting experiment past its stop time is stopped",
+			setup: func(t *testing.T, u *experimentStatusUpdater) {
+				u.experimentClient.(*ecmock.MockClient).EXPECT().UpdateExperiment(
+					gomock.Any(),
+					&experimentproto.UpdateExperimentRequest{
+						EnvironmentId: "ns",
+						Id:            "eid",
+						Status: &experimentproto.UpdateExperimentRequest_UpdatedStatus{
+							Status: experimentproto.Experiment_STOPPED,
+						},
+					},
+				).Return(&experimentproto.UpdateExperimentResponse{}, nil)
+			},
+			input: &experimentproto.Experiment{
+				Id:      "eid",
+				Status:  experimentproto.Experiment_WAITING,
+				StartAt: time.Date(2019, 12, 25, 00, 00, 00, 0, time.UTC).Unix(),
+				StopAt:  time.Date(2019, 12, 26, 00, 00, 00, 0, time.UTC).Unix(),
+			},
+			expected: nil,
+		},
+		{
 			desc: "success: update running to stopped",
 			setup: func(t *testing.T, u *experimentStatusUpdater) {
 				u.experimentClient.(*ecmock.MockClient).EXPECT().UpdateExperiment(gomock.Any(), gomock.Any()).Return(

@@ -148,6 +148,8 @@
         "SegmentInUse": "Segment cannot be deleted because it is used in the feature flag",
         "HasWaitingOrRunningExperiment": "There is an Experiment scheduled to start or running. Please stop the Experiment before updating it",
         "HasRunningExperiment": "The feature flag cannot be updated while the experiment \"{{experimentName}}\" ({{experimentId}}) is running.",
+        "ExperimentPeriodEnded": "The experiment \"{{experimentName}}\" ({{experimentId}}) cannot start because its stop time has passed.",
+        "LaterExperimentOwnsTheStrategy": "The strategy cannot be changed because the experiment \"{{experimentName}}\" ({{experimentId}}) is already running on it.",
         "WaitingExperimentBlocksArchive": "The feature flag cannot be archived while the experiment \"{{experimentName}}\" ({{experimentId}}) is waiting.",
         "WaitingExperimentBlocksRuleDeletion": "The rule cannot be deleted while the experiment \"{{experimentName}}\" ({{experimentId}}) is waiting.",
         "InvalidArchive": "You cannot archive a flag that is registered as a precondition flag.",

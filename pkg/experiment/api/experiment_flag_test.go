@@ -22,6 +22,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.uber.org/mock/gomock"
 	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/wrapperspb"
 
@@ -189,6 +190,20 @@ func TestNewEnrollmentRejectsARolloutTheFlagDoesNotAccept(t *testing.T) {
 		RolloutStrategy: experimentFlagRollout(),
 	}, "variation-a-id")
 	assert.Equal(t, statusEnrollmentRuleNotFound.Err(), err)
+
+	// 60000 + 60000 + -20000 is 100000, and two variations have a weight above
+	// 0. A negative weight is still not a rollout the flag accepts.
+	_, err = newEnrollment(feature, &experimentproto.EnrollmentTarget{
+		RuleId: experimentFlagRuleID,
+		RolloutStrategy: &featureproto.RolloutStrategy{
+			Variations: []*featureproto.RolloutStrategy_Variation{
+				{Variation: "variation-a-id", Weight: 60000},
+				{Variation: "variation-b-id", Weight: 60000},
+				{Variation: "variation-c-id", Weight: -20000},
+			},
+		},
+	}, "variation-a-id")
+	assert.Equal(t, codes.InvalidArgument, status.Code(err))
 }
 
 func TestStartOnFlagWritesTheRollout(t *testing.T) {
@@ -338,10 +353,21 @@ func TestStopOnVariationSetsAFixedStrategy(t *testing.T) {
 	service.featureStorage.(*featurestoragemock.MockFeatureStorage).EXPECT().UpdateFeature(
 		gomock.Any(), gomock.Any(), "ns0",
 	).Return(nil)
+	service.experimentStorage.(*storagemock.MockExperimentStorage).EXPECT().ListExperiments(
+		gomock.Any(), gomock.Any(),
+	).Return([]*experimentproto.Experiment{{
+		Id:         "earlier",
+		Name:       "previous",
+		StartAt:    1,
+		Status:     experimentproto.Experiment_RUNNING,
+		Enrollment: &experimentproto.Enrollment{RuleId: experimentFlagRuleID},
+	}}, 0, int64(0), nil)
 	experiment := &domain.Experiment{Experiment: &experimentproto.Experiment{
 		Id:              "exp-id",
 		Name:            "launch",
+		FeatureId:       "fid",
 		FeatureVersion:  4,
+		StartAt:         10,
 		Status:          experimentproto.Experiment_RUNNING,
 		BaseVariationId: "variation-a-id",
 		Enrollment:      &experimentproto.Enrollment{RuleId: experimentFlagRuleID},
@@ -359,6 +385,62 @@ func TestStopOnVariationSetsAFixedStrategy(t *testing.T) {
 		context.Background(), &eventproto.Editor{}, feature, experiment, "missing", "ns0",
 	)
 	assert.Equal(t, statusRuleVariationUnknown.Err(), err)
+}
+
+func TestStartOnFlagRejectsAnExperimentWhosePeriodHasEnded(t *testing.T) {
+	t.Parallel()
+	service := createExperimentService(gomock.NewController(t), nil, nil, nil)
+	feature := &featuredomain.Feature{Feature: experimentFlagWithFixedRule()}
+	experiment := &domain.Experiment{Experiment: &experimentproto.Experiment{
+		Id:              "exp-id",
+		Name:            "launch",
+		StartAt:         20,
+		StopAt:          10,
+		BaseVariationId: "variation-a-id",
+		Enrollment: &experimentproto.Enrollment{
+			RuleId:          experimentFlagRuleID,
+			RolloutStrategy: experimentFlagRollout(),
+		},
+	}}
+	_, err := service.startOnFlag(
+		context.Background(), &eventproto.Editor{}, feature, experiment, "ns0",
+	)
+	st, ok := status.FromError(err)
+	require.True(t, ok)
+	assert.Equal(t, codes.FailedPrecondition, st.Code())
+	assert.Equal(t, int32(0), experiment.FeatureVersion)
+}
+
+func TestStopOnVariationLeavesALaterExperimentOnTheSameStrategy(t *testing.T) {
+	t.Parallel()
+	service := createExperimentService(gomock.NewController(t), nil, nil, nil)
+	feature := &featuredomain.Feature{Feature: experimentFlagWithFixedRule()}
+	feature.Rules[0].Strategy = rolloutStrategy(experimentFlagRollout())
+	service.experimentStorage.(*storagemock.MockExperimentStorage).EXPECT().ListExperiments(
+		gomock.Any(), gomock.Any(),
+	).Return([]*experimentproto.Experiment{{
+		Id:         "later",
+		Name:       "next",
+		StartAt:    30,
+		Status:     experimentproto.Experiment_RUNNING,
+		Enrollment: &experimentproto.Enrollment{RuleId: experimentFlagRuleID},
+	}}, 0, int64(0), nil)
+	experiment := &domain.Experiment{Experiment: &experimentproto.Experiment{
+		Id:              "exp-id",
+		Name:            "launch",
+		FeatureId:       "fid",
+		StartAt:         10,
+		Status:          experimentproto.Experiment_RUNNING,
+		BaseVariationId: "variation-a-id",
+		Enrollment:      &experimentproto.Enrollment{RuleId: experimentFlagRuleID},
+	}}
+	_, err := service.stopOnVariation(
+		context.Background(), &eventproto.Editor{}, feature, experiment, "variation-b-id", "ns0",
+	)
+	st, ok := status.FromError(err)
+	require.True(t, ok)
+	assert.Equal(t, codes.FailedPrecondition, st.Code())
+	assert.Equal(t, featureproto.Strategy_ROLLOUT, feature.Rules[0].Strategy.Type)
 }
 
 func TestUpdateExperimentRejectsCombinedEnrollmentFields(t *testing.T) {

@@ -101,6 +101,12 @@ func (u *experimentStatusUpdater) updateStatus(
 	experiment *experimentproto.Experiment,
 ) error {
 	if experiment.Status == experimentproto.Experiment_WAITING {
+		// A waiting experiment whose stop time has passed never ran. Stop it
+		// instead of starting it: a start would write its rollout onto the
+		// flag and then leave that rollout there when the experiment stops.
+		if experiment.StopAt > 0 && experiment.StopAt <= time.Now().Unix() {
+			return u.updateToStopped(ctx, environmentId, experiment)
+		}
 		if err := u.updateToRunning(ctx, environmentId, experiment); err != nil {
 			return err
 		}
