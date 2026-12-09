@@ -485,7 +485,7 @@ func (s *grpcGatewayService) GetEvaluations(
 	ctx, span := trace.StartSpan(ctx, "bucketeerGRPCGatewayService.GetEvaluations")
 	defer span.End()
 	startTime := time.Now()
-	envAPIKey, err := s.checkRequest(ctx, []accountproto.APIKey_Role{accountproto.APIKey_SDK_CLIENT})
+	envAPIKey, err := s.checkRequest(ctx, "GetEvaluations")
 	if err != nil {
 		if !isCallerContextErr(err) && !errors.Is(err, ErrInvalidAPIKey) && !errors.Is(err, ErrMissingAPIKey) {
 			s.logger.Error("Failed to check GetEvaluations request",
@@ -747,7 +747,7 @@ func (s *grpcGatewayService) GetEvaluation(
 	ctx, span := trace.StartSpan(ctx, "bucketeerGRPCGatewayService.GetEvaluation")
 	defer span.End()
 	startTime := time.Now()
-	envAPIKey, err := s.checkRequest(ctx, []accountproto.APIKey_Role{accountproto.APIKey_SDK_CLIENT})
+	envAPIKey, err := s.checkRequest(ctx, "GetEvaluation")
 	if err != nil {
 		if !isCallerContextErr(err) && !errors.Is(err, ErrInvalidAPIKey) && !errors.Is(err, ErrMissingAPIKey) {
 			s.logger.Error("Failed to check GetEvaluation request",
@@ -865,7 +865,7 @@ func (s *grpcGatewayService) GetFeatureFlags(
 	ctx, span := trace.StartSpan(ctx, "bucketeerGRPCGatewayService.GetFeatureFlags")
 	defer span.End()
 	startTime := time.Now()
-	envAPIKey, err := s.checkRequest(ctx, []accountproto.APIKey_Role{accountproto.APIKey_SDK_SERVER})
+	envAPIKey, err := s.checkRequest(ctx, "GetFeatureFlags")
 	if err != nil {
 		if !isCallerContextErr(err) && !errors.Is(err, ErrInvalidAPIKey) && !errors.Is(err, ErrMissingAPIKey) {
 			s.logger.Error("Failed to check GetFeatureFlags request",
@@ -1112,7 +1112,7 @@ func (s *grpcGatewayService) GetSegmentUsers(
 	ctx, span := trace.StartSpan(ctx, "bucketeerGRPCGatewayService.GetSegmentUsers")
 	defer span.End()
 	startTime := time.Now()
-	envAPIKey, err := s.checkRequest(ctx, []accountproto.APIKey_Role{accountproto.APIKey_SDK_SERVER})
+	envAPIKey, err := s.checkRequest(ctx, "GetSegmentUsers")
 	if err != nil {
 		if !isCallerContextErr(err) && !errors.Is(err, ErrInvalidAPIKey) && !errors.Is(err, ErrMissingAPIKey) {
 			s.logger.Error("Failed to check GetSegmentUsers request",
@@ -1761,8 +1761,7 @@ func (s *grpcGatewayService) RegisterEvents(
 	ctx, span := trace.StartSpan(ctx, "bucketeerGRPCGatewayService.RegisterEvents")
 	defer span.End()
 	startTime := time.Now()
-	allowedRoles := []accountproto.APIKey_Role{accountproto.APIKey_SDK_CLIENT, accountproto.APIKey_SDK_SERVER}
-	envAPIKey, err := s.checkRequest(ctx, allowedRoles)
+	envAPIKey, err := s.checkRequest(ctx, "RegisterEvents")
 	if err != nil {
 		if !isCallerContextErr(err) && !errors.Is(err, ErrInvalidAPIKey) && !errors.Is(err, ErrMissingAPIKey) {
 			s.logger.Error("Failed to check RegisterEvents request",
@@ -1982,7 +1981,7 @@ func (s *grpcGatewayService) checkTrackRequest(
 	if err != nil {
 		return nil, err
 	}
-	if err := checkEnvironmentAPIKey(envAPIKey, []accountproto.APIKey_Role{accountproto.APIKey_SDK_CLIENT}); err != nil {
+	if err := checkEnvironmentAPIKey(envAPIKey, "Track"); err != nil {
 		s.logger.Error("Failed to check environment API key",
 			log.FieldsFromIncomingContext(ctx).AddFields(
 				zap.Error(err),
@@ -2015,9 +2014,11 @@ func publicAPIEditorMetadata(envAPIKey *accountproto.EnvironmentAPIKey) gmetadat
 	})
 }
 
+// checkRequest finds the API key of the request and checks that Table 2
+// accepts it for method, the gateway RPC the caller handles.
 func (s *grpcGatewayService) checkRequest(
 	ctx context.Context,
-	roles []accountproto.APIKey_Role,
+	method string,
 ) (*accountproto.EnvironmentAPIKey, error) {
 	if err := ctxAlreadyDoneErr(ctx); err != nil {
 		return nil, err
@@ -2030,7 +2031,7 @@ func (s *grpcGatewayService) checkRequest(
 	if err != nil {
 		return nil, err
 	}
-	if err := checkEnvironmentAPIKey(envAPIKey, roles); err != nil {
+	if err := checkEnvironmentAPIKey(envAPIKey, method); err != nil {
 		s.logger.Error("Failed to check environment API key",
 			log.FieldsFromIncomingContext(ctx).AddFields(
 				zap.Error(err),
@@ -2165,10 +2166,9 @@ func putEnvironmentAPIKeyCache(
 
 func checkEnvironmentAPIKey(
 	environmentAPIKey *accountproto.EnvironmentAPIKey,
-	roles []accountproto.APIKey_Role,
+	method string,
 ) error {
-
-	if !contains(roles, environmentAPIKey.ApiKey.Role) {
+	if !acceptsKey(method, environmentAPIKey.ApiKey) {
 		return ErrBadRole
 	}
 	if environmentAPIKey.EnvironmentDisabled {
