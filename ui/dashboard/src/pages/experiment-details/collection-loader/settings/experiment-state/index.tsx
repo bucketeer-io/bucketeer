@@ -1,4 +1,4 @@
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 import { Trans } from 'react-i18next';
 import { experimentUpdater, ExperimentUpdaterParams } from '@api/experiment';
 import { useMutation } from '@tanstack/react-query';
@@ -8,7 +8,6 @@ import { useTranslation } from 'i18n';
 import { Experiment, ExperimentResult, Feature } from '@types';
 import { formatLongDateTime } from 'utils/date-time';
 import { startsWhenFlagEnabled } from 'utils/experiment-enrollment';
-import { cn } from 'utils/style';
 import {
   IconExperiment,
   IconMember,
@@ -68,6 +67,11 @@ const ExperimentState = ({
     onOpenToggleExperimentModal,
     onCloseToggleExperimentModal
   ] = useToggleOpen(false);
+  const [isStopping, setIsStopping] = useState(false);
+  const openToggle = (stop: boolean) => {
+    setIsStopping(stop);
+    onOpenToggleExperimentModal();
+  };
 
   const mutation = useMutation({
     mutationFn: async (params: ExperimentUpdaterParams) => {
@@ -97,7 +101,7 @@ const ExperimentState = ({
         id: experiment?.id,
         environmentId: currentEnvironment.id,
         status: {
-          status: isRunning ? 'FORCE_STOPPED' : 'RUNNING'
+          status: isStopping ? 'FORCE_STOPPED' : 'RUNNING'
         },
         ...(ruleVariationId ? { ruleVariationId } : {})
       });
@@ -178,28 +182,41 @@ const ExperimentState = ({
           </p>
         </div>
       </div>
-      <DisabledButtonTooltip
-        hidden={editable}
-        trigger={
-          <Button
-            disabled={isStopped || !editable}
-            variant={'text'}
-            className={cn('!typo-para-small h-10 whitespace-nowrap', {
-              'text-accent-red-500 hover:text-accent-red-600': isRunning
-            })}
-            onClick={onOpenToggleExperimentModal}
-          >
-            <Icon
-              icon={isRunning ? IconStopExperiment : IconStartExperiment}
-              size={'sm'}
-            />
-            {t(
-              isRunning ? `popover.stop-experiment` : `popover.start-experiment`
-            )}
-          </Button>
-        }
-      />
-      {openToggleExperimentModal && isRunning && (
+      <div className="flex items-center gap-x-2">
+        {!isRunning && (
+          <DisabledButtonTooltip
+            hidden={editable}
+            trigger={
+              <Button
+                disabled={isStopped || !editable}
+                variant={'text'}
+                className="!typo-para-small h-10 whitespace-nowrap"
+                onClick={() => openToggle(false)}
+              >
+                <Icon icon={IconStartExperiment} size={'sm'} />
+                {t(`popover.start-experiment`)}
+              </Button>
+            }
+          />
+        )}
+        {(isRunning || isWaiting) && (
+          <DisabledButtonTooltip
+            hidden={editable}
+            trigger={
+              <Button
+                disabled={!editable}
+                variant={'text'}
+                className="!typo-para-small h-10 whitespace-nowrap text-accent-red-500 hover:text-accent-red-600"
+                onClick={() => openToggle(true)}
+              >
+                <Icon icon={IconStopExperiment} size={'sm'} />
+                {t(`popover.stop-experiment`)}
+              </Button>
+            }
+          />
+        )}
+      </div>
+      {openToggleExperimentModal && isStopping && (
         <StopExperimentModal
           experiment={experiment}
           isOpen={openToggleExperimentModal}
@@ -208,7 +225,7 @@ const ExperimentState = ({
           loading={mutation.isPending}
         />
       )}
-      {openToggleExperimentModal && !isRunning && (
+      {openToggleExperimentModal && !isStopping && (
         <ConfirmModal
           isOpen={openToggleExperimentModal}
           onClose={onCloseToggleExperimentModal}

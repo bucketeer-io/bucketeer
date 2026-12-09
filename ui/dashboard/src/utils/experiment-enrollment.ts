@@ -179,10 +179,12 @@ export function enrollmentRolloutIssue(
   if (served.length < 2) return 'one-variation';
   const percentage = rollout.audience?.percentage ?? 0;
   const audienceEntered = String(form.audience?.percentage ?? '').trim() !== '';
+  // The API reads an audience of 0 as everyone, which the editor would show
+  // as nobody, so the editor takes 1 to 100.
   if (
     !audienceEntered ||
     !Number.isInteger(percentage) ||
-    percentage < 0 ||
+    percentage < 1 ||
     percentage > 100
   ) {
     return 'audience-range';
@@ -328,18 +330,21 @@ export function experimentsInStatus(
   return (experiments ?? []).filter(experiment => experiment.status === status);
 }
 
-// Several waiting experiments can hold rules of one flag when their periods
-// do not overlap, so each rule looks up its own. An empty ruleId is the
-// default strategy.
+// Several experiments can hold rules of one flag when their periods do not
+// overlap, so each rule looks up its own, and a running one comes before a
+// later waiting one. An empty ruleId is the default strategy.
 export function enrollmentExperimentForRule(
   experiments: Experiment[] | undefined,
   ruleId: string
 ): Experiment | undefined {
-  return (experiments ?? []).find(
+  const bound = (experiments ?? []).filter(
     experiment =>
       hasEnrollment(experiment.enrollment) &&
-      experiment.enrollment.ruleId === ruleId &&
-      (experiment.status === 'WAITING' || experiment.status === 'RUNNING')
+      experiment.enrollment.ruleId === ruleId
+  );
+  return (
+    bound.find(experiment => experiment.status === 'RUNNING') ??
+    bound.find(experiment => experiment.status === 'WAITING')
   );
 }
 

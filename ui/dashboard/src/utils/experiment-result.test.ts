@@ -1,7 +1,12 @@
 import enTable from '@locales/en/table.json';
 import jaTable from '@locales/ja/table.json';
 import { describe, expect, it } from 'vitest';
-import { ExperimentResult, GoalResult, VariationResult } from '@types';
+import {
+  Experiment,
+  ExperimentResult,
+  GoalResult,
+  VariationResult
+} from '@types';
 import {
   getEvaluationUserCount,
   getEvaluationUserTooltipKey,
@@ -186,6 +191,25 @@ describe('getGoalResultPresentation', () => {
       canRollout: false,
       showNoGoalEvents: false
     });
+  });
+});
+
+describe('getGoalResultPresentation of a rule-bound experiment', () => {
+  it('does not offer the rollout, which writes the default strategy', () => {
+    expect(
+      getGoalResultPresentation(
+        {
+          kind: 'KIND_EXPERIMENT',
+          enrollment: {
+            ruleId: 'rule-jp',
+            samplingSeed: 'seed',
+            rolloutStrategy: { variations: [] }
+          }
+        } as unknown as Experiment,
+        true,
+        goalResult(variationResult(50, 4), variationResult(52, 6))
+      ).canRollout
+    ).toBe(false);
   });
 });
 

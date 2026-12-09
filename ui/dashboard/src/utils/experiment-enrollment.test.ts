@@ -261,6 +261,15 @@ describe('enrollmentRolloutIssue', () => {
     ).toBe('weight-range');
   });
 
+  it('rejects an audience of 0, which the API reads as everyone', () => {
+    expect(
+      enrollmentRolloutIssue(
+        { ...valid, audience: { percentage: 0, defaultVariation: 'a' } },
+        'a'
+      )
+    ).toBe('audience-range');
+  });
+
   it('rejects an empty audience, which the API would read as everyone', () => {
     expect(
       enrollmentRolloutIssue(
@@ -454,6 +463,15 @@ describe('enrollmentExperimentForRule', () => {
     expect(enrollmentExperimentForRule(experiments, 'rule-us')?.id).toBe('us');
     expect(enrollmentExperimentForRule(experiments, '')?.id).toBe('default');
     expect(enrollmentExperimentForRule([plain], 'rule-jp')).toBeUndefined();
+  });
+
+  it('prefers a running experiment over a later waiting one', () => {
+    expect(
+      enrollmentExperimentForRule(
+        [enrolled('later', 'rule-jp'), enrolled('now', 'rule-jp', 'RUNNING')],
+        'rule-jp'
+      )?.id
+    ).toBe('now');
   });
 });
 

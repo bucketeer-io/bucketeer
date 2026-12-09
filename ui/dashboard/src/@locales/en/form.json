@@ -202,7 +202,7 @@
       "weight-range": "Set each weight from 0% to 100%.",
       "weights-sum": "Set weights that add up to 100%.",
       "one-variation": "Give a weight above 0% to at least two variations.",
-      "audience-range": "Set the audience to a whole number from 0 to 100.",
+      "audience-range": "Set the audience to a whole number from 1 to 100.",
       "outside-variation": "Choose the variation served outside the audience.",
       "baseline-unserved": "Choose a baseline variation with a weight above 0%."
     },

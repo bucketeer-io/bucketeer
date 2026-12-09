@@ -166,14 +166,6 @@ const ExperimentForm = () => {
   });
   const feature = featureData?.feature;
 
-  // React Query refetches on visibilitychange only, which does not fire when
-  // the user returns from another window.
-  useEffect(() => {
-    if (!featureId) return;
-    const onFocus = () => refetchFeature({ cancelRefetch: false });
-    window.addEventListener('focus', onFocus);
-    return () => window.removeEventListener('focus', onFocus);
-  }, [featureId, refetchFeature]);
   const flagOff = feature ? !feature.enabled : false;
 
   const operationParams = {
@@ -181,16 +173,36 @@ const ExperimentForm = () => {
     environmentId: currentEnvironment.id,
     featureIds: featureId ? [featureId] : []
   };
-  const { data: rolloutCollection, isLoading: rolloutsLoading } =
-    useQueryRollouts({
-      params: operationParams,
-      enabled: Boolean(featureId)
-    });
-  const { data: operationCollection, isLoading: operationsLoading } =
-    useQueryAutoOpsRules({
-      params: operationParams,
-      enabled: Boolean(featureId)
-    });
+  const {
+    data: rolloutCollection,
+    isLoading: rolloutsLoading,
+    refetch: refetchRollouts
+  } = useQueryRollouts({
+    params: operationParams,
+    enabled: Boolean(featureId)
+  });
+  const {
+    data: operationCollection,
+    isLoading: operationsLoading,
+    refetch: refetchOperations
+  } = useQueryAutoOpsRules({
+    params: operationParams,
+    enabled: Boolean(featureId)
+  });
+
+  // React Query refetches on visibilitychange only, which does not fire when
+  // the user returns from another window. The flag and the operations that
+  // block it can both change there.
+  useEffect(() => {
+    if (!featureId) return;
+    const onFocus = () => {
+      refetchFeature({ cancelRefetch: false });
+      refetchRollouts({ cancelRefetch: false });
+      refetchOperations({ cancelRefetch: false });
+    };
+    window.addEventListener('focus', onFocus);
+    return () => window.removeEventListener('focus', onFocus);
+  }, [featureId, refetchFeature, refetchRollouts, refetchOperations]);
 
   const rolloutBlocks = hasWaitingOrRunningRollout(
     rolloutCollection?.progressiveRollouts

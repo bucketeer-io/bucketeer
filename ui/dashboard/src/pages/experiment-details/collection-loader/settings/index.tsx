@@ -25,6 +25,7 @@ import { useTranslation } from 'i18n';
 import { Experiment, Feature } from '@types';
 import {
   hasEnrollment,
+  reconcileEnrollmentRollout,
   toRolloutStrategy,
   variationIndex,
   variationLabel
@@ -208,11 +209,26 @@ const WaitingSettings = ({
     });
   }, [experiment, form]);
 
-  // An edited rollout is kept whole: mixing its weights with fetched ones
-  // would break the split.
+  // An edited rollout keeps its weights, since mixing them with fetched ones
+  // would break the split, and only follows the variations of the flag.
   useEffect(() => {
     if (!isEditingRollout || !feature || !hasEnrollment(enrollment)) return;
-    if (form.getFieldState('enrollment').isDirty) return;
+    if (form.getFieldState('enrollment').isDirty) {
+      const current = form.getValues('enrollment');
+      if (!current) return;
+      const next = reconcileEnrollmentRollout(
+        current.rolloutStrategy,
+        feature.variations.map(variation => variation.id)
+      );
+      if (next !== current.rolloutStrategy) {
+        form.setValue(
+          'enrollment',
+          { ...current, rolloutStrategy: next },
+          { shouldDirty: true, shouldValidate: true }
+        );
+      }
+      return;
+    }
     form.reset(
       {
         ...form.formState.defaultValues,
