@@ -127,14 +127,15 @@ func (s *experimentService) startOnFlag(
 }
 
 // stopOnVariation sets the bound strategy to one variation and leaves the
-// experiment on the flag version it ran with. The caller has already checked
+// experiment on the flag version it ran with. running is the locked row
+// before this request changes the period. The caller has already checked
 // that the experiment is running and has an enrollment. The returned event
 // is nil when the flag already served that variation.
 func (s *experimentService) stopOnVariation(
 	ctx context.Context,
 	editor *eventproto.Editor,
 	feature *featuredomain.Feature,
-	updated *domain.Experiment,
+	running, updated *domain.Experiment,
 	variationID, environmentID string,
 ) (*eventproto.Event, error) {
 	if feature == nil || feature.Deleted {
@@ -144,8 +145,9 @@ func (s *experimentService) stopOnVariation(
 		return nil, statusRuleVariationUnknown.Err()
 	}
 	// A later experiment on this flag is counted on the version its start
-	// stored. Setting a variation increments that version.
-	if err := s.laterExperimentOwnsTheStrategy(ctx, updated, environmentID); err != nil {
+	// stored. Setting a variation increments that version. The request can
+	// move the period, so the boundary is the row as it was locked.
+	if err := s.laterExperimentOwnsTheStrategy(ctx, running, environmentID); err != nil {
 		return nil, err
 	}
 	_, event, err := s.writeBoundStrategy(
@@ -196,21 +198,23 @@ func (s *experimentService) writeBoundStrategy(
 }
 
 // laterExperimentOwnsTheStrategy rejects a variation stop when another
-// running experiment on the same flag started at the same time or later.
-// The write gives the flag a new version, and that experiment is counted
-// on the version its start stored, whether or not it has an enrollment and
-// whichever strategy it is bound to.
+// running experiment on the same flag started at the same flag version or a
+// newer one, and not before this experiment. The write gives the flag a new
+// version, and that experiment is counted on the version its start stored,
+// whether or not it has an enrollment and whichever strategy it is bound to.
+// The flag version is the one stored for the run. A start time in the same
+// request is not, because the request can move the period.
 func (s *experimentService) laterExperimentOwnsTheStrategy(
 	ctx context.Context,
-	updated *domain.Experiment,
+	running *domain.Experiment,
 	environmentID string,
 ) error {
-	if !domain.HasEnrollment(updated.Experiment) {
+	if !domain.HasEnrollment(running.Experiment) {
 		return nil
 	}
 	others, _, _, err := s.experimentStorage.ListExperiments(ctx, v2es.ListExperimentsParams{
 		EnvironmentID: environmentID,
-		FeatureID:     updated.FeatureId,
+		FeatureID:     running.FeatureId,
 		Statuses:      []experimentproto.Experiment_Status{experimentproto.Experiment_RUNNING},
 		Kinds:         []experimentproto.Experiment_Kind{experimentproto.Experiment_KIND_EXPERIMENT},
 	})
@@ -218,7 +222,13 @@ func (s *experimentService) laterExperimentOwnsTheStrategy(
 		return err
 	}
 	for _, other := range others {
-		if other.GetDeleted() || other.GetId() == updated.Id || other.GetStartAt() < updated.StartAt {
+		if other.GetDeleted() || other.GetId() == running.Id {
+			continue
+		}
+		if other.GetFeatureVersion() < running.FeatureVersion {
+			continue
+		}
+		if other.GetFeatureVersion() == running.FeatureVersion && other.GetStartAt() < running.StartAt {
 			continue
 		}
 		return statusLaterExperimentOwnsTheStrategy(other)

@@ -112,7 +112,7 @@ func TestUpdateStatus(t *testing.T) {
 						EnvironmentId: "ns",
 						Id:            "eid",
 						Status: &experimentproto.UpdateExperimentRequest_UpdatedStatus{
-							Status: experimentproto.Experiment_FORCE_STOPPED,
+							Status: experimentproto.Experiment_STOPPED,
 						},
 					},
 				).Return(&experimentproto.UpdateExperimentResponse{}, nil)

@@ -17,6 +17,7 @@ package api
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -31,6 +32,7 @@ import (
 	storagemock "github.com/bucketeer-io/bucketeer/v2/pkg/experiment/storage/v2/mock"
 	featuredomain "github.com/bucketeer-io/bucketeer/v2/pkg/feature/domain"
 	featurestoragemock "github.com/bucketeer-io/bucketeer/v2/pkg/feature/storage/v2/mock"
+	publishermock "github.com/bucketeer-io/bucketeer/v2/pkg/pubsub/publisher/mock"
 	dbmock "github.com/bucketeer-io/bucketeer/v2/pkg/storage/v2/database/mock"
 	eventproto "github.com/bucketeer-io/bucketeer/v2/proto/event/domain"
 	experimentproto "github.com/bucketeer-io/bucketeer/v2/proto/experiment"
@@ -374,7 +376,7 @@ func TestStopOnVariationSetsAFixedStrategy(t *testing.T) {
 	}}
 	event, err := service.stopOnVariation(
 		context.Background(), &eventproto.Editor{Email: "editor@example.com"},
-		feature, experiment, "variation-c-id", "ns0",
+		feature, experiment, experiment, "variation-c-id", "ns0",
 	)
 	require.NoError(t, err)
 	require.NotNil(t, event)
@@ -382,7 +384,7 @@ func TestStopOnVariationSetsAFixedStrategy(t *testing.T) {
 	assert.Equal(t, int32(4), experiment.FeatureVersion)
 
 	_, err = service.stopOnVariation(
-		context.Background(), &eventproto.Editor{}, feature, experiment, "missing", "ns0",
+		context.Background(), &eventproto.Editor{}, feature, experiment, experiment, "missing", "ns0",
 	)
 	assert.Equal(t, statusRuleVariationUnknown.Err(), err)
 }
@@ -435,7 +437,7 @@ func TestStopOnVariationLeavesALaterExperimentOnTheSameStrategy(t *testing.T) {
 		Enrollment:      &experimentproto.Enrollment{RuleId: experimentFlagRuleID},
 	}}
 	_, err := service.stopOnVariation(
-		context.Background(), &eventproto.Editor{}, feature, experiment, "variation-b-id", "ns0",
+		context.Background(), &eventproto.Editor{}, feature, experiment, experiment, "variation-b-id", "ns0",
 	)
 	st, ok := status.FromError(err)
 	require.True(t, ok)
@@ -478,7 +480,7 @@ func TestStopOnVariationLeavesALaterExperimentOnTheFlag(t *testing.T) {
 				Enrollment:      &experimentproto.Enrollment{RuleId: experimentFlagRuleID},
 			}}
 			_, err := service.stopOnVariation(
-				context.Background(), &eventproto.Editor{}, feature, experiment, "variation-b-id", "ns0",
+				context.Background(), &eventproto.Editor{}, feature, experiment, experiment, "variation-b-id", "ns0",
 			)
 			st, ok := status.FromError(err)
 			require.True(t, ok)
@@ -486,6 +488,171 @@ func TestStopOnVariationLeavesALaterExperimentOnTheFlag(t *testing.T) {
 			assert.Equal(t, featureproto.Strategy_ROLLOUT, feature.Rules[0].Strategy.Type)
 		})
 	}
+}
+
+func TestStopOnVariationKeepsTheRunItStartedWith(t *testing.T) {
+	t.Parallel()
+	service := createExperimentService(gomock.NewController(t), nil, nil, nil)
+	feature := &featuredomain.Feature{Feature: experimentFlagWithFixedRule()}
+	feature.Rules[0].Strategy = rolloutStrategy(experimentFlagRollout())
+	service.experimentStorage.(*storagemock.MockExperimentStorage).EXPECT().ListExperiments(
+		gomock.Any(), gomock.Any(),
+	).Return([]*experimentproto.Experiment{{
+		Id:             "later-version",
+		Name:           "next",
+		FeatureVersion: 6,
+		StartAt:        1,
+		Status:         experimentproto.Experiment_RUNNING,
+	}}, 0, int64(0), nil)
+	running := &domain.Experiment{Experiment: &experimentproto.Experiment{
+		Id:              "exp-id",
+		Name:            "launch",
+		FeatureId:       "fid",
+		FeatureVersion:  4,
+		StartAt:         100,
+		Status:          experimentproto.Experiment_RUNNING,
+		BaseVariationId: "variation-a-id",
+		Enrollment:      &experimentproto.Enrollment{RuleId: experimentFlagRuleID},
+	}}
+	// The same request moves the period to after the later experiment.
+	// The stop is still judged from the run that is locked.
+	moved := &domain.Experiment{Experiment: proto.Clone(running.Experiment).(*experimentproto.Experiment)}
+	moved.StartAt = 200
+	_, err := service.stopOnVariation(
+		context.Background(), &eventproto.Editor{}, feature, running, moved, "variation-b-id", "ns0",
+	)
+	st, ok := status.FromError(err)
+	require.True(t, ok)
+	assert.Equal(t, codes.FailedPrecondition, st.Code())
+	assert.Equal(t, featureproto.Strategy_ROLLOUT, feature.Rules[0].Strategy.Type)
+}
+
+func TestUpdateExperimentEndsAWaitingExperimentWithoutRunning(t *testing.T) {
+	t.Parallel()
+	service := createExperimentService(gomock.NewController(t), nil, nil, nil)
+	service.dbClient.(*dbmock.MockClient).EXPECT().RunInTransactionV2(
+		gomock.Any(), gomock.Any(),
+	).DoAndReturn(func(ctx context.Context, fn func(ctx context.Context) error) error {
+		return fn(ctx)
+	})
+	service.experimentStorage.(*storagemock.MockExperimentStorage).EXPECT().GetExperimentForUpdate(
+		gomock.Any(), "id-1", "ns0",
+	).Return(&domain.Experiment{Experiment: &experimentproto.Experiment{
+		Id:      "id-1",
+		Name:    "missed",
+		StartAt: time.Now().Unix() - 7200,
+		StopAt:  time.Now().Unix() - 3600,
+		Status:  experimentproto.Experiment_WAITING,
+	}}, nil)
+	var stored *domain.Experiment
+	service.experimentStorage.(*storagemock.MockExperimentStorage).EXPECT().UpdateExperiment(
+		gomock.Any(), gomock.Any(), "ns0",
+	).DoAndReturn(func(_ context.Context, e *domain.Experiment, _ string) error {
+		stored = e
+		return nil
+	})
+	service.publisher.(*publishermock.MockPublisher).EXPECT().Publish(
+		gomock.Any(), gomock.Any(),
+	).Return(nil)
+
+	_, err := service.UpdateExperiment(createContextWithToken(), &experimentproto.UpdateExperimentRequest{
+		Id:            "id-1",
+		EnvironmentId: "ns0",
+		Status: &experimentproto.UpdateExperimentRequest_UpdatedStatus{
+			Status: experimentproto.Experiment_STOPPED,
+		},
+	})
+	require.NoError(t, err)
+	require.NotNil(t, stored)
+	assert.Equal(t, experimentproto.Experiment_FORCE_STOPPED, stored.Status)
+}
+
+func TestUpdateExperimentDoesNotEndAnExperimentWhosePeriodWasExtended(t *testing.T) {
+	t.Parallel()
+	service := createExperimentService(gomock.NewController(t), nil, nil, nil)
+	service.dbClient.(*dbmock.MockClient).EXPECT().RunInTransactionV2(
+		gomock.Any(), gomock.Any(),
+	).DoAndReturn(func(ctx context.Context, fn func(ctx context.Context) error) error {
+		return fn(ctx)
+	})
+	service.experimentStorage.(*storagemock.MockExperimentStorage).EXPECT().GetExperimentForUpdate(
+		gomock.Any(), "id-1", "ns0",
+	).Return(&domain.Experiment{Experiment: &experimentproto.Experiment{
+		Id:      "id-1",
+		Name:    "extended",
+		StartAt: time.Now().Unix() - 60,
+		StopAt:  time.Now().Unix() + 3600,
+		Status:  experimentproto.Experiment_WAITING,
+	}}, nil)
+
+	_, err := service.UpdateExperiment(createContextWithToken(), &experimentproto.UpdateExperimentRequest{
+		Id:            "id-1",
+		EnvironmentId: "ns0",
+		Status: &experimentproto.UpdateExperimentRequest_UpdatedStatus{
+			Status: experimentproto.Experiment_STOPPED,
+		},
+	})
+	assert.Equal(t, codes.InvalidArgument, status.Code(err))
+}
+
+func TestUpdateExperimentStopWithAMovedPeriodLeavesTheLaterExperiment(t *testing.T) {
+	t.Parallel()
+	now := time.Now().Unix()
+	service := createExperimentService(gomock.NewController(t), nil, nil, nil)
+	feature := &featuredomain.Feature{Feature: experimentFlagWithFixedRule()}
+	feature.Rules[0].Strategy = rolloutStrategy(experimentFlagRollout())
+	current := &domain.Experiment{Experiment: &experimentproto.Experiment{
+		Id:              "id-1",
+		Name:            "older",
+		FeatureId:       "fid",
+		FeatureVersion:  4,
+		StartAt:         now - 300,
+		StopAt:          now - 200,
+		Status:          experimentproto.Experiment_RUNNING,
+		BaseVariationId: "variation-a-id",
+		Enrollment:      &experimentproto.Enrollment{RuleId: experimentFlagRuleID},
+	}}
+	service.experimentStorage.(*storagemock.MockExperimentStorage).EXPECT().GetExperiment(
+		gomock.Any(), "id-1", "ns0",
+	).Return(current, nil)
+	service.dbClient.(*dbmock.MockClient).EXPECT().RunInTransactionV2(
+		gomock.Any(), gomock.Any(),
+	).DoAndReturn(func(ctx context.Context, fn func(ctx context.Context) error) error {
+		return fn(ctx)
+	})
+	service.featureStorage.(*featurestoragemock.MockFeatureStorage).EXPECT().GetFeatureForUpdate(
+		gomock.Any(), "fid", "ns0",
+	).Return(feature, nil)
+	service.experimentStorage.(*storagemock.MockExperimentStorage).EXPECT().GetExperimentForUpdate(
+		gomock.Any(), "id-1", "ns0",
+	).Return(current, nil)
+	service.experimentStorage.(*storagemock.MockExperimentStorage).EXPECT().ListExperiments(
+		gomock.Any(), gomock.Any(),
+	).Return([]*experimentproto.Experiment{{
+		Id:             "later",
+		Name:           "next",
+		FeatureId:      "fid",
+		FeatureVersion: 4,
+		StartAt:        now - 100,
+		StopAt:         now - 50,
+		Status:         experimentproto.Experiment_RUNNING,
+		Enrollment:     &experimentproto.Enrollment{RuleId: "22222222-2222-4222-8222-222222222222"},
+	}}, 0, int64(0), nil).Times(2)
+
+	_, err := service.UpdateExperiment(createContextWithToken(), &experimentproto.UpdateExperimentRequest{
+		Id:            "id-1",
+		EnvironmentId: "ns0",
+		StartAt:       wrapperspb.Int64(now + 10),
+		StopAt:        wrapperspb.Int64(now + 3600),
+		Status: &experimentproto.UpdateExperimentRequest_UpdatedStatus{
+			Status: experimentproto.Experiment_FORCE_STOPPED,
+		},
+		RuleVariationId: wrapperspb.String("variation-b-id"),
+	})
+	st, ok := status.FromError(err)
+	require.True(t, ok)
+	assert.Equal(t, codes.FailedPrecondition, st.Code())
+	assert.Equal(t, featureproto.Strategy_ROLLOUT, feature.Rules[0].Strategy.Type)
 }
 
 func TestUpdateExperimentRejectsCombinedEnrollmentFields(t *testing.T) {

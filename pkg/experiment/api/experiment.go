@@ -18,6 +18,7 @@ import (
 	"context"
 	"errors"
 	"strconv"
+	"time"
 
 	"go.uber.org/zap"
 	"google.golang.org/grpc/codes"
@@ -330,6 +331,35 @@ func validateCreateExperimentRequest(
 	return nil
 }
 
+// statusToApply is the status the update stores. A scheduled stop of an
+// experiment that is still waiting after its stop time is stored as
+// force-stopped: the row is read under the lock, so a period extended after
+// the caller listed the experiment is not ended, and an experiment that has
+// started since is stopped as a running experiment. A force-stopped
+// experiment is not read by the analytics caches. One that ran is.
+func statusToApply(
+	current *domain.Experiment,
+	req *proto.UpdateExperimentRequest,
+) *proto.UpdateExperimentRequest_UpdatedStatus {
+	status := req.Status
+	if status == nil || status.Status != proto.Experiment_STOPPED {
+		return status
+	}
+	if current.Status != proto.Experiment_WAITING {
+		return status
+	}
+	stopAt := current.StopAt
+	if req.StopAt != nil {
+		stopAt = req.StopAt.Value
+	}
+	if stopAt <= 0 || stopAt > time.Now().Unix() {
+		return status
+	}
+	return &proto.UpdateExperimentRequest_UpdatedStatus{
+		Status: proto.Experiment_FORCE_STOPPED,
+	}
+}
+
 func validateExperimentPeriod(startAt, stopAt int64) error {
 	period := stopAt - startAt
 	if period <= 0 || period > int64(maxExperimentPeriod) {
@@ -400,12 +430,19 @@ func (s *experimentService) UpdateExperiment(
 			(experiment.Status != proto.Experiment_RUNNING || !domain.HasEnrollment(experiment.Experiment)) {
 			return statusRuleVariationNotAccepted.Err()
 		}
+		// Copied before Update, which can change the period on the same request.
+		// The variation stop judges later experiments from the run that is
+		// locked, and a shallow copy would share that period with the update.
+		var running *domain.Experiment
+		if req.RuleVariationId != nil {
+			running = &domain.Experiment{Experiment: pb.Clone(experiment.Experiment).(*proto.Experiment)}
+		}
 		updated, err := experiment.Update(
 			req.Name,
 			req.Description,
 			req.StartAt,
 			req.StopAt,
-			req.Status,
+			statusToApply(experiment, req),
 			req.Archived,
 		)
 		if err != nil {
@@ -432,7 +469,7 @@ func (s *experimentService) UpdateExperiment(
 		}
 		if req.RuleVariationId != nil {
 			featureEvent, err = s.stopOnVariation(
-				ctxWithTx, editor, locked, updated, req.RuleVariationId.Value, req.EnvironmentId,
+				ctxWithTx, editor, locked, running, updated, req.RuleVariationId.Value, req.EnvironmentId,
 			)
 			if err != nil {
 				return err

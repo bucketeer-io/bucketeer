@@ -101,13 +101,14 @@ func (u *experimentStatusUpdater) updateStatus(
 	experiment *experimentproto.Experiment,
 ) error {
 	if experiment.Status == experimentproto.Experiment_WAITING {
-		// A waiting experiment whose stop time has passed never ran. End it
-		// instead of starting it, so its rollout is never written onto the
-		// flag. The status is force-stopped: a stopped experiment stays in
-		// the analytics caches for two days with the flag version and window
-		// stored on it, and this one never had a rollout or rows of its own.
+		// A waiting experiment whose stop time has passed never ran. Ask to
+		// stop it instead of starting it, so its rollout is never written
+		// onto the flag. The list is a snapshot: the server stops it only
+		// when the locked row is still waiting and expired, and then stores
+		// the stop as force-stopped so the analytics caches do not read an
+		// experiment that never ran.
 		if experiment.StopAt > 0 && experiment.StopAt <= time.Now().Unix() {
-			return u.updateToStopped(ctx, environmentId, experiment, experimentproto.Experiment_FORCE_STOPPED)
+			return u.updateToStopped(ctx, environmentId, experiment, experimentproto.Experiment_STOPPED)
 		}
 		if err := u.updateToRunning(ctx, environmentId, experiment); err != nil {
 			return err
