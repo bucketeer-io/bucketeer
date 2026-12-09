@@ -54,6 +54,26 @@ func (mr *MockClientMockRecorder) Close() *gomock.Call {
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Close", reflect.TypeOf((*MockClient)(nil).Close))
 }
 
+// ExchangeAPIKey mocks base method.
+func (m *MockClient) ExchangeAPIKey(ctx context.Context, in *auth.ExchangeAPIKeyRequest, opts ...grpc.CallOption) (*auth.ExchangeAPIKeyResponse, error) {
+	m.ctrl.T.Helper()
+	varargs := []any{ctx, in}
+	for _, a := range opts {
+		varargs = append(varargs, a)
+	}
+	ret := m.ctrl.Call(m, "ExchangeAPIKey", varargs...)
+	ret0, _ := ret[0].(*auth.ExchangeAPIKeyResponse)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// ExchangeAPIKey indicates an expected call of ExchangeAPIKey.
+func (mr *MockClientMockRecorder) ExchangeAPIKey(ctx, in any, opts ...any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	varargs := append([]any{ctx, in}, opts...)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ExchangeAPIKey", reflect.TypeOf((*MockClient)(nil).ExchangeAPIKey), varargs...)
+}
+
 // ExchangeToken mocks base method.
 func (m *MockClient) ExchangeToken(ctx context.Context, in *auth.ExchangeTokenRequest, opts ...grpc.CallOption) (*auth.ExchangeTokenResponse, error) {
 	m.ctrl.T.Helper()
