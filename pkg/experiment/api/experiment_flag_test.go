@@ -527,6 +527,40 @@ func TestStopOnVariationKeepsTheRunItStartedWith(t *testing.T) {
 	assert.Equal(t, featureproto.Strategy_ROLLOUT, feature.Rules[0].Strategy.Type)
 }
 
+func TestStopOnVariationLeavesAnExperimentOnTheSameFlagVersion(t *testing.T) {
+	t.Parallel()
+	service := createExperimentService(gomock.NewController(t), nil, nil, nil)
+	feature := &featuredomain.Feature{Feature: experimentFlagWithFixedRule()}
+	feature.Rules[0].Strategy = rolloutStrategy(experimentFlagRollout())
+	service.experimentStorage.(*storagemock.MockExperimentStorage).EXPECT().ListExperiments(
+		gomock.Any(), gomock.Any(),
+	).Return([]*experimentproto.Experiment{{
+		Id:             "same-version",
+		Name:           "next",
+		FeatureVersion: 4,
+		StartAt:        30,
+		Status:         experimentproto.Experiment_RUNNING,
+	}}, 0, int64(0), nil)
+	// A previous update moved this period past the other experiment.
+	running := &domain.Experiment{Experiment: &experimentproto.Experiment{
+		Id:              "exp-id",
+		Name:            "launch",
+		FeatureId:       "fid",
+		FeatureVersion:  4,
+		StartAt:         200,
+		Status:          experimentproto.Experiment_RUNNING,
+		BaseVariationId: "variation-a-id",
+		Enrollment:      &experimentproto.Enrollment{RuleId: experimentFlagRuleID},
+	}}
+	_, err := service.stopOnVariation(
+		context.Background(), &eventproto.Editor{}, feature, running, running, "variation-b-id", "ns0",
+	)
+	st, ok := status.FromError(err)
+	require.True(t, ok)
+	assert.Equal(t, codes.FailedPrecondition, st.Code())
+	assert.Equal(t, featureproto.Strategy_ROLLOUT, feature.Rules[0].Strategy.Type)
+}
+
 func TestUpdateExperimentEndsAWaitingExperimentWithoutRunning(t *testing.T) {
 	t.Parallel()
 	service := createExperimentService(gomock.NewController(t), nil, nil, nil)

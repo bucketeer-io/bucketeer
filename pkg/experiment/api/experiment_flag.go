@@ -198,12 +198,11 @@ func (s *experimentService) writeBoundStrategy(
 }
 
 // laterExperimentOwnsTheStrategy rejects a variation stop when another
-// running experiment on the same flag started at the same flag version or a
-// newer one, and not before this experiment. The write gives the flag a new
-// version, and that experiment is counted on the version its start stored,
-// whether or not it has an enrollment and whichever strategy it is bound to.
-// The flag version is the one stored for the run. A start time in the same
-// request is not, because the request can move the period.
+// running experiment on the same flag has this flag version or a newer one.
+// The write gives the flag a new version, and that experiment is counted on
+// the version its start stored, whether or not it has an enrollment and
+// whichever strategy it is bound to. The start time is not the boundary: a
+// period update can move it past the other experiment.
 func (s *experimentService) laterExperimentOwnsTheStrategy(
 	ctx context.Context,
 	running *domain.Experiment,
@@ -226,9 +225,6 @@ func (s *experimentService) laterExperimentOwnsTheStrategy(
 			continue
 		}
 		if other.GetFeatureVersion() < running.FeatureVersion {
-			continue
-		}
-		if other.GetFeatureVersion() == running.FeatureVersion && other.GetStartAt() < running.StartAt {
 			continue
 		}
 		return statusLaterExperimentOwnsTheStrategy(other)
