@@ -23,8 +23,10 @@ import (
 	"google.golang.org/grpc/status"
 
 	accdomain "github.com/bucketeer-io/bucketeer/v2/pkg/account/domain"
+	"github.com/bucketeer-io/bucketeer/v2/pkg/authz"
 	"github.com/bucketeer-io/bucketeer/v2/pkg/log"
 	"github.com/bucketeer-io/bucketeer/v2/pkg/rpc"
+	"github.com/bucketeer-io/bucketeer/v2/pkg/token"
 	accountproto "github.com/bucketeer-io/bucketeer/v2/proto/account"
 	eventproto "github.com/bucketeer-io/bucketeer/v2/proto/event/domain"
 )
@@ -74,7 +76,7 @@ func CheckEnvironmentRole(
 		// identifies the API key in the metadata. Those requests act as the
 		// key's maintainer, whose membership and role are checked like any
 		// other account, instead of inheriting the service token's access.
-		if publicAPIEditor := getAPIKeyEditor(ctx); publicAPIEditor != nil && publicAPIEditor.Token != "" {
+		if publicAPIEditor := getAPIKeyEditor(ctx, token); publicAPIEditor != nil && publicAPIEditor.Token != "" {
 			return checkAPIKeyMaintainerEnvironmentRole(publicAPIEditor, requiredRole, environmentID, getAccountFunc)
 		}
 		return &eventproto.Editor{
@@ -242,7 +244,7 @@ func CheckOrganizationRole(
 	if token.IsSystemAdmin && token.IsServiceToken {
 		// See CheckEnvironmentRole: requests relayed by the public API gateway
 		// act as the API key's maintainer and are checked against its role.
-		if publicAPIEditor := getAPIKeyEditor(ctx); publicAPIEditor != nil && publicAPIEditor.Token != "" {
+		if publicAPIEditor := getAPIKeyEditor(ctx, token); publicAPIEditor != nil && publicAPIEditor.Token != "" {
 			return checkAPIKeyMaintainerOrganizationRole(publicAPIEditor, requiredRole, getAccountFunc)
 		}
 		return &eventproto.Editor{
@@ -419,7 +421,13 @@ func AccessibleEnvironmentIDs(editor *eventproto.Editor) []string {
 	return ids
 }
 
-func getAPIKeyEditor(ctx context.Context) *eventproto.Editor_PublicAPIEditor {
+// getAPIKeyEditor reads the API key the public API gateway relayed. Only the
+// api service relays, so the metadata is read from its token and from the
+// legacy token that has no name (RFC 0050 step 7).
+func getAPIKeyEditor(ctx context.Context, t *token.AccessToken) *eventproto.Editor_PublicAPIEditor {
+	if t.TokenUse == token.TokenUseService && t.Subject != authz.APIService {
+		return nil
+	}
 	md, ok := metadata.FromIncomingContext(ctx)
 	if !ok {
 		return nil

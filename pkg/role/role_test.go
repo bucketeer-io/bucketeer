@@ -307,6 +307,29 @@ func TestCheckOrganizationRole(t *testing.T) {
 			expectedErr: nil,
 		},
 		{
+			desc: "success: another service's token ignores the API key metadata",
+			inputCtx: getContextWithTokenAndAPIKey(
+				t,
+				&token.AccessToken{
+					Subject:        "batch",
+					Email:          "batch",
+					IsSystemAdmin:  true,
+					IsServiceToken: true,
+					TokenUse:       token.TokenUseService,
+				},
+				rawAPIKey,
+				"apikey_maintainer@example.com",
+				"apikey_name",
+			),
+			inputRequiredRole: accountproto.AccountV2_Role_Organization_ADMIN,
+			inputGetAccountFunc: func(email string) (*accountproto.GetAccountV2Response, error) {
+				t.Fatal("the maintainer must not be looked up")
+				return nil, nil
+			},
+			expected:    &eventproto.Editor{Email: "batch", IsAdmin: true},
+			expectedErr: nil,
+		},
+		{
 			desc: "err: public API gateway request is denied when the maintainer lacks the role",
 			inputCtx: getContextWithTokenAndAPIKey(
 				t,
@@ -1333,10 +1356,40 @@ func TestGetAPIKeyEditor(t *testing.T) {
 				Name:       "apikey_name",
 			},
 		},
+		{
+			desc: "the api service token relays",
+			ctx: getContextWithTokenAndAPIKey(
+				t,
+				&token.AccessToken{Subject: "api", IsSystemAdmin: true, IsServiceToken: true, TokenUse: token.TokenUseService},
+				rawAPIKey,
+				"apikey_maintainer@example.com",
+				"apikey_name",
+			),
+			expected: &eventproto.Editor_PublicAPIEditor{
+				Token:      obfuscatedAPIKey,
+				Maintainer: "apikey_maintainer@example.com",
+				Name:       "apikey_name",
+			},
+		},
+		{
+			desc: "another service's token does not relay",
+			ctx: getContextWithTokenAndAPIKey(
+				t,
+				&token.AccessToken{Subject: "batch", IsSystemAdmin: true, IsServiceToken: true, TokenUse: token.TokenUseService},
+				rawAPIKey,
+				"apikey_maintainer@example.com",
+				"apikey_name",
+			),
+			expected: nil,
+		},
 	}
 	for _, p := range patterns {
 		t.Run(p.desc, func(t *testing.T) {
-			assert.Equal(t, p.expected, getAPIKeyEditor(p.ctx))
+			tok, _ := rpc.GetAccessToken(p.ctx)
+			if tok == nil {
+				tok = &token.AccessToken{}
+			}
+			assert.Equal(t, p.expected, getAPIKeyEditor(p.ctx, tok))
 		})
 	}
 }
