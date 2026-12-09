@@ -348,12 +348,48 @@ func TestStreamPullerRecreatesGroupOnNoGroup(t *testing.T) {
 		).Return(nil, noGroupError(key)),
 		client.EXPECT().Exists(key).Return(int64(0), nil),
 		client.EXPECT().XGroupCreateMkStream(key, pullerTestGroup, "5-0").Return(nil),
-		client.EXPECT().Exists(key).Return(int64(1), nil),
-		client.EXPECT().XInfoGroups(gomock.Any(), key).Return(group, nil),
 		// Stop the read loop.
 		client.EXPECT().XReadGroup(
 			gomock.Any(), pullerTestGroup, gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(),
 		).Return(nil, context.Canceled),
+	)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	p := NewStreamPuller(client, pullerTestGroup, pullerTestTopic,
+		WithStreamPullerPartitionCount(1),
+	)
+	err := p.Pull(ctx, func(context.Context, *puller.Message) {})
+	assert.ErrorIs(t, err, context.Canceled)
+}
+
+// If the group exists but reads still fail with NOGROUP, nothing is recreated
+// and the loop backs off instead of spinning.
+func TestStreamPullerBacksOffWhenGroupExists(t *testing.T) {
+	t.Parallel()
+	ctrl := gomock.NewController(t)
+	client := redismock.NewMockClient(ctrl)
+	key := testStreamKey(pullerTestTopic, 0)
+	group := []goredis.XInfoGroup{{Name: pullerTestGroup, LastDeliveredID: "5-0"}}
+	var firstRead time.Time
+
+	gomock.InOrder(
+		client.EXPECT().Exists(key).Return(int64(1), nil),
+		client.EXPECT().XInfoGroups(gomock.Any(), key).Return(group, nil),
+		client.EXPECT().XReadGroup(
+			gomock.Any(), pullerTestGroup, gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(),
+		).DoAndReturn(func(context.Context, string, string, []string, int64, time.Duration) ([]goredis.XStream, error) {
+			firstRead = time.Now()
+			return nil, noGroupError(key)
+		}),
+		client.EXPECT().Exists(key).Return(int64(1), nil),
+		client.EXPECT().XInfoGroups(gomock.Any(), key).Return(group, nil),
+		client.EXPECT().XReadGroup(
+			gomock.Any(), pullerTestGroup, gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(),
+		).DoAndReturn(func(context.Context, string, string, []string, int64, time.Duration) ([]goredis.XStream, error) {
+			assert.GreaterOrEqual(t, time.Since(firstRead), defaultBackoff)
+			return nil, context.Canceled
+		}),
 	)
 
 	ctx, cancel := context.WithCancel(context.Background())
