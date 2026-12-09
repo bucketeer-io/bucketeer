@@ -1913,7 +1913,7 @@ paths:
   /v1/auth/switch_organization:
     post:
       summary: Switch Organization
-      description: Switch to a different organization.
+      description: 'Deprecated: send the selected organization with each request and call GetMe for it instead. This RPC is removed once no calls are observed.'
       operationId: web.v1.auth.switch_organization
       responses:
         "200":
@@ -1968,6 +1968,7 @@ paths:
             $ref: '#/definitions/authSwitchOrganizationRequest'
       tags:
         - Authentication
+      deprecated: true
   /v1/auto_ops_rule:
     get:
       summary: Get
@@ -5176,6 +5177,24 @@ paths:
           in: query
           required: true
           type: string
+        - name: kinds
+          description: |-
+            The experiment kinds to return. Empty means no filter. The summary in the
+            response counts the same kinds.
+
+             - KIND_EXPERIMENT: An experiment on a feature flag, created through the experiment API.
+             - HOLDOUT: An internal experiment that measures a holdout group. Its feature_id is
+            the holdout group ID, not a feature flag ID. Only the holdout service
+            writes it.
+          in: query
+          required: false
+          type: array
+          items:
+            type: string
+            enum:
+              - KIND_EXPERIMENT
+              - HOLDOUT
+          collectionFormat: multi
       tags:
         - experiment
   /v1/feature:
@@ -5473,6 +5492,67 @@ paths:
           required: true
           schema:
             $ref: '#/definitions/featureCloneFeatureRequest'
+      tags:
+        - Feature
+  /v1/feature/environments:
+    get:
+      summary: List Feature Flag Environments
+      description: List the environments in the same project where the feature flag exists and the caller has access. To call this API, you need at least a VIEWER role in the specified environment.
+      operationId: web.v1.feature.environments.list
+      responses:
+        "200":
+          description: A successful response.
+          schema:
+            $ref: '#/definitions/featureListFeatureEnvironmentsResponse'
+        "400":
+          description: Returned for bad requests that may have failed validation.
+          schema:
+            $ref: '#/definitions/googlerpcStatus'
+          examples:
+            application/json:
+              code: 3
+              details: []
+              message: invalid arguments error
+        "401":
+          description: Request could not be authenticated (authentication required).
+          schema:
+            $ref: '#/definitions/googlerpcStatus'
+          examples:
+            application/json:
+              code: 16
+              details: []
+              message: not authenticated
+        "403":
+          description: Request does not have permission to access the resource.
+          schema:
+            $ref: '#/definitions/googlerpcStatus'
+          examples:
+            application/json:
+              code: 7
+              details: []
+              message: not authorized
+        "503":
+          description: Returned for internal errors.
+          schema:
+            $ref: '#/definitions/googlerpcStatus'
+          examples:
+            application/json:
+              code: 13
+              details: []
+              message: internal
+        default:
+          description: An unexpected error response.
+          schema:
+            $ref: '#/definitions/googlerpcStatus'
+      parameters:
+        - name: id
+          in: query
+          required: true
+          type: string
+        - name: environmentId
+          in: query
+          required: true
+          type: string
       tags:
         - Feature
   /v1/feature/user-attribute-keys:
@@ -6546,6 +6626,119 @@ paths:
           required: true
           schema:
             $ref: '#/definitions/featureArchiveHoldoutGroupRequest'
+      tags:
+        - Holdout Group
+  /v1/holdout_group/coverage_report:
+    get:
+      summary: Get Holdout Group Coverage Report
+      description: List the flags created during the period of a holdout group that are not targets of the group. Requires Environment Viewer.
+      operationId: web.v1.holdout_group.coverage_report.get
+      responses:
+        "200":
+          description: A successful response.
+          schema:
+            $ref: '#/definitions/featureGetHoldoutGroupCoverageReportResponse'
+        "503":
+          description: Returned for internal errors.
+          schema:
+            $ref: '#/definitions/googlerpcStatus'
+          examples:
+            application/json:
+              code: 13
+              details: []
+              message: internal
+        default:
+          description: An unexpected error response.
+          schema:
+            $ref: '#/definitions/googlerpcStatus'
+      parameters:
+        - name: id
+          in: query
+          required: true
+          type: string
+        - name: environmentId
+          in: query
+          required: true
+          type: string
+        - name: pageSize
+          description: 0 returns the maximum page size.
+          in: query
+          required: false
+          type: string
+          format: int64
+        - name: cursor
+          in: query
+          required: false
+          type: string
+        - name: dismissed
+          description: |-
+            Unset returns every entry, true the dismissed entries, and false the
+            entries that are not dismissed.
+          in: query
+          required: false
+          type: boolean
+      tags:
+        - Holdout Group
+  /v1/holdout_group/coverage_report/dismiss:
+    post:
+      summary: Dismiss Holdout Group Coverage Entry
+      description: Dismiss an entry of the coverage report of a holdout group with a note. Requires Organization Admin.
+      operationId: web.v1.holdout_group.coverage_report.dismiss
+      responses:
+        "200":
+          description: A successful response.
+          schema:
+            $ref: '#/definitions/featureDismissHoldoutGroupCoverageEntryResponse'
+        "503":
+          description: Returned for internal errors.
+          schema:
+            $ref: '#/definitions/googlerpcStatus'
+          examples:
+            application/json:
+              code: 13
+              details: []
+              message: internal
+        default:
+          description: An unexpected error response.
+          schema:
+            $ref: '#/definitions/googlerpcStatus'
+      parameters:
+        - name: body
+          in: body
+          required: true
+          schema:
+            $ref: '#/definitions/featureDismissHoldoutGroupCoverageEntryRequest'
+      tags:
+        - Holdout Group
+  /v1/holdout_group/coverage_report/restore:
+    post:
+      summary: Restore Holdout Group Coverage Entry
+      description: Undo the dismissal of an entry of the coverage report of a holdout group. Requires Organization Admin.
+      operationId: web.v1.holdout_group.coverage_report.restore
+      responses:
+        "200":
+          description: A successful response.
+          schema:
+            $ref: '#/definitions/featureRestoreHoldoutGroupCoverageEntryResponse'
+        "503":
+          description: Returned for internal errors.
+          schema:
+            $ref: '#/definitions/googlerpcStatus'
+          examples:
+            application/json:
+              code: 13
+              details: []
+              message: internal
+        default:
+          description: An unexpected error response.
+          schema:
+            $ref: '#/definitions/googlerpcStatus'
+      parameters:
+        - name: body
+          in: body
+          required: true
+          schema:
+            $ref: '#/definitions/featureRestoreHoldoutGroupCoverageEntryRequest'
       tags:
         - Holdout Group
   /v1/holdout_group/features:
@@ -10074,6 +10267,20 @@ definitions:
         type: string
       name:
         type: string
+  ExperimentKind:
+    type: string
+    enum:
+      - KIND_EXPERIMENT
+      - HOLDOUT
+    default: KIND_EXPERIMENT
+    description: |-
+      Kind tells an experiment created by a user from one that the holdout
+      service owns.
+
+       - KIND_EXPERIMENT: An experiment on a feature flag, created through the experiment API.
+       - HOLDOUT: An internal experiment that measures a holdout group. Its feature_id is
+      the holdout group ID, not a feature flag ID. Only the holdout service
+      writes it.
   FeatureVariationType:
     type: string
     enum:
@@ -10139,6 +10346,41 @@ definitions:
       - HASH
       - SEGMENT
     default: HASH
+  HoldoutGroupScheduledTransitionFailureFailureReason:
+    type: string
+    enum:
+      - INTERNAL
+      - SEGMENT_NOT_FOUND
+      - SEGMENT_UPLOADING
+      - SEGMENT_TOO_LARGE
+      - SERVING_GROUP_EXISTS
+      - PERIOD_OVERLAP
+      - TIMED_OUT
+    default: INTERNAL
+    description: |2-
+       - INTERNAL: An error that is none of the reasons below. The error itself is in the
+      log of the service, not here.
+       - SEGMENT_NOT_FOUND: The segment of a SEGMENT group does not exist.
+       - SEGMENT_UPLOADING: Users are being uploaded to the segment of a SEGMENT group.
+       - SEGMENT_TOO_LARGE: The segment of a SEGMENT group includes more users than a holdout
+      group accepts.
+       - SERVING_GROUP_EXISTS: Another holdout group of the environment is serving.
+       - PERIOD_OVERLAP: The period of the group overlaps the period of another waiting or
+      serving group of the environment.
+       - TIMED_OUT: The request of the transition ended before the transition finished:
+      it timed out or was cancelled.
+  HoldoutGroupScheduledTransitionFailureTransition:
+    type: string
+    enum:
+      - TRANSITION_UNSPECIFIED
+      - START
+      - START_ANALYSIS
+      - STOP
+    default: TRANSITION_UNSPECIFIED
+    description: |2-
+       - START: WAITING to RUNNING at start_at.
+       - START_ANALYSIS: RUNNING to ANALYSIS at start_analysis_at.
+       - STOP: WAITING, RUNNING or ANALYSIS to STOPPED at stop_at.
   ListFlagTriggersResponseFlagTriggerWithUrl:
     type: object
     properties:
@@ -12194,6 +12436,8 @@ definitions:
       - HOLDOUT_GROUP_STOPPED
       - HOLDOUT_GROUP_ARCHIVED
       - HOLDOUT_GROUP_DELETED
+      - HOLDOUT_GROUP_COVERAGE_ENTRY_DISMISSED
+      - HOLDOUT_GROUP_COVERAGE_ENTRY_RESTORED
     default: UNKNOWN
     title: |-
       - SCHEDULED_FLAG_CHANGE_CREATED: Scheduled Flag Changes (2000-2010)
@@ -13049,6 +13293,11 @@ definitions:
         type: string
       baseVariationId:
         type: string
+      enrollmentTarget:
+        $ref: '#/definitions/experimentEnrollmentTarget'
+        description: |-
+          The strategy of the flag that enrolls users. Unset creates an experiment
+          that counts every evaluation of the flag version.
     required:
       - environmentId
       - featureId
@@ -13088,6 +13337,36 @@ definitions:
     type: object
   experimentDeleteGoalResponse:
     type: object
+  experimentEnrollment:
+    type: object
+    properties:
+      ruleId:
+        type: string
+        description: ID of the bound rule. Empty means the default strategy.
+      samplingSeed:
+        type: string
+        description: |-
+          The sampling seed of the flag. It is read from the flag when the
+          experiment starts.
+      rolloutStrategy:
+        $ref: '#/definitions/featureRolloutStrategy'
+        description: The audience and the split the experiment runs with.
+    description: |-
+      Enrollment binds an experiment to one strategy of its flag. The rollout is
+      what the experiment runs with, and it is written onto that strategy when
+      the experiment starts. Whether a user was enrolled is decided from this
+      message, without reading the flag.
+  experimentEnrollmentTarget:
+    type: object
+    properties:
+      ruleId:
+        type: string
+        description: ID of a rule of the flag. Empty selects the default strategy.
+      rolloutStrategy:
+        $ref: '#/definitions/featureRolloutStrategy'
+        description: |-
+          The audience and the split of the experiment. Unset takes the rollout
+          strategy that the bound strategy of the flag has now.
   experimentExperiment:
     type: object
     properties:
@@ -13145,6 +13424,14 @@ definitions:
         items:
           type: object
           $ref: '#/definitions/ExperimentGoalReference'
+      kind:
+        $ref: '#/definitions/ExperimentKind'
+      enrollment:
+        $ref: '#/definitions/experimentEnrollment'
+        description: |-
+          Set when the experiment counts only the users one strategy of the flag
+          enrolled. Unset for an experiment that counts every evaluation of the
+          flag version.
   experimentExperimentStatus:
     type: string
     enum:
@@ -13292,6 +13579,19 @@ definitions:
         description: if true, the experiment will be archived
       status:
         $ref: '#/definitions/UpdateExperimentRequestUpdatedStatus'
+      comment:
+        type: string
+        description: The reason for the update. It is recorded in the audit log.
+      enrollmentTarget:
+        $ref: '#/definitions/experimentEnrollmentTarget'
+        description: |-
+          Replaces the audience and the split of a waiting experiment that already
+          has an enrollment. The rule stays the one the experiment has.
+      ruleVariationId:
+        type: string
+        description: |-
+          With the status FORCE_STOPPED: the variation that the bound strategy of
+          the flag serves from the stop on. Unset leaves the flag as it is.
     required:
       - id
       - environmentId
@@ -13364,10 +13664,10 @@ definitions:
       percentage:
         type: integer
         format: int32
-        title: Percentage of traffic to include in experiment (0-100)
+        title: Percentage of traffic included in the rollout (0-100)
       defaultVariation:
         type: string
-        title: Variation to serve to users not in experiment
+        title: Variation served to users not included in the rollout
   featureAutoOpsSummary:
     type: object
     properties:
@@ -13698,6 +13998,30 @@ definitions:
     type: object
   featureDeleteSegmentResponse:
     type: object
+  featureDismissHoldoutGroupCoverageEntryRequest:
+    type: object
+    properties:
+      id:
+        type: string
+      environmentId:
+        type: string
+      featureId:
+        type: string
+      note:
+        type: string
+        description: |-
+          Why the flag is left out of the group. Dismissing an entry that is
+          already dismissed replaces its note.
+    required:
+      - id
+      - environmentId
+      - featureId
+      - note
+  featureDismissHoldoutGroupCoverageEntryResponse:
+    type: object
+    properties:
+      dismissal:
+        $ref: '#/definitions/featureHoldoutGroupCoverageDismissal'
   featureEvaluateFeaturesResponse:
     type: object
     properties:
@@ -13810,6 +14134,22 @@ definitions:
         $ref: '#/definitions/featureAutoOpsSummary'
       variationValueSchema:
         $ref: '#/definitions/featureVariationValueSchema'
+  featureFeatureEnvironment:
+    type: object
+    properties:
+      environmentId:
+        type: string
+      environmentName:
+        type: string
+      environmentUrlCode:
+        type: string
+      projectId:
+        type: string
+      enabled:
+        type: boolean
+      archived:
+        type: boolean
+    description: FeatureEnvironment describes the state of a feature flag in one environment.
   featureFeatureLastUsedInfo:
     type: object
     properties:
@@ -13912,6 +14252,29 @@ definitions:
         $ref: '#/definitions/featureFlagTrigger'
       url:
         type: string
+  featureGetHoldoutGroupCoverageReportResponse:
+    type: object
+    properties:
+      periodStartAt:
+        type: string
+        format: int64
+        description: |-
+          The report covers the flags created in [period_start_at, period_end_at).
+          The two are equal when the period has not begun.
+      periodEndAt:
+        type: string
+        format: int64
+      entries:
+        type: array
+        items:
+          type: object
+          $ref: '#/definitions/featureHoldoutGroupCoverageEntry'
+        description: Newest flag first.
+      cursor:
+        type: string
+      totalCount:
+        type: string
+        format: int64
   featureGetHoldoutGroupResponse:
     type: object
     properties:
@@ -14015,10 +14378,76 @@ definitions:
         items:
           type: object
           $ref: '#/definitions/featureHoldoutGroupFeature'
-        description: Current targets (removed_at = 0). Populated on read; not a column.
+        description: |-
+          The target flags. Populated on read; not a column. The API and the
+          serving snapshot carry the current targets (removed_at = 0). The list
+          of measured groups carries every target row, removed ones included.
+      lastScheduledTransitionFailure:
+        $ref: '#/definitions/featureHoldoutGroupScheduledTransitionFailure'
+        description: |-
+          The last failed scheduled transition of the group. It is set while the
+          group is still in a status that transition starts from and still has
+          the time the transition failed at, and on a STOPPED group that was
+          stopped without ever starting, where it is the failure of the start.
+          Populated on read by the holdout group RPCs of the web API; not a
+          column of the group. It is never set in the serving snapshot, in the
+          list of measured groups, in what the gateway sends to an SDK, or in the
+          group an audit log entry carries.
     description: |-
       HoldoutGroup is an environment-scoped control group. Membership is fixed at
       creation. Phase 1 stores and manages the group; evaluation does not read it.
+  featureHoldoutGroupCoverageDismissal:
+    type: object
+    properties:
+      holdoutGroupId:
+        type: string
+      featureId:
+        type: string
+      environmentId:
+        type: string
+      note:
+        type: string
+      dismissedBy:
+        type: string
+      dismissedAt:
+        type: string
+        format: int64
+  featureHoldoutGroupCoverageEntry:
+    type: object
+    properties:
+      featureId:
+        type: string
+      featureName:
+        type: string
+      featureCreatedAt:
+        type: string
+        format: int64
+      featureEnabled:
+        type: boolean
+        description: Whether the flag is enabled now. When it was enabled is not stored.
+      featureMaintainer:
+        type: string
+      removedAt:
+        type: string
+        format: int64
+        description: |-
+          When the flag was last removed from the group. 0 means the flag has
+          never been a target of the group.
+      otherHoldoutGroupId:
+        type: string
+        description: |-
+          Another WAITING, RUNNING or ANALYSIS group that has the flag as a
+          current target. Empty when there is none. AddHoldoutGroupFeatures
+          rejects the flag while it is set.
+      otherHoldoutGroupName:
+        type: string
+      dismissal:
+        $ref: '#/definitions/featureHoldoutGroupCoverageDismissal'
+        description: Unset when the entry is not dismissed.
+    description: |-
+      HoldoutGroupCoverageEntry is a flag in the coverage report of a holdout
+      group: a flag created in the environment during the period of the group
+      that is not archived or deleted and is not a current target of the group.
   featureHoldoutGroupFeature:
     type: object
     properties:
@@ -14049,6 +14478,33 @@ definitions:
     required:
       - featureId
       - holdoutVariationId
+  featureHoldoutGroupScheduledTransitionFailure:
+    type: object
+    properties:
+      transition:
+        $ref: '#/definitions/HoldoutGroupScheduledTransitionFailureTransition'
+      reason:
+        $ref: '#/definitions/HoldoutGroupScheduledTransitionFailureFailureReason'
+        description: Why the last attempt failed.
+      firstFailedAt:
+        type: string
+        format: int64
+        description: |-
+          When the transition first failed for the time it is scheduled at.
+          Unix seconds.
+      lastFailedAt:
+        type: string
+        format: int64
+        description: When the transition last failed. Unix seconds.
+      count:
+        type: integer
+        format: int32
+        description: How many times the transition has failed since first_failed_at.
+    description: |-
+      HoldoutGroupScheduledTransitionFailure tells which scheduled transition of
+      a holdout group failed, when, and why. Only a transition requested in
+      SCHEDULED mode leaves one: the caller of a MANUAL transition gets the
+      error itself.
   featureHoldoutGroupStatus:
     type: string
     enum:
@@ -14068,6 +14524,14 @@ definitions:
           $ref: '#/definitions/featureFeature'
       cursor:
         type: string
+  featureListFeatureEnvironmentsResponse:
+    type: object
+    properties:
+      environments:
+        type: array
+        items:
+          type: object
+          $ref: '#/definitions/featureFeatureEnvironment'
   featureListFeaturesRequestOrderBy:
     type: string
     enum:
@@ -14262,8 +14726,10 @@ definitions:
       - ERROR_CACHE_NOT_FOUND
     default: TARGET
     description: |2-
-       - HOLDOUT: HOLDOUT is assigned before any flag state is consulted. Older SDKs
-      surface the unknown enum value rather than failing.
+       - HOLDOUT: HOLDOUT is assigned before any flag state is consulted. An SDK that
+      does not know this value does not always pass it through: depending on
+      the SDK and its version it reports HOLDOUT, replaces it with another
+      reason, or fails to decode the whole GetEvaluations response.
   featureRemoveHoldoutGroupFeaturesRequest:
     type: object
     properties:
@@ -14284,6 +14750,21 @@ definitions:
     properties:
       holdoutGroup:
         $ref: '#/definitions/featureHoldoutGroup'
+  featureRestoreHoldoutGroupCoverageEntryRequest:
+    type: object
+    properties:
+      id:
+        type: string
+      environmentId:
+        type: string
+      featureId:
+        type: string
+    required:
+      - id
+      - environmentId
+      - featureId
+  featureRestoreHoldoutGroupCoverageEntryResponse:
+    type: object
   featureRolloutStrategy:
     type: object
     properties:

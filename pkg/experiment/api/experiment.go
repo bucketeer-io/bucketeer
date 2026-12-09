@@ -18,6 +18,7 @@ import (
 	"context"
 	"errors"
 	"strconv"
+	"time"
 
 	"go.uber.org/zap"
 	"google.golang.org/grpc/codes"
@@ -28,6 +29,7 @@ import (
 	domainevent "github.com/bucketeer-io/bucketeer/v2/pkg/domainevent/domain"
 	"github.com/bucketeer-io/bucketeer/v2/pkg/experiment/domain"
 	v2es "github.com/bucketeer-io/bucketeer/v2/pkg/experiment/storage/v2"
+	featuredomain "github.com/bucketeer-io/bucketeer/v2/pkg/feature/domain"
 	"github.com/bucketeer-io/bucketeer/v2/pkg/log"
 	accountproto "github.com/bucketeer-io/bucketeer/v2/proto/account"
 	eventproto "github.com/bucketeer-io/bucketeer/v2/proto/event/domain"
@@ -89,6 +91,7 @@ func (s *experimentService) ListExperiments(
 		StopAt:         req.StopAt,
 		Maintainer:     req.Maintainer,
 		Statuses:       req.Statuses,
+		Kinds:          req.Kinds,
 		SearchKeyword:  req.SearchKeyword,
 		OrderBy:        req.OrderBy,
 		OrderDirection: req.OrderDirection,
@@ -122,7 +125,8 @@ func (s *experimentService) ListExperiments(
 		return nil, api.NewGRPCStatus(err).Err()
 	}
 
-	summary, err := s.experimentStorage.GetExperimentSummary(ctx, req.EnvironmentId)
+	// The summary counts the same kinds as the list.
+	summary, err := s.experimentStorage.GetExperimentSummary(ctx, req.EnvironmentId, req.Kinds)
 	if err != nil {
 		s.logger.Error(
 			"Failed to get experiment summary",
@@ -177,6 +181,9 @@ func (s *experimentService) CreateExperiment(
 		)
 		return nil, api.NewGRPCStatus(err).Err()
 	}
+	if err := s.checkFeatureAcceptsExperiment(ctx, getFeatureResp.Feature, req.EnvironmentId); err != nil {
+		return nil, err
+	}
 	experiment, err := domain.NewExperiment(
 		req.FeatureId,
 		getFeatureResp.Feature.Version,
@@ -202,8 +209,27 @@ func (s *experimentService) CreateExperiment(
 		)
 		return nil, api.NewGRPCStatus(err).Err()
 	}
+	if err := bindEnrollmentTarget(experiment, getFeatureResp.Feature, req); err != nil {
+		return nil, err
+	}
 	var event *eventproto.Event
 	err = s.dbClient.RunInTransactionV2(ctx, func(ctxWithTx context.Context) error {
+		// The lock is the first read. On MySQL a transaction that read before
+		// it waited for the lock would not see what the other one committed,
+		// so the version and the period are both checked after it is held.
+		if err := s.lockUnchangedFlag(
+			ctxWithTx, experiment.FeatureId, req.EnvironmentId, experiment.FeatureVersion,
+		); err != nil {
+			return err
+		}
+		if err := s.checkExperimentPeriodOverlap(ctxWithTx, experiment.Experiment, req.EnvironmentId); err != nil {
+			return err
+		}
+		if err := s.checkNoScheduleBeforeStop(
+			ctxWithTx, experiment.FeatureId, req.EnvironmentId, experiment.StopAt,
+		); err != nil {
+			return err
+		}
 		for _, gid := range req.GoalIds {
 			goal, err := s.getGoalMySQL(ctxWithTx, gid, req.EnvironmentId)
 			if err != nil {
@@ -253,6 +279,18 @@ func (s *experimentService) CreateExperiment(
 		if errors.Is(err, v2es.ErrExperimentAlreadyExists) {
 			return nil, statusAlreadyExists.Err()
 		}
+		if errors.Is(err, statusScheduleBeforeExperimentStop.Err()) {
+			return nil, statusScheduleBeforeExperimentStop.Err()
+		}
+		if errors.Is(err, statusExperimentPeriodOverlap.Err()) {
+			return nil, statusExperimentPeriodOverlap.Err()
+		}
+		if errors.Is(err, statusFeatureChanged.Err()) {
+			return nil, statusFeatureChanged.Err()
+		}
+		if errors.Is(err, statusFeatureNotFound.Err()) {
+			return nil, statusFeatureNotFound.Err()
+		}
 		s.logger.Error(
 			"Failed to create experiment",
 			log.FieldsFromIncomingContext(ctx).AddFields(
@@ -293,6 +331,49 @@ func validateCreateExperimentRequest(
 	return nil
 }
 
+// requestsFlagWrite reports whether the request would change the flag: a
+// waiting experiment starting, or a stop that sets the bound variation.
+func requestsFlagWrite(
+	current *domain.Experiment,
+	req *proto.UpdateExperimentRequest,
+) bool {
+	if req.RuleVariationId != nil {
+		return true
+	}
+	return current.Status == proto.Experiment_WAITING &&
+		req.Status != nil &&
+		req.Status.Status == proto.Experiment_RUNNING
+}
+
+// statusToApply is the status the update stores. A scheduled stop of an
+// experiment that is still waiting after its stop time is stored as
+// force-stopped: the row is read under the lock, so a period extended after
+// the caller listed the experiment is not ended, and an experiment that has
+// started since is stopped as a running experiment. A force-stopped
+// experiment is not read by the analytics caches. One that ran is.
+func statusToApply(
+	current *domain.Experiment,
+	req *proto.UpdateExperimentRequest,
+) *proto.UpdateExperimentRequest_UpdatedStatus {
+	status := req.Status
+	if status == nil || status.Status != proto.Experiment_STOPPED {
+		return status
+	}
+	if current.Status != proto.Experiment_WAITING {
+		return status
+	}
+	stopAt := current.StopAt
+	if req.StopAt != nil {
+		stopAt = req.StopAt.Value
+	}
+	if stopAt <= 0 || stopAt > time.Now().Unix() {
+		return status
+	}
+	return &proto.UpdateExperimentRequest_UpdatedStatus{
+		Status: proto.Experiment_FORCE_STOPPED,
+	}
+}
+
 func validateExperimentPeriod(startAt, stopAt int64) error {
 	period := stopAt - startAt
 	if period <= 0 || period > int64(maxExperimentPeriod) {
@@ -322,24 +403,96 @@ func (s *experimentService) UpdateExperiment(
 		)
 		return nil, err
 	}
+	flagID, lockFlag, err := s.flagOfPeriodUpdate(ctx, req)
+	if err != nil {
+		return nil, err
+	}
 
 	var experimentPb *proto.Experiment
 	var event *eventproto.Event
+	var featureEvent *eventproto.Event
+	var locked *featuredomain.Feature
 	err = s.dbClient.RunInTransactionV2(ctx, func(ctxWithTx context.Context) error {
-		experiment, err := s.experimentStorage.GetExperiment(ctxWithTx, req.Id, req.EnvironmentId)
+		// The flag is locked before anything else is read when the update
+		// reads it: a period that can move, a rollout replacement, or a stop
+		// that sets the variation of the bound strategy. A stop that leaves
+		// the flag as it is takes no lock, and neither does an experiment of
+		// a holdout group, which has no flag.
+		if lockFlag {
+			locked, err = s.lockFlag(ctxWithTx, flagID, req.EnvironmentId)
+			if err != nil {
+				return err
+			}
+		}
+		// The row of the experiment is locked before it is read. An update
+		// writes the whole experiment, so one that read it before another
+		// update was committed would write the old values back: the batch
+		// that starts a waiting experiment could undo a stop made at the
+		// same moment. With the lock, the second update reads what the
+		// first one committed.
+		experiment, err := s.experimentStorage.GetExperimentForUpdate(ctxWithTx, req.Id, req.EnvironmentId)
 		if err != nil {
 			return err
+		}
+		if experiment.Kind == proto.Experiment_HOLDOUT {
+			return statusExperimentOwnedByHoldoutGroup.Err()
+		}
+		// A deleted experiment is absent from the flag lock and the caches.
+		// Reject it before a start or a variation stop can change the flag.
+		if experiment.Deleted && requestsFlagWrite(experiment, req) {
+			return statusExperimentNotFound.Err()
+		}
+		// A variation for the bound strategy is only accepted for a running
+		// experiment that has an enrollment. Checked before the status
+		// changes, so a waiting experiment is not stopped.
+		if req.RuleVariationId != nil &&
+			(experiment.Status != proto.Experiment_RUNNING || !domain.HasEnrollment(experiment.Experiment)) {
+			return statusRuleVariationNotAccepted.Err()
+		}
+		// Copied before Update, which can change the period on the same request.
+		// The variation stop judges later experiments from the run that is
+		// locked, and a shallow copy would share that period with the update.
+		var running *domain.Experiment
+		if req.RuleVariationId != nil {
+			running = &domain.Experiment{Experiment: pb.Clone(experiment.Experiment).(*proto.Experiment)}
 		}
 		updated, err := experiment.Update(
 			req.Name,
 			req.Description,
 			req.StartAt,
 			req.StopAt,
-			req.Status,
+			statusToApply(experiment, req),
 			req.Archived,
 		)
 		if err != nil {
 			return err
+		}
+		if err := s.checkExperimentPeriodChange(ctxWithTx, experiment, updated, req.EnvironmentId); err != nil {
+			return err
+		}
+		if err := s.checkScheduleOnPeriodChange(
+			ctxWithTx, req.StartAt != nil && req.StopAt != nil, experiment, updated, req.EnvironmentId,
+		); err != nil {
+			return err
+		}
+		if req.EnrollmentTarget != nil {
+			if err := replaceWaitingRollout(locked, experiment, updated, req.EnrollmentTarget); err != nil {
+				return err
+			}
+		}
+		if experiment.Status == proto.Experiment_WAITING && updated.Status == proto.Experiment_RUNNING {
+			featureEvent, err = s.startOnFlag(ctxWithTx, editor, locked, updated, req.EnvironmentId)
+			if err != nil {
+				return err
+			}
+		}
+		if req.RuleVariationId != nil {
+			featureEvent, err = s.stopOnVariation(
+				ctxWithTx, editor, locked, running, updated, req.RuleVariationId.Value, req.EnvironmentId,
+			)
+			if err != nil {
+				return err
+			}
 		}
 
 		var eventMsg pb.Message
@@ -369,6 +522,7 @@ func (s *experimentService) UpdateExperiment(
 			req.EnvironmentId,
 			updated,
 			experiment,
+			domainevent.WithComment(req.Comment),
 		)
 		if err != nil {
 			return err
@@ -380,6 +534,15 @@ func (s *experimentService) UpdateExperiment(
 		if errors.Is(err, v2es.ErrExperimentNotFound) || errors.Is(err, v2es.ErrExperimentUnexpectedAffectedRows) {
 			return nil, statusExperimentNotFound.Err()
 		}
+		if errors.Is(err, statusExperimentOwnedByHoldoutGroup.Err()) {
+			return nil, statusExperimentOwnedByHoldoutGroup.Err()
+		}
+		if errors.Is(err, statusExperimentPeriodOverlap.Err()) {
+			return nil, statusExperimentPeriodOverlap.Err()
+		}
+		if errors.Is(err, statusScheduleBeforeExperimentStop.Err()) {
+			return nil, statusScheduleBeforeExperimentStop.Err()
+		}
 		s.logger.Error(
 			"Failed to update experiment",
 			log.FieldsFromIncomingContext(ctx).AddFields(
@@ -389,8 +552,17 @@ func (s *experimentService) UpdateExperiment(
 		)
 		return nil, api.NewGRPCStatus(err).Err()
 	}
-	if err := s.publishDomainEvent(ctx, event); err != nil {
-		return nil, err
+	// The experiment event goes out first. A failure still tries the flag
+	// event: both writes are already committed, and the cache is rebuilt
+	// from the storage.
+	publishErr := s.publishDomainEvent(ctx, event)
+	if featureEvent != nil {
+		if err := s.publishDomainEvent(ctx, featureEvent); err != nil && publishErr == nil {
+			publishErr = err
+		}
+	}
+	if publishErr != nil {
+		return nil, publishErr
 	}
 	return &proto.UpdateExperimentResponse{
 		Experiment: experimentPb,
@@ -418,6 +590,17 @@ func validateUpdateExperimentRequest(
 			return err
 		}
 	}
+	if req.EnrollmentTarget != nil && req.Status != nil {
+		return statusEnrollmentAndStatus.Err()
+	}
+	if req.RuleVariationId != nil {
+		if req.Status == nil || req.Status.Status != proto.Experiment_FORCE_STOPPED {
+			return statusRuleVariationStatus.Err()
+		}
+		if req.RuleVariationId.Value == "" {
+			return statusRuleVariationUnknown.Err()
+		}
+	}
 	return nil
 }
 
@@ -437,7 +620,10 @@ func (s *experimentService) DeleteExperiment(
 
 	var experimentPb *domain.Experiment
 	err = s.dbClient.RunInTransactionV2(ctx, func(ctxWithTx context.Context) error {
-		experiment, err := s.experimentStorage.GetExperiment(ctxWithTx, req.Id, req.EnvironmentId)
+		// The row is locked before it is read, as in UpdateExperiment: the
+		// deletion writes the whole row, and must not write back the status
+		// that the experiment had before an update that stopped it.
+		experiment, err := s.experimentStorage.GetExperimentForUpdate(ctxWithTx, req.Id, req.EnvironmentId)
 		if err != nil {
 			s.logger.Error(
 				"Failed to get experiment",
@@ -448,6 +634,9 @@ func (s *experimentService) DeleteExperiment(
 				)...,
 			)
 			return err
+		}
+		if experiment.Kind == proto.Experiment_HOLDOUT {
+			return statusExperimentOwnedByHoldoutGroup.Err()
 		}
 		experimentPb = experiment
 
@@ -467,6 +656,9 @@ func (s *experimentService) DeleteExperiment(
 		return s.experimentStorage.UpdateExperiment(ctxWithTx, experiment, req.EnvironmentId)
 	})
 	if err != nil {
+		if errors.Is(err, statusExperimentOwnedByHoldoutGroup.Err()) {
+			return nil, statusExperimentOwnedByHoldoutGroup.Err()
+		}
 		s.logger.Error(
 			"Failed to delete experiment",
 			log.FieldsFromIncomingContext(ctx).AddFields(

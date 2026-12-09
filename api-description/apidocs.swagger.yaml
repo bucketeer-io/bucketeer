@@ -4968,6 +4968,20 @@ definitions:
         type: string
       name:
         type: string
+  ExperimentKind:
+    type: string
+    enum:
+      - KIND_EXPERIMENT
+      - HOLDOUT
+    default: KIND_EXPERIMENT
+    description: |-
+      Kind tells an experiment created by a user from one that the holdout
+      service owns.
+
+       - KIND_EXPERIMENT: An experiment on a feature flag, created through the experiment API.
+       - HOLDOUT: An internal experiment that measures a holdout group. Its feature_id is
+      the holdout group ID, not a feature flag ID. Only the holdout service
+      writes it.
   FeatureVariationType:
     type: string
     enum:
@@ -5041,6 +5055,41 @@ definitions:
       - HASH
       - SEGMENT
     default: HASH
+  HoldoutGroupScheduledTransitionFailureFailureReason:
+    type: string
+    enum:
+      - INTERNAL
+      - SEGMENT_NOT_FOUND
+      - SEGMENT_UPLOADING
+      - SEGMENT_TOO_LARGE
+      - SERVING_GROUP_EXISTS
+      - PERIOD_OVERLAP
+      - TIMED_OUT
+    default: INTERNAL
+    description: |2-
+       - INTERNAL: An error that is none of the reasons below. The error itself is in the
+      log of the service, not here.
+       - SEGMENT_NOT_FOUND: The segment of a SEGMENT group does not exist.
+       - SEGMENT_UPLOADING: Users are being uploaded to the segment of a SEGMENT group.
+       - SEGMENT_TOO_LARGE: The segment of a SEGMENT group includes more users than a holdout
+      group accepts.
+       - SERVING_GROUP_EXISTS: Another holdout group of the environment is serving.
+       - PERIOD_OVERLAP: The period of the group overlaps the period of another waiting or
+      serving group of the environment.
+       - TIMED_OUT: The request of the transition ended before the transition finished:
+      it timed out or was cancelled.
+  HoldoutGroupScheduledTransitionFailureTransition:
+    type: string
+    enum:
+      - TRANSITION_UNSPECIFIED
+      - START
+      - START_ANALYSIS
+      - STOP
+    default: TRANSITION_UNSPECIFIED
+    description: |2-
+       - START: WAITING to RUNNING at start_at.
+       - START_ANALYSIS: RUNNING to ANALYSIS at start_analysis_at.
+       - STOP: WAITING, RUNNING or ANALYSIS to STOPPED at stop_at.
   ListFlagTriggersResponseFlagTriggerWithUrl:
     type: object
     properties:
@@ -5897,6 +5946,11 @@ definitions:
         type: string
       baseVariationId:
         type: string
+      enrollmentTarget:
+        $ref: '#/definitions/experimentEnrollmentTarget'
+        description: |-
+          The strategy of the flag that enrolls users. Unset creates an experiment
+          that counts every evaluation of the flag version.
     required:
       - featureId
       - startAt
@@ -6645,6 +6699,16 @@ definitions:
         description: if true, the experiment will be archived
       status:
         $ref: '#/definitions/UpdateExperimentRequestUpdatedStatus'
+      enrollmentTarget:
+        $ref: '#/definitions/experimentEnrollmentTarget'
+        description: |-
+          Replaces the audience and the split of a waiting experiment that already
+          has an enrollment. The rule stays the one the experiment has.
+      ruleVariationId:
+        type: string
+        description: |-
+          With the status FORCE_STOPPED: the variation that the bound strategy of
+          the flag serves from the stop on. Unset leaves the flag as it is.
     required:
       - id
   bucketeergatewayUpdateExperimentResponse:
@@ -7191,6 +7255,8 @@ definitions:
       - HOLDOUT_GROUP_STOPPED
       - HOLDOUT_GROUP_ARCHIVED
       - HOLDOUT_GROUP_DELETED
+      - HOLDOUT_GROUP_COVERAGE_ENTRY_DISMISSED
+      - HOLDOUT_GROUP_COVERAGE_ENTRY_RESTORED
     default: UNKNOWN
     title: |-
       - SCHEDULED_FLAG_CHANGE_CREATED: Scheduled Flag Changes (2000-2010)
@@ -7629,6 +7695,36 @@ definitions:
         type: string
       timeseries:
         $ref: '#/definitions/eventcounterTimeseries'
+  experimentEnrollment:
+    type: object
+    properties:
+      ruleId:
+        type: string
+        description: ID of the bound rule. Empty means the default strategy.
+      samplingSeed:
+        type: string
+        description: |-
+          The sampling seed of the flag. It is read from the flag when the
+          experiment starts.
+      rolloutStrategy:
+        $ref: '#/definitions/featureRolloutStrategy'
+        description: The audience and the split the experiment runs with.
+    description: |-
+      Enrollment binds an experiment to one strategy of its flag. The rollout is
+      what the experiment runs with, and it is written onto that strategy when
+      the experiment starts. Whether a user was enrolled is decided from this
+      message, without reading the flag.
+  experimentEnrollmentTarget:
+    type: object
+    properties:
+      ruleId:
+        type: string
+        description: ID of a rule of the flag. Empty selects the default strategy.
+      rolloutStrategy:
+        $ref: '#/definitions/featureRolloutStrategy'
+        description: |-
+          The audience and the split of the experiment. Unset takes the rollout
+          strategy that the bound strategy of the flag has now.
   experimentExperiment:
     type: object
     properties:
@@ -7686,6 +7782,14 @@ definitions:
         items:
           type: object
           $ref: '#/definitions/ExperimentGoalReference'
+      kind:
+        $ref: '#/definitions/ExperimentKind'
+      enrollment:
+        $ref: '#/definitions/experimentEnrollment'
+        description: |-
+          Set when the experiment counts only the users one strategy of the flag
+          enrolled. Unset for an experiment that counts every evaluation of the
+          flag version.
   experimentExperimentStatus:
     type: string
     enum:
@@ -7779,10 +7883,10 @@ definitions:
       percentage:
         type: integer
         format: int32
-        title: Percentage of traffic to include in experiment (0-100)
+        title: Percentage of traffic included in the rollout (0-100)
       defaultVariation:
         type: string
-        title: Variation to serve to users not in experiment
+        title: Variation served to users not included in the rollout
   featureAutoOpsSummary:
     type: object
     properties:
@@ -8041,7 +8145,21 @@ definitions:
         items:
           type: object
           $ref: '#/definitions/featureHoldoutGroupFeature'
-        description: Current targets (removed_at = 0). Populated on read; not a column.
+        description: |-
+          The target flags. Populated on read; not a column. The API and the
+          serving snapshot carry the current targets (removed_at = 0). The list
+          of measured groups carries every target row, removed ones included.
+      lastScheduledTransitionFailure:
+        $ref: '#/definitions/featureHoldoutGroupScheduledTransitionFailure'
+        description: |-
+          The last failed scheduled transition of the group. It is set while the
+          group is still in a status that transition starts from and still has
+          the time the transition failed at, and on a STOPPED group that was
+          stopped without ever starting, where it is the failure of the start.
+          Populated on read by the holdout group RPCs of the web API; not a
+          column of the group. It is never set in the serving snapshot, in the
+          list of measured groups, in what the gateway sends to an SDK, or in the
+          group an audit log entry carries.
     description: |-
       HoldoutGroup is an environment-scoped control group. Membership is fixed at
       creation. Phase 1 stores and manages the group; evaluation does not read it.
@@ -8065,6 +8183,33 @@ definitions:
         type: string
         format: int64
         description: 0 means the flag is still a current target.
+  featureHoldoutGroupScheduledTransitionFailure:
+    type: object
+    properties:
+      transition:
+        $ref: '#/definitions/HoldoutGroupScheduledTransitionFailureTransition'
+      reason:
+        $ref: '#/definitions/HoldoutGroupScheduledTransitionFailureFailureReason'
+        description: Why the last attempt failed.
+      firstFailedAt:
+        type: string
+        format: int64
+        description: |-
+          When the transition first failed for the time it is scheduled at.
+          Unix seconds.
+      lastFailedAt:
+        type: string
+        format: int64
+        description: When the transition last failed. Unix seconds.
+      count:
+        type: integer
+        format: int32
+        description: How many times the transition has failed since first_failed_at.
+    description: |-
+      HoldoutGroupScheduledTransitionFailure tells which scheduled transition of
+      a holdout group failed, when, and why. Only a transition requested in
+      SCHEDULED mode leaves one: the caller of a MANUAL transition gets the
+      error itself.
   featureHoldoutGroupStatus:
     type: string
     enum:
@@ -8163,8 +8308,10 @@ definitions:
       - ERROR_CACHE_NOT_FOUND
     default: TARGET
     description: |2-
-       - HOLDOUT: HOLDOUT is assigned before any flag state is consulted. Older SDKs
-      surface the unknown enum value rather than failing.
+       - HOLDOUT: HOLDOUT is assigned before any flag state is consulted. An SDK that
+      does not know this value does not always pass it through: depending on
+      the SDK and its version it reports HOLDOUT, replaces it with another
+      reason, or fails to decode the whole GetEvaluations response.
   featureRolloutStrategy:
     type: object
     properties:

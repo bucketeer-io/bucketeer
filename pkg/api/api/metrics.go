@@ -189,6 +189,23 @@ var (
 			Name:      "api_linked_events_total",
 			Help:      "Total number of events published to the dedicated linked event topics",
 		}, []string{"topic", "code"})
+	linkedHoldoutEventCounter = prometheus.NewCounterVec(
+		prometheus.CounterOpts{
+			Namespace: "bucketeer",
+			Subsystem: "gateway",
+			Name:      "api_linked_holdout_events_total",
+			Help: "Total number of events the holdout rule of the linked event publisher decided on: " +
+				"evaluation events only that rule published, and goal events it kept off the dedicated topic",
+		}, []string{"type", "code"})
+	linkedEnrollmentEventCounter = prometheus.NewCounterVec(
+		prometheus.CounterOpts{
+			Namespace: "bucketeer",
+			Subsystem: "gateway",
+			Name:      "api_linked_enrollment_events_total",
+			Help: "Total number of events the linked event publisher kept off the dedicated topics " +
+				"for the experiments bound to one strategy of their flag: evaluation events that are " +
+				"not enrolled, and goal events of users outside the audience",
+		}, []string{"type", "code"})
 	metricsQueueDepthGauge = prometheus.NewGauge(
 		prometheus.GaugeOpts{
 			Namespace: "bucketeer",
@@ -222,14 +239,6 @@ var (
 			Name:      "api_holdout_evaluations_total",
 			Help:      "Total number of GetEvaluations requests served while a live holdout group has target features",
 		}, []string{"source_id"})
-	holdoutIncompatibleSDKCounter = prometheus.NewCounterVec(
-		prometheus.CounterOpts{
-			Namespace: "bucketeer",
-			Subsystem: "gateway",
-			Name:      "api_holdout_incompatible_sdk_requests_total",
-			Help: "Total number of GetFeatureFlags requests from an SDK that does not apply holdout groups " +
-				"while a live holdout group has target features",
-		}, []string{"environment_id", "source_id", "sdk_version"})
 	evaluationsCounter = prometheus.NewCounterVec(
 		prometheus.CounterOpts{
 			Namespace: "bucketeer",
@@ -383,12 +392,13 @@ func registerMetrics(r metrics.Registerer) {
 			cacheCounter,
 			eventCounter,
 			linkedEventCounter,
+			linkedHoldoutEventCounter,
+			linkedEnrollmentEventCounter,
 			metricsQueueDepthGauge,
 			metricsWorkerPanicCounter,
 			metricsOverflowCounter,
 			evaluationsCounter,
 			holdoutEvaluationsCounter,
-			holdoutIncompatibleSDKCounter,
 			getFeatureFlagsCounter,
 			getSegmentUsersCounter,
 			requestTotal,

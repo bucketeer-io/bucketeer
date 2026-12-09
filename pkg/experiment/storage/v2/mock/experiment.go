@@ -72,19 +72,34 @@ func (mr *MockExperimentStorageMockRecorder) GetExperiment(ctx, id, environmentI
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetExperiment", reflect.TypeOf((*MockExperimentStorage)(nil).GetExperiment), ctx, id, environmentId)
 }
 
-// GetExperimentSummary mocks base method.
-func (m *MockExperimentStorage) GetExperimentSummary(ctx context.Context, environmentID string) (*v2.ExperimentSummary, error) {
+// GetExperimentForUpdate mocks base method.
+func (m *MockExperimentStorage) GetExperimentForUpdate(ctx context.Context, id, environmentId string) (*domain.Experiment, error) {
 	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "GetExperimentSummary", ctx, environmentID)
+	ret := m.ctrl.Call(m, "GetExperimentForUpdate", ctx, id, environmentId)
+	ret0, _ := ret[0].(*domain.Experiment)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// GetExperimentForUpdate indicates an expected call of GetExperimentForUpdate.
+func (mr *MockExperimentStorageMockRecorder) GetExperimentForUpdate(ctx, id, environmentId any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetExperimentForUpdate", reflect.TypeOf((*MockExperimentStorage)(nil).GetExperimentForUpdate), ctx, id, environmentId)
+}
+
+// GetExperimentSummary mocks base method.
+func (m *MockExperimentStorage) GetExperimentSummary(ctx context.Context, environmentID string, kinds []experiment.Experiment_Kind) (*v2.ExperimentSummary, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "GetExperimentSummary", ctx, environmentID, kinds)
 	ret0, _ := ret[0].(*v2.ExperimentSummary)
 	ret1, _ := ret[1].(error)
 	return ret0, ret1
 }
 
 // GetExperimentSummary indicates an expected call of GetExperimentSummary.
-func (mr *MockExperimentStorageMockRecorder) GetExperimentSummary(ctx, environmentID any) *gomock.Call {
+func (mr *MockExperimentStorageMockRecorder) GetExperimentSummary(ctx, environmentID, kinds any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetExperimentSummary", reflect.TypeOf((*MockExperimentStorage)(nil).GetExperimentSummary), ctx, environmentID)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetExperimentSummary", reflect.TypeOf((*MockExperimentStorage)(nil).GetExperimentSummary), ctx, environmentID, kinds)
 }
 
 // ListExperiments mocks base method.

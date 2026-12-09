@@ -24,6 +24,7 @@ import "google/protobuf/wrappers.proto";
 
 import "proto/experiment/goal.proto";
 import "proto/experiment/experiment.proto";
+import "proto/feature/strategy.proto";
 
 message GetGoalRequest {
   string id = 1 [(google.api.field_behavior) = REQUIRED];
@@ -147,6 +148,9 @@ message ListExperimentsRequest {
   google.protobuf.BoolValue archived = 13;
   repeated Experiment.Status statuses = 14;
   string environment_id = 15 [(google.api.field_behavior) = REQUIRED];
+  // The experiment kinds to return. Empty means no filter. The summary in the
+  // response counts the same kinds.
+  repeated Experiment.Kind kinds = 16;
 }
 
 message ListExperimentsResponse {
@@ -172,6 +176,17 @@ message CreateExperimentRequest {
   string name = 8 [(google.api.field_behavior) = REQUIRED];
   string description = 9;
   string base_variation_id = 10 [(google.api.field_behavior) = REQUIRED];
+  // The strategy of the flag that enrolls users. Unset creates an experiment
+  // that counts every evaluation of the flag version.
+  EnrollmentTarget enrollment_target = 11;
+}
+
+message EnrollmentTarget {
+  // ID of a rule of the flag. Empty selects the default strategy.
+  string rule_id = 1;
+  // The audience and the split of the experiment. Unset takes the rollout
+  // strategy that the bound strategy of the flag has now.
+  bucketeer.feature.RolloutStrategy rollout_strategy = 2;
 }
 
 message CreateExperimentResponse {
@@ -201,6 +216,14 @@ message UpdateExperimentRequest {
         description: "if true, the experiment will be archived"
       }];
   UpdatedStatus status = 14;
+  // The reason for the update. It is recorded in the audit log.
+  string comment = 15;
+  // Replaces the audience and the split of a waiting experiment that already
+  // has an enrollment. The rule stays the one the experiment has.
+  EnrollmentTarget enrollment_target = 16;
+  // With the status FORCE_STOPPED: the variation that the bound strategy of
+  // the flag serves from the stop on. Unset leaves the flag as it is.
+  google.protobuf.StringValue rule_variation_id = 17;
 }
 
 message UpdateExperimentResponse {

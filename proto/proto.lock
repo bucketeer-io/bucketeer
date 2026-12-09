@@ -6373,6 +6373,10 @@
                 "out_type": "SwitchOrganizationResponse",
                 "options": [
                   {
+                    "name": "deprecated",
+                    "value": "true"
+                  },
+                  {
                     "name": "(google.api.http)",
                     "aggregated": [
                       {
@@ -6394,7 +6398,7 @@
                       },
                       {
                         "name": "description",
-                        "value": "Switch to a different organization."
+                        "value": "Deprecated: send the selected organization with each request and call GetMe for it instead. This RPC is removed once no calls are observed."
                       },
                       {
                         "name": "tags",
@@ -6403,6 +6407,10 @@
                       {
                         "name": "operation_id",
                         "value": "web.v1.auth.switch_organization"
+                      },
+                      {
+                        "name": "deprecated",
+                        "value": "true"
                       },
                       {
                         "name": "responses",
@@ -10314,6 +10322,10 @@
               {
                 "name": "HoldoutGroupCacher",
                 "integer": 24
+              },
+              {
+                "name": "HoldoutSegmentSnapshotDeleter",
+                "integer": 25
               }
             ],
             "reserved_ids": [
@@ -19378,6 +19390,14 @@
               {
                 "name": "HOLDOUT_GROUP_DELETED",
                 "integer": 2108
+              },
+              {
+                "name": "HOLDOUT_GROUP_COVERAGE_ENTRY_DISMISSED",
+                "integer": 2109
+              },
+              {
+                "name": "HOLDOUT_GROUP_COVERAGE_ENTRY_RESTORED",
+                "integer": 2110
               }
             ],
             "reserved_ids": [
@@ -23609,6 +23629,41 @@
             ]
           },
           {
+            "name": "HoldoutGroupCoverageEntryDismissedEvent",
+            "fields": [
+              {
+                "id": 1,
+                "name": "id",
+                "type": "string"
+              },
+              {
+                "id": 2,
+                "name": "feature_id",
+                "type": "string"
+              },
+              {
+                "id": 3,
+                "name": "note",
+                "type": "string"
+              }
+            ]
+          },
+          {
+            "name": "HoldoutGroupCoverageEntryRestoredEvent",
+            "fields": [
+              {
+                "id": 1,
+                "name": "id",
+                "type": "string"
+              },
+              {
+                "id": 2,
+                "name": "feature_id",
+                "type": "string"
+              }
+            ]
+          },
+          {
             "name": "ScheduledFlagChangeAppliedNowEvent",
             "fields": [
               {
@@ -26727,6 +26782,18 @@
                 "integer": 3
               }
             ]
+          },
+          {
+            "name": "Experiment.Kind",
+            "enum_fields": [
+              {
+                "name": "KIND_EXPERIMENT"
+              },
+              {
+                "name": "HOLDOUT",
+                "integer": 1
+              }
+            ]
           }
         ],
         "messages": [
@@ -26853,6 +26920,16 @@
                 "name": "goals",
                 "type": "GoalReference",
                 "is_repeated": true
+              },
+              {
+                "id": 22,
+                "name": "kind",
+                "type": "Kind"
+              },
+              {
+                "id": 23,
+                "name": "enrollment",
+                "type": "Enrollment"
               }
             ],
             "reserved_ids": [
@@ -26877,6 +26954,26 @@
             ]
           },
           {
+            "name": "Enrollment",
+            "fields": [
+              {
+                "id": 1,
+                "name": "rule_id",
+                "type": "string"
+              },
+              {
+                "id": 2,
+                "name": "sampling_seed",
+                "type": "string"
+              },
+              {
+                "id": 3,
+                "name": "rollout_strategy",
+                "type": "bucketeer.feature.RolloutStrategy"
+              }
+            ]
+          },
+          {
             "name": "Experiments",
             "fields": [
               {
@@ -26889,6 +26986,9 @@
           }
         ],
         "imports": [
+          {
+            "path": "proto/feature/strategy.proto"
+          },
           {
             "path": "proto/feature/variation.proto"
           }
@@ -27541,6 +27641,12 @@
                     "value": "REQUIRED"
                   }
                 ]
+              },
+              {
+                "id": 16,
+                "name": "kinds",
+                "type": "Experiment.Kind",
+                "is_repeated": true
               }
             ],
             "reserved_ids": [
@@ -27681,11 +27787,31 @@
                     "value": "REQUIRED"
                   }
                 ]
+              },
+              {
+                "id": 11,
+                "name": "enrollment_target",
+                "type": "EnrollmentTarget"
               }
             ],
             "reserved_ids": [
               1,
               2
+            ]
+          },
+          {
+            "name": "EnrollmentTarget",
+            "fields": [
+              {
+                "id": 1,
+                "name": "rule_id",
+                "type": "string"
+              },
+              {
+                "id": 2,
+                "name": "rollout_strategy",
+                "type": "bucketeer.feature.RolloutStrategy"
+              }
             ]
           },
           {
@@ -27763,6 +27889,21 @@
                 "id": 14,
                 "name": "status",
                 "type": "UpdatedStatus"
+              },
+              {
+                "id": 15,
+                "name": "comment",
+                "type": "string"
+              },
+              {
+                "id": 16,
+                "name": "enrollment_target",
+                "type": "EnrollmentTarget"
+              },
+              {
+                "id": 17,
+                "name": "rule_variation_id",
+                "type": "google.protobuf.StringValue"
               }
             ],
             "reserved_ids": [
@@ -29175,6 +29316,9 @@
           },
           {
             "path": "proto/experiment/experiment.proto"
+          },
+          {
+            "path": "proto/feature/strategy.proto"
           }
         ],
         "package": {
@@ -30014,6 +30158,58 @@
             ]
           },
           {
+            "name": "HoldoutGroupScheduledTransitionFailure.Transition",
+            "enum_fields": [
+              {
+                "name": "TRANSITION_UNSPECIFIED"
+              },
+              {
+                "name": "START",
+                "integer": 1
+              },
+              {
+                "name": "START_ANALYSIS",
+                "integer": 2
+              },
+              {
+                "name": "STOP",
+                "integer": 3
+              }
+            ]
+          },
+          {
+            "name": "HoldoutGroupScheduledTransitionFailure.FailureReason",
+            "enum_fields": [
+              {
+                "name": "INTERNAL"
+              },
+              {
+                "name": "SEGMENT_NOT_FOUND",
+                "integer": 1
+              },
+              {
+                "name": "SEGMENT_UPLOADING",
+                "integer": 2
+              },
+              {
+                "name": "SEGMENT_TOO_LARGE",
+                "integer": 3
+              },
+              {
+                "name": "SERVING_GROUP_EXISTS",
+                "integer": 4
+              },
+              {
+                "name": "PERIOD_OVERLAP",
+                "integer": 5
+              },
+              {
+                "name": "TIMED_OUT",
+                "integer": 6
+              }
+            ]
+          },
+          {
             "name": "ListHoldoutGroupsRequest.OrderBy",
             "enum_fields": [
               {
@@ -30215,6 +30411,52 @@
                 "id": 25,
                 "name": "features",
                 "type": "HoldoutGroupFeature",
+                "is_repeated": true
+              },
+              {
+                "id": 26,
+                "name": "last_scheduled_transition_failure",
+                "type": "HoldoutGroupScheduledTransitionFailure"
+              }
+            ]
+          },
+          {
+            "name": "HoldoutGroupScheduledTransitionFailure",
+            "fields": [
+              {
+                "id": 1,
+                "name": "transition",
+                "type": "Transition"
+              },
+              {
+                "id": 2,
+                "name": "reason",
+                "type": "FailureReason"
+              },
+              {
+                "id": 3,
+                "name": "first_failed_at",
+                "type": "int64"
+              },
+              {
+                "id": 4,
+                "name": "last_failed_at",
+                "type": "int64"
+              },
+              {
+                "id": 5,
+                "name": "count",
+                "type": "int32"
+              }
+            ]
+          },
+          {
+            "name": "HoldoutGroups",
+            "fields": [
+              {
+                "id": 1,
+                "name": "holdout_groups",
+                "type": "HoldoutGroup",
                 "is_repeated": true
               }
             ]
@@ -30853,6 +31095,264 @@
                 "type": "HoldoutGroup"
               }
             ]
+          },
+          {
+            "name": "HoldoutGroupCoverageEntry",
+            "fields": [
+              {
+                "id": 1,
+                "name": "feature_id",
+                "type": "string"
+              },
+              {
+                "id": 2,
+                "name": "feature_name",
+                "type": "string"
+              },
+              {
+                "id": 3,
+                "name": "feature_created_at",
+                "type": "int64"
+              },
+              {
+                "id": 4,
+                "name": "feature_enabled",
+                "type": "bool"
+              },
+              {
+                "id": 5,
+                "name": "feature_maintainer",
+                "type": "string"
+              },
+              {
+                "id": 6,
+                "name": "removed_at",
+                "type": "int64"
+              },
+              {
+                "id": 7,
+                "name": "other_holdout_group_id",
+                "type": "string"
+              },
+              {
+                "id": 8,
+                "name": "other_holdout_group_name",
+                "type": "string"
+              },
+              {
+                "id": 9,
+                "name": "dismissal",
+                "type": "HoldoutGroupCoverageDismissal"
+              }
+            ]
+          },
+          {
+            "name": "HoldoutGroupCoverageDismissal",
+            "fields": [
+              {
+                "id": 1,
+                "name": "holdout_group_id",
+                "type": "string"
+              },
+              {
+                "id": 2,
+                "name": "feature_id",
+                "type": "string"
+              },
+              {
+                "id": 3,
+                "name": "environment_id",
+                "type": "string"
+              },
+              {
+                "id": 4,
+                "name": "note",
+                "type": "string"
+              },
+              {
+                "id": 5,
+                "name": "dismissed_by",
+                "type": "string"
+              },
+              {
+                "id": 6,
+                "name": "dismissed_at",
+                "type": "int64"
+              }
+            ]
+          },
+          {
+            "name": "GetHoldoutGroupCoverageReportRequest",
+            "fields": [
+              {
+                "id": 1,
+                "name": "id",
+                "type": "string",
+                "options": [
+                  {
+                    "name": "(google.api.field_behavior)",
+                    "value": "REQUIRED"
+                  }
+                ]
+              },
+              {
+                "id": 2,
+                "name": "environment_id",
+                "type": "string",
+                "options": [
+                  {
+                    "name": "(google.api.field_behavior)",
+                    "value": "REQUIRED"
+                  }
+                ]
+              },
+              {
+                "id": 3,
+                "name": "page_size",
+                "type": "int64"
+              },
+              {
+                "id": 4,
+                "name": "cursor",
+                "type": "string"
+              },
+              {
+                "id": 5,
+                "name": "dismissed",
+                "type": "google.protobuf.BoolValue"
+              }
+            ]
+          },
+          {
+            "name": "GetHoldoutGroupCoverageReportResponse",
+            "fields": [
+              {
+                "id": 1,
+                "name": "period_start_at",
+                "type": "int64"
+              },
+              {
+                "id": 2,
+                "name": "period_end_at",
+                "type": "int64"
+              },
+              {
+                "id": 3,
+                "name": "entries",
+                "type": "HoldoutGroupCoverageEntry",
+                "is_repeated": true
+              },
+              {
+                "id": 4,
+                "name": "cursor",
+                "type": "string"
+              },
+              {
+                "id": 5,
+                "name": "total_count",
+                "type": "int64"
+              }
+            ]
+          },
+          {
+            "name": "DismissHoldoutGroupCoverageEntryRequest",
+            "fields": [
+              {
+                "id": 1,
+                "name": "id",
+                "type": "string",
+                "options": [
+                  {
+                    "name": "(google.api.field_behavior)",
+                    "value": "REQUIRED"
+                  }
+                ]
+              },
+              {
+                "id": 2,
+                "name": "environment_id",
+                "type": "string",
+                "options": [
+                  {
+                    "name": "(google.api.field_behavior)",
+                    "value": "REQUIRED"
+                  }
+                ]
+              },
+              {
+                "id": 3,
+                "name": "feature_id",
+                "type": "string",
+                "options": [
+                  {
+                    "name": "(google.api.field_behavior)",
+                    "value": "REQUIRED"
+                  }
+                ]
+              },
+              {
+                "id": 4,
+                "name": "note",
+                "type": "string",
+                "options": [
+                  {
+                    "name": "(google.api.field_behavior)",
+                    "value": "REQUIRED"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "name": "DismissHoldoutGroupCoverageEntryResponse",
+            "fields": [
+              {
+                "id": 1,
+                "name": "dismissal",
+                "type": "HoldoutGroupCoverageDismissal"
+              }
+            ]
+          },
+          {
+            "name": "RestoreHoldoutGroupCoverageEntryRequest",
+            "fields": [
+              {
+                "id": 1,
+                "name": "id",
+                "type": "string",
+                "options": [
+                  {
+                    "name": "(google.api.field_behavior)",
+                    "value": "REQUIRED"
+                  }
+                ]
+              },
+              {
+                "id": 2,
+                "name": "environment_id",
+                "type": "string",
+                "options": [
+                  {
+                    "name": "(google.api.field_behavior)",
+                    "value": "REQUIRED"
+                  }
+                ]
+              },
+              {
+                "id": 3,
+                "name": "feature_id",
+                "type": "string",
+                "options": [
+                  {
+                    "name": "(google.api.field_behavior)",
+                    "value": "REQUIRED"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "name": "RestoreHoldoutGroupCoverageEntryResponse"
           }
         ],
         "imports": [
@@ -32930,6 +33430,79 @@
                 "id": 1,
                 "name": "results",
                 "type": "BulkCloneFeatureResult",
+                "is_repeated": true
+              }
+            ]
+          },
+          {
+            "name": "ListFeatureEnvironmentsRequest",
+            "fields": [
+              {
+                "id": 1,
+                "name": "id",
+                "type": "string",
+                "options": [
+                  {
+                    "name": "(google.api.field_behavior)",
+                    "value": "REQUIRED"
+                  }
+                ]
+              },
+              {
+                "id": 2,
+                "name": "environment_id",
+                "type": "string",
+                "options": [
+                  {
+                    "name": "(google.api.field_behavior)",
+                    "value": "REQUIRED"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "name": "FeatureEnvironment",
+            "fields": [
+              {
+                "id": 1,
+                "name": "environment_id",
+                "type": "string"
+              },
+              {
+                "id": 2,
+                "name": "environment_name",
+                "type": "string"
+              },
+              {
+                "id": 3,
+                "name": "environment_url_code",
+                "type": "string"
+              },
+              {
+                "id": 4,
+                "name": "project_id",
+                "type": "string"
+              },
+              {
+                "id": 5,
+                "name": "enabled",
+                "type": "bool"
+              },
+              {
+                "id": 6,
+                "name": "archived",
+                "type": "bool"
+              }
+            ]
+          },
+          {
+            "name": "ListFeatureEnvironmentsResponse",
+            "fields": [
+              {
+                "id": 1,
+                "name": "environments",
+                "type": "FeatureEnvironment",
                 "is_repeated": true
               }
             ]
@@ -36021,6 +36594,178 @@
                 ]
               },
               {
+                "name": "ListFeatureEnvironments",
+                "in_type": "ListFeatureEnvironmentsRequest",
+                "out_type": "ListFeatureEnvironmentsResponse",
+                "options": [
+                  {
+                    "name": "(google.api.http)",
+                    "aggregated": [
+                      {
+                        "name": "get",
+                        "value": "/v1/feature/environments"
+                      }
+                    ]
+                  },
+                  {
+                    "name": "(grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation)",
+                    "aggregated": [
+                      {
+                        "name": "summary",
+                        "value": "List Feature Flag Environments"
+                      },
+                      {
+                        "name": "description",
+                        "value": "List the environments in the same project where the feature flag exists and the caller has access. To call this API, you need at least a VIEWER role in the specified environment."
+                      },
+                      {
+                        "name": "tags",
+                        "value": "Feature"
+                      },
+                      {
+                        "name": "operation_id",
+                        "value": "web.v1.feature.environments.list"
+                      },
+                      {
+                        "name": "responses",
+                        "aggregated": [
+                          {
+                            "name": "key",
+                            "value": "400"
+                          },
+                          {
+                            "name": "value",
+                            "aggregated": [
+                              {
+                                "name": "description",
+                                "value": "Returned for bad requests that may have failed validation."
+                              },
+                              {
+                                "name": "schema",
+                                "aggregated": [
+                                  {
+                                    "name": "json_schema",
+                                    "aggregated": [
+                                      {
+                                        "name": "ref",
+                                        "value": ".google.rpc.Status"
+                                      }
+                                    ]
+                                  }
+                                ]
+                              },
+                              {
+                                "name": "examples",
+                                "aggregated": [
+                                  {
+                                    "name": "key",
+                                    "value": "application/json"
+                                  },
+                                  {
+                                    "name": "value",
+                                    "value": "{\"code\":3,\"message\":\"invalid arguments error\",\"details\":[]}"
+                                  }
+                                ]
+                              }
+                            ]
+                          }
+                        ]
+                      },
+                      {
+                        "name": "responses",
+                        "aggregated": [
+                          {
+                            "name": "key",
+                            "value": "401"
+                          },
+                          {
+                            "name": "value",
+                            "aggregated": [
+                              {
+                                "name": "description",
+                                "value": "Request could not be authenticated (authentication required)."
+                              },
+                              {
+                                "name": "schema",
+                                "aggregated": [
+                                  {
+                                    "name": "json_schema",
+                                    "aggregated": [
+                                      {
+                                        "name": "ref",
+                                        "value": ".google.rpc.Status"
+                                      }
+                                    ]
+                                  }
+                                ]
+                              },
+                              {
+                                "name": "examples",
+                                "aggregated": [
+                                  {
+                                    "name": "key",
+                                    "value": "application/json"
+                                  },
+                                  {
+                                    "name": "value",
+                                    "value": "{\"code\":16,\"message\":\"not authenticated\",\"details\":[]}"
+                                  }
+                                ]
+                              }
+                            ]
+                          }
+                        ]
+                      },
+                      {
+                        "name": "responses",
+                        "aggregated": [
+                          {
+                            "name": "key",
+                            "value": "403"
+                          },
+                          {
+                            "name": "value",
+                            "aggregated": [
+                              {
+                                "name": "description",
+                                "value": "Request does not have permission to access the resource."
+                              },
+                              {
+                                "name": "schema",
+                                "aggregated": [
+                                  {
+                                    "name": "json_schema",
+                                    "aggregated": [
+                                      {
+                                        "name": "ref",
+                                        "value": ".google.rpc.Status"
+                                      }
+                                    ]
+                                  }
+                                ]
+                              },
+                              {
+                                "name": "examples",
+                                "aggregated": [
+                                  {
+                                    "name": "key",
+                                    "value": "application/json"
+                                  },
+                                  {
+                                    "name": "value",
+                                    "value": "{\"code\":7,\"message\":\"not authorized\",\"details\":[]}"
+                                  }
+                                ]
+                              }
+                            ]
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
                 "name": "CreateSegment",
                 "in_type": "CreateSegmentRequest",
                 "out_type": "CreateSegmentResponse",
@@ -38602,6 +39347,125 @@
                       {
                         "name": "operation_id",
                         "value": "web.v1.holdout_group.remove_features"
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "name": "GetHoldoutGroupCoverageReport",
+                "in_type": "GetHoldoutGroupCoverageReportRequest",
+                "out_type": "GetHoldoutGroupCoverageReportResponse",
+                "options": [
+                  {
+                    "name": "(google.api.http)",
+                    "aggregated": [
+                      {
+                        "name": "get",
+                        "value": "/v1/holdout_group/coverage_report"
+                      }
+                    ]
+                  },
+                  {
+                    "name": "(grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation)",
+                    "aggregated": [
+                      {
+                        "name": "summary",
+                        "value": "Get Holdout Group Coverage Report"
+                      },
+                      {
+                        "name": "description",
+                        "value": "List the flags created during the period of a holdout group that are not targets of the group. Requires Environment Viewer."
+                      },
+                      {
+                        "name": "tags",
+                        "value": "Holdout Group"
+                      },
+                      {
+                        "name": "operation_id",
+                        "value": "web.v1.holdout_group.coverage_report.get"
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "name": "DismissHoldoutGroupCoverageEntry",
+                "in_type": "DismissHoldoutGroupCoverageEntryRequest",
+                "out_type": "DismissHoldoutGroupCoverageEntryResponse",
+                "options": [
+                  {
+                    "name": "(google.api.http)",
+                    "aggregated": [
+                      {
+                        "name": "post",
+                        "value": "/v1/holdout_group/coverage_report/dismiss"
+                      },
+                      {
+                        "name": "body",
+                        "value": "*"
+                      }
+                    ]
+                  },
+                  {
+                    "name": "(grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation)",
+                    "aggregated": [
+                      {
+                        "name": "summary",
+                        "value": "Dismiss Holdout Group Coverage Entry"
+                      },
+                      {
+                        "name": "description",
+                        "value": "Dismiss an entry of the coverage report of a holdout group with a note. Requires Organization Admin."
+                      },
+                      {
+                        "name": "tags",
+                        "value": "Holdout Group"
+                      },
+                      {
+                        "name": "operation_id",
+                        "value": "web.v1.holdout_group.coverage_report.dismiss"
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "name": "RestoreHoldoutGroupCoverageEntry",
+                "in_type": "RestoreHoldoutGroupCoverageEntryRequest",
+                "out_type": "RestoreHoldoutGroupCoverageEntryResponse",
+                "options": [
+                  {
+                    "name": "(google.api.http)",
+                    "aggregated": [
+                      {
+                        "name": "post",
+                        "value": "/v1/holdout_group/coverage_report/restore"
+                      },
+                      {
+                        "name": "body",
+                        "value": "*"
+                      }
+                    ]
+                  },
+                  {
+                    "name": "(grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation)",
+                    "aggregated": [
+                      {
+                        "name": "summary",
+                        "value": "Restore Holdout Group Coverage Entry"
+                      },
+                      {
+                        "name": "description",
+                        "value": "Undo the dismissal of an entry of the coverage report of a holdout group. Requires Organization Admin."
+                      },
+                      {
+                        "name": "tags",
+                        "value": "Holdout Group"
+                      },
+                      {
+                        "name": "operation_id",
+                        "value": "web.v1.holdout_group.coverage_report.restore"
                       }
                     ]
                   }
@@ -42158,6 +43022,11 @@
                     "value": "REQUIRED"
                   }
                 ]
+              },
+              {
+                "id": 11,
+                "name": "enrollment_target",
+                "type": "experiment.EnrollmentTarget"
               }
             ]
           },
@@ -42225,6 +43094,16 @@
                 "id": 7,
                 "name": "status",
                 "type": "experiment.UpdateExperimentRequest.UpdatedStatus"
+              },
+              {
+                "id": 8,
+                "name": "enrollment_target",
+                "type": "experiment.EnrollmentTarget"
+              },
+              {
+                "id": 9,
+                "name": "rule_variation_id",
+                "type": "google.protobuf.StringValue"
               }
             ]
           },

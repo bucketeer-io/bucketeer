@@ -17,6 +17,7 @@ syntax = "proto3";
 package bucketeer.experiment;
 option go_package = "github.com/bucketeer-io/bucketeer/v2/proto/experiment";
 
+import "proto/feature/strategy.proto";
 import "proto/feature/variation.proto";
 
 message Experiment {
@@ -29,6 +30,16 @@ message Experiment {
     RUNNING = 1;
     STOPPED = 2;
     FORCE_STOPPED = 3;
+  }
+  // Kind tells an experiment created by a user from one that the holdout
+  // service owns.
+  enum Kind {
+    // An experiment on a feature flag, created through the experiment API.
+    KIND_EXPERIMENT = 0;
+    // An internal experiment that measures a holdout group. Its feature_id is
+    // the holdout group ID, not a feature flag ID. Only the holdout service
+    // writes it.
+    HOLDOUT = 1;
   }
   string id = 1;
   string goal_id = 2 [deprecated = true];
@@ -51,6 +62,25 @@ message Experiment {
   string maintainer = 19;
   bool archived = 20;
   repeated GoalReference goals = 21;
+  Kind kind = 22;
+  // Set when the experiment counts only the users one strategy of the flag
+  // enrolled. Unset for an experiment that counts every evaluation of the
+  // flag version.
+  Enrollment enrollment = 23;
+}
+
+// Enrollment binds an experiment to one strategy of its flag. The rollout is
+// what the experiment runs with, and it is written onto that strategy when
+// the experiment starts. Whether a user was enrolled is decided from this
+// message, without reading the flag.
+message Enrollment {
+  // ID of the bound rule. Empty means the default strategy.
+  string rule_id = 1;
+  // The sampling seed of the flag. It is read from the flag when the
+  // experiment starts.
+  string sampling_seed = 2;
+  // The audience and the split the experiment runs with.
+  bucketeer.feature.RolloutStrategy rollout_strategy = 3;
 }
 
 message Experiments {

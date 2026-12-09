@@ -67,6 +67,11 @@ func (s *grpcGatewayService) GetExperiment(
 		)
 		return nil, ErrInternal
 	}
+	// An experiment whose kind is HOLDOUT is internal to a holdout group.
+	// The public API does not expose it.
+	if resp.Experiment.GetKind() == experimentproto.Experiment_HOLDOUT {
+		return nil, ErrNotFound
+	}
 	return &gwproto.GetExperimentResponse{
 		Experiment: resp.Experiment,
 	}, nil
@@ -106,6 +111,11 @@ func (s *grpcGatewayService) ListExperiments(
 		SearchKeyword:  req.SearchKeyword,
 		Archived:       req.Archived,
 		Statuses:       req.Statuses,
+		// An experiment whose kind is HOLDOUT is internal to a holdout group.
+		// The public API does not expose it.
+		Kinds: []experimentproto.Experiment_Kind{
+			experimentproto.Experiment_KIND_EXPERIMENT,
+		},
 	})
 	if err != nil {
 		s.logger.Error("Failed to list experiments",
@@ -160,6 +170,8 @@ func (s *grpcGatewayService) CreateExperiment(
 		StartAt:         req.StartAt,
 		StopAt:          req.StopAt,
 		BaseVariationId: req.BaseVariationId,
+		// Unset creates an experiment that counts every evaluation of the flag version.
+		EnrollmentTarget: req.EnrollmentTarget,
 	})
 	if err != nil {
 		s.logger.Error("Failed to create experiment",
@@ -204,14 +216,16 @@ func (s *grpcGatewayService) UpdateExperiment(
 	headerMetaData := publicAPIEditorMetadata(envAPIKey)
 	ctx = metadata.NewOutgoingContext(ctx, headerMetaData)
 	_, err = s.experimentClient.UpdateExperiment(ctx, &experimentproto.UpdateExperimentRequest{
-		EnvironmentId: envAPIKey.Environment.Id,
-		Id:            req.Id,
-		Name:          req.Name,
-		Description:   req.Description,
-		StartAt:       req.StartAt,
-		StopAt:        req.StopAt,
-		Archived:      req.Archived,
-		Status:        req.Status,
+		EnvironmentId:    envAPIKey.Environment.Id,
+		Id:               req.Id,
+		Name:             req.Name,
+		Description:      req.Description,
+		StartAt:          req.StartAt,
+		StopAt:           req.StopAt,
+		Archived:         req.Archived,
+		Status:           req.Status,
+		EnrollmentTarget: req.EnrollmentTarget,
+		RuleVariationId:  req.RuleVariationId,
 	})
 	if err != nil {
 		s.logger.Error("Failed to update experiment",

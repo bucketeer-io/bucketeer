@@ -52,9 +52,12 @@ func TestGrpcGetEvaluationsNoHoldoutSecondPollIsEmpty(t *testing.T) {
 	featureID := newFeatureID(t, uuid)
 	createFeatureWithTag(t, tag, featureID)
 
-	first := grpcGetEvaluationsByEvaluatedAt(t, tag, userID, "", 0, false)
-	require.NotNil(t, first.Evaluations)
-	require.True(t, contains(first.Evaluations.Evaluations, featureID))
+	firstReq := evaluationsByEvaluatedAtRequest(tag, userID, "", 0, false)
+	first := requireGatewayEvaluationsResponse(t, firstReq, func(res *gatewayproto.GetEvaluationsResponse) bool {
+		return res.Evaluations != nil &&
+			contains(res.Evaluations.Evaluations, featureID) &&
+			res.Evaluations.ForceUpdate
+	}, "first GetEvaluations should be a full update containing %s", featureID)
 	assert.True(t, first.Evaluations.ForceUpdate, "a client without an ID gets a full update")
 	assert.NotEmpty(t, first.UserEvaluationsId)
 	assertNoHoldoutReason(t, first.Evaluations.Evaluations)
@@ -83,10 +86,9 @@ func TestGetEvaluationsNoHoldoutSecondPollIsEmpty(t *testing.T) {
 		"user":                      map[string]interface{}{"id": userID},
 		"user_evaluation_condition": map[string]interface{}{},
 	}
-	first := util.GetEvaluationsRaw(t, body, *gatewayAddr, *apiKeyPath)
-	require.NotNil(t, first.Evaluations)
-	require.True(t, contains(first.Evaluations.Evaluations, featureID))
-	assert.True(t, first.Evaluations.ForceUpdate)
+	first := requireRESTEvaluationsRaw(t, body, func(e *featureproto.UserEvaluations) bool {
+		return contains(e.Evaluations, featureID) && e.ForceUpdate
+	}, "REST first GetEvaluations should be a full update containing %s", featureID)
 	assertNoHoldoutReason(t, first.Evaluations.Evaluations)
 
 	body["user_evaluations_id"] = first.UserEvaluationsID
@@ -114,7 +116,7 @@ func TestGrpcGetFeatureFlagsNoHoldoutSecondPollIsEmpty(t *testing.T) {
 	require.Eventually(t, func() bool {
 		first = grpcGetFeatureFlags(t, tag, "", 0)
 		return findFeatureByID(t, featureID, first.Features)
-	}, 30*time.Second, 2*time.Second, "tagged feature should be visible")
+	}, gatewayCachePropagationTimeout, 2*time.Second, "tagged feature should be visible")
 	assert.True(t, first.ForceUpdate)
 	assert.NotEmpty(t, first.FeatureFlagsId)
 

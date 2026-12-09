@@ -274,6 +274,13 @@ func validateGetFeatureRequest(req *featureproto.GetFeatureRequest) error {
 	return nil
 }
 
+func validateListFeatureEnvironmentsRequest(req *featureproto.ListFeatureEnvironmentsRequest) error {
+	if req.Id == "" {
+		return statusMissingID.Err()
+	}
+	return nil
+}
+
 func validateGetFeaturesRequest(req *featureproto.GetFeaturesRequest) error {
 	if len(req.Ids) == 0 {
 		return statusMissingIDs.Err()
@@ -325,20 +332,6 @@ func validateBulkCloneFeatureRequest(req *featureproto.BulkCloneFeatureRequest) 
 			return statusDuplicateTargetEnvironments.Err()
 		}
 		seen[targetEnvID] = struct{}{}
-	}
-	return nil
-}
-
-func (s *FeatureService) validateFeatureStatus(
-	ctx context.Context,
-	id, environmentId string,
-) error {
-	runningExperimentExists, err := s.existsRunningExperiment(ctx, id, environmentId)
-	if err != nil {
-		return api.NewGRPCStatus(err).Err()
-	}
-	if runningExperimentExists {
-		return statusWaitingOrRunningExperimentExists.Err()
 	}
 	return nil
 }

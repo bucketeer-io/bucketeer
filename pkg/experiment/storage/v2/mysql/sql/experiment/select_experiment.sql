@@ -18,6 +18,8 @@ SELECT
     ex.base_variation_id,
     ex.maintainer,
     ex.status,
+    ex.kind,
+    ex.enrollment,
     (
         SELECT
             JSON_ARRAYAGG(JSON_OBJECT('id', goal.id, 'name', goal.name))

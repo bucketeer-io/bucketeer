@@ -55,12 +55,22 @@ type ExperimentStorage interface {
 	CreateExperiment(ctx context.Context, e *domain.Experiment, environmentId string) error
 	UpdateExperiment(ctx context.Context, e *domain.Experiment, environmentId string) error
 	GetExperiment(ctx context.Context, id, environmentId string) (*domain.Experiment, error)
+	// GetExperimentForUpdate locks the experiment row, then reads it, so that
+	// the writers of an experiment serialize on it: the second one reads what
+	// the first one committed, and not what was there before. Call it in a
+	// transaction, before any read that does not lock.
+	GetExperimentForUpdate(ctx context.Context, id, environmentId string) (*domain.Experiment, error)
 	ListExperiments(
 		ctx context.Context,
 		params ListExperimentsParams,
 	) ([]*proto.Experiment, int, int64, error)
 	// GetExperimentSummary returns the total count of experiments by status.
-	GetExperimentSummary(ctx context.Context, environmentID string) (*ExperimentSummary, error)
+	// It counts only the given kinds; empty kinds means every kind.
+	GetExperimentSummary(
+		ctx context.Context,
+		environmentID string,
+		kinds []proto.Experiment_Kind,
+	) (*ExperimentSummary, error)
 }
 
 type ListExperimentsParams struct {
@@ -72,6 +82,8 @@ type ListExperimentsParams struct {
 	StopAt         int64
 	Maintainer     string
 	Statuses       []proto.Experiment_Status
+	// Kinds filters by experiment kind. Empty means every kind.
+	Kinds          []proto.Experiment_Kind
 	SearchKeyword  string
 	OrderBy        proto.ListExperimentsRequest_OrderBy
 	OrderDirection proto.ListExperimentsRequest_OrderDirection

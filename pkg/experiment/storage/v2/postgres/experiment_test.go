@@ -187,6 +187,89 @@ func TestGetExperiment(t *testing.T) {
 	}
 }
 
+func TestGetExperimentForUpdate(t *testing.T) {
+	t.Parallel()
+	errQuery := errors.New("query failed")
+	// expectLock expects the row of the experiment to be locked, and
+	// returns the call for a test to order the read after it.
+	expectLock := func(c *gomock.Controller, s *experimentStorage, scanErr error) *gomock.Call {
+		row := mock.NewMockRow(c)
+		row.EXPECT().Scan(gomock.Any()).Return(scanErr)
+		return s.qe.(*mock.MockQueryExecer).EXPECT().QueryRowContext(
+			gomock.Any(), lockExperimentSQL, "id-0", "ns0",
+		).Return(row)
+	}
+	expectRead := func(c *gomock.Controller, s *experimentStorage, scanErr error) *gomock.Call {
+		row := mock.NewMockRow(c)
+		row.EXPECT().Scan(gomock.Any()).Return(scanErr)
+		return s.qe.(*mock.MockQueryExecer).EXPECT().QueryRowContext(
+			gomock.Any(), selectExperimentSQL, "id-0", "ns0",
+		).Return(row)
+	}
+
+	patterns := []struct {
+		desc string
+		// setup holds every query: the mock rejects a query it does not
+		// expect. A case without a read asserts that the experiment is not
+		// read when its row is not locked.
+		setup       func(*gomock.Controller, *experimentStorage)
+		expectedErr error
+	}{
+		{
+			desc: "err: no row to lock, the experiment is not read",
+			setup: func(c *gomock.Controller, s *experimentStorage) {
+				expectLock(c, s, postgres.ErrNoRows)
+			},
+			expectedErr: v2es.ErrExperimentNotFound,
+		},
+		{
+			desc: "err: the lock fails, the experiment is not read",
+			setup: func(c *gomock.Controller, s *experimentStorage) {
+				expectLock(c, s, errQuery)
+			},
+			expectedErr: errQuery,
+		},
+		{
+			desc: "err: the read fails under the lock",
+			setup: func(c *gomock.Controller, s *experimentStorage) {
+				gomock.InOrder(expectLock(c, s, nil), expectRead(c, s, errQuery))
+			},
+			expectedErr: errQuery,
+		},
+		{
+			desc: "success: the row is locked, then read",
+			setup: func(c *gomock.Controller, s *experimentStorage) {
+				gomock.InOrder(expectLock(c, s, nil), expectRead(c, s, nil))
+			},
+			expectedErr: nil,
+		},
+	}
+	for _, p := range patterns {
+		t.Run(p.desc, func(t *testing.T) {
+			t.Parallel()
+			mockController := gomock.NewController(t)
+			storage := newExperimentStorageWithMock(t, mockController)
+			p.setup(mockController, storage)
+			experiment, err := storage.GetExperimentForUpdate(context.Background(), "id-0", "ns0")
+			assert.Equal(t, p.expectedErr, err)
+			if p.expectedErr != nil {
+				assert.Nil(t, experiment)
+				return
+			}
+			assert.NotNil(t, experiment)
+		})
+	}
+}
+
+// The lock is a locking read of the row of the experiment and of nothing
+// else.
+func TestLockExperimentSQL(t *testing.T) {
+	t.Parallel()
+	assert.Contains(t, lockExperimentSQL, "FOR UPDATE")
+	assert.Contains(t, lockExperimentSQL, "experiment")
+	assert.NotContains(t, lockExperimentSQL, "goal")
+}
+
 func TestListExperiments(t *testing.T) {
 	t.Parallel()
 	mockController := gomock.NewController(t)
@@ -304,7 +387,7 @@ func TestCountExperimentByStatus(t *testing.T) {
 			if p.setup != nil {
 				p.setup(storage)
 			}
-			summary, err := storage.GetExperimentSummary(context.Background(), "ns0")
+			summary, err := storage.GetExperimentSummary(context.Background(), "ns0", nil)
 			assert.Equal(t, p.expectedErr, err)
 			assert.Equal(t, p.expected, summary)
 		})
