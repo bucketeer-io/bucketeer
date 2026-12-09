@@ -16,6 +16,7 @@ package api
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 
@@ -32,6 +33,7 @@ import (
 	storagemock "github.com/bucketeer-io/bucketeer/v2/pkg/experiment/storage/v2/mock"
 	featuredomain "github.com/bucketeer-io/bucketeer/v2/pkg/feature/domain"
 	featurestoragemock "github.com/bucketeer-io/bucketeer/v2/pkg/feature/storage/v2/mock"
+	"github.com/bucketeer-io/bucketeer/v2/pkg/pubsub/publisher"
 	publishermock "github.com/bucketeer-io/bucketeer/v2/pkg/pubsub/publisher/mock"
 	dbmock "github.com/bucketeer-io/bucketeer/v2/pkg/storage/v2/database/mock"
 	eventproto "github.com/bucketeer-io/bucketeer/v2/proto/event/domain"
@@ -828,5 +830,82 @@ func TestUpdateExperimentRejectsAVariationUnlessTheExperimentIsRunning(t *testin
 			RuleVariationId: wrapperspb.String("variation-a-id"),
 		})
 		assert.Equal(t, statusRuleVariationNotAccepted.Err(), err)
+	}
+}
+
+// A stop that sets a variation publishes the experiment event and then the
+// flag event. The flag event is still published when the experiment event
+// fails, and a failure of either event is returned.
+func TestUpdateExperimentPublishesBothEventsWhenOneFails(t *testing.T) {
+	t.Parallel()
+	patterns := []struct {
+		desc      string
+		failFirst bool
+	}{
+		{desc: "the experiment event fails and the flag event is still published", failFirst: true},
+		{desc: "the flag event fails", failFirst: false},
+	}
+	for _, p := range patterns {
+		t.Run(p.desc, func(t *testing.T) {
+			t.Parallel()
+			service := createExperimentService(gomock.NewController(t), nil, nil, nil)
+			feature := &featuredomain.Feature{Feature: experimentFlagWithFixedRule()}
+			current := &domain.Experiment{Experiment: &experimentproto.Experiment{
+				Id:              "id-1",
+				Name:            "launch",
+				FeatureId:       "fid",
+				FeatureVersion:  4,
+				Status:          experimentproto.Experiment_RUNNING,
+				BaseVariationId: "variation-a-id",
+				Enrollment:      &experimentproto.Enrollment{RuleId: experimentFlagRuleID},
+			}}
+			service.experimentStorage.(*storagemock.MockExperimentStorage).EXPECT().GetExperiment(
+				gomock.Any(), "id-1", "ns0",
+			).Return(current, nil)
+			service.dbClient.(*dbmock.MockClient).EXPECT().RunInTransactionV2(
+				gomock.Any(), gomock.Any(),
+			).DoAndReturn(func(ctx context.Context, fn func(ctx context.Context) error) error {
+				return fn(ctx)
+			})
+			service.featureStorage.(*featurestoragemock.MockFeatureStorage).EXPECT().GetFeatureForUpdate(
+				gomock.Any(), "fid", "ns0",
+			).Return(feature, nil)
+			service.experimentStorage.(*storagemock.MockExperimentStorage).EXPECT().GetExperimentForUpdate(
+				gomock.Any(), "id-1", "ns0",
+			).Return(current, nil)
+			service.experimentStorage.(*storagemock.MockExperimentStorage).EXPECT().ListExperiments(
+				gomock.Any(), gomock.Any(),
+			).Return([]*experimentproto.Experiment{}, 0, int64(0), nil)
+			service.featureStorage.(*featurestoragemock.MockFeatureStorage).EXPECT().UpdateFeature(
+				gomock.Any(), gomock.Any(), "ns0",
+			).Return(nil)
+			service.experimentStorage.(*storagemock.MockExperimentStorage).EXPECT().UpdateExperiment(
+				gomock.Any(), gomock.Any(), "ns0",
+			).Return(nil)
+			var published []eventproto.Event_Type
+			service.publisher.(*publishermock.MockPublisher).EXPECT().Publish(
+				gomock.Any(), gomock.Any(),
+			).DoAndReturn(func(_ context.Context, msg publisher.Message) error {
+				published = append(published, msg.(*eventproto.Event).Type)
+				if p.failFirst == (len(published) == 1) {
+					return errors.New("publish failed")
+				}
+				return nil
+			}).Times(2)
+
+			_, err := service.UpdateExperiment(createContextWithToken(), &experimentproto.UpdateExperimentRequest{
+				Id:            "id-1",
+				EnvironmentId: "ns0",
+				Status: &experimentproto.UpdateExperimentRequest_UpdatedStatus{
+					Status: experimentproto.Experiment_FORCE_STOPPED,
+				},
+				RuleVariationId: wrapperspb.String("variation-b-id"),
+			})
+			assert.Equal(t, codes.Internal, status.Code(err))
+			assert.Equal(t, []eventproto.Event_Type{
+				eventproto.Event_EXPERIMENT_UPDATED,
+				eventproto.Event_FEATURE_UPDATED,
+			}, published)
+		})
 	}
 }
