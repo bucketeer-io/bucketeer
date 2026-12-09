@@ -54,9 +54,15 @@ type Caller struct {
 }
 
 // HasFullAccess reports whether the caller skips the permission checks: a
-// service identity that is not relaying a public API request.
+// service identity that is not acting for an API key.
 func (c Caller) HasFullAccess() bool {
-	return c.Service != "" && c.PublicAPI == nil
+	return c.Service != "" && !c.keyed()
+}
+
+// keyed reports whether the request is made for an API key: relayed by the
+// public API gateway, or carrying the key itself.
+func (c Caller) keyed() bool {
+	return c.PublicAPI != nil || c.Key != nil
 }
 
 // Relayed returns the API key's maintainer as the caller when the public API

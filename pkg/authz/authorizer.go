@@ -139,7 +139,7 @@ func (a *Authorizer) Authorize(
 	if caller.Email == "" && caller.Service == "" {
 		return nil, ErrUnauthenticated
 	}
-	if caller.PublicAPI != nil {
+	if caller.keyed() {
 		if err := admitRelayed(caller, rule); err != nil {
 			return nil, err
 		}
@@ -153,7 +153,7 @@ func (a *Authorizer) Authorize(
 		accounts:             &accountCache{accountLoader: a.accounts},
 	}
 	var admin *Account
-	if !hasFullAccess && caller.PublicAPI == nil {
+	if !hasFullAccess && !caller.keyed() {
 		var err error
 		if admin, err = access.accounts.systemAdmin(ctx, caller.Email); err != nil {
 			return nil, err
