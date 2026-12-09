@@ -219,4 +219,93 @@ func TestStreamPullerCreatesGroupsAtTail(t *testing.T) {
 	assert.ErrorIs(t, err, context.Canceled)
 }
 
+// If Redis loses its data (for example it restarts empty), the consumer group
+// is gone. The puller must recreate it and deliver what was published since,
+// instead of retrying the failing read forever.
+func TestStreamPullerRecreatesGroupAfterRedisDataLoss(t *testing.T) {
+	t.Parallel()
+	mr, client := newTestRedis(t)
+	// Fixed clock so the restarted stream's entry IDs are deterministic.
+	now := time.Now()
+	mr.SetTime(now)
+	pub := NewStreamPublisher(client, pullerTestTopic, WithStreamPublisherPartitionCount(1))
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	received, _ := startPuller(ctx, t, client, pullerTestGroup)
+	require.NoError(t, pub.Publish(ctx, testEvent("before")))
+	assert.Equal(t, []string{"before"}, collect(t, received, 1))
+
+	mr.FlushAll()
+	mr.SetTime(now.Add(time.Second))
+	// Published while the group does not exist.
+	require.NoError(t, pub.Publish(ctx, testEvent("during")))
+	assert.Equal(t, []string{"during"}, collect(t, received, 1))
+
+	require.NoError(t, pub.Publish(ctx, testEvent("after")))
+	assert.Equal(t, []string{"after"}, collect(t, received, 1))
+	assertQuiet(t, received)
+}
+
+// If only the group is lost and the stream keeps its entries (for example a
+// failover to a node without the group), the recreated group resumes after the
+// last entry read: nothing published meanwhile is lost and nothing is replayed.
+func TestStreamPullerRecreatedGroupResumesAfterLastRead(t *testing.T) {
+	t.Parallel()
+	_, client := newTestRedis(t)
+	pub := NewStreamPublisher(client, pullerTestTopic, WithStreamPublisherPartitionCount(1))
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	received, _ := startPuller(ctx, t, client, pullerTestGroup)
+	require.NoError(t, pub.Publish(ctx, testEvent("old-0")))
+	require.NoError(t, pub.Publish(ctx, testEvent("old-1")))
+	assert.ElementsMatch(t, []string{"old-0", "old-1"}, collect(t, received, 2))
+
+	require.NoError(t, client.XGroupDestroy(ctx, testStreamKey(pullerTestTopic, 0), pullerTestGroup))
+	require.NoError(t, pub.Publish(ctx, testEvent("during")))
+
+	assert.Equal(t, []string{"during"}, collect(t, received, 1))
+	assertQuiet(t, received)
+}
+
+// redisError mimics an error reply from the Redis server.
+type redisError string
+
+func (e redisError) Error() string { return string(e) }
+func (redisError) RedisError()     {}
+
+// A NOGROUP read before anything was read recreates the group at the tail,
+// like a new group.
+func TestStreamPullerRecreatesGroupOnNoGroup(t *testing.T) {
+	t.Parallel()
+	ctrl := gomock.NewController(t)
+	client := redismock.NewMockClient(ctrl)
+	key := testStreamKey(pullerTestTopic, 0)
+	noGroup := redisError("NOGROUP No such key '" + key + "' or consumer group '" + pullerTestGroup + "'")
+
+	gomock.InOrder(
+		// Pull start.
+		client.EXPECT().Exists(key).Return(int64(1), nil),
+		client.EXPECT().XInfoGroups(gomock.Any(), key).
+			Return([]goredis.XInfoGroup{{Name: pullerTestGroup}}, nil),
+		// The group disappears.
+		client.EXPECT().XReadGroup(
+			gomock.Any(), pullerTestGroup, gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(),
+		).Return(nil, noGroup),
+		client.EXPECT().Exists(key).Return(int64(0), nil),
+		client.EXPECT().XGroupCreateMkStream(key, pullerTestGroup, "$").Return(nil),
+		// Stop the read loop.
+		client.EXPECT().XReadGroup(
+			gomock.Any(), pullerTestGroup, gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(),
+		).Return(nil, context.Canceled),
+	)
+
+	p := NewStreamPuller(client, pullerTestGroup, pullerTestTopic,
+		WithStreamPullerPartitionCount(1),
+	)
+	err := p.Pull(context.Background(), func(context.Context, *puller.Message) {})
+	assert.ErrorIs(t, err, context.Canceled)
+}
+
 var _ publisher.Publisher = (*StreamPublisher)(nil)
