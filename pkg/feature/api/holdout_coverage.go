@@ -19,12 +19,13 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/bucketeer-io/bucketeer/v2/pkg/authz"
+
 	"go.uber.org/zap"
 
 	holdoutdomain "github.com/bucketeer-io/bucketeer/v2/pkg/holdout/domain"
 	v2hs "github.com/bucketeer-io/bucketeer/v2/pkg/holdout/storage/v2"
 	"github.com/bucketeer-io/bucketeer/v2/pkg/log"
-	accountproto "github.com/bucketeer-io/bucketeer/v2/proto/account"
 	eventproto "github.com/bucketeer-io/bucketeer/v2/proto/event/domain"
 	featureproto "github.com/bucketeer-io/bucketeer/v2/proto/feature"
 )
@@ -37,11 +38,6 @@ func (s *FeatureService) GetHoldoutGroupCoverageReport(
 	ctx context.Context,
 	req *featureproto.GetHoldoutGroupCoverageReportRequest,
 ) (*featureproto.GetHoldoutGroupCoverageReportResponse, error) {
-	if _, err := s.checkEnvironmentRole(
-		ctx, accountproto.AccountV2_Role_Environment_VIEWER, req.EnvironmentId,
-	); err != nil {
-		return nil, err
-	}
 	if err := requireHoldoutID(req.Id, req.EnvironmentId); err != nil {
 		return nil, holdoutStatus(err)
 	}
@@ -108,10 +104,7 @@ func (s *FeatureService) DismissHoldoutGroupCoverageEntry(
 	ctx context.Context,
 	req *featureproto.DismissHoldoutGroupCoverageEntryRequest,
 ) (*featureproto.DismissHoldoutGroupCoverageEntryResponse, error) {
-	editor, err := s.checkHoldoutAdmin(ctx, req.EnvironmentId)
-	if err != nil {
-		return nil, err
-	}
+	editor := authz.EditorFrom(ctx)
 	if err := requireCoverageEntryID(req.Id, req.EnvironmentId, req.FeatureId); err != nil {
 		return nil, holdoutStatus(err)
 	}
@@ -202,15 +195,12 @@ func (s *FeatureService) RestoreHoldoutGroupCoverageEntry(
 	ctx context.Context,
 	req *featureproto.RestoreHoldoutGroupCoverageEntryRequest,
 ) (*featureproto.RestoreHoldoutGroupCoverageEntryResponse, error) {
-	editor, err := s.checkHoldoutAdmin(ctx, req.EnvironmentId)
-	if err != nil {
-		return nil, err
-	}
+	editor := authz.EditorFrom(ctx)
 	if err := requireCoverageEntryID(req.Id, req.EnvironmentId, req.FeatureId); err != nil {
 		return nil, holdoutStatus(err)
 	}
 	var event *eventproto.Event
-	err = s.dbClient.RunInTransactionV2(ctx, func(txCtx context.Context) error {
+	err := s.dbClient.RunInTransactionV2(ctx, func(txCtx context.Context) error {
 		if err := s.holdoutStorage.LockEnvironment(txCtx, req.EnvironmentId); err != nil {
 			return err
 		}

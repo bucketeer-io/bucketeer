@@ -1841,7 +1841,6 @@ func (s *server) createFeatureService(
 		scheduledFlagChangeStorage,
 		holdoutStorage,
 		experimentStorage,
-		accountClient,
 		experimentClient,
 		autoOpsClient,
 		environmentClient,

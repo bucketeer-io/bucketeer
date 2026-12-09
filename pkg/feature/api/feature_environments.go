@@ -17,6 +17,8 @@ package api
 import (
 	"context"
 
+	"github.com/bucketeer-io/bucketeer/v2/pkg/authz"
+
 	"go.uber.org/zap"
 	"google.golang.org/protobuf/types/known/wrapperspb"
 
@@ -41,12 +43,7 @@ func (s *FeatureService) ListFeatureEnvironments(
 	ctx context.Context,
 	req *featureproto.ListFeatureEnvironmentsRequest,
 ) (*featureproto.ListFeatureEnvironmentsResponse, error) {
-	editor, err := s.checkEnvironmentRole(
-		ctx, accountproto.AccountV2_Role_Environment_VIEWER,
-		req.EnvironmentId)
-	if err != nil {
-		return nil, err
-	}
+	editor := authz.EditorFrom(ctx)
 	if err := validateListFeatureEnvironmentsRequest(req); err != nil {
 		return nil, err
 	}

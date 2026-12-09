@@ -39,7 +39,6 @@ import (
 	"github.com/bucketeer-io/bucketeer/v2/pkg/pubsub/publisher"
 	publishermock "github.com/bucketeer-io/bucketeer/v2/pkg/pubsub/publisher/mock"
 	databasemock "github.com/bucketeer-io/bucketeer/v2/pkg/storage/v2/database/mock"
-	accountproto "github.com/bucketeer-io/bucketeer/v2/proto/account"
 	eventproto "github.com/bucketeer-io/bucketeer/v2/proto/event/domain"
 	featureproto "github.com/bucketeer-io/bucketeer/v2/proto/feature"
 )
@@ -410,7 +409,7 @@ func TestScheduledTransitionFailureIsRecorded(t *testing.T) {
 			h.expectRecord(t, before.Clone(), nil, nil)
 
 			started := time.Now().Unix()
-			err := p.run(createContextWithTokenRoleUnassigned(), h.service)
+			err := p.run(createContextWithEditor(), h.service)
 			ended := time.Now().Unix()
 
 			assert.Equal(t, p.code, status.Code(err))
@@ -440,7 +439,7 @@ func TestScheduledTransitionFailureIsRecordedAfterTheRequestEnded(t *testing.T) 
 	t.Run("the deadline passed during the copy of the segment users", func(t *testing.T) {
 		t.Parallel()
 		h := newScheduledFailureTest(t)
-		ctx, cancel := context.WithCancel(createContextWithTokenRoleUnassigned())
+		ctx, cancel := context.WithCancel(createContextWithEditor())
 		defer cancel()
 		group := dueSegmentHoldout(now, []string{})
 		h.expectFailedTx(nil)
@@ -468,7 +467,7 @@ func TestScheduledTransitionFailureIsRecordedAfterTheRequestEnded(t *testing.T) 
 	t.Run("the deadline passed before the transaction read the group", func(t *testing.T) {
 		t.Parallel()
 		h := newScheduledFailureTest(t)
-		ctx, cancel := context.WithCancel(createContextWithTokenRoleUnassigned())
+		ctx, cancel := context.WithCancel(createContextWithEditor())
 		cancel()
 		group := dueSegmentHoldout(now, []string{})
 		h.expectFailedTx(context.Canceled)
@@ -486,7 +485,7 @@ func TestScheduledTransitionFailureIsRecordedAfterTheRequestEnded(t *testing.T) 
 	t.Run("a known reason is kept when the request has ended as well", func(t *testing.T) {
 		t.Parallel()
 		h := newScheduledFailureTest(t)
-		ctx, cancel := context.WithCancel(createContextWithTokenRoleUnassigned())
+		ctx, cancel := context.WithCancel(createContextWithEditor())
 		defer cancel()
 		group := dueSegmentHoldout(now, []string{})
 		h.expectFailedTx(nil)
@@ -529,7 +528,7 @@ func TestScheduledTransitionFailureCarriesTheTimeItFailed(t *testing.T) {
 	})
 	h.expectRecord(t, group.Clone(), nil, nil)
 
-	err := scheduledStart(createContextWithTokenRoleUnassigned(), h.service)
+	err := scheduledStart(createContextWithEditor(), h.service)
 
 	assert.Equal(t, codes.NotFound, status.Code(err))
 	require.NotNil(t, h.recorded)
@@ -552,7 +551,7 @@ func TestScheduledTransitionFailureWhenTheTransactionDidNotReadTheGroup(t *testi
 		h.expectFailedTx(errors.New("client: begin tx: too many connections"))
 		h.expectRecord(t, group, nil, nil)
 
-		err := scheduledStart(createContextWithTokenRoleUnassigned(), h.service)
+		err := scheduledStart(createContextWithEditor(), h.service)
 
 		assert.Equal(t, codes.Unknown, status.Code(err))
 		require.NotNil(t, h.recorded)
@@ -572,7 +571,7 @@ func TestScheduledTransitionFailureWhenTheTransactionDidNotReadTheGroup(t *testi
 		// start_at has not passed: nothing is read further and nothing is
 		// stored.
 
-		err := scheduledStart(createContextWithTokenRoleUnassigned(), h.service)
+		err := scheduledStart(createContextWithEditor(), h.service)
 
 		assert.Equal(t, codes.Unknown, status.Code(err))
 	})
@@ -588,7 +587,7 @@ func TestScheduledTransitionFailureWhenTheTransactionDidNotReadTheGroup(t *testi
 		h.storage.EXPECT().GetHoldoutGroupForUpdate(inHoldoutRecordTx(), "hg", "ns0").
 			Return(nil, v2hs.ErrHoldoutGroupNotFound)
 
-		err := scheduledStart(createContextWithTokenRoleUnassigned(), h.service)
+		err := scheduledStart(createContextWithEditor(), h.service)
 
 		assert.Equal(t, codes.NotFound, status.Code(err))
 	})
@@ -601,7 +600,7 @@ func TestScheduledTransitionFailureWhenTheTransactionDidNotReadTheGroup(t *testi
 		h.storage.EXPECT().GetHoldoutGroupForUpdate(inHoldoutRecordTx(), "hg", "ns0").
 			Return(nil, errors.New("db"))
 
-		err := scheduledStart(createContextWithTokenRoleUnassigned(), h.service)
+		err := scheduledStart(createContextWithEditor(), h.service)
 
 		assert.Equal(t, codes.Unknown, status.Code(err))
 	})
@@ -660,7 +659,7 @@ func TestScheduledTransitionFailureWriteErrorKeepsTheErrorOfTheTransition(t *tes
 			h.expectSegment(&featureproto.Segment{Id: "seg", Deleted: true}, nil)
 			p.setup(t, h, group.Clone())
 
-			err := scheduledStart(createContextWithTokenRoleUnassigned(), h.service)
+			err := scheduledStart(createContextWithEditor(), h.service)
 
 			assert.Equal(t, codes.NotFound, status.Code(err))
 			assert.Equal(t, segmentNotFound, status.Convert(err).Message())
@@ -700,7 +699,7 @@ func TestScheduledTransitionFailureIsRecordedForTheGroupAsItIsNow(t *testing.T) 
 			h.expectRecordTx(t, nil)
 			h.expectRecordReads(current(attempted), storedFailure)
 		}
-		err := scheduledStart(createContextWithTokenRoleUnassigned(), h.service)
+		err := scheduledStart(createContextWithEditor(), h.service)
 		assert.Equal(t, codes.NotFound, status.Code(err))
 		return h, attempted
 	}
@@ -846,7 +845,7 @@ func TestScheduledTransitionFailureIsNotRecorded(t *testing.T) {
 		h.expectRead(dueSegmentHoldout(now, []string{}), nil)
 		h.expectSegment(&featureproto.Segment{Id: "seg", Deleted: true}, nil)
 		_, err := h.service.StartHoldoutGroup(
-			createContextWithTokenRoleUnassigned(),
+			createContextWithEditor(),
 			&featureproto.StartHoldoutGroupRequest{Id: "hg", EnvironmentId: "ns0"},
 		)
 		assert.Equal(t, codes.NotFound, status.Code(err))
@@ -863,7 +862,7 @@ func TestScheduledTransitionFailureIsNotRecorded(t *testing.T) {
 		h.expectRead(group, nil)
 		h.storage.EXPECT().UpdateHoldoutGroup(inHoldoutTx(), gomock.Any()).Return(errors.New("db"))
 		_, err := h.service.StopHoldoutGroup(
-			createContextWithTokenRoleUnassigned(),
+			createContextWithEditor(),
 			&featureproto.StopHoldoutGroupRequest{Id: "hg", EnvironmentId: "ns0"},
 		)
 		assert.Equal(t, codes.Unknown, status.Code(err))
@@ -878,7 +877,7 @@ func TestScheduledTransitionFailureIsNotRecorded(t *testing.T) {
 		h.expectRead(group, nil)
 		h.storage.EXPECT().UpdateHoldoutGroup(inHoldoutTx(), gomock.Any()).Return(errors.New("db"))
 		_, err := h.service.ArchiveHoldoutGroup(
-			createContextWithTokenRoleUnassigned(),
+			createContextWithEditor(),
 			&featureproto.ArchiveHoldoutGroupRequest{Id: "hg", EnvironmentId: "ns0"},
 		)
 		assert.Equal(t, codes.Unknown, status.Code(err))
@@ -889,7 +888,7 @@ func TestScheduledTransitionFailureIsNotRecorded(t *testing.T) {
 		h := newScheduledFailureTest(t)
 		h.expectFailedTx(nil)
 		h.expectRead(waitingHoldout(now), nil)
-		err := scheduledStart(createContextWithTokenRoleUnassigned(), h.service)
+		err := scheduledStart(createContextWithEditor(), h.service)
 		assert.Equal(t, codes.FailedPrecondition, status.Code(err))
 	})
 
@@ -901,7 +900,7 @@ func TestScheduledTransitionFailureIsNotRecorded(t *testing.T) {
 		group.StartAt = now - 60
 		h.expectFailedTx(nil)
 		h.expectRead(group, nil)
-		err := scheduledStart(createContextWithTokenRoleUnassigned(), h.service)
+		err := scheduledStart(createContextWithEditor(), h.service)
 		assert.Equal(t, codes.FailedPrecondition, status.Code(err))
 	})
 
@@ -913,7 +912,7 @@ func TestScheduledTransitionFailureIsNotRecorded(t *testing.T) {
 		group.StartAt = now - 60
 		h.expectFailedTx(nil)
 		h.expectRead(group, nil)
-		err := scheduledStartAnalysis(createContextWithTokenRoleUnassigned(), h.service)
+		err := scheduledStartAnalysis(createContextWithEditor(), h.service)
 		assert.Equal(t, codes.FailedPrecondition, status.Code(err))
 	})
 
@@ -925,29 +924,15 @@ func TestScheduledTransitionFailureIsNotRecorded(t *testing.T) {
 		group.StartAt = now - 60
 		h.expectFailedTx(nil)
 		h.expectRead(group, nil)
-		err := scheduledStop(createContextWithTokenRoleUnassigned(), h.service)
+		err := scheduledStop(createContextWithEditor(), h.service)
 		assert.Equal(t, codes.FailedPrecondition, status.Code(err))
-	})
-
-	t.Run("a scheduled start from an account that is not an organization admin", func(t *testing.T) {
-		t.Parallel()
-		controller := gomock.NewController(t)
-		service := createFeatureServiceWithGetAccountByEnvironmentMock(
-			controller,
-			accountproto.AccountV2_Role_Organization_MEMBER,
-			accountproto.AccountV2_Role_Environment_EDITOR,
-		)
-		// No transaction and no statement are expected.
-		service.holdoutStorage = holdoutmock.NewMockHoldoutStorage(controller)
-		err := scheduledStart(createContextWithTokenRoleUnassigned(), service)
-		assert.Equal(t, codes.PermissionDenied, status.Code(err))
 	})
 
 	t.Run("a scheduled start without a group id", func(t *testing.T) {
 		t.Parallel()
 		h := newScheduledFailureTest(t)
 		_, err := h.service.StartHoldoutGroup(
-			createContextWithTokenRoleUnassigned(),
+			createContextWithEditor(),
 			&featureproto.StartHoldoutGroupRequest{
 				EnvironmentId: "ns0", Mode: featureproto.StartHoldoutGroupRequest_SCHEDULED,
 			},
@@ -973,7 +958,7 @@ func TestScheduledTransitionFailureOfAGroupWithoutGoalsAddsNothing(t *testing.T)
 		h.expectSegment(nil, v2fs.ErrSegmentNotFound)
 		h.expectRecord(t, group.Clone(), stored, nil)
 
-		err := scheduledStart(createContextWithTokenRoleUnassigned(), h.service)
+		err := scheduledStart(createContextWithEditor(), h.service)
 
 		assert.Equal(t, codes.NotFound, status.Code(err))
 		require.NotNil(t, h.recorded)
@@ -1036,7 +1021,7 @@ func TestScheduledStopOfAGroupThatNeverStartedKeepsItsStartFailure(t *testing.T)
 		)
 
 		resp, err := service.StopHoldoutGroup(
-			createContextWithTokenRoleUnassigned(),
+			createContextWithEditor(),
 			&featureproto.StopHoldoutGroupRequest{
 				Id: "hg", EnvironmentId: "ns0", Mode: featureproto.StopHoldoutGroupRequest_SCHEDULED,
 			},
@@ -1119,7 +1104,7 @@ func TestOtherTransitionsDoNotMarkAStartFailure(t *testing.T) {
 		group.StartAt = now - 500
 		group.StopAt = now - 60
 		expectTransition(t, service, storage, controller, group, nil, eventproto.Event_HOLDOUT_GROUP_STOPPED)
-		require.NoError(t, scheduledStop(createContextWithTokenRoleUnassigned(), service))
+		require.NoError(t, scheduledStop(createContextWithEditor(), service))
 	})
 
 	t.Run("scheduled start", func(t *testing.T) {
@@ -1129,7 +1114,7 @@ func TestOtherTransitionsDoNotMarkAStartFailure(t *testing.T) {
 		group := waitingHoldout(now)
 		group.StartAt = now - 60
 		expectTransition(t, service, storage, controller, group, nil, eventproto.Event_HOLDOUT_GROUP_STARTED)
-		require.NoError(t, scheduledStart(createContextWithTokenRoleUnassigned(), service))
+		require.NoError(t, scheduledStart(createContextWithEditor(), service))
 	})
 }
 
@@ -1149,21 +1134,16 @@ func storedStartFailure(groupID string, scheduledAt, now int64) *holdoutdomain.S
 func TestGetHoldoutGroupReturnsTheLastScheduledTransitionFailure(t *testing.T) {
 	t.Parallel()
 	now := time.Now().Unix()
-	// Reading a group needs the viewer role, and so does reading its failure.
 	viewer := func(t *testing.T) (*FeatureService, *holdoutmock.MockHoldoutStorage) {
 		controller := gomock.NewController(t)
-		service := createFeatureServiceWithGetAccountByEnvironmentMock(
-			controller,
-			accountproto.AccountV2_Role_Organization_MEMBER,
-			accountproto.AccountV2_Role_Environment_VIEWER,
-		)
+		service := createFeatureServiceWithSegmentUsersCache(controller)
 		storage := holdoutmock.NewMockHoldoutStorage(controller)
 		service.holdoutStorage = storage
 		return service, storage
 	}
 	get := func(service *FeatureService) (*featureproto.HoldoutGroup, error) {
 		resp, err := service.GetHoldoutGroup(
-			createContextWithTokenRoleUnassigned(),
+			createContextWithEditor(),
 			&featureproto.GetHoldoutGroupRequest{Id: "hg", EnvironmentId: "ns0"},
 		)
 		if err != nil {
@@ -1245,18 +1225,6 @@ func TestGetHoldoutGroupReturnsTheLastScheduledTransitionFailure(t *testing.T) {
 		assert.Equal(t, codes.Unknown, status.Code(err))
 	})
 
-	t.Run("an account without a role in the environment reads neither", func(t *testing.T) {
-		t.Parallel()
-		controller := gomock.NewController(t)
-		service := createFeatureServiceWithGetAccountByEnvironmentMock(
-			controller,
-			accountproto.AccountV2_Role_Organization_MEMBER,
-			accountproto.AccountV2_Role_Environment_UNASSIGNED,
-		)
-		service.holdoutStorage = holdoutmock.NewMockHoldoutStorage(controller)
-		_, err := get(service)
-		assert.Equal(t, codes.PermissionDenied, status.Code(err))
-	})
 }
 
 func TestListHoldoutGroupsReturnsTheLastScheduledTransitionFailures(t *testing.T) {
@@ -1290,7 +1258,7 @@ func TestListHoldoutGroupsReturnsTheLastScheduledTransitionFailures(t *testing.T
 	)
 
 	resp, err := service.ListHoldoutGroups(
-		createContextWithTokenRoleUnassigned(),
+		createContextWithEditor(),
 		&featureproto.ListHoldoutGroupsRequest{EnvironmentId: "ns0"},
 	)
 
@@ -1316,7 +1284,7 @@ func TestListHoldoutGroupsFailsWhenTheFailuresCannotBeRead(t *testing.T) {
 	storage.EXPECT().ListScheduledTransitionFailures(gomock.Any(), "ns0", []string{"hg"}).
 		Return(nil, errors.New("db"))
 	_, err := service.ListHoldoutGroups(
-		createContextWithTokenRoleUnassigned(),
+		createContextWithEditor(),
 		&featureproto.ListHoldoutGroupsRequest{EnvironmentId: "ns0"},
 	)
 	assert.Equal(t, codes.Unknown, status.Code(err))
@@ -1351,7 +1319,7 @@ func TestUpdateHoldoutGroupKeepsTheFailureOutOfTheAuditLog(t *testing.T) {
 		[]*holdoutdomain.ScheduledTransitionFailure{storedStartFailure("hg", now-500, now)}, nil,
 	)
 
-	resp, err := service.UpdateHoldoutGroup(createContextWithTokenRoleUnassigned(), &featureproto.UpdateHoldoutGroupRequest{
+	resp, err := service.UpdateHoldoutGroup(createContextWithEditor(), &featureproto.UpdateHoldoutGroupRequest{
 		Id:            "hg",
 		EnvironmentId: "ns0",
 		Name:          wrapperspb.String("renamed"),
@@ -1389,7 +1357,7 @@ func TestUpdateHoldoutGroupOfTheScheduledTimeClearsTheFailure(t *testing.T) {
 		[]*holdoutdomain.ScheduledTransitionFailure{storedStartFailure("hg", now-500, now)}, nil,
 	)
 
-	resp, err := service.UpdateHoldoutGroup(createContextWithTokenRoleUnassigned(), &featureproto.UpdateHoldoutGroupRequest{
+	resp, err := service.UpdateHoldoutGroup(createContextWithEditor(), &featureproto.UpdateHoldoutGroupRequest{
 		Id:            "hg",
 		EnvironmentId: "ns0",
 		StartAt:       wrapperspb.Int64(now + 200),
@@ -1420,7 +1388,7 @@ func TestManualStartClearsTheFailureOfTheScheduledStart(t *testing.T) {
 		[]*holdoutdomain.ScheduledTransitionFailure{storedStartFailure("hg", now-500, now)}, nil,
 	)
 
-	resp, err := service.StartHoldoutGroup(createContextWithTokenRoleUnassigned(), &featureproto.StartHoldoutGroupRequest{
+	resp, err := service.StartHoldoutGroup(createContextWithEditor(), &featureproto.StartHoldoutGroupRequest{
 		Id: "hg", EnvironmentId: "ns0",
 	})
 

@@ -236,7 +236,7 @@ func TestStartHoldoutGroupCreatesInternalExperiment(t *testing.T) {
 		)
 		created := h.expectCreate()
 		resp, err := h.service.StartHoldoutGroup(
-			createContextWithTokenRoleUnassigned(),
+			createContextWithEditor(),
 			&featureproto.StartHoldoutGroupRequest{Id: "hg", EnvironmentId: "ns0"},
 		)
 		require.NoError(t, err)
@@ -259,7 +259,7 @@ func TestStartHoldoutGroupCreatesInternalExperiment(t *testing.T) {
 		h := newMeasuredHoldoutTest(t, waiting, eventproto.Event_HOLDOUT_GROUP_STARTED, true)
 		created := h.expectCreate()
 		resp, err := h.service.StartHoldoutGroup(
-			createContextWithTokenRoleUnassigned(),
+			createContextWithEditor(),
 			&featureproto.StartHoldoutGroupRequest{
 				Id: "hg", EnvironmentId: "ns0", Mode: featureproto.StartHoldoutGroupRequest_SCHEDULED,
 			},
@@ -284,7 +284,7 @@ func TestStartHoldoutGroupCreatesInternalExperiment(t *testing.T) {
 			CreateExperiment(gomock.Any(), gomock.Any(), "ns0").Return(errors.New("db"))
 		// No UpdateHoldoutGroup and no published event are expected.
 		_, err := service.StartHoldoutGroup(
-			createContextWithTokenRoleUnassigned(),
+			createContextWithEditor(),
 			&featureproto.StartHoldoutGroupRequest{Id: "hg", EnvironmentId: "ns0"},
 		)
 		assert.Equal(t, codes.Unknown, status.Code(err))
@@ -310,7 +310,7 @@ func TestStartHoldoutGroupAnalysisCreatesAnalysisExperiment(t *testing.T) {
 			// The experiment of the whole period is read and, being unchanged, not written.
 			h.expectRead(whole)
 			resp, err := h.service.StartHoldoutGroupAnalysis(
-				createContextWithTokenRoleUnassigned(),
+				createContextWithEditor(),
 				&featureproto.StartHoldoutGroupAnalysisRequest{Id: "hg", EnvironmentId: "ns0", Mode: mode},
 			)
 			require.NoError(t, err)
@@ -343,7 +343,7 @@ func TestStopHoldoutGroupStopsInternalExperiments(t *testing.T) {
 		wholeUpdated := h.expectUpdate("whole")
 		analysisUpdated := h.expectUpdate("analysis")
 		resp, err := h.service.StopHoldoutGroup(
-			createContextWithTokenRoleUnassigned(),
+			createContextWithEditor(),
 			&featureproto.StopHoldoutGroupRequest{Id: "hg", EnvironmentId: "ns0"},
 		)
 		require.NoError(t, err)
@@ -373,7 +373,7 @@ func TestStopHoldoutGroupStopsInternalExperiments(t *testing.T) {
 		h.expectRead(internalExperiment("whole", running, running.StartAt))
 		updated := h.expectUpdate("whole")
 		resp, err := h.service.StopHoldoutGroup(
-			createContextWithTokenRoleUnassigned(),
+			createContextWithEditor(),
 			&featureproto.StopHoldoutGroupRequest{
 				Id: "hg", EnvironmentId: "ns0", Mode: featureproto.StopHoldoutGroupRequest_SCHEDULED,
 			},
@@ -403,7 +403,7 @@ func TestStopHoldoutGroupStopsInternalExperiments(t *testing.T) {
 		)
 		experiments.EXPECT().UpdateExperiment(gomock.Any(), gomock.Any(), "ns0").Return(errors.New("db"))
 		_, err := service.StopHoldoutGroup(
-			createContextWithTokenRoleUnassigned(),
+			createContextWithEditor(),
 			&featureproto.StopHoldoutGroupRequest{Id: "hg", EnvironmentId: "ns0"},
 		)
 		assert.Equal(t, codes.Unknown, status.Code(err))
@@ -423,7 +423,7 @@ func TestArchiveHoldoutGroupLeavesInternalExperiments(t *testing.T) {
 	// The experiment is read and not written: no UpdateExperiment is expected.
 	h.expectRead(whole)
 	resp, err := h.service.ArchiveHoldoutGroup(
-		createContextWithTokenRoleUnassigned(),
+		createContextWithEditor(),
 		&featureproto.ArchiveHoldoutGroupRequest{Id: "hg", EnvironmentId: "ns0"},
 	)
 	require.NoError(t, err)
@@ -448,7 +448,7 @@ func TestUpdateHoldoutGroupMirrorsInternalExperiments(t *testing.T) {
 		wholeUpdated := h.expectUpdate("whole")
 		analysisUpdated := h.expectUpdate("analysis")
 		_, err := h.service.UpdateHoldoutGroup(
-			createContextWithTokenRoleUnassigned(),
+			createContextWithEditor(),
 			&featureproto.UpdateHoldoutGroupRequest{
 				Id: "hg", EnvironmentId: "ns0", StopAt: wrapperspb.Int64(now + 9_000),
 			},
@@ -471,7 +471,7 @@ func TestUpdateHoldoutGroupMirrorsInternalExperiments(t *testing.T) {
 		h.storage.EXPECT().ListActiveGroups(inHoldoutTx(), "ns0").Return(nil, nil)
 		h.expectRead(internalExperiment("whole", running, running.StartAt))
 		_, err := h.service.UpdateHoldoutGroup(
-			createContextWithTokenRoleUnassigned(),
+			createContextWithEditor(),
 			&featureproto.UpdateHoldoutGroupRequest{
 				Id: "hg", EnvironmentId: "ns0", StartAnalysisAt: wrapperspb.Int64(now + 500),
 			},
@@ -487,7 +487,7 @@ func TestUpdateHoldoutGroupMirrorsInternalExperiments(t *testing.T) {
 		h.expectRead(internalExperiment("whole", running, running.StartAt))
 		updated := h.expectUpdate("whole")
 		_, err := h.service.UpdateHoldoutGroup(
-			createContextWithTokenRoleUnassigned(),
+			createContextWithEditor(),
 			&featureproto.UpdateHoldoutGroupRequest{
 				Id: "hg", EnvironmentId: "ns0",
 				Name:        wrapperspb.String("renamed"),
@@ -511,7 +511,7 @@ func TestUpdateHoldoutGroupMirrorsInternalExperiments(t *testing.T) {
 		h.expectRead(whole)
 		updated := h.expectUpdate("whole")
 		_, err := h.service.UpdateHoldoutGroup(
-			createContextWithTokenRoleUnassigned(),
+			createContextWithEditor(),
 			&featureproto.UpdateHoldoutGroupRequest{
 				Id: "hg", EnvironmentId: "ns0", Name: wrapperspb.String("renamed"),
 			},
@@ -537,7 +537,7 @@ func TestUpdateHoldoutGroupMirrorsInternalExperiments(t *testing.T) {
 		wholeUpdated := h.expectUpdate("whole")
 		analysisUpdated := h.expectUpdate("analysis")
 		resp, err := h.service.UpdateHoldoutGroup(
-			createContextWithTokenRoleUnassigned(),
+			createContextWithEditor(),
 			&featureproto.UpdateHoldoutGroupRequest{
 				Id: "hg", EnvironmentId: "ns0",
 				GoalIds: &common.StringListValue{Values: []string{"goal-1", "goal-2"}},
@@ -563,7 +563,7 @@ func TestUpdateHoldoutGroupMirrorsInternalExperiments(t *testing.T) {
 		expectGoal(h.service, "goal-1")
 		created := h.expectCreate()
 		resp, err := h.service.UpdateHoldoutGroup(
-			createContextWithTokenRoleUnassigned(),
+			createContextWithEditor(),
 			&featureproto.UpdateHoldoutGroupRequest{
 				Id: "hg", EnvironmentId: "ns0",
 				GoalIds: &common.StringListValue{Values: []string{"goal-1"}},
@@ -589,7 +589,7 @@ func TestUpdateHoldoutGroupMirrorsInternalExperiments(t *testing.T) {
 		expectGoal(h.service, "goal-1")
 		created := h.expectCreate()
 		resp, err := h.service.UpdateHoldoutGroup(
-			createContextWithTokenRoleUnassigned(),
+			createContextWithEditor(),
 			&featureproto.UpdateHoldoutGroupRequest{
 				Id: "hg", EnvironmentId: "ns0",
 				GoalIds: &common.StringListValue{Values: []string{"goal-1"}},
@@ -612,7 +612,7 @@ func TestUpdateHoldoutGroupMirrorsInternalExperiments(t *testing.T) {
 		h := newMeasuredHoldoutTest(t, waiting, eventproto.Event_HOLDOUT_GROUP_UPDATED, false)
 		expectGoal(h.service, "goal-1")
 		resp, err := h.service.UpdateHoldoutGroup(
-			createContextWithTokenRoleUnassigned(),
+			createContextWithEditor(),
 			&featureproto.UpdateHoldoutGroupRequest{
 				Id: "hg", EnvironmentId: "ns0",
 				GoalIds: &common.StringListValue{Values: []string{"goal-1"}},
@@ -653,7 +653,7 @@ func TestHoldoutGroupWithoutGoalsNeverTouchesExperiments(t *testing.T) {
 			waiting.StartAt = now - 30
 			h := newMeasuredHoldoutTest(t, waiting, eventproto.Event_HOLDOUT_GROUP_STARTED, true)
 			resp, err := h.service.StartHoldoutGroup(
-				createContextWithTokenRoleUnassigned(),
+				createContextWithEditor(),
 				&featureproto.StartHoldoutGroupRequest{Id: "hg", EnvironmentId: "ns0", Mode: mode},
 			)
 			require.NoError(t, err)
@@ -671,7 +671,7 @@ func TestHoldoutGroupWithoutGoalsNeverTouchesExperiments(t *testing.T) {
 			running.StartAnalysisAt = now - 10
 			h := newMeasuredHoldoutTest(t, running, eventproto.Event_HOLDOUT_GROUP_ANALYSIS_STARTED, true)
 			resp, err := h.service.StartHoldoutGroupAnalysis(
-				createContextWithTokenRoleUnassigned(),
+				createContextWithEditor(),
 				&featureproto.StartHoldoutGroupAnalysisRequest{Id: "hg", EnvironmentId: "ns0", Mode: mode},
 			)
 			require.NoError(t, err)
@@ -689,7 +689,7 @@ func TestHoldoutGroupWithoutGoalsNeverTouchesExperiments(t *testing.T) {
 			analysis.StopAt = now - 5
 			h := newMeasuredHoldoutTest(t, analysis, eventproto.Event_HOLDOUT_GROUP_STOPPED, true)
 			resp, err := h.service.StopHoldoutGroup(
-				createContextWithTokenRoleUnassigned(),
+				createContextWithEditor(),
 				&featureproto.StopHoldoutGroupRequest{Id: "hg", EnvironmentId: "ns0", Mode: mode},
 			)
 			require.NoError(t, err)
@@ -704,7 +704,7 @@ func TestHoldoutGroupWithoutGoalsNeverTouchesExperiments(t *testing.T) {
 		)
 		h.storage.EXPECT().ListActiveGroups(inHoldoutTx(), "ns0").Return(nil, nil)
 		resp, err := h.service.UpdateHoldoutGroup(
-			createContextWithTokenRoleUnassigned(),
+			createContextWithEditor(),
 			&featureproto.UpdateHoldoutGroupRequest{
 				Id: "hg", EnvironmentId: "ns0",
 				Name:   wrapperspb.String("renamed"),
@@ -721,7 +721,7 @@ func TestHoldoutGroupWithoutGoalsNeverTouchesExperiments(t *testing.T) {
 			t, withoutGoals(featureproto.HoldoutGroup_STOPPED), eventproto.Event_HOLDOUT_GROUP_ARCHIVED, true,
 		)
 		resp, err := h.service.ArchiveHoldoutGroup(
-			createContextWithTokenRoleUnassigned(),
+			createContextWithEditor(),
 			&featureproto.ArchiveHoldoutGroupRequest{Id: "hg", EnvironmentId: "ns0"},
 		)
 		require.NoError(t, err)
@@ -757,7 +757,7 @@ func TestStartHoldoutGroupSnapshotsSegmentUsers(t *testing.T) {
 		h.storage.EXPECT().CreateSegmentUserSnapshot(inHoldoutTx(), "hg", "seg", "ns0").
 			Return(int64(holdoutdomain.MaxSegmentUsers), nil).After(counted)
 		resp, err := h.service.StartHoldoutGroup(
-			createContextWithTokenRoleUnassigned(),
+			createContextWithEditor(),
 			&featureproto.StartHoldoutGroupRequest{Id: "hg", EnvironmentId: "ns0"},
 		)
 		require.NoError(t, err)
@@ -775,7 +775,7 @@ func TestStartHoldoutGroupSnapshotsSegmentUsers(t *testing.T) {
 			Return(int64(holdoutdomain.MaxSegmentUsers), nil).After(counted)
 		created := h.expectCreate()
 		resp, err := h.service.StartHoldoutGroup(
-			createContextWithTokenRoleUnassigned(),
+			createContextWithEditor(),
 			&featureproto.StartHoldoutGroupRequest{
 				Id: "hg", EnvironmentId: "ns0", Mode: featureproto.StartHoldoutGroupRequest_MANUAL,
 			},
@@ -802,7 +802,7 @@ func TestStartHoldoutGroupSnapshotsSegmentUsers(t *testing.T) {
 			Return(int64(0), errors.New("db"))
 		// No experiment write, no UpdateHoldoutGroup and no published event are expected.
 		_, err := service.StartHoldoutGroup(
-			createContextWithTokenRoleUnassigned(),
+			createContextWithEditor(),
 			&featureproto.StartHoldoutGroupRequest{Id: "hg", EnvironmentId: "ns0"},
 		)
 		assert.Equal(t, codes.Unknown, status.Code(err))
@@ -841,7 +841,7 @@ func TestStartHoldoutGroupSnapshotsSegmentUsers(t *testing.T) {
 			}
 			// No snapshot, no experiment write, no UpdateHoldoutGroup and no published event are expected.
 			_, err := service.StartHoldoutGroup(
-				createContextWithTokenRoleUnassigned(),
+				createContextWithEditor(),
 				&featureproto.StartHoldoutGroupRequest{Id: "hg", EnvironmentId: "ns0", Mode: mode},
 			)
 			assert.Equal(t, codes.FailedPrecondition, status.Code(err), mode.String())
@@ -867,7 +867,7 @@ func TestStartHoldoutGroupSnapshotsSegmentUsers(t *testing.T) {
 			Return(int64(holdoutdomain.MaxSegmentUsers+1), nil)
 		// No experiment write, no UpdateHoldoutGroup and no published event are expected.
 		_, err := service.StartHoldoutGroup(
-			createContextWithTokenRoleUnassigned(),
+			createContextWithEditor(),
 			&featureproto.StartHoldoutGroupRequest{Id: "hg", EnvironmentId: "ns0"},
 		)
 		assert.Equal(t, codes.FailedPrecondition, status.Code(err))
@@ -889,7 +889,7 @@ func TestStartHoldoutGroupSnapshotsSegmentUsers(t *testing.T) {
 		storage.EXPECT().CountSegmentUsers(gomock.Any(), "seg", "ns0", gomock.Any()).
 			Return(int64(0), errors.New("db"))
 		_, err := service.StartHoldoutGroup(
-			createContextWithTokenRoleUnassigned(),
+			createContextWithEditor(),
 			&featureproto.StartHoldoutGroupRequest{Id: "hg", EnvironmentId: "ns0"},
 		)
 		assert.Equal(t, codes.Unknown, status.Code(err))
@@ -903,7 +903,7 @@ func TestStartHoldoutGroupSnapshotsSegmentUsers(t *testing.T) {
 		// CreateSegmentUserSnapshot has no expectation.
 		h := newMeasuredHoldoutTest(t, running, eventproto.Event_HOLDOUT_GROUP_ANALYSIS_STARTED, true)
 		_, err := h.service.StartHoldoutGroupAnalysis(
-			createContextWithTokenRoleUnassigned(),
+			createContextWithEditor(),
 			&featureproto.StartHoldoutGroupAnalysisRequest{Id: "hg", EnvironmentId: "ns0"},
 		)
 		require.NoError(t, err)
@@ -913,7 +913,7 @@ func TestStartHoldoutGroupSnapshotsSegmentUsers(t *testing.T) {
 		stopping.StartAt = now - 100
 		h = newMeasuredHoldoutTest(t, stopping, eventproto.Event_HOLDOUT_GROUP_STOPPED, true)
 		_, err = h.service.StopHoldoutGroup(
-			createContextWithTokenRoleUnassigned(),
+			createContextWithEditor(),
 			&featureproto.StopHoldoutGroupRequest{Id: "hg", EnvironmentId: "ns0"},
 		)
 		require.NoError(t, err)
