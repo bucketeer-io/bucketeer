@@ -22,6 +22,10 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.uber.org/zap"
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/reflect/protoreflect"
 	"google.golang.org/protobuf/reflect/protoregistry"
 
@@ -40,7 +44,7 @@ import (
 	_ "github.com/bucketeer-io/bucketeer/v2/proto/push"
 	_ "github.com/bucketeer-io/bucketeer/v2/proto/subscription"
 	_ "github.com/bucketeer-io/bucketeer/v2/proto/tag"
-	_ "github.com/bucketeer-io/bucketeer/v2/proto/team"
+	teamproto "github.com/bucketeer-io/bucketeer/v2/proto/team"
 )
 
 // TestWebRules fails when a method of a web service has no row in WebRules,
@@ -113,6 +117,74 @@ func TestWebRulesSpotChecks(t *testing.T) {
 			for i, n := range rule.needs {
 				assert.Equal(t, []ScopeKind{p.scopes[i]}, n.scope.Kinds())
 			}
+		})
+	}
+}
+
+// TestEnforcedWebRules runs the production WebRules through the interceptor
+// for the services in EnforcedWebServices: a caller without the role is
+// rejected before the handler, and one with it reaches the handler.
+func TestEnforcedWebRules(t *testing.T) {
+	t.Parallel()
+	patterns := []struct {
+		desc         string
+		method       string
+		ctx          context.Context
+		req          interface{}
+		expectedCode codes.Code
+	}{
+		{
+			desc: "team: no token", method: "/bucketeer.team.TeamService/ListTeams",
+			ctx: context.Background(), req: &teamproto.ListTeamsRequest{OrganizationId: "org-1"},
+			expectedCode: codes.Unauthenticated,
+		},
+		{
+			desc: "team: a caller without an account in the organization lists its teams", method: "/bucketeer.team.TeamService/ListTeams",
+			ctx: userCtx("nobody@example.com"), req: &teamproto.ListTeamsRequest{OrganizationId: "org-1"},
+			expectedCode: codes.Unauthenticated,
+		},
+		{
+			desc: "team: a member lists the teams", method: "/bucketeer.team.TeamService/ListTeams",
+			ctx: userCtx("member@example.com"), req: &teamproto.ListTeamsRequest{OrganizationId: "org-1"},
+		},
+		{
+			desc: "team: a member creates a team", method: "/bucketeer.team.TeamService/CreateTeam",
+			ctx: userCtx("member@example.com"), req: &teamproto.CreateTeamRequest{OrganizationId: "org-1"},
+			expectedCode: codes.PermissionDenied,
+		},
+		{
+			desc: "team: an admin creates a team", method: "/bucketeer.team.TeamService/CreateTeam",
+			ctx: userCtx("admin@example.com"), req: &teamproto.CreateTeamRequest{OrganizationId: "org-1"},
+		},
+		{
+			desc: "team: a member deletes a team", method: "/bucketeer.team.TeamService/DeleteTeam",
+			ctx: userCtx("member@example.com"), req: &teamproto.DeleteTeamRequest{OrganizationId: "org-1"},
+			expectedCode: codes.PermissionDenied,
+		},
+		{
+			desc: "team: an admin deletes a team", method: "/bucketeer.team.TeamService/DeleteTeam",
+			ctx: userCtx("admin@example.com"), req: &teamproto.DeleteTeamRequest{OrganizationId: "org-1"},
+		},
+		{
+			desc: "team: a request without an organization", method: "/bucketeer.team.TeamService/ListTeams",
+			ctx: userCtx("member@example.com"), req: &teamproto.ListTeamsRequest{},
+			expectedCode: codes.InvalidArgument,
+		},
+	}
+	for _, p := range patterns {
+		t.Run(p.desc, func(t *testing.T) {
+			accounts := &fakeAccounts{accounts: testAccounts(), systemAdmins: map[string]bool{"root@example.com": true}}
+			authorizer := New(WebRules, accounts, WithLookups(fakeLookups{"proj-1": "org-1"}))
+			interceptor := NewInterceptor(authorizer, EnforcedWebServices, zap.NewNop())
+			handled := false
+			handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+				handled = true
+				assert.Equal(t, CallerFromContext(ctx).Email, EditorFrom(ctx).GetEmail())
+				return nil, nil
+			}
+			_, err := interceptor.Unary()(p.ctx, p.req, &grpc.UnaryServerInfo{FullMethod: p.method}, handler)
+			assert.Equal(t, p.expectedCode, status.Code(err))
+			assert.Equal(t, p.expectedCode == codes.OK, handled)
 		})
 	}
 }
