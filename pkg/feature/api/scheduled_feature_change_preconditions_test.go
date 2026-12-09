@@ -24,6 +24,7 @@ import (
 	"go.uber.org/mock/gomock"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/wrapperspb"
 
 	"github.com/bucketeer-io/bucketeer/v2/pkg/api/api"
@@ -283,7 +284,7 @@ func TestExecuteScheduledFlagChangeAppliesUpdatePreconditions(t *testing.T) {
 			)
 			switch {
 			case tc.wantErr != nil:
-				assert.Equal(t, tc.wantErr, err)
+				assertStatusEqual(t, tc.wantErr, err)
 				assert.Nil(t, resp)
 			case tc.wantCode != codes.OK:
 				assert.Equal(t, tc.wantCode, status.Code(err))
@@ -297,5 +298,27 @@ func TestExecuteScheduledFlagChangeAppliesUpdatePreconditions(t *testing.T) {
 				)
 			}
 		})
+	}
+}
+
+// assertStatusEqual compares gRPC statuses by code, message, and decoded
+// details. The serialized status carries metadata in map order, so comparing
+// the status values themselves fails when that order differs.
+func assertStatusEqual(t *testing.T, expected, actual error) {
+	t.Helper()
+	expectedSt, ok := status.FromError(expected)
+	require.True(t, ok)
+	actualSt, ok := status.FromError(actual)
+	require.True(t, ok)
+	assert.Equal(t, expectedSt.Code(), actualSt.Code())
+	assert.Equal(t, expectedSt.Message(), actualSt.Message())
+	expectedDetails := expectedSt.Details()
+	actualDetails := actualSt.Details()
+	require.Len(t, actualDetails, len(expectedDetails))
+	for i := range expectedDetails {
+		assert.True(t, proto.Equal(
+			expectedDetails[i].(proto.Message),
+			actualDetails[i].(proto.Message),
+		))
 	}
 }
