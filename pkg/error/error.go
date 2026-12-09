@@ -73,6 +73,7 @@ const (
 	ErrorTypeVariationInUseByPrerequisite     ErrorType = "VariationInUseByPrerequisiteError"
 	ErrorTypeVariationInUseByFeatureFlagRule  ErrorType = "VariationInUseByFeatureFlagRuleError"
 	ErrorTypeVariationInUseByHoldout          ErrorType = "VariationInUseByHoldoutError"
+	ErrorTypeVariationInUseByExperiment       ErrorType = "VariationInUseByExperimentError"
 )
 
 type BktError struct {
@@ -98,6 +99,19 @@ func (e *BktError) MessageKey() string {
 
 func (e *BktError) WithMessageKey(key string) *BktError {
 	e.messageKeyOverride = key
+	return e
+}
+
+// WithEmbeddedKeyValues adds the values the console interpolates into the
+// localized message. A nil map leaves the error as it is.
+func (e *BktError) WithEmbeddedKeyValues(keyValues map[string]string) *BktError {
+	if len(keyValues) == 0 {
+		return e
+	}
+	if e.embeddedKeyValues == nil {
+		e.embeddedKeyValues = make(map[string]string, len(keyValues))
+	}
+	maps.Copy(e.embeddedKeyValues, keyValues)
 	return e
 }
 func (e *BktError) EmbeddedKeyValues() map[string]string { return e.embeddedKeyValues }
@@ -135,7 +149,8 @@ func AsVariationInUseError(err error) (*BktError, bool) {
 		ErrorTypeVariationInUseByIndividualTarget,
 		ErrorTypeVariationInUseByPrerequisite,
 		ErrorTypeVariationInUseByFeatureFlagRule,
-		ErrorTypeVariationInUseByHoldout:
+		ErrorTypeVariationInUseByHoldout,
+		ErrorTypeVariationInUseByExperiment:
 		return bktErr, true
 	}
 	return nil, false

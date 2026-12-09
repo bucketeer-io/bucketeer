@@ -155,9 +155,9 @@ func (s *experimentService) lockUnchangedFlag(
 
 // flagOfPeriodUpdate tells whether the transaction of the update has to lock
 // the flag of the experiment, and returns the ID of that flag. It does when
-// the update can move the period: the request sets a period, or it changes
-// the status to running, which sets the start time to now. A stop leaves the
-// period as it is and takes no lock.
+// the update can move the period, when it replaces the rollout, or when a
+// stop sets the variation of the bound strategy. A stop that leaves the flag
+// as it is takes no lock.
 //
 // UpdateExperiment calls it before its transaction, because the transaction
 // must lock the flag before it reads anything, the experiment included: see
@@ -175,7 +175,7 @@ func (s *experimentService) flagOfPeriodUpdate(
 	ctx context.Context,
 	req *proto.UpdateExperimentRequest,
 ) (featureID string, lock bool, err error) {
-	if !updateCanMovePeriod(req) {
+	if !updateNeedsFlagLock(req) {
 		return "", false, nil
 	}
 	current, err := s.experimentStorage.GetExperiment(ctx, req.Id, req.EnvironmentId)

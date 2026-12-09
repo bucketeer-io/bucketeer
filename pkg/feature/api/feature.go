@@ -32,7 +32,6 @@ import (
 	"github.com/bucketeer-io/bucketeer/v2/pkg/api/api"
 	domainevent "github.com/bucketeer-io/bucketeer/v2/pkg/domainevent/domain"
 	pkgErr "github.com/bucketeer-io/bucketeer/v2/pkg/error"
-	experimentdomain "github.com/bucketeer-io/bucketeer/v2/pkg/experiment/domain"
 	"github.com/bucketeer-io/bucketeer/v2/pkg/feature/domain"
 	"github.com/bucketeer-io/bucketeer/v2/pkg/feature/scheduled"
 	v2fs "github.com/bucketeer-io/bucketeer/v2/pkg/feature/storage/v2"
@@ -41,7 +40,6 @@ import (
 	"github.com/bucketeer-io/bucketeer/v2/pkg/storage"
 	accountproto "github.com/bucketeer-io/bucketeer/v2/proto/account"
 	eventproto "github.com/bucketeer-io/bucketeer/v2/proto/event/domain"
-	experimentproto "github.com/bucketeer-io/bucketeer/v2/proto/experiment"
 	featureproto "github.com/bucketeer-io/bucketeer/v2/proto/feature"
 	userproto "github.com/bucketeer-io/bucketeer/v2/proto/user"
 )
@@ -585,9 +583,6 @@ func (s *FeatureService) UpdateFeature(
 	if req.Id == "" {
 		return nil, statusMissingID.Err()
 	}
-	if err := s.validateFeatureStatus(ctx, req.Id, req.EnvironmentId); err != nil {
-		return nil, err
-	}
 	if err := s.validateEnvironmentSettings(ctx, req.EnvironmentId, req.Comment); err != nil {
 		return nil, err
 	}
@@ -716,6 +711,12 @@ func (s *FeatureService) updateFeatureWithinTransaction(
 				zap.String("environmentId", req.EnvironmentId),
 			)...,
 		)
+		return nil, nil, err
+	}
+	// A waiting or running experiment limits what this update may change.
+	// The flag row is already locked, and the experiments are read on this
+	// connection.
+	if err := s.checkExperimentFlagLock(ctx, feature.Feature, req); err != nil {
 		return nil, nil, err
 	}
 	// The full list is only needed for prerequisite and dependency checks.
@@ -883,35 +884,6 @@ func (s *FeatureService) updateFeatureWithinTransaction(
 		return nil, nil, err
 	}
 	return event, updated.Feature, nil
-}
-
-func (s *FeatureService) existsRunningExperiment(
-	ctx context.Context,
-	featureID, environmentId string,
-) (bool, error) {
-	experiments, err := s.listExperiments(ctx, environmentId, featureID)
-	if err != nil {
-		s.logger.Error(
-			"Failed to list experiments",
-			log.FieldsFromIncomingContext(ctx).AddFields(
-				zap.Error(err),
-				zap.String("environmentId", environmentId),
-			)...,
-		)
-		return false, err
-	}
-	return containsRunningExperiment(experiments), nil
-}
-
-func containsRunningExperiment(experiments []*experimentproto.Experiment) bool {
-	now := time.Now()
-	for _, e := range experiments {
-		de := &experimentdomain.Experiment{Experiment: e}
-		if de.IsNotFinished(now) {
-			return true
-		}
-	}
-	return false
 }
 
 func (s *FeatureService) DeleteFeature(
@@ -1508,35 +1480,6 @@ func (*FeatureService) findEvaluation(
 		}
 	}
 	return nil, errEvaluationNotFound
-}
-
-func (s *FeatureService) listExperiments(
-	ctx context.Context,
-	EnvironmentId, featureID string,
-) ([]*experimentproto.Experiment, error) {
-	experiments := []*experimentproto.Experiment{}
-	cursor := ""
-	for {
-		resp, err := s.experimentClient.ListExperiments(ctx, &experimentproto.ListExperimentsRequest{
-			FeatureId:     featureID,
-			PageSize:      listRequestSize,
-			Cursor:        cursor,
-			EnvironmentId: EnvironmentId,
-			// Only an experiment on the feature flag counts as running on it.
-			Kinds: []experimentproto.Experiment_Kind{
-				experimentproto.Experiment_KIND_EXPERIMENT,
-			},
-		})
-		if err != nil {
-			return nil, err
-		}
-		experiments = append(experiments, resp.Experiments...)
-		featureSize := len(resp.Experiments)
-		if featureSize == 0 || featureSize < listRequestSize {
-			return experiments, nil
-		}
-		cursor = resp.Cursor
-	}
 }
 
 func (s *FeatureService) CloneFeature(

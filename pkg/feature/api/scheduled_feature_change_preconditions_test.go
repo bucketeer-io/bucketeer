@@ -16,7 +16,6 @@ package api
 
 import (
 	"context"
-	"math"
 	"testing"
 	"time"
 
@@ -27,8 +26,9 @@ import (
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/types/known/wrapperspb"
 
+	"github.com/bucketeer-io/bucketeer/v2/pkg/api/api"
 	envclientmock "github.com/bucketeer-io/bucketeer/v2/pkg/environment/client/mock"
-	experimentclientmock "github.com/bucketeer-io/bucketeer/v2/pkg/experiment/client/mock"
+	experimentstoragemock "github.com/bucketeer-io/bucketeer/v2/pkg/experiment/storage/v2/mock"
 	"github.com/bucketeer-io/bucketeer/v2/pkg/feature/domain"
 	"github.com/bucketeer-io/bucketeer/v2/pkg/feature/storage/v2/mock"
 	"github.com/bucketeer-io/bucketeer/v2/pkg/pubsub/publisher"
@@ -39,13 +39,6 @@ import (
 	experimentproto "github.com/bucketeer-io/bucketeer/v2/proto/experiment"
 	featureproto "github.com/bucketeer-io/bucketeer/v2/proto/feature"
 )
-
-// expectNoExperiments reports that no experiment exists for the flag.
-func expectNoExperiments(service *FeatureService) {
-	service.experimentClient.(*experimentclientmock.MockClient).EXPECT().ListExperiments(
-		gomock.Any(), gomock.Any(),
-	).Return(&experimentproto.ListExperimentsResponse{}, nil)
-}
 
 func TestExecuteScheduledFlagChangeAppliesUpdatePreconditions(t *testing.T) {
 	t.Parallel()
@@ -87,15 +80,15 @@ func TestExecuteScheduledFlagChangeAppliesUpdatePreconditions(t *testing.T) {
 			Comment:       comment,
 		}}
 	}
-	experiment := func(startAt, stopAt, stoppedAt int64) *experimentproto.Experiment {
+	experiment := func(status experimentproto.Experiment_Status) *experimentproto.Experiment {
 		return &experimentproto.Experiment{
 			Id:        "experiment-id",
+			Name:      "launch",
 			FeatureId: featureID,
-			StartAt:   startAt,
-			StopAt:    stopAt,
-			StoppedAt: stoppedAt,
+			Status:    status,
 		}
 	}
+	running := experiment(experimentproto.Experiment_RUNNING)
 
 	cases := []struct {
 		name string
@@ -116,16 +109,18 @@ func TestExecuteScheduledFlagChangeAppliesUpdatePreconditions(t *testing.T) {
 		wantFailed bool
 	}{
 		{
-			name:        "rejects a schedule while an experiment on the flag is running",
-			experiments: []*experimentproto.Experiment{experiment(now-3600, now+3600, math.MaxInt64)},
-			wantErr:     statusWaitingOrRunningExperimentExists.Err(),
-			wantFailed:  true,
+			name:              "rejects a schedule while an experiment on the flag is running",
+			experiments:       []*experimentproto.Experiment{running},
+			environment:       &envproto.EnvironmentV2{Id: envID},
+			environmentLookup: true,
+			wantErr:           api.NewGRPCStatus(experimentUpdateRejected(running)).Err(),
+			wantFailed:        true,
 		},
 		{
-			name:        "rejects a schedule while an experiment on the flag is waiting to start",
-			experiments: []*experimentproto.Experiment{experiment(now+3600, now+7200, math.MaxInt64)},
-			wantErr:     statusWaitingOrRunningExperimentExists.Err(),
-			wantFailed:  true,
+			name:              "applies a schedule that enables the flag while an experiment is waiting",
+			experiments:       []*experimentproto.Experiment{experiment(experimentproto.Experiment_WAITING)},
+			environment:       &envproto.EnvironmentV2{Id: envID},
+			environmentLookup: true,
 		},
 		{
 			name:              "rejects a schedule without a comment when the environment requires one",
@@ -145,13 +140,15 @@ func TestExecuteScheduledFlagChangeAppliesUpdatePreconditions(t *testing.T) {
 			wantFailed:        true,
 		},
 		{
-			name:           "leaves the schedule pending when the experiments cannot be listed",
-			experimentsErr: status.Error(codes.Unavailable, "experiment service unavailable"),
-			wantCode:       codes.Unavailable,
+			name:              "leaves the schedule pending when the experiments cannot be listed",
+			experimentsErr:    status.Error(codes.Unavailable, "experiment service unavailable"),
+			environment:       &envproto.EnvironmentV2{Id: envID},
+			environmentLookup: true,
+			wantCode:          codes.Unavailable,
 		},
 		{
 			name:              "applies a schedule once the experiment on the flag has finished",
-			experiments:       []*experimentproto.Experiment{experiment(now-7200, now-3600, now-3600)},
+			experiments:       []*experimentproto.Experiment{experiment(experimentproto.Experiment_STOPPED)},
 			environment:       &envproto.EnvironmentV2{Id: envID},
 			environmentLookup: true,
 		},
@@ -199,20 +196,17 @@ func TestExecuteScheduledFlagChangeAppliesUpdatePreconditions(t *testing.T) {
 			}
 			scheduledStorage.EXPECT().GetScheduledFlagChangeForUpdate(gomock.Any(), scheduleID, envID).
 				Return(schedule(commentUnderLock), nil)
-			experiments := service.experimentClient.(*experimentclientmock.MockClient).EXPECT().
-				ListExperiments(gomock.Any(), &experimentproto.ListExperimentsRequest{
-					FeatureId:     featureID,
-					EnvironmentId: envID,
-					PageSize:      listRequestSize,
-					// An experiment whose kind is HOLDOUT does not block a flag change.
-					Kinds: []experimentproto.Experiment_Kind{
-						experimentproto.Experiment_KIND_EXPERIMENT,
-					},
-				})
-			if tc.experimentsErr != nil {
-				experiments.Return(nil, tc.experimentsErr)
-			} else {
-				experiments.Return(&experimentproto.ListExperimentsResponse{Experiments: tc.experiments}, nil)
+			// The constructor lists no experiment. A case that returns some, or
+			// that fails the list, replaces that storage.
+			if tc.experiments != nil || tc.experimentsErr != nil {
+				experiments := experimentstoragemock.NewMockExperimentStorage(controller)
+				call := experiments.EXPECT().ListExperiments(gomock.Any(), gomock.Any())
+				if tc.experimentsErr != nil {
+					call.Return(nil, 0, int64(0), tc.experimentsErr)
+				} else {
+					call.Return(tc.experiments, len(tc.experiments), int64(len(tc.experiments)), nil)
+				}
+				service.experimentStorage = experiments
 			}
 			// The environment is only looked up once the experiment check passed.
 			if tc.environmentLookup {
@@ -223,9 +217,14 @@ func TestExecuteScheduledFlagChangeAppliesUpdatePreconditions(t *testing.T) {
 
 			rejected := tc.wantErr != nil || tc.wantCode != codes.OK
 			if rejected {
-				// A rejected schedule changes nothing: the flag is locked but
-				// neither read again for the update nor written.
-				featureStorage.EXPECT().GetFeatureForUpdate(gomock.Any(), featureID, envID).Return(flag(), nil)
+				// A rejected schedule writes nothing. The executor locks the
+				// flag once. A rejection from the flag update locks it again.
+				locks := 1
+				if tc.experiments != nil || tc.experimentsErr != nil {
+					locks = 2
+				}
+				featureStorage.EXPECT().GetFeatureForUpdate(gomock.Any(), featureID, envID).
+					Return(flag(), nil).Times(locks)
 				featureStorage.EXPECT().ListFeatures(gomock.Any(), gomock.Any()).Times(0)
 				featureStorage.EXPECT().UpdateFeature(gomock.Any(), gomock.Any(), gomock.Any()).Times(0)
 				if tc.wantFailed {

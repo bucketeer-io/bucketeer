@@ -110,8 +110,8 @@ func waitingOrRunningExperimentsParams(featureID, environmentID string) v2es.Lis
 	}
 }
 
-// waitingOrRunningExperimentsRequest is the list that the stop makes: the
-// waiting and running experiments of the flag in the environment, without the
+// waitingOrRunningExperimentsRequest is the list that a progressive rollout
+// check makes: the waiting and running experiments of the flag, without the
 // ones that belong to a holdout group.
 func waitingOrRunningExperimentsRequest(featureID, environmentID string) *experimentproto.ListExperimentsRequest {
 	return &experimentproto.ListExperimentsRequest{
@@ -920,7 +920,16 @@ func TestExecuteAutoOpsStopsExperiments(t *testing.T) {
 	}
 	listExperiments := func(s *AutoOpsService, experiments ...*experimentproto.Experiment) *gomock.Call {
 		return s.experimentClient.(*experimentclientmock.MockClient).EXPECT().ListExperiments(
-			gomock.Any(), waitingOrRunningExperimentsRequest("fid", "ns0"),
+			gomock.Any(), &experimentproto.ListExperimentsRequest{
+				FeatureId:     "fid",
+				EnvironmentId: "ns0",
+				Statuses: []experimentproto.Experiment_Status{
+					experimentproto.Experiment_RUNNING,
+				},
+				Kinds: []experimentproto.Experiment_Kind{
+					experimentproto.Experiment_KIND_EXPERIMENT,
+				},
+			},
 		).Return(&experimentproto.ListExperimentsResponse{Experiments: experiments}, nil)
 	}
 	stopExperiment := func(s *AutoOpsService, id string, err error) *gomock.Call {
@@ -938,7 +947,7 @@ func TestExecuteAutoOpsStopsExperiments(t *testing.T) {
 	}{
 		{
 			// The stop comes last, so that it cannot delay the events.
-			desc: "disabling the flag stops the waiting and the running experiment, after the commit and the events",
+			desc: "disabling the flag stops the running experiment and leaves the waiting one, after the commit and the events",
 			setup: func(s *AutoOpsService) {
 				commit, publishFlag, publishRule := expectFlagChange(
 					s, autoopsproto.ActionType_DISABLE, eventproto.Event_FEATURE_DISABLED,
@@ -951,7 +960,6 @@ func TestExecuteAutoOpsStopsExperiments(t *testing.T) {
 						experimentBeforeChange("waiting", experimentproto.Experiment_WAITING),
 						experimentBeforeChange("running", experimentproto.Experiment_RUNNING),
 					),
-					stopExperiment(s, "waiting", nil),
 					stopExperiment(s, "running", nil),
 				)
 			},
@@ -1002,7 +1010,7 @@ func TestExecuteAutoOpsStopsExperiments(t *testing.T) {
 					experimentBeforeChange("created-before", experimentproto.Experiment_RUNNING),
 					&experimentproto.Experiment{
 						Id:             "created-after",
-						Status:         experimentproto.Experiment_WAITING,
+						Status:         experimentproto.Experiment_RUNNING,
 						FeatureVersion: versionBefore + 1,
 					},
 				)
@@ -1352,7 +1360,16 @@ func TestExecuteProgressiveRolloutStopsExperiments(t *testing.T) {
 	}
 	listExperiments := func(s *AutoOpsService, experiments ...*experimentproto.Experiment) *gomock.Call {
 		return s.experimentClient.(*experimentclientmock.MockClient).EXPECT().ListExperiments(
-			gomock.Any(), waitingOrRunningExperimentsRequest("fid", "ns0"),
+			gomock.Any(), &experimentproto.ListExperimentsRequest{
+				FeatureId:     "fid",
+				EnvironmentId: "ns0",
+				Statuses: []experimentproto.Experiment_Status{
+					experimentproto.Experiment_RUNNING,
+				},
+				Kinds: []experimentproto.Experiment_Kind{
+					experimentproto.Experiment_KIND_EXPERIMENT,
+				},
+			},
 		).Return(&experimentproto.ListExperimentsResponse{Experiments: experiments}, nil)
 	}
 	stopExperiment := func(s *AutoOpsService, id string, err error) *gomock.Call {
@@ -1378,7 +1395,7 @@ func TestExecuteProgressiveRolloutStopsExperiments(t *testing.T) {
 		{
 			// The stop comes last, so that it cannot delay the events, and it
 			// names the progressive rollout as its cause.
-			desc: "a step that changes the flag stops the waiting and the running experiment, after the commit and the events",
+			desc: "a step that changes the flag stops the running experiment and leaves the waiting one, after the commit and the events",
 			setup: func(s *AutoOpsService, rollout *domain.ProgressiveRollout, _ string) {
 				commit, publish := expectFlagChange(s, rollout)
 				gomock.InOrder(
@@ -1388,7 +1405,6 @@ func TestExecuteProgressiveRolloutStopsExperiments(t *testing.T) {
 						experimentBeforeChange("waiting", experimentproto.Experiment_WAITING),
 						experimentBeforeChange("running", experimentproto.Experiment_RUNNING),
 					),
-					stopExperiment(s, "waiting", nil),
 					stopExperiment(s, "running", nil),
 				)
 			},
@@ -1408,8 +1424,8 @@ func TestExecuteProgressiveRolloutStopsExperiments(t *testing.T) {
 				s.publisher.(*publishermock.MockPublisher).EXPECT().PublishMulti(
 					gomock.Any(), gomock.Any(),
 				).Return(nil)
-				listExperiments(s, experimentBeforeChange("waiting", experimentproto.Experiment_WAITING))
-				stopExperiment(s, "waiting", nil)
+				listExperiments(s, experimentBeforeChange("running", experimentproto.Experiment_RUNNING))
+				stopExperiment(s, "running", nil)
 			},
 		},
 		{
@@ -1423,7 +1439,7 @@ func TestExecuteProgressiveRolloutStopsExperiments(t *testing.T) {
 					experimentBeforeChange("created-before", experimentproto.Experiment_RUNNING),
 					&experimentproto.Experiment{
 						Id:             "created-after",
-						Status:         experimentproto.Experiment_WAITING,
+						Status:         experimentproto.Experiment_RUNNING,
 						FeatureVersion: versionBefore + 1,
 					},
 				)

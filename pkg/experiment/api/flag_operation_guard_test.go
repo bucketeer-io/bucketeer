@@ -64,7 +64,22 @@ const guardFlagVersion = int32(1)
 
 // lockedFlag is the flag as a transaction finds it under the lock.
 func lockedFlag(version int32) *featuredomain.Feature {
-	return &featuredomain.Feature{Feature: &featureproto.Feature{Id: "fid", Version: version}}
+	return &featuredomain.Feature{Feature: &featureproto.Feature{
+		Id:      "fid",
+		Version: version,
+		Enabled: true,
+		Variations: []*featureproto.Variation{
+			{Id: "variation-a-id"},
+			{Id: "variation-b-id"},
+			{Id: "variation-c-id"},
+		},
+		// The same rollout the enrollment tests bind, so a start that writes
+		// it changes nothing and publishes no flag event.
+		DefaultStrategy: &featureproto.Strategy{
+			Type:            featureproto.Strategy_ROLLOUT,
+			RolloutStrategy: newEnrollmentRollout(0),
+		},
+	}}
 }
 
 // deletedFlag is lockedFlag for a flag that was deleted: its row is still
@@ -778,11 +793,12 @@ func TestUpdateExperimentScheduleCheck(t *testing.T) {
 	scheduleAt := now + 1000
 	newExperiment := func(status experimentproto.Experiment_Status) *domain.Experiment {
 		return &domain.Experiment{Experiment: &experimentproto.Experiment{
-			Id:        "id-1",
-			FeatureId: "fid",
-			StartAt:   startAt,
-			StopAt:    stopAt,
-			Status:    status,
+			Id:              "id-1",
+			FeatureId:       "fid",
+			StartAt:         startAt,
+			StopAt:          stopAt,
+			Status:          status,
+			BaseVariationId: "variation-a-id",
 		}}
 	}
 	// expectReadBeforeTransaction is the read that tells, before the
