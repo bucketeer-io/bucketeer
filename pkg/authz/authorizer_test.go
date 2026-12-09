@@ -96,7 +96,7 @@ func (f *fakeAccounts) Account(_ context.Context, email string, scope ScopeID) (
 		return nil, f.err
 	}
 	organizationID := scope.ID
-	if scope.Kind == EnvironmentScope {
+	if scope.Kind == EnvironmentScope || scope.Kind == OrganizationOfEnvironmentScope {
 		organizationID = "org-1"
 	}
 	account, ok := f.accounts[email]
