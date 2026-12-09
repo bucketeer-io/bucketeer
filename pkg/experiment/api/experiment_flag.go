@@ -17,6 +17,7 @@ package api
 import (
 	"context"
 	"fmt"
+	"time"
 
 	"google.golang.org/grpc/codes"
 	"google.golang.org/protobuf/proto"
@@ -110,6 +111,17 @@ func (s *experimentService) startOnFlag(
 	if err := acceptRollout(feature.Feature, rollout, updated.BaseVariationId); err != nil {
 		return nil, err
 	}
+	// A new flag version would leave another running experiment, whose window
+	// has not ended, counting evaluations that no longer match its version.
+	next, err := replaceStrategy(feature, updated.Enrollment.RuleId, rolloutStrategy(rollout))
+	if err != nil {
+		return nil, err
+	}
+	if next.Version != feature.Version {
+		if err := s.runningExperimentNeedsTheFlagVersion(ctx, updated, environmentID); err != nil {
+			return nil, err
+		}
+	}
 	written, event, err := s.writeBoundStrategy(
 		ctx, editor, feature, environmentID, updated.Enrollment.RuleId,
 		rolloutStrategy(rollout),
@@ -195,6 +207,33 @@ func (s *experimentService) writeBoundStrategy(
 		return nil, nil, err
 	}
 	return updated, event, nil
+}
+
+// runningExperimentNeedsTheFlagVersion rejects a start that would change
+// the flag while another running experiment has not reached its stop time.
+// That experiment is counted on the version stored for its run.
+func (s *experimentService) runningExperimentNeedsTheFlagVersion(
+	ctx context.Context,
+	starting *domain.Experiment,
+	environmentID string,
+) error {
+	others, _, _, err := s.experimentStorage.ListExperiments(ctx, v2es.ListExperimentsParams{
+		EnvironmentID: environmentID,
+		FeatureID:     starting.FeatureId,
+		Statuses:      []experimentproto.Experiment_Status{experimentproto.Experiment_RUNNING},
+		Kinds:         []experimentproto.Experiment_Kind{experimentproto.Experiment_KIND_EXPERIMENT},
+	})
+	if err != nil {
+		return err
+	}
+	now := time.Now().Unix()
+	for _, other := range others {
+		if other.GetDeleted() || other.GetId() == starting.Id || other.GetStopAt() <= now {
+			continue
+		}
+		return statusLaterExperimentOwnsTheStrategy(other)
+	}
+	return nil
 }
 
 // laterExperimentOwnsTheStrategy rejects a variation stop when another

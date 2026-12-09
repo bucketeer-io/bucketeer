@@ -222,6 +222,9 @@ func TestStartOnFlagWritesTheRollout(t *testing.T) {
 		saved = updated
 		return nil
 	})
+	service.experimentStorage.(*storagemock.MockExperimentStorage).EXPECT().ListExperiments(
+		gomock.Any(), gomock.Any(),
+	).Return([]*experimentproto.Experiment{}, 0, int64(0), nil)
 	experiment := &domain.Experiment{Experiment: &experimentproto.Experiment{
 		Id:              "exp-id",
 		Name:            "launch",
@@ -246,6 +249,72 @@ func TestStartOnFlagWritesTheRollout(t *testing.T) {
 	assert.Equal(t, featureproto.Strategy_ROLLOUT, saved.Rules[0].Strategy.Type)
 	assert.Equal(t, featureproto.Strategy_FIXED, saved.DefaultStrategy.Type)
 	assert.True(t, proto.Equal(experiment.Enrollment.RolloutStrategy, saved.Rules[0].Strategy.RolloutStrategy))
+}
+
+func TestStartOnFlagLeavesARunningExperimentWhoseWindowHasNotEnded(t *testing.T) {
+	t.Parallel()
+	service := createExperimentService(gomock.NewController(t), nil, nil, nil)
+	feature := &featuredomain.Feature{Feature: experimentFlagWithFixedRule()}
+	service.experimentStorage.(*storagemock.MockExperimentStorage).EXPECT().ListExperiments(
+		gomock.Any(), gomock.Any(),
+	).Return([]*experimentproto.Experiment{{
+		Id:      "tomorrow",
+		Name:    "moved",
+		StopAt:  time.Now().Unix() + 86400,
+		Status:  experimentproto.Experiment_RUNNING,
+		StartAt: time.Now().Unix() + 3600,
+	}}, 0, int64(0), nil)
+	experiment := &domain.Experiment{Experiment: &experimentproto.Experiment{
+		Id:              "exp-id",
+		Name:            "launch",
+		FeatureId:       "fid",
+		BaseVariationId: "variation-a-id",
+		Enrollment: &experimentproto.Enrollment{
+			RuleId:          experimentFlagRuleID,
+			RolloutStrategy: experimentFlagRollout(),
+		},
+	}}
+	_, err := service.startOnFlag(
+		context.Background(), &eventproto.Editor{}, feature, experiment, "ns0",
+	)
+	st, ok := status.FromError(err)
+	require.True(t, ok)
+	assert.Equal(t, codes.FailedPrecondition, st.Code())
+	assert.Equal(t, featureproto.Strategy_FIXED, feature.Rules[0].Strategy.Type)
+	assert.Equal(t, int32(0), experiment.FeatureVersion)
+}
+
+func TestStartOnFlagWritesWhenTheOtherRunningExperimentHasEnded(t *testing.T) {
+	t.Parallel()
+	service := createExperimentService(gomock.NewController(t), nil, nil, nil)
+	feature := &featuredomain.Feature{Feature: experimentFlagWithFixedRule()}
+	service.experimentStorage.(*storagemock.MockExperimentStorage).EXPECT().ListExperiments(
+		gomock.Any(), gomock.Any(),
+	).Return([]*experimentproto.Experiment{{
+		Id:     "ended",
+		Name:   "previous",
+		StopAt: time.Now().Unix() - 60,
+		Status: experimentproto.Experiment_RUNNING,
+	}}, 0, int64(0), nil)
+	service.featureStorage.(*featurestoragemock.MockFeatureStorage).EXPECT().UpdateFeature(
+		gomock.Any(), gomock.Any(), "ns0",
+	).Return(nil)
+	experiment := &domain.Experiment{Experiment: &experimentproto.Experiment{
+		Id:              "exp-id",
+		Name:            "launch",
+		FeatureId:       "fid",
+		BaseVariationId: "variation-a-id",
+		Enrollment: &experimentproto.Enrollment{
+			RuleId:          experimentFlagRuleID,
+			RolloutStrategy: experimentFlagRollout(),
+		},
+	}}
+	event, err := service.startOnFlag(
+		context.Background(), &eventproto.Editor{}, feature, experiment, "ns0",
+	)
+	require.NoError(t, err)
+	require.NotNil(t, event)
+	assert.Equal(t, int32(5), experiment.FeatureVersion)
 }
 
 func TestStartOnFlagSkipsAnUnchangedStrategy(t *testing.T) {
