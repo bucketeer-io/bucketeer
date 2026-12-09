@@ -664,11 +664,14 @@ func TestStatusUpdateFromWaitingToStopped(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if resp.Experiment.Status == experimentproto.Experiment_STOPPED {
+		// The experiment is still waiting and its stop time has passed, so it
+		// never ran. The status job asks to stop it, and the server stores
+		// that as force-stopped.
+		if resp.Experiment.Status == experimentproto.Experiment_FORCE_STOPPED {
 			break
 		}
 		if i == retryTimes-1 {
-			t.Fatalf("retry timeout: %s", resp.Experiment.Name)
+			t.Fatalf("retry timeout: %s status %s", resp.Experiment.Name, resp.Experiment.Status)
 		}
 		time.Sleep(time.Second)
 	}
