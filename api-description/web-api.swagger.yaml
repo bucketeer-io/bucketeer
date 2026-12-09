@@ -11225,6 +11225,15 @@ definitions:
       - AUTH_TYPE_GOOGLE
       - AUTH_TYPE_GITHUB
     default: AUTH_TYPE_UNSPECIFIED
+  authExchangeAPIKeyResponse:
+    type: object
+    properties:
+      delegatedToken:
+        type: string
+      expiresAt:
+        type: string
+        format: int64
+        description: Unix seconds at which the delegated token expires.
   authExchangeTokenRequest:
     type: object
     properties:

@@ -399,6 +399,21 @@ func TestVerifierAcceptsOnlyMatchingTokenUse(t *testing.T) {
 		IsServiceToken: true,
 	})
 	require.NoError(t, err)
+	delegatedRaw, err := signer.SignDelegatedToken(&DelegatedToken{
+		Claims: Claims{
+			Issuer:   issuer,
+			Subject:  email,
+			Audience: audience,
+			Email:    email,
+			Expiry:   now.Add(time.Hour),
+			IssuedAt: now,
+		},
+		APIKeyID:       "key-1",
+		APIKeyRole:     "PUBLIC_API_WRITE",
+		EnvironmentID:  "env-1",
+		OrganizationID: "org-1",
+	})
+	require.NoError(t, err)
 
 	access, err := verifier.VerifyAccessToken(accessRaw)
 	require.NoError(t, err)
@@ -449,6 +464,13 @@ func TestVerifierAcceptsOnlyMatchingTokenUse(t *testing.T) {
 	assert.True(t, legacyServiceParsed.IsSystemAdmin)
 	assert.True(t, legacyServiceParsed.IsServiceToken)
 
+	delegated, err := verifier.VerifyDelegatedToken(delegatedRaw)
+	require.NoError(t, err)
+	assert.Equal(t, TokenUseDelegated, delegated.TokenUse)
+	assert.Equal(t, email, delegated.Email)
+	assert.Equal(t, "key-1", delegated.APIKeyID)
+	assert.Equal(t, "env-1", delegated.EnvironmentID)
+
 	verifyAccess := func(raw string) error {
 		_, err := verifier.VerifyAccessToken(raw)
 		return err
@@ -463,6 +485,10 @@ func TestVerifierAcceptsOnlyMatchingTokenUse(t *testing.T) {
 	}
 	verifyService := func(raw string) error {
 		_, err := verifier.VerifyServiceToken(raw)
+		return err
+	}
+	verifyDelegated := func(raw string) error {
+		_, err := verifier.VerifyDelegatedToken(raw)
 		return err
 	}
 
@@ -548,6 +574,48 @@ func TestVerifierAcceptsOnlyMatchingTokenUse(t *testing.T) {
 			name:          "demo creation token is rejected as a service token",
 			raw:           demoRaw,
 			verify:        verifyService,
+			wantSubstring: "token_use",
+		},
+		{
+			name:          "delegated token is rejected as an access token",
+			raw:           delegatedRaw,
+			verify:        verifyAccess,
+			wantSubstring: "token_use",
+		},
+		{
+			name:          "delegated token is rejected as a refresh token",
+			raw:           delegatedRaw,
+			verify:        verifyRefresh,
+			wantSubstring: "token_use",
+		},
+		{
+			name:          "delegated token is rejected as a demo creation token",
+			raw:           delegatedRaw,
+			verify:        verifyDemo,
+			wantSubstring: "token_use",
+		},
+		{
+			name:          "delegated token is rejected as a service token",
+			raw:           delegatedRaw,
+			verify:        verifyService,
+			wantSubstring: "token_use",
+		},
+		{
+			name:          "access token is rejected as a delegated token",
+			raw:           accessRaw,
+			verify:        verifyDelegated,
+			wantSubstring: "token_use",
+		},
+		{
+			name:          "service token is rejected as a delegated token",
+			raw:           serviceRaw,
+			verify:        verifyDelegated,
+			wantSubstring: "token_use",
+		},
+		{
+			name:          "legacy service token is rejected as a delegated token",
+			raw:           legacyService,
+			verify:        verifyDelegated,
 			wantSubstring: "token_use",
 		},
 		{

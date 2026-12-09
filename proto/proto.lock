@@ -5882,6 +5882,31 @@
                 "type": "bool"
               }
             ]
+          },
+          {
+            "name": "ExchangeAPIKeyRequest",
+            "fields": [
+              {
+                "id": 1,
+                "name": "api_key",
+                "type": "string"
+              }
+            ]
+          },
+          {
+            "name": "ExchangeAPIKeyResponse",
+            "fields": [
+              {
+                "id": 1,
+                "name": "delegated_token",
+                "type": "string"
+              },
+              {
+                "id": 2,
+                "name": "expires_at",
+                "type": "int64"
+              }
+            ]
           }
         ],
         "services": [
@@ -6587,6 +6612,11 @@
                     ]
                   }
                 ]
+              },
+              {
+                "name": "ExchangeAPIKey",
+                "in_type": "ExchangeAPIKeyRequest",
+                "out_type": "ExchangeAPIKeyResponse"
               }
             ]
           }

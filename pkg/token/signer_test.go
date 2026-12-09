@@ -294,3 +294,113 @@ func TestSignServiceToken(t *testing.T) {
 		})
 	}
 }
+
+func TestSignDelegatedToken(t *testing.T) {
+	t.Parallel()
+	issuer := "test_issuer"
+	audience := "test_client_id"
+	privateKeyPath, publicKeyPath := tokentesting.WriteKeyPair(t)
+	signer, err := NewSigner(privateKeyPath)
+	require.NoError(t, err)
+	verifier, err := NewVerifier(publicKeyPath, issuer, audience)
+	require.NoError(t, err)
+	now := time.Now()
+	valid := func() *DelegatedToken {
+		return &DelegatedToken{
+			Claims: Claims{
+				Issuer:   issuer,
+				Subject:  "maintainer@example.com",
+				Audience: audience,
+				Expiry:   now.Add(5 * time.Minute),
+				IssuedAt: now,
+				Email:    "maintainer@example.com",
+				// A caller-supplied token_use must not survive signing.
+				TokenUse: TokenUseService,
+			},
+			APIKeyID:       "key-1",
+			APIKeyName:     "ci",
+			APIKeyToken:    "abcd****",
+			APIKeyRole:     "PUBLIC_API_WRITE",
+			EnvironmentID:  "env-1",
+			OrganizationID: "org-1",
+		}
+	}
+	testcases := []struct {
+		desc        string
+		token       func(*DelegatedToken)
+		expectedErr string
+	}{
+		{
+			desc:  "success: valid delegated token",
+			token: func(*DelegatedToken) {},
+		},
+		{
+			desc:  "success: without a key name",
+			token: func(t *DelegatedToken) { t.APIKeyName = "" },
+		},
+		{
+			desc:        "error: missing email",
+			token:       func(t *DelegatedToken) { t.Email = "" },
+			expectedErr: "email must be not empty",
+		},
+		{
+			desc:        "error: missing api_key_id",
+			token:       func(t *DelegatedToken) { t.APIKeyID = "" },
+			expectedErr: "api_key_id must be not empty",
+		},
+		{
+			desc:        "error: missing api_key_role",
+			token:       func(t *DelegatedToken) { t.APIKeyRole = "" },
+			expectedErr: "api_key_role must be not empty",
+		},
+		{
+			desc:        "error: missing environment_id",
+			token:       func(t *DelegatedToken) { t.EnvironmentID = "" },
+			expectedErr: "environment_id must be not empty",
+		},
+		{
+			desc:        "error: missing organization_id",
+			token:       func(t *DelegatedToken) { t.OrganizationID = "" },
+			expectedErr: "organization_id must be not empty",
+		},
+		{
+			desc:        "error: wrong issuer",
+			token:       func(t *DelegatedToken) { t.Issuer = "other" },
+			expectedErr: "different provider",
+		},
+		{
+			desc:        "error: wrong audience",
+			token:       func(t *DelegatedToken) { t.Audience = "other" },
+			expectedErr: "audience",
+		},
+		{
+			desc: "error: expired token",
+			token: func(t *DelegatedToken) {
+				t.Expiry = now.Add(-time.Hour)
+				t.IssuedAt = now.Add(-2 * time.Hour)
+			},
+			expectedErr: "expired",
+		},
+	}
+	for _, tc := range testcases {
+		t.Run(tc.desc, func(t *testing.T) {
+			t.Parallel()
+			token := valid()
+			tc.token(token)
+			signedToken, err := signer.SignDelegatedToken(token)
+			require.NoError(t, err)
+			parsedToken, err := verifier.VerifyDelegatedToken(signedToken)
+			if tc.expectedErr != "" {
+				require.Error(t, err)
+				assert.Contains(t, err.Error(), tc.expectedErr)
+				return
+			}
+			require.NoError(t, err)
+			token.TokenUse = TokenUseDelegated
+			assert.True(t, token.Expiry.Equal(parsedToken.Expiry))
+			assert.True(t, token.IssuedAt.Equal(parsedToken.IssuedAt))
+			parsedToken.Expiry, parsedToken.IssuedAt = token.Expiry, token.IssuedAt
+			assert.Equal(t, token, parsedToken)
+		})
+	}
+}
