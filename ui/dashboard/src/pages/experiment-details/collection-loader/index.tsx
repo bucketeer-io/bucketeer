@@ -52,6 +52,7 @@ const CollectionLoader = ({
       <ExperimentState
         experiment={experiment}
         experimentResult={experimentResult}
+        feature={feature}
       />
       <HoldoutExperimentNotice experiment={experiment} />
       {currentTab === 'results' && (
@@ -64,7 +65,11 @@ const CollectionLoader = ({
         />
       )}
       {currentTab === 'settings' && (
-        <ExperimentSettings experiment={experiment} />
+        <ExperimentSettings
+          experiment={experiment}
+          feature={feature}
+          featureError={featureError}
+        />
       )}
     </div>
   );

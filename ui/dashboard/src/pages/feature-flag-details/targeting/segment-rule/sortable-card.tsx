@@ -156,16 +156,38 @@ export const CardContent = ({
               )}
             </div>
           )}
-          <div
-            className="flex-center cursor-pointer group"
-            onClick={() => segmentRulesRemove(segmentIndex)}
-          >
-            <Icon
-              icon={IconClose}
-              size={'sm'}
-              className="flex-center text-gray-500 group-hover:text-gray-700"
+          {enrollmentExperiment ? (
+            <Tooltip
+              align="end"
+              className="max-w-[320px]"
+              content={t('form:experiments.rule-delete-held', {
+                name: enrollmentExperiment.name
+              })}
+              trigger={
+                <div
+                  aria-disabled
+                  className="flex-center cursor-not-allowed opacity-50"
+                >
+                  <Icon
+                    icon={IconClose}
+                    size={'sm'}
+                    className="flex-center text-gray-500"
+                  />
+                </div>
+              }
             />
-          </div>
+          ) : (
+            <div
+              className="flex-center cursor-pointer group"
+              onClick={() => segmentRulesRemove(segmentIndex)}
+            >
+              <Icon
+                icon={IconClose}
+                size={'sm'}
+                className="flex-center text-gray-500 group-hover:text-gray-700"
+              />
+            </div>
+          )}
         </div>
       </div>
       <Fragment>

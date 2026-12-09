@@ -29,6 +29,7 @@ interface Props {
   label?: string;
   isRequired?: boolean;
   isDisabled?: boolean;
+  showServe?: boolean;
   handleSelectStrategy: (item: VariationOption) => void;
 }
 
@@ -43,6 +44,7 @@ const Strategy = ({
   label,
   isRequired = true,
   isDisabled,
+  showServe = true,
   handleSelectStrategy
 }: Props) => {
   const { t } = useTranslation(['table', 'common', 'form', 'message']);
@@ -202,32 +204,36 @@ const Strategy = ({
           {label}
         </Form.Label>
       )}
-      <div className="flex w-full gap-x-4">
-        <p className="typo-para-small text-gray-600 mt-3 uppercase min-w-fit">
-          {t('feature-flags.serve')}
-        </p>
-        <Form.Field
-          control={control}
-          name={`${rootName}.currentOption`}
-          render={({ field }) => {
-            return (
-              <Form.Item className="flex flex-col flex-1 py-0 w-full">
-                <Form.Control>
-                  <Dropdown
-                    value={currentOption}
-                    options={options}
-                    onChange={val => handleChangeStrategy(val, field.onChange)}
-                    disabled={isDisabled}
-                    wrapTriggerStyle="flex flex-col grap-y-2 w-full"
-                    className="w-full"
-                  />
-                </Form.Control>
-                <Form.Message />
-              </Form.Item>
-            );
-          }}
-        />
-      </div>
+      {showServe && (
+        <div className="flex w-full gap-x-4">
+          <p className="typo-para-small text-gray-600 mt-3 uppercase min-w-fit">
+            {t('feature-flags.serve')}
+          </p>
+          <Form.Field
+            control={control}
+            name={`${rootName}.currentOption`}
+            render={({ field }) => {
+              return (
+                <Form.Item className="flex flex-col flex-1 py-0 w-full">
+                  <Form.Control>
+                    <Dropdown
+                      value={currentOption}
+                      options={options}
+                      onChange={val =>
+                        handleChangeStrategy(val, field.onChange)
+                      }
+                      disabled={isDisabled}
+                      wrapTriggerStyle="flex flex-col grap-y-2 w-full"
+                      className="w-full"
+                    />
+                  </Form.Control>
+                  <Form.Message />
+                </Form.Item>
+              );
+            }}
+          />
+        </div>
+      )}
 
       {isShowPercentage && (
         <>

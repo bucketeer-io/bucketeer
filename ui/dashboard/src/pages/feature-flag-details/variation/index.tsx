@@ -20,11 +20,13 @@ import { useUnsavedLeavePage } from 'hooks/use-unsaved-leave-page';
 import { useTranslation } from 'i18n';
 import isEqual from 'lodash/isEqual';
 import {
+  Experiment,
   Feature,
   FeatureVariation,
   ScheduledChangePayload,
   VariationChange
 } from '@types';
+import { experimentsInStatus } from 'utils/experiment-enrollment';
 import { IconInfoFilled } from '@icons';
 import Form from 'components/form';
 import Icon from 'components/icon';
@@ -44,6 +46,7 @@ export interface VariationProps {
   feature: Feature;
   editable: boolean;
   isRunningExperiment?: boolean;
+  waitingExperiments?: Experiment[];
 }
 
 const Variation = ({ feature, editable }: VariationProps) => {
@@ -75,8 +78,15 @@ const Variation = ({ feature, editable }: VariationProps) => {
     }
   });
 
-  const isRunningExperiment =
-    !!experimentCollection && experimentCollection?.experiments?.length > 0;
+  const runningExperiments = experimentsInStatus(
+    experimentCollection?.experiments,
+    'RUNNING'
+  );
+  const waitingExperiments = experimentsInStatus(
+    experimentCollection?.experiments,
+    'WAITING'
+  );
+  const isRunningExperiment = runningExperiments.length > 0;
 
   const waitingRunningRollouts =
     rolloutCollection?.progressiveRollouts?.filter(item =>
@@ -271,20 +281,18 @@ const Variation = ({ feature, editable }: VariationProps) => {
                 description={t(
                   'message:validation.experiment-running-warning-desc'
                 )}
-                linkElements={experimentCollection.experiments.map(
-                  (item, index) => (
-                    <li
-                      key={index}
-                      className="typo-para-small text-primary-500 underline w-fit max-w-full truncate"
+                linkElements={runningExperiments.map((item, index) => (
+                  <li
+                    key={index}
+                    className="typo-para-small text-primary-500 underline w-fit max-w-full truncate"
+                  >
+                    <Link
+                      to={`/${currentEnvironment.urlCode}${PAGE_PATH_EXPERIMENTS}/${item.id}/results`}
                     >
-                      <Link
-                        to={`/${currentEnvironment.urlCode}${PAGE_PATH_EXPERIMENTS}/${item.id}/results`}
-                      >
-                        {item.name}
-                      </Link>
-                    </li>
-                  )
-                )}
+                      {item.name}
+                    </Link>
+                  </li>
+                ))}
               />
             )}
             <SchemaSection feature={feature} editable={editable} />
@@ -292,6 +300,7 @@ const Variation = ({ feature, editable }: VariationProps) => {
               editable={editable && !waitingRunningRollouts.length}
               feature={feature}
               isRunningExperiment={isRunningExperiment}
+              waitingExperiments={waitingExperiments}
             />
           </div>
         </Form>

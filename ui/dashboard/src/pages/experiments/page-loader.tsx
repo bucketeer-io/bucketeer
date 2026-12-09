@@ -16,6 +16,7 @@ import PageLayout from 'elements/page-layout';
 import { useFetchExperiments } from './collection-loader/use-fetch-experiment';
 import GoalsConnectionModal from './experiments-modal/goals-connection-modal';
 import PageContent from './page-content';
+import StopExperimentModal from './stop-experiment-modal';
 import { ExperimentActionsType } from './types';
 
 const PageLoader = () => {
@@ -92,7 +93,7 @@ const PageLoader = () => {
     }
   };
 
-  const onToggleExperiment = () => {
+  const onToggleExperiment = (ruleVariationId?: string) => {
     if (selectedExperiment?.id) {
       mutation.mutate({
         id: selectedExperiment?.id,
@@ -101,7 +102,8 @@ const PageLoader = () => {
         stopAt: selectedExperiment.stopAt,
         status: {
           status: isStop ? 'FORCE_STOPPED' : 'RUNNING'
-        }
+        },
+        ...(ruleVariationId ? { ruleVariationId } : {})
       });
     }
   };
@@ -175,23 +177,25 @@ const PageLoader = () => {
           loading={mutation.isPending}
         />
       )}
-      {openToggleExperimentModal && (
-        <ConfirmModal
+      {openToggleExperimentModal && isStop && selectedExperiment && (
+        <StopExperimentModal
+          experiment={selectedExperiment}
           isOpen={openToggleExperimentModal}
           onClose={onCloseToggleExperimentModal}
           onSubmit={onToggleExperiment}
-          title={
-            isStop
-              ? t(`table:popover.stop-experiment`)
-              : t(`table:popover.start-experiment`)
-          }
+          loading={mutation.isPending}
+          disabled={!editable}
+        />
+      )}
+      {openToggleExperimentModal && !isStop && (
+        <ConfirmModal
+          isOpen={openToggleExperimentModal}
+          onClose={onCloseToggleExperimentModal}
+          onSubmit={() => onToggleExperiment()}
+          title={t(`table:popover.start-experiment`)}
           description={
             <Trans
-              i18nKey={
-                isStop
-                  ? 'table:experiment.confirm-stop-desc'
-                  : 'table:experiment.confirm-start-desc'
-              }
+              i18nKey="table:experiment.confirm-start-desc"
               values={{ name: selectedExperiment?.name }}
               components={{ bold: <strong /> }}
             />

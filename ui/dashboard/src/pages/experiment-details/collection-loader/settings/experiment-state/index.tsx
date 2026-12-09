@@ -5,8 +5,9 @@ import { useMutation } from '@tanstack/react-query';
 import { getCurrentEnvironment, hasEditable, useAuth } from 'auth';
 import { useToast, useToggleOpen } from 'hooks';
 import { useTranslation } from 'i18n';
-import { Experiment, ExperimentResult } from '@types';
+import { Experiment, ExperimentResult, Feature } from '@types';
 import { formatLongDateTime } from 'utils/date-time';
+import { startsWhenFlagEnabled } from 'utils/experiment-enrollment';
 import { cn } from 'utils/style';
 import {
   IconExperiment,
@@ -17,6 +18,7 @@ import {
   IconStoppedExperiment,
   IconWaitingExperiment
 } from '@icons';
+import StopExperimentModal from 'pages/experiments/stop-experiment-modal';
 import Button from 'components/button';
 import Icon from 'components/icon';
 import ConfirmModal from 'elements/confirm-modal';
@@ -24,10 +26,12 @@ import DisabledButtonTooltip from 'elements/disabled-button-tooltip';
 
 const ExperimentState = ({
   experimentResult,
-  experiment
+  experiment,
+  feature
 }: {
   experiment: Experiment;
   experimentResult?: ExperimentResult;
+  feature?: Feature;
 }) => {
   const { t } = useTranslation(['table', 'form', 'common', 'message']);
   const { consoleAccount } = useAuth();
@@ -38,6 +42,11 @@ const ExperimentState = ({
   const isRunning = experiment.status === 'RUNNING',
     isWaiting = experiment.status === 'WAITING',
     isStopped = ['STOPPED', 'FORCE_STOPPED'].includes(experiment.status);
+  const waitsForFlag = startsWhenFlagEnabled(
+    experiment,
+    feature?.enabled,
+    Date.now() / 1000
+  );
 
   const totalUsers = useMemo(() => {
     const formatNumber = (num: number): string => {
@@ -82,14 +91,15 @@ const ExperimentState = ({
     onError: error => errorNotify(error)
   });
 
-  const onToggleExperiment = () => {
+  const onToggleExperiment = (ruleVariationId?: string) => {
     if (experiment?.id) {
       mutation.mutate({
         id: experiment?.id,
         environmentId: currentEnvironment.id,
         status: {
           status: isRunning ? 'FORCE_STOPPED' : 'RUNNING'
-        }
+        },
+        ...(ruleVariationId ? { ruleVariationId } : {})
       });
     }
   };
@@ -124,30 +134,34 @@ const ExperimentState = ({
           </p>
         </div>
         <div className="px-3 typo-para-small text-gray-700 whitespace-nowrap">
-          <Trans
-            i18nKey={
-              isRunning
-                ? 'table:experiment.running-experiment-desc'
-                : isWaiting
-                  ? 'table:experiment.scheduled-experiment-desc'
-                  : isStopped
-                    ? 'table:experiment.stopped-experiment-desc'
-                    : 'table:experiment.not-started-experiment-desc'
-            }
-            values={{
-              date: formatLongDateTime({
-                value: isWaiting ? experiment.startAt : experiment.stopAt,
-                overrideOptions: {
-                  month: '2-digit',
-                  day: '2-digit',
-                  hour: '2-digit',
-                  minute: '2-digit',
-                  hour12: false
-                },
-                locale: 'ja-JP'
-              })?.replace(' ', ' - ')
-            }}
-          />
+          {waitsForFlag ? (
+            t('form:experiments.starts-when-flag-enabled')
+          ) : (
+            <Trans
+              i18nKey={
+                isRunning
+                  ? 'table:experiment.running-experiment-desc'
+                  : isWaiting
+                    ? 'table:experiment.scheduled-experiment-desc'
+                    : isStopped
+                      ? 'table:experiment.stopped-experiment-desc'
+                      : 'table:experiment.not-started-experiment-desc'
+              }
+              values={{
+                date: formatLongDateTime({
+                  value: isWaiting ? experiment.startAt : experiment.stopAt,
+                  overrideOptions: {
+                    month: '2-digit',
+                    day: '2-digit',
+                    hour: '2-digit',
+                    minute: '2-digit',
+                    hour12: false
+                  },
+                  locale: 'ja-JP'
+                })?.replace(' ', ' - ')
+              }}
+            />
+          )}
         </div>
         <div className="flex items-center gap-x-3 pl-3 typo-para-small text-gray-700 whitespace-nowrap border-l border-gray-400">
           <Icon icon={IconMember} size="sm" />
@@ -185,23 +199,24 @@ const ExperimentState = ({
           </Button>
         }
       />
-      {openToggleExperimentModal && (
-        <ConfirmModal
+      {openToggleExperimentModal && isRunning && (
+        <StopExperimentModal
+          experiment={experiment}
           isOpen={openToggleExperimentModal}
           onClose={onCloseToggleExperimentModal}
           onSubmit={onToggleExperiment}
-          title={
-            isRunning
-              ? t(`table:popover.stop-experiment`)
-              : t(`table:popover.start-experiment`)
-          }
+          loading={mutation.isPending}
+        />
+      )}
+      {openToggleExperimentModal && !isRunning && (
+        <ConfirmModal
+          isOpen={openToggleExperimentModal}
+          onClose={onCloseToggleExperimentModal}
+          onSubmit={() => onToggleExperiment()}
+          title={t(`table:popover.start-experiment`)}
           description={
             <Trans
-              i18nKey={
-                isRunning
-                  ? 'table:experiment.confirm-stop-desc'
-                  : 'table:experiment.confirm-start-desc'
-              }
+              i18nKey="table:experiment.confirm-start-desc"
               values={{ name: experiment?.name }}
               components={{ bold: <strong /> }}
             />

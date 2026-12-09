@@ -3,6 +3,7 @@ import {
   AutoOpsRule,
   Experiment,
   FeatureRule,
+  FeatureRuleClauseOperator,
   FeatureRuleStrategy,
   Rollout,
   StrategyType
@@ -10,12 +11,22 @@ import {
 import {
   activeEnrollmentExperiment,
   audienceLeavesUsersOut,
+  clauseSentenceKey,
+  enrollmentRolloutIssue,
+  evenSplit,
   hasEnrollment,
   hasWaitingOrRunningRollout,
+  heldVariationIds,
+  initialEnrollmentRollout,
   listEnrollmentRules,
   nextScheduleExecution,
+  reconcileEnrollmentRollout,
   scheduleRunsBeforeStop,
   servedVariations,
+  statusChangeDelay,
+  startsWhenFlagEnabled,
+  toRolloutStrategy,
+  variationIndex,
   weightToPercent
 } from './experiment-enrollment';
 
@@ -94,21 +105,198 @@ describe('listEnrollmentRules', () => {
     ]);
   });
 
-  it('disables a strategy the API would reject, and keeps a rollout that serves two variations', () => {
+  it('carries the strategy of each choice, fixed ones included', () => {
     expect(
-      choices.find(choice => choice.ruleId === 'rule-jp')?.rejectReason
-    ).toBeNull();
+      choices.find(choice => choice.ruleId === 'rule-fixed')?.strategy?.type
+    ).toBe(StrategyType.FIXED);
     expect(
-      choices.find(choice => choice.ruleId === 'rule-fixed')?.rejectReason
-    ).toBe('not-rollout');
+      choices.find(choice => choice.isDefault)?.strategy?.rolloutStrategy
+        ?.variations
+    ).toHaveLength(2);
+  });
+});
+
+describe('initialEnrollmentRollout', () => {
+  const ids = ['control', 'treatment', 'extra'];
+
+  it('opens with the rollout of a rollout strategy, listing every variation of the flag', () => {
     expect(
-      choices.find(choice => choice.ruleId === 'rule-one')?.rejectReason
-    ).toBe('one-variation');
-    expect(choices.find(choice => choice.isDefault)?.rejectReason).toBeNull();
-    expect(choices.find(choice => choice.ruleId === 'rule-jp')).toMatchObject({
-      audiencePercentage: 20,
-      outsideVariationId: 'control'
+      initialEnrollmentRollout(
+        ids,
+        rollout(
+          [
+            { variation: 'control', weight: 60000 },
+            { variation: 'treatment', weight: 40000 }
+          ],
+          20,
+          'control'
+        )
+      )
+    ).toEqual({
+      variations: [
+        { variation: 'control', weight: 60 },
+        { variation: 'treatment', weight: 40 },
+        { variation: 'extra', weight: 0 }
+      ],
+      audience: { percentage: 20, defaultVariation: 'control' }
     });
+  });
+
+  it('opens with an even split for every user for a fixed strategy', () => {
+    expect(initialEnrollmentRollout(ids, fixed())).toEqual({
+      variations: [
+        { variation: 'control', weight: 33.34 },
+        { variation: 'treatment', weight: 33.33 },
+        { variation: 'extra', weight: 33.33 }
+      ],
+      audience: { percentage: 100, defaultVariation: '' }
+    });
+  });
+
+  it('treats an audience of 0 as every user', () => {
+    expect(
+      initialEnrollmentRollout(
+        ['a', 'b'],
+        rollout(
+          [
+            { variation: 'a', weight: 50000 },
+            { variation: 'b', weight: 50000 }
+          ],
+          0,
+          'a'
+        )
+      ).audience
+    ).toEqual({ percentage: 100, defaultVariation: '' });
+  });
+});
+
+describe('toRolloutStrategy', () => {
+  it('sends thousandths that add up to 100000', () => {
+    const sent = toRolloutStrategy({
+      variations: evenSplit(['a', 'b', 'c']),
+      audience: { percentage: 100, defaultVariation: 'a' }
+    });
+    expect(sent.variations.map(item => item.weight)).toEqual([
+      33340, 33330, 33330
+    ]);
+    expect(sent.audience).toEqual({ percentage: 100, defaultVariation: '' });
+  });
+
+  it('keeps the outside variation for an audience from 1 to 99', () => {
+    expect(
+      toRolloutStrategy({
+        variations: [{ variation: 'a', weight: 100 }],
+        audience: { percentage: 30, defaultVariation: 'a' }
+      }).audience
+    ).toEqual({ percentage: 30, defaultVariation: 'a' });
+  });
+});
+
+describe('enrollmentRolloutIssue', () => {
+  const valid = {
+    variations: [
+      { variation: 'a', weight: 50 },
+      { variation: 'b', weight: 50 }
+    ],
+    audience: { percentage: 20, defaultVariation: 'a' }
+  };
+
+  it('accepts a rollout the API accepts', () => {
+    expect(enrollmentRolloutIssue(valid, 'a')).toBeNull();
+  });
+
+  it('names the first issue', () => {
+    expect(
+      enrollmentRolloutIssue(
+        {
+          ...valid,
+          variations: [
+            { variation: 'a', weight: 50 },
+            { variation: 'b', weight: 40 }
+          ]
+        },
+        'a'
+      )
+    ).toBe('weights-sum');
+    expect(
+      enrollmentRolloutIssue(
+        {
+          ...valid,
+          variations: [
+            { variation: 'a', weight: 100 },
+            { variation: 'b', weight: 0 }
+          ]
+        },
+        'a'
+      )
+    ).toBe('one-variation');
+    expect(
+      enrollmentRolloutIssue(
+        { ...valid, audience: { percentage: 12.5, defaultVariation: 'a' } },
+        'a'
+      )
+    ).toBe('audience-range');
+    expect(
+      enrollmentRolloutIssue(
+        { ...valid, audience: { percentage: 20, defaultVariation: '' } },
+        'a'
+      )
+    ).toBe('outside-variation');
+    expect(
+      enrollmentRolloutIssue(
+        {
+          variations: [
+            { variation: 'a', weight: 0 },
+            { variation: 'b', weight: 50 },
+            { variation: 'c', weight: 50 }
+          ],
+          audience: { percentage: 100, defaultVariation: '' }
+        },
+        'a'
+      )
+    ).toBe('baseline-unserved');
+  });
+});
+
+describe('heldVariationIds', () => {
+  it('holds the counted variations and the outside variation of a gate', () => {
+    const experiment = {
+      variations: [{ id: 'b' }, { id: 'c' }],
+      enrollment: {
+        ruleId: '',
+        samplingSeed: '',
+        rolloutStrategy: {
+          variations: [],
+          audience: { percentage: 30, defaultVariation: 'a' }
+        }
+      }
+    } as unknown as Experiment;
+    expect(heldVariationIds(experiment)).toEqual(['b', 'c', 'a']);
+    expect(
+      heldVariationIds({
+        ...experiment,
+        enrollment: {
+          ...experiment.enrollment!,
+          rolloutStrategy: {
+            variations: [],
+            audience: { percentage: 100, defaultVariation: 'a' }
+          }
+        }
+      })
+    ).toEqual(['b', 'c']);
+  });
+});
+
+describe('startsWhenFlagEnabled', () => {
+  it('applies to a waiting experiment past its start on a disabled flag', () => {
+    const waiting = { status: 'WAITING' as const, startAt: '100' };
+    expect(startsWhenFlagEnabled(waiting, false, 200)).toBe(true);
+    expect(startsWhenFlagEnabled(waiting, false, 50)).toBe(false);
+    expect(startsWhenFlagEnabled(waiting, true, 200)).toBe(false);
+    expect(startsWhenFlagEnabled(waiting, undefined, 200)).toBe(false);
+    expect(
+      startsWhenFlagEnabled({ ...waiting, status: 'RUNNING' }, false, 200)
+    ).toBe(false);
   });
 });
 
@@ -230,5 +418,99 @@ describe('activeEnrollmentExperiment', () => {
       'exp'
     );
     expect(activeEnrollmentExperiment([plain])).toBeUndefined();
+  });
+});
+
+describe('clauseSentenceKey', () => {
+  it('reads IN like EQUALS', () => {
+    expect(clauseSentenceKey(FeatureRuleClauseOperator.IN, 1)).toBe(
+      'experiments.clause.equals.one'
+    );
+    expect(clauseSentenceKey(FeatureRuleClauseOperator.EQUALS, 1)).toBe(
+      'experiments.clause.equals.one'
+    );
+  });
+
+  it('picks the sentence for several values', () => {
+    expect(
+      clauseSentenceKey(FeatureRuleClauseOperator.PARTIALLY_MATCH, 2)
+    ).toBe('experiments.clause.contains.many');
+    expect(clauseSentenceKey(FeatureRuleClauseOperator.SEGMENT, 3)).toBe(
+      'experiments.clause.segment.many'
+    );
+  });
+});
+
+describe('variationIndex', () => {
+  const variations = [{ id: 'a' }, { id: 'b' }];
+
+  it('returns the position of the variation in the flag', () => {
+    expect(variationIndex(variations, 'b')).toBe(1);
+  });
+
+  it('falls back to the first color for an unknown variation', () => {
+    expect(variationIndex(variations, 'z')).toBe(0);
+    expect(variationIndex(undefined, 'a')).toBe(0);
+  });
+});
+
+describe('reconcileEnrollmentRollout', () => {
+  const form = {
+    variations: [
+      { variation: 'a', weight: 60 },
+      { variation: 'b', weight: 40 }
+    ],
+    audience: { percentage: 50, defaultVariation: 'b' }
+  };
+
+  it('returns the same rollout when the variations are unchanged', () => {
+    expect(reconcileEnrollmentRollout(form, ['a', 'b'])).toBe(form);
+  });
+
+  it('adds a new variation at 0% and keeps the other weights', () => {
+    expect(reconcileEnrollmentRollout(form, ['a', 'b', 'c'])).toEqual({
+      variations: [
+        { variation: 'a', weight: 60 },
+        { variation: 'b', weight: 40 },
+        { variation: 'c', weight: 0 }
+      ],
+      audience: { percentage: 50, defaultVariation: 'b' }
+    });
+  });
+
+  it('drops a removed variation and clears it as the outside variation', () => {
+    expect(reconcileEnrollmentRollout(form, ['a'])).toEqual({
+      variations: [{ variation: 'a', weight: 60 }],
+      audience: { percentage: 50, defaultVariation: '' }
+    });
+  });
+});
+
+describe('statusChangeDelay', () => {
+  const now = 1_000_000_000;
+  const period = { startAt: '1000100', stopAt: '1000200' };
+
+  it('counts down to the start of a waiting experiment', () => {
+    expect(statusChangeDelay({ status: 'WAITING', ...period }, now)).toBe(
+      100_000
+    );
+  });
+
+  it('counts down to the stop of a running experiment', () => {
+    expect(statusChangeDelay({ status: 'RUNNING', ...period }, now)).toBe(
+      200_000
+    );
+  });
+
+  it('returns 0 once the time has passed', () => {
+    expect(
+      statusChangeDelay({ status: 'WAITING', ...period }, 1_000_150_000)
+    ).toBe(0);
+  });
+
+  it('returns undefined for a finished experiment', () => {
+    expect(
+      statusChangeDelay({ status: 'STOPPED', ...period }, now)
+    ).toBeUndefined();
   });
 });

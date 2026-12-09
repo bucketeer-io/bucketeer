@@ -1,5 +1,6 @@
 import { useCallback, useMemo, useState } from 'react';
 import { FormProvider, useFieldArray, useForm } from 'react-hook-form';
+import { Link } from 'react-router';
 import { featureUpdater } from '@api/features';
 import { yupResolver } from '@hookform/resolvers/yup';
 import { useQueryExperiments } from '@queries/experiments';
@@ -10,6 +11,7 @@ import { useCreateScheduledFlagChange } from '@queries/scheduled-flag-changes';
 import { useQueryClient } from '@tanstack/react-query';
 import { getCurrentEnvironment, useAuth } from 'auth';
 import { SCHEDULED_FLAG_CHANGES_ENABLED } from 'configs';
+import { PAGE_PATH_EXPERIMENTS } from 'constants/routing';
 import { useToast, useToggleOpen } from 'hooks';
 import useOptions from 'hooks/use-options';
 import { useUnsavedLeavePage } from 'hooks/use-unsaved-leave-page';
@@ -27,7 +29,10 @@ import {
   ScheduledChangePayload
 } from '@types';
 import { isEmpty, isNotEmpty } from 'utils/data-type';
-import { activeEnrollmentExperiment } from 'utils/experiment-enrollment';
+import {
+  activeEnrollmentExperiment,
+  experimentsInStatus
+} from 'utils/experiment-enrollment';
 import { checkFieldDirty } from 'utils/function';
 import { IconDebugger } from '@icons';
 import { AddDebuggerFormType } from 'pages/debugger/form-schema';
@@ -35,6 +40,7 @@ import Button from 'components/button';
 import { ButtonBar } from 'components/button-bar';
 import Form from 'components/form';
 import Icon from 'components/icon';
+import InfoMessage from 'components/info-message';
 import { Tooltip } from 'components/tooltip';
 import DisabledButtonTooltip from 'elements/disabled-button-tooltip';
 import PageLayout from 'elements/page-layout';
@@ -170,6 +176,10 @@ const TargetingPage = ({
   });
   const enrollmentExperiment = activeEnrollmentExperiment(
     experimentCollection?.experiments
+  );
+  const runningExperiments = experimentsInStatus(
+    experimentCollection?.experiments,
+    'RUNNING'
   );
 
   const features = useMemo(() => collection?.features || [], [collection]);
@@ -839,6 +849,27 @@ const TargetingPage = ({
               )}
             </div>
           )}
+          {runningExperiments.length > 0 && (
+            <InfoMessage
+              className="mb-4"
+              title={t('form:experiments.targeting-running')}
+              description={t('form:experiments.targeting-running-desc')}
+              linkElements={runningExperiments.map(item => (
+                <li
+                  key={item.id}
+                  className="typo-para-small text-primary-500 underline w-fit max-w-full truncate"
+                >
+                  <Link
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    to={`/${currentEnvironment.urlCode}${PAGE_PATH_EXPERIMENTS}/${item.id}/results`}
+                  >
+                    {item.name}
+                  </Link>
+                </li>
+              ))}
+            />
+          )}
           <EvaluationFlow muted={!enabledWatch}>
             <FlowStep kind="start" align="center">
               <AudienceTraffic />
@@ -991,11 +1022,19 @@ const TargetingPage = ({
             }
             secondaryButton={
               <DisabledButtonTooltip
-                hidden={editable}
+                hidden={editable && runningExperiments.length === 0}
+                {...(editable && runningExperiments.length > 0
+                  ? { content: t('form:experiments.targeting-running-desc') }
+                  : {})}
                 trigger={
                   <Button
                     type="button"
-                    disabled={!isDirty || !isValid || !editable}
+                    disabled={
+                      !isDirty ||
+                      !isValid ||
+                      !editable ||
+                      runningExperiments.length > 0
+                    }
                     onClick={onOpenConfirmModal}
                   >
                     {t('save-with-comment')}

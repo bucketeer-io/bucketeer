@@ -1,11 +1,12 @@
-import { useCallback, useMemo } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   FormProvider,
   SubmitHandler,
   useForm,
   useWatch
 } from 'react-hook-form';
-import { useNavigate } from 'react-router';
+import { IconLaunchOutlined } from 'react-icons-material-design';
+import { Link, useNavigate } from 'react-router';
 import { experimentCreator } from '@api/experiment';
 import { yupResolver } from '@hookform/resolvers/yup';
 import { useQueryAutoOpsRules } from '@queries/auto-ops-rules';
@@ -18,7 +19,6 @@ import {
   PAGE_PATH_FEATURE_TARGETING,
   PAGE_PATH_FEATURES
 } from 'constants/routing';
-import { format } from 'date-fns';
 import { useToast, useToggleOpen } from 'hooks';
 import { useFeatureFlagsLoader } from 'hooks/use-feature-loading-more';
 import useFormSchema from 'hooks/use-form-schema';
@@ -28,15 +28,22 @@ import {
   audienceLeavesUsersOut,
   hasWaitingOrRunningRollout,
   listEnrollmentRules,
+  reconcileEnrollmentRollout,
   scheduleRunsBeforeStop,
   servedVariations,
-  variationLabel,
-  weightToPercent
+  toRolloutStrategy,
+  variationIndex,
+  variationLabel
 } from 'utils/experiment-enrollment';
 import { cn } from 'utils/style';
 import { IconInfo } from '@icons';
-import EnrollmentSummary from 'pages/experiments/enrollment-summary';
-import { createExperimentPageSchema } from 'pages/experiments/form-schema';
+import EnrollmentRolloutEditor, {
+  initialEditorValue
+} from 'pages/experiments/enrollment-rollout-editor';
+import {
+  createExperimentPageSchema,
+  EnrollmentEditorValue
+} from 'pages/experiments/form-schema';
 import CreateFlagForm from 'pages/feature-flags/flags-modal/add-flag-modal/create-flag-form';
 import Button from 'components/button';
 import { ButtonBar } from 'components/button-bar';
@@ -45,6 +52,7 @@ import Divider from 'components/divider';
 import Dropdown from 'components/dropdown';
 import Form from 'components/form';
 import Icon from 'components/icon';
+import InfoMessage from 'components/info-message';
 import Input from 'components/input';
 import DialogModal from 'components/modal/dialog';
 import TextArea from 'components/textarea';
@@ -56,7 +64,7 @@ import DropdownMenuWithSearch from 'elements/dropdown-with-search';
 import FeatureFlagStatus from 'elements/feature-flag-status';
 import SelectedGoalsList from 'elements/selected-goals-list';
 import VariationLabel from 'elements/variation-label';
-import EnrollmentPreview from './enrollment-preview';
+import EnrollmentPreview, { formatPeriod } from './enrollment-preview';
 import TargetingRuleField from './targeting-rule-field';
 
 type StartType = 'manual' | 'schedule';
@@ -71,19 +79,29 @@ interface ExperimentCreateForm {
   featureId: string;
   goalIds: string[];
   ruleId: string | null;
+  enrollment?: EnrollmentEditorValue;
 }
-
-const formatTimestamp = (value: string) => {
-  const ms = Number(value) * 1000;
-  if (!ms) return '';
-  return format(new Date(ms), 'yyyy/MM/dd HH:mm');
-};
 
 const Notice = ({ children }: { children: string }) => (
   <div className="rounded-lg border-l-4 border-accent-orange-500 bg-accent-orange-50 p-3 typo-para-small text-gray-700">
     {children}
   </div>
 );
+
+const EditLink = ({ to }: { to: string }) => {
+  const { t } = useTranslation(['form']);
+  return (
+    <Link
+      to={to}
+      target="_blank"
+      rel="noopener noreferrer"
+      className="flex items-center gap-x-1 shrink-0 typo-para-small text-primary-500 hover:underline"
+    >
+      {t('experiments.edit')}
+      <Icon icon={IconLaunchOutlined} size="xs" />
+    </Link>
+  );
+};
 
 const ExperimentForm = () => {
   const { t } = useTranslation(['form', 'common', 'message', 'table']);
@@ -128,6 +146,10 @@ const ExperimentForm = () => {
 
   const featureId = useWatch({ control: form.control, name: 'featureId' });
   const ruleId = useWatch({ control: form.control, name: 'ruleId' });
+  const rollout = useWatch({
+    control: form.control,
+    name: 'enrollment.rolloutStrategy'
+  });
   const baseVariationId = useWatch({
     control: form.control,
     name: 'baseVariationId'
@@ -137,11 +159,22 @@ const ExperimentForm = () => {
   const startAt = useWatch({ control: form.control, name: 'startAt' });
   const stopAt = useWatch({ control: form.control, name: 'stopAt' });
 
-  const { data: featureData } = useQueryFeature({
+  const { data: featureData, refetch: refetchFeature } = useQueryFeature({
     params: { id: featureId, environmentId: currentEnvironment.id },
-    enabled: Boolean(featureId)
+    enabled: Boolean(featureId),
+    staleTime: 0
   });
   const feature = featureData?.feature;
+
+  // React Query refetches on visibilitychange only, which does not fire when
+  // the user returns from another window.
+  useEffect(() => {
+    if (!featureId) return;
+    const onFocus = () => refetchFeature({ cancelRefetch: false });
+    window.addEventListener('focus', onFocus);
+    return () => window.removeEventListener('focus', onFocus);
+  }, [featureId, refetchFeature]);
+  const flagOff = feature ? !feature.enabled : false;
 
   const operationParams = {
     cursor: String(0),
@@ -219,10 +252,55 @@ const ExperimentForm = () => {
     [feature]
   );
   const selected = choices.find(choice => choice.ruleId === ruleId);
-  const selectable = selected?.rejectReason === null ? selected : undefined;
-  const served = servedVariations(selectable?.variations);
-  const noRollout =
-    Boolean(feature) && !choices.some(choice => !choice.rejectReason);
+
+  const [flagUpdate, setFlagUpdate] = useState<{
+    ruleRemoved: boolean;
+  } | null>(null);
+  const seenVersion = useRef<{ id: string; version: number } | null>(null);
+
+  useEffect(() => {
+    if (!feature) return;
+    const seen = seenVersion.current;
+    seenVersion.current = { id: feature.id, version: feature.version };
+    if (!seen || seen.id !== feature.id || seen.version === feature.version) {
+      return;
+    }
+    const variationIds = feature.variations.map(variation => variation.id);
+    const currentRuleId = form.getValues('ruleId');
+    const ruleRemoved =
+      currentRuleId !== null &&
+      !choices.some(choice => choice.ruleId === currentRuleId);
+    if (ruleRemoved) {
+      form.setValue('ruleId', null, { shouldValidate: true });
+      form.setValue('enrollment', undefined, { shouldValidate: true });
+      form.setValue('baseVariationId', '', { shouldValidate: true });
+    } else {
+      const current = form.getValues('enrollment');
+      if (current) {
+        const next = reconcileEnrollmentRollout(
+          current.rolloutStrategy,
+          variationIds
+        );
+        if (next !== current.rolloutStrategy) {
+          form.setValue(
+            'enrollment',
+            { ...current, rolloutStrategy: next },
+            { shouldDirty: true, shouldValidate: true }
+          );
+        }
+      }
+      if (!variationIds.includes(form.getValues('baseVariationId'))) {
+        form.setValue('baseVariationId', '', { shouldValidate: true });
+      }
+    }
+    setFlagUpdate({ ruleRemoved });
+  }, [feature, choices, form]);
+  const served = servedVariations(rollout?.variations);
+  const audiencePercentage = Number(rollout?.audience?.percentage ?? 0);
+
+  useEffect(() => {
+    if (form.getValues('baseVariationId')) form.trigger('baseVariationId');
+  }, [rollout, form]);
 
   const variationOptions = useMemo(
     () =>
@@ -246,35 +324,42 @@ const ExperimentForm = () => {
   const splits = served.map(item => ({
     id: item.variation,
     name: variationLabel(feature?.variations, item.variation),
-    percent: weightToPercent(item.weight)
+    colorIndex: variationIndex(feature?.variations, item.variation),
+    percent: Number(item.weight)
   }));
-  const leavesUsersOut = audienceLeavesUsersOut(
-    selectable?.audiencePercentage ?? 0
-  );
+  const leavesUsersOut = audienceLeavesUsersOut(audiencePercentage);
   const outsideLabel = variationLabel(
     feature?.variations,
-    selectable?.outsideVariationId ?? ''
+    rollout?.audience?.defaultVariation ?? ''
   );
-  const targetingPath = feature
-    ? `/${currentEnvironment.urlCode}${PAGE_PATH_FEATURES}/${feature.id}${PAGE_PATH_FEATURE_TARGETING}`
-    : undefined;
+
+  const targetingPath = `/${currentEnvironment.urlCode}${PAGE_PATH_FEATURES}/${featureId}${PAGE_PATH_FEATURE_TARGETING}`;
 
   const resetRule = (nextFeatureId: string) => {
+    setFlagUpdate(null);
     form.setValue('featureId', nextFeatureId, {
       shouldDirty: true,
       shouldValidate: true
     });
     form.setValue('ruleId', null, { shouldValidate: true });
+    form.setValue('enrollment', undefined, { shouldValidate: true });
     form.setValue('baseVariationId', '', { shouldValidate: true });
   };
 
   const selectRule = (nextRuleId: string) => {
+    if (!feature) return;
+    setFlagUpdate(null);
     form.setValue('ruleId', nextRuleId, {
       shouldDirty: true,
       shouldValidate: true
     });
     const choice = choices.find(item => item.ruleId === nextRuleId);
-    const nextServed = servedVariations(choice?.variations);
+    const next = initialEditorValue(feature.variations, choice?.strategy);
+    form.setValue('enrollment', next, {
+      shouldDirty: true,
+      shouldValidate: true
+    });
+    const nextServed = servedVariations(next.rolloutStrategy.variations);
     if (!nextServed.some(item => item.variation === baseVariationId)) {
       form.setValue('baseVariationId', nextServed[0]?.variation ?? '', {
         shouldDirty: true,
@@ -291,7 +376,7 @@ const ExperimentForm = () => {
   const onSubmit: SubmitHandler<ExperimentCreateForm> = async values => {
     if (
       values.ruleId === null ||
-      noRollout ||
+      !values.enrollment ||
       rolloutBlocks ||
       scheduleBlocks
     ) {
@@ -307,7 +392,10 @@ const ExperimentForm = () => {
         baseVariationId: values.baseVariationId,
         startAt: Math.floor(Number(values.startAt)).toString(),
         stopAt: Math.floor(Number(values.stopAt)).toString(),
-        enrollmentTarget: { ruleId: values.ruleId }
+        enrollmentTarget: {
+          ruleId: values.ruleId,
+          rolloutStrategy: toRolloutStrategy(values.enrollment.rolloutStrategy)
+        }
       });
       if (resp) {
         notify({
@@ -329,17 +417,22 @@ const ExperimentForm = () => {
     !editable ||
     !isDirty ||
     !isValid ||
-    noRollout ||
+    flagOff ||
     rolloutBlocks ||
     scheduleBlocks ||
     rolloutsLoading ||
     operationsLoading;
 
-  const ruleTitle = selectable
-    ? selectable.isDefault
+  const ruleTitle = selected
+    ? selected.isDefault
       ? t('targeting.default-rule')
-      : t('table:feature-flags.rule-index', { index: selectable.ruleIndex })
+      : t('table:feature-flags.rule-index', { index: selected.ruleIndex })
     : '';
+
+  const hasNotices =
+    Boolean(flagUpdate) ||
+    flagOff ||
+    Boolean(feature && (rolloutBlocks || scheduleBlocks));
 
   return (
     <FormProvider {...form}>
@@ -348,7 +441,7 @@ const ExperimentForm = () => {
         className="flex flex-col gap-y-6"
       >
         <div className="grid grid-cols-1 items-start gap-8 xl:grid-cols-[minmax(0,1fr)_380px]">
-          <div className="flex flex-col gap-y-4">
+          <div className="flex flex-col">
             <p className="typo-head-bold-small text-gray-800">
               {t('general-info')}
             </p>
@@ -489,8 +582,8 @@ const ExperimentForm = () => {
               />
             </div>
 
-            <Divider />
-            <p className="typo-head-bold-small text-gray-800">
+            <Divider className="mt-3 mb-4 border-gray-additional-2" />
+            <p className="typo-head-bold-small text-gray-800 mb-1">
               {t('common:flag')}
             </p>
             <p className="typo-para-small text-gray-500">
@@ -502,69 +595,89 @@ const ExperimentForm = () => {
               render={({ field }) => (
                 <Form.Item>
                   <Form.Label required>{t('common:flag')}</Form.Label>
-                  <Form.Control>
-                    <DropdownMenuWithSearch
-                      hidden={isOpenCreateFlagModal}
-                      isLoading={isLoadingFeature}
-                      isLoadingMore={isLoadingMore}
-                      isSearching={isSearchingFeature}
-                      isHasMore={hasMore || isLoadingMore}
-                      onSearchChange={onSearchChange}
-                      onHasMoreOptions={loadMore}
-                      placeholder={t('experiments.select-flag')}
-                      label={
-                        featureFlagOptions.find(
-                          item => item.value === field.value
-                        )?.label || ''
-                      }
-                      options={remainingFlagOptions.map(option => ({
-                        ...option,
-                        disabled:
-                          featureFlagOptions.find(
-                            item => item.value === option.value
-                          )?.disabled ?? option.disabled
-                      }))}
-                      selectedOptions={[field.value]}
-                      additionalElement={item => (
-                        <FeatureFlagStatus
-                          status={t(
-                            item.enabled ? 'experiments.on' : 'experiments.off'
+                  <div className="flex items-center gap-x-3">
+                    <div className="flex-1 min-w-0">
+                      <Form.Control>
+                        <DropdownMenuWithSearch
+                          hidden={isOpenCreateFlagModal}
+                          isLoading={isLoadingFeature}
+                          isLoadingMore={isLoadingMore}
+                          isSearching={isSearchingFeature}
+                          isHasMore={hasMore || isLoadingMore}
+                          onSearchChange={onSearchChange}
+                          onHasMoreOptions={loadMore}
+                          placeholder={t('experiments.select-flag')}
+                          label={
+                            featureFlagOptions.find(
+                              item => item.value === field.value
+                            )?.label || ''
+                          }
+                          options={remainingFlagOptions.map(option => ({
+                            ...option,
+                            disabled:
+                              featureFlagOptions.find(
+                                item => item.value === option.value
+                              )?.disabled ?? option.disabled
+                          }))}
+                          selectedOptions={[field.value]}
+                          additionalElement={item => (
+                            <FeatureFlagStatus
+                              status={t(
+                                item.enabled
+                                  ? 'experiments.on'
+                                  : 'experiments.off'
+                              )}
+                              enabled={item.enabled as boolean}
+                            />
                           )}
-                          enabled={item.enabled as boolean}
+                          createNewOption={
+                            <CreateNewOptionButton
+                              text={t('common:create-a-new-flag')}
+                              onClick={onOpenCreateFlagModal}
+                            />
+                          }
+                          onSelectOption={value => {
+                            const id = String(value);
+                            const chosen = allAvailableFlags.find(
+                              item => item.id === id
+                            );
+                            if (!chosen?.enabled) return;
+                            resetRule(id);
+                          }}
                         />
-                      )}
-                      createNewOption={
-                        <CreateNewOptionButton
-                          text={t('common:create-a-new-flag')}
-                          onClick={onOpenCreateFlagModal}
-                        />
-                      }
-                      onSelectOption={value => {
-                        const id = String(value);
-                        const chosen = allAvailableFlags.find(
-                          item => item.id === id
-                        );
-                        if (!chosen?.enabled) return;
-                        resetRule(id);
-                      }}
-                    />
-                  </Form.Control>
+                      </Form.Control>
+                    </div>
+                    {feature && <EditLink to={targetingPath} />}
+                  </div>
                   <Form.Message />
                 </Form.Item>
               )}
             />
 
-            {feature && noRollout && (
-              <Notice>{t('experiments.no-rollout')}</Notice>
-            )}
-            {feature && rolloutBlocks && (
-              <Notice>{t('experiments.progressive-rollout-block')}</Notice>
-            )}
-            {feature && scheduleBlocks && (
-              <Notice>{t('experiments.schedule-block')}</Notice>
+            {hasNotices && (
+              <div className="flex flex-col gap-y-3">
+                {flagUpdate && (
+                  <InfoMessage
+                    isToggleable={false}
+                    title={t('experiments.flag-updated')}
+                    description={t(
+                      flagUpdate.ruleRemoved
+                        ? 'experiments.flag-updated-rule-removed'
+                        : 'experiments.flag-updated-desc'
+                    )}
+                  />
+                )}
+                {flagOff && <Notice>{t('experiments.flag-turned-off')}</Notice>}
+                {feature && rolloutBlocks && (
+                  <Notice>{t('experiments.progressive-rollout-block')}</Notice>
+                )}
+                {feature && scheduleBlocks && (
+                  <Notice>{t('experiments.schedule-block')}</Notice>
+                )}
+              </div>
             )}
 
-            {feature && !noRollout && (
+            {feature && (
               <>
                 <Form.Field
                   control={form.control}
@@ -574,29 +687,36 @@ const ExperimentForm = () => {
                       <Form.Label required>
                         {t('experiments.targeting-rule')}
                       </Form.Label>
-                      <p className="typo-para-small text-gray-500">
+                      <p className="mb-2 typo-para-small text-gray-500">
                         {t('experiments.targeting-rule-hint')}
                       </p>
                       <TargetingRuleField
                         feature={feature}
                         choices={choices}
                         ruleId={ruleId}
+                        targetingPath={targetingPath}
                         onSelect={selectRule}
                       />
                       <Form.Message />
                     </Form.Item>
                   )}
                 />
-                {selectable && (
+                {selected && rollout && (
                   <>
-                    <EnrollmentSummary
-                      percentage={selectable.audiencePercentage}
-                      outsideLabel={outsideLabel}
-                      leavesUsersOut={leavesUsersOut}
-                      splits={splits}
-                      targetingPath={targetingPath}
-                      footnote={t('experiments.set-on-flag')}
-                    />
+                    <div className="my-3 flex flex-col gap-y-3 rounded-lg bg-gray-100 p-4">
+                      <p className="typo-para-medium text-gray-800">
+                        {t('experiments.rollout-of-experiment')}
+                      </p>
+                      <p className="typo-para-small text-gray-600">
+                        {t('experiments.serves-from-start', {
+                          rule: ruleTitle
+                        })}
+                      </p>
+                      <EnrollmentRolloutEditor
+                        variations={feature.variations}
+                        isDisabled={!editable}
+                      />
+                    </div>
                     <Form.Field
                       control={form.control}
                       name="baseVariationId"
@@ -638,7 +758,7 @@ const ExperimentForm = () => {
               </>
             )}
 
-            <Divider />
+            <Divider className="mt-3 mb-4 border-gray-additional-2" />
             <p className="typo-head-bold-small text-gray-800">
               {t('common:goals')}
             </p>
@@ -708,21 +828,24 @@ const ExperimentForm = () => {
           </div>
 
           <div className={cn('xl:sticky xl:top-6')}>
-            {selectable && feature ? (
+            {selected && rollout && feature ? (
               <EnrollmentPreview
                 name={name}
                 featureName={feature.name}
-                ruleTitle={ruleTitle}
-                isDefault={selectable.isDefault}
-                percentage={selectable.audiencePercentage}
-                outsideLabel={outsideLabel}
-                leavesUsersOut={leavesUsersOut}
+                audience={{
+                  ruleTitle,
+                  isDefault: selected.isDefault,
+                  percentage: audiencePercentage,
+                  outsideLabel,
+                  leavesUsersOut
+                }}
                 splits={splits}
                 baselineId={baseVariationId}
-                goalNames={(goalIds ?? []).map(getGoalName)}
-                period={[formatTimestamp(startAt), formatTimestamp(stopAt)]
-                  .filter(Boolean)
-                  .join(' – ')}
+                goals={(goalIds ?? []).map(id => ({
+                  id,
+                  name: getGoalName(id)
+                }))}
+                period={formatPeriod(startAt, stopAt)}
               />
             ) : (
               <div className="rounded-lg bg-gray-100 p-4 typo-para-small text-gray-600">

@@ -1,5 +1,12 @@
 import axiosClient from '@api/axios-client';
-import { Experiment } from '@types';
+import { Experiment, ExperimentEnrollment } from '@types';
+
+// An empty ruleId selects the default strategy. The bound strategy serves the
+// rollout from the start of the experiment.
+export interface EnrollmentTarget {
+  ruleId: string;
+  rolloutStrategy?: ExperimentEnrollment['rolloutStrategy'];
+}
 
 export interface ExperimentCreatorParams {
   environmentId: string;
@@ -10,11 +17,7 @@ export interface ExperimentCreatorParams {
   name: string;
   baseVariationId: string;
   description?: string;
-  // Binds the experiment to one rollout of the flag. An empty ruleId selects
-  // the default strategy.
-  enrollmentTarget?: {
-    ruleId: string;
-  };
+  enrollmentTarget?: EnrollmentTarget;
 }
 
 export interface ExperimentCreateUpdateResponse {

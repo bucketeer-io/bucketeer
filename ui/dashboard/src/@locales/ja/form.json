@@ -108,34 +108,114 @@
     "select-goal": "ゴールを選択",
     "select-rule": "ルールを選択",
     "targeting-rule": "ターゲティングルール",
-    "targeting-rule-hint": "フラグのターゲティングページと同じ名前で表示します。このエクスペリメントで使えないストラテジーは、理由とともに選べない状態で残します。",
-    "flag-off": "オフのフラグは選択できません。オフバリエーションが全員に配信され、エクスペリメントがフラグをロックするため、後からオンにできません。",
-    "no-rollout": "エクスペリメントを作成する前に、このフラグへ2つ以上のバリエーションを持つロールアウトを設定してください。",
-    "rule-not-rollout": "固定ストラテジーは1つのバリエーションしか配信しないため、比較できません。",
-    "rule-one-variation": "重みが0より大きいバリエーションが2つ未満です。",
-    "from-the-flag": "フラグの設定",
+    "targeting-rule-hint": "フラグのターゲティングページと同じ名前で表示します。すべてのルールとデフォルトストラテジーを選べます。",
+    "flag-off": "有効なフラグを選んでください。無効なフラグは全員にオフバリエーションを配信します。",
     "open-targeting": "ターゲティングを開く",
     "served-outside": "オーディエンス外に配信するバリエーション",
-    "nobody-left-out": "除外されるユーザーはいません",
+    "nobody-left-out": "すべてのユーザーがオーディエンスに含まれます",
     "split": "分割",
-    "set-on-flag": "作成前にフラグで設定します。作成時にエクスペリメントへコピーされます。",
-    "enrollment-copy": "エクスペリメント作成時のコピーです。フラグを後から変更しても、結果はこのコピーを使います。",
-    "rule-locked": "ターゲティングルールは作成後に変更できません。",
-    "rule-missing": "このルールはフラグにありません。結果はエクスペリメントに保存されたオーディエンスと分割を使います。",
+    "rule-locked": "エクスペリメントは終了までこのターゲティングルールを使います。",
+    "rule-missing": "このルールはフラグから削除されました。結果はエクスペリメントに保存されたオーディエンスと分割を使います。",
     "preview": "プレビュー",
     "preview-counted": "結果に含まれるのは、このルールが登録したユーザーです。ルールに一致し、オーディエンスを通過したユーザーだけが数えられます。",
-    "preview-miss-rule": "このルールに一致しないユーザーは数えられません。",
-    "preview-miss-default": "より前のルールに一致したユーザーは数えられません。",
-    "preview-outside": "このルールが配信するユーザーの{{percent}}%は{{variation}}を受け取り、数えられません。",
+    "preview-miss-rule": "結果に含まれるのは、このルールに一致するユーザーだけです。",
+    "preview-miss-default": "結果に含まれるのは、すべてのルールを経てデフォルトストラテジーに届いたユーザーだけです。",
+    "preview-outside": "このルールが配信するユーザーの{{percent}}%は{{variation}}を受け取り、結果の対象外になります。",
     "preview-everyone": "このストラテジーが配信するすべてのユーザーがエクスペリメントに含まれます。",
     "preview-of-audience": "オーディエンス内のユーザーに対する割合です。",
-    "preview-needs-rollout": "フラグにロールアウトを設定すると、フローが表示されます。",
+    "preview-needs-rollout": "ターゲティングルールを選ぶと、フローが表示されます。",
     "progressive-rollout-block": "このフラグには開始予定または実行中のプログレッシブロールアウトがあります。エクスペリメントを作成する前に停止してください。",
     "schedule-block": "このフラグのスケジュールがエクスペリメントの終了前に実行されます。スケジュールを変えるか、それより前にエクスペリメントが終わるようにしてください。",
     "results-enrolled": "この結果に含まれるのは、{{flag}}の{{rule}}が登録したユーザーです。",
     "enrollment-badge": "エクスペリメント",
-    "in-the-experiment": "エクスペリメントに含まれる",
-    "not-counted": "数えられない",
+    "serves-now": "現在の配信: <value/>",
+    "edit": "編集",
+    "create-custom-rule": "カスタムルールを作成",
+    "edit-rules": "ルールを編集",
+    "flag-updated": "フラグが更新されました",
+    "flag-updated-desc": "下のルールはフラグの最新のターゲティングを表示しています。入力した内容はそのまま残ります。",
+    "flag-updated-rule-removed": "選択したルールはフラグから削除されました。続けるにはルールを選択してください。",
+    "flag-turned-off": "フラグは現在無効です。エクスペリメントを作成するには、フラグのページで有効にしてください。",
+    "clause": {
+      "first": "<clause/>",
+      "next": "かつ、<clause/>",
+      "equals": {
+        "one": "<attr/>が<values/>の場合",
+        "many": "<attr/>が<values/>のいずれかの場合"
+      },
+      "not-equals": {
+        "one": "<attr/>が<values/>以外の場合",
+        "many": "<attr/>が<values/>以外の場合"
+      },
+      "greater": {
+        "one": "<attr/>が<values/>より大きい場合",
+        "many": "<attr/>が<values/>のいずれかより大きい場合"
+      },
+      "greater-or-equal": {
+        "one": "<attr/>が<values/>以上の場合",
+        "many": "<attr/>が<values/>のいずれか以上の場合"
+      },
+      "less": {
+        "one": "<attr/>が<values/>より小さい場合",
+        "many": "<attr/>が<values/>のいずれかより小さい場合"
+      },
+      "less-or-equal": {
+        "one": "<attr/>が<values/>以下の場合",
+        "many": "<attr/>が<values/>のいずれか以下の場合"
+      },
+      "contains": {
+        "one": "<attr/>に<values/>が含まれる場合",
+        "many": "<attr/>に<values/>のいずれかが含まれる場合"
+      },
+      "starts-with": {
+        "one": "<attr/>が<values/>で始まる場合",
+        "many": "<attr/>が<values/>のいずれかで始まる場合"
+      },
+      "ends-with": {
+        "one": "<attr/>が<values/>で終わる場合",
+        "many": "<attr/>が<values/>のいずれかで終わる場合"
+      },
+      "before": {
+        "one": "<attr/>が<values/>より前の場合",
+        "many": "<attr/>が<values/>のいずれかより前の場合"
+      },
+      "after": {
+        "one": "<attr/>が<values/>より後の場合",
+        "many": "<attr/>が<values/>のいずれかより後の場合"
+      },
+      "segment": {
+        "one": "ユーザーがセグメント<values/>に含まれる場合",
+        "many": "ユーザーがセグメント<values/>のいずれかに含まれる場合"
+      },
+      "flag": {
+        "one": "<attr/>が<values/>を配信する場合",
+        "many": "<attr/>が<values/>のいずれかを配信する場合"
+      }
+    },
+    "split-of-audience": "ユーザーの{{percentage}}%に<split/>",
+    "rollout-of-experiment": "エクスペリメントのロールアウト",
+    "serves-from-start": "{{rule}}はエクスペリメントの開始まで現在のストラテジーを配信します。開始時から、このロールアウトを配信します。",
+    "rollout-running": "エクスペリメントの実行中、ルールはこのロールアウトを配信します。",
+    "rollout-waiting": "ルールはエクスペリメントの開始時からこのロールアウトを配信します。",
+    "rollout-measured": "エクスペリメントは、このロールアウトが登録したユーザーを計測しました。",
+    "rollout-issue": {
+      "weights-sum": "重みの合計を100%にしてください。",
+      "one-variation": "2つ以上のバリエーションに0%より大きい重みを設定してください。",
+      "audience-range": "オーディエンスは0から100の整数で設定してください。",
+      "outside-variation": "オーディエンス外に配信するバリエーションを選んでください。",
+      "baseline-unserved": "重みが0%より大きいバリエーションをベースラインに選んでください。"
+    },
+    "starts-when-flag-enabled": "フラグが有効になると開始します",
+    "after-stop": "停止後に{{rule}}が配信するもの",
+    "after-stop-split": "エクスペリメントの分割を続ける",
+    "after-stop-split-desc": "ルールはエクスペリメントのロールアウトを配信し続けます。停止後はターゲティングページで変更できます。",
+    "after-stop-one": "1つのバリエーションを配信する",
+    "after-stop-one-desc": "ルールは一致するすべてのユーザーに選んだバリエーションを配信します。",
+    "enrollment-badge-waiting": "開始時に置き換えるエクスペリメント",
+    "rule-delete-held": "{{name}}がこのルールを使っています。削除するにはエクスペリメントを停止してください。",
+    "variation-delete-held": "{{name}}がこのバリエーションを使っています。削除するには、エクスペリメントを停止するか、エクスペリメントのロールアウトでこのバリエーションの重みを0%にしてください。",
+    "targeting-running": "このフラグは実行中のエクスペリメントのロールアウトを配信しています。",
+    "targeting-running-desc": "このフラグのターゲティングを変更するには、エクスペリメントを停止してください。",
     "baseline": "ベースライン",
     "period": "期間",
     "archive-desc": "エクスペリメントがアーカイブされると、アーカイブ済みタブをクリックしたときのみリストページに表示されます。",

@@ -10,11 +10,17 @@ const ExperimentBadge = ({ experiment }: { experiment: Experiment }) => {
   const currentEnvironment = getCurrentEnvironment(consoleAccount!);
   return (
     <Link
+      target="_blank"
+      rel="noopener noreferrer"
       to={`/${currentEnvironment.urlCode}${PAGE_PATH_EXPERIMENTS}/${experiment.id}/results`}
       className="inline-flex max-w-full items-center gap-x-1.5 rounded-lg bg-primary-50 px-2 py-0.5"
     >
       <span className="typo-para-small text-primary-500">
-        {t('experiments.enrollment-badge')}
+        {t(
+          experiment.status === 'WAITING'
+            ? 'experiments.enrollment-badge-waiting'
+            : 'experiments.enrollment-badge'
+        )}
       </span>
       <span className="truncate typo-para-small text-primary-500 underline">
         {experiment.name}

@@ -1,11 +1,16 @@
+import { useEffect } from 'react';
 import { useNavigate, useParams } from 'react-router';
 import { useQueryExperimentDetails } from '@queries/experiment-details';
 import { getCurrentEnvironment, useAuth } from 'auth';
 import { PAGE_PATH_EXPERIMENTS } from 'constants/routing';
+import { statusChangeDelay } from 'utils/experiment-enrollment';
 import NotFoundPage from 'pages/not-found';
 import PageDetailsHeader from 'elements/page-details-header';
 import PageLayout from 'elements/page-layout';
 import PageContent from './page-content';
+
+const STATUS_POLL_MS = 30_000;
+const MAX_TIMEOUT_MS = 2 ** 31 - 1;
 
 const PageLoader = () => {
   const navigate = useNavigate();
@@ -22,10 +27,32 @@ const PageLoader = () => {
     params: {
       id: params?.experimentId || '',
       environmentId: currentEnvironment.id
+    },
+    staleTime: 0,
+    refetchInterval: query => {
+      const current = query.state.data?.experiment;
+      return current && statusChangeDelay(current) === 0
+        ? STATUS_POLL_MS
+        : false;
     }
   });
 
   const experiment = experimentCollection?.experiment;
+
+  // The status changes in the background when the start or stop time passes.
+  useEffect(() => {
+    if (!experiment) return;
+    const delay = statusChangeDelay(experiment);
+    if (delay === undefined || delay === 0 || delay > MAX_TIMEOUT_MS) return;
+    const timer = setTimeout(() => refetch(), delay);
+    return () => clearTimeout(timer);
+  }, [experiment, refetch]);
+
+  useEffect(() => {
+    const onFocus = () => refetch({ cancelRefetch: false });
+    window.addEventListener('focus', onFocus);
+    return () => window.removeEventListener('focus', onFocus);
+  }, [refetch]);
   const isErrorState = isError || !experiment;
 
   if (params?.tab && !['results', 'settings'].includes(params.tab))

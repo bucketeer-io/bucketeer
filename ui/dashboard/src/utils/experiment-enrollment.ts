@@ -4,28 +4,197 @@ import {
   Experiment,
   ExperimentEnrollment,
   FeatureRule,
+  FeatureRuleClauseOperator,
   FeatureRuleStrategy,
   Rollout,
   StrategyType
 } from '@types';
 
-export type EnrollmentRejectReason = 'not-rollout' | 'one-variation';
-
 export interface EnrollmentRuleChoice {
   ruleId: string;
   ruleIndex: number;
   isDefault: boolean;
-  rejectReason: EnrollmentRejectReason | null;
-  audiencePercentage: number;
-  outsideVariationId: string;
-  variations: {
-    variation: string;
-    weight: number;
-  }[];
+  strategy?: FeatureRuleStrategy;
 }
+
+type EnrollmentRolloutStrategy = ExperimentEnrollment['rolloutStrategy'];
+
+// The rollout of an experiment as the targeting controls edit it: weights and
+// the audience are percents.
+export interface EnrollmentRolloutForm {
+  variations: { variation: string; weight: number }[];
+  audience: { percentage: number; defaultVariation: string };
+}
+
+export type EnrollmentRolloutIssue =
+  | 'weights-sum'
+  | 'one-variation'
+  | 'audience-range'
+  | 'outside-variation'
+  | 'baseline-unserved';
+
+const FULL_WEIGHT = 100000;
 
 export function weightToPercent(weight: number): number {
   return weight / 1000;
+}
+
+export function percentToWeight(percent: number): number {
+  return Math.round(Number(percent || 0) * 1000);
+}
+
+// The split the targeting page gives for "Split equally": hundredths, with the
+// remainder on the first variations.
+export function evenSplit(
+  variationIds: string[]
+): EnrollmentRolloutForm['variations'] {
+  const count = variationIds.length;
+  if (count === 0) return [];
+  const base = Math.floor((100 / count) * 100) / 100;
+  const remainder = Math.round((100 - base * count) * 100);
+  return variationIds.map((variation, index) => ({
+    variation,
+    weight: Math.round((index < remainder ? base + 0.01 : base) * 100) / 100
+  }));
+}
+
+// Every variation of the flag, in the order of the flag, with the weight the
+// rollout gives it. An audience of 0 serves everyone, as 100 does.
+export function rolloutToForm(
+  variationIds: string[],
+  rollout: EnrollmentRolloutStrategy | undefined
+): EnrollmentRolloutForm {
+  const weights = new Map(
+    (rollout?.variations ?? []).map(item => [item.variation, item.weight])
+  );
+  const percentage = Number(rollout?.audience?.percentage ?? 0);
+  const gated = audienceLeavesUsersOut(percentage);
+  return {
+    variations: variationIds.map(variation => ({
+      variation,
+      weight: weightToPercent(weights.get(variation) ?? 0)
+    })),
+    audience: {
+      percentage: gated ? percentage : 100,
+      defaultVariation: gated ? (rollout?.audience?.defaultVariation ?? '') : ''
+    }
+  };
+}
+
+// Fits an edited rollout to the current variations of the flag: kept
+// variations keep their weight, new ones join at 0%, and removed ones leave.
+// Returns the same object when nothing changes.
+export function reconcileEnrollmentRollout(
+  form: EnrollmentRolloutForm,
+  variationIds: string[]
+): EnrollmentRolloutForm {
+  const weights = new Map(
+    form.variations.map(item => [item.variation, item.weight])
+  );
+  const variations = variationIds.map(id => ({
+    variation: id,
+    weight: weights.get(id) ?? 0
+  }));
+  const outside = form.audience.defaultVariation;
+  const defaultVariation = variationIds.includes(outside) ? outside : '';
+  const unchanged =
+    defaultVariation === outside &&
+    variations.length === form.variations.length &&
+    variations.every(
+      (item, index) => item.variation === form.variations[index].variation
+    );
+  if (unchanged) return form;
+  return {
+    variations,
+    audience: { ...form.audience, defaultVariation }
+  };
+}
+
+// The editor opens with the rollout of a rollout strategy, and with an even
+// split for every user otherwise.
+export function initialEnrollmentRollout(
+  variationIds: string[],
+  strategy: FeatureRuleStrategy | undefined
+): EnrollmentRolloutForm {
+  if (strategy?.type === StrategyType.ROLLOUT) {
+    const form = rolloutToForm(variationIds, strategy.rolloutStrategy);
+    if (servedVariations(form.variations).length > 0) return form;
+  }
+  return {
+    variations: evenSplit(variationIds),
+    audience: { percentage: 100, defaultVariation: '' }
+  };
+}
+
+export function toRolloutStrategy(
+  form: EnrollmentRolloutForm
+): EnrollmentRolloutStrategy {
+  const percentage = Number(form.audience?.percentage || 0);
+  return {
+    variations: form.variations.map(item => ({
+      variation: item.variation,
+      weight: percentToWeight(item.weight)
+    })),
+    audience: {
+      percentage,
+      defaultVariation: audienceLeavesUsersOut(percentage)
+        ? form.audience.defaultVariation
+        : ''
+    }
+  };
+}
+
+// The first reason the API would reject the rollout, in the order of the form.
+export function enrollmentRolloutIssue(
+  form: EnrollmentRolloutForm | undefined,
+  baseVariationId: string
+): EnrollmentRolloutIssue | null {
+  if (!form) return 'weights-sum';
+  const rollout = toRolloutStrategy(form);
+  const total = rollout.variations.reduce((sum, item) => sum + item.weight, 0);
+  if (total !== FULL_WEIGHT) return 'weights-sum';
+  const served = servedVariations(rollout.variations);
+  if (served.length < 2) return 'one-variation';
+  const percentage = rollout.audience?.percentage ?? 0;
+  if (!Number.isInteger(percentage) || percentage < 0 || percentage > 100) {
+    return 'audience-range';
+  }
+  if (audienceLeavesUsersOut(percentage) && !rollout.audience?.defaultVariation)
+    return 'outside-variation';
+  if (
+    baseVariationId &&
+    !served.some(item => item.variation === baseVariationId)
+  ) {
+    return 'baseline-unserved';
+  }
+  return null;
+}
+
+// The variations a waiting experiment holds on the flag: the ones it counts,
+// and the one its audience serves to the users it leaves out.
+export function heldVariationIds(experiment: Experiment): string[] {
+  const ids = (experiment.variations ?? []).map(variation => variation.id);
+  const audience = experiment.enrollment?.rolloutStrategy?.audience;
+  if (
+    audience &&
+    audienceLeavesUsersOut(Number(audience.percentage ?? 0)) &&
+    audience.defaultVariation
+  ) {
+    ids.push(audience.defaultVariation);
+  }
+  return [...new Set(ids)];
+}
+
+// A waiting experiment cannot start on a disabled flag. Once its start time
+// has passed, it starts on the first run after the flag is enabled.
+export function startsWhenFlagEnabled(
+  experiment: Pick<Experiment, 'status' | 'startAt'>,
+  flagEnabled: boolean | undefined,
+  nowSeconds: number
+): boolean {
+  if (experiment.status !== 'WAITING' || flagEnabled !== false) return false;
+  const startAt = Number(experiment.startAt ?? 0);
+  return startAt > 0 && startAt <= nowSeconds;
 }
 
 export function hasEnrollment(
@@ -45,43 +214,27 @@ export function servedVariations(
   });
 }
 
-function choiceFromStrategy(
-  ruleId: string,
-  ruleIndex: number,
-  isDefault: boolean,
-  strategy: FeatureRuleStrategy | undefined
-): EnrollmentRuleChoice {
-  const rollout =
-    strategy?.type === StrategyType.ROLLOUT
-      ? strategy.rolloutStrategy
-      : undefined;
-  const variations = rollout?.variations ?? [];
-  const served = servedVariations(variations);
-  let rejectReason: EnrollmentRejectReason | null = null;
-  if (!rollout) {
-    rejectReason = 'not-rollout';
-  } else if (served.length < 2) {
-    rejectReason = 'one-variation';
-  }
-  return {
-    ruleId,
-    ruleIndex,
-    isDefault,
-    rejectReason,
-    audiencePercentage: rollout?.audience?.percentage ?? 0,
-    outsideVariationId: rollout?.audience?.defaultVariation ?? '',
-    variations
-  };
-}
-
+// Every rule of the flag and the default strategy can be bound: the
+// experiment replaces what the strategy serves when it starts.
 export function listEnrollmentRules(input: {
   rules?: FeatureRule[];
   defaultStrategy?: FeatureRuleStrategy;
 }): EnrollmentRuleChoice[] {
-  const rules = (input.rules ?? []).map((rule, index) =>
-    choiceFromStrategy(rule.id, index + 1, false, rule.strategy)
-  );
-  return [...rules, choiceFromStrategy('', 0, true, input.defaultStrategy)];
+  const rules = (input.rules ?? []).map((rule, index) => ({
+    ruleId: rule.id,
+    ruleIndex: index + 1,
+    isDefault: false,
+    strategy: rule.strategy
+  }));
+  return [
+    ...rules,
+    {
+      ruleId: '',
+      ruleIndex: 0,
+      isDefault: true,
+      strategy: input.defaultStrategy
+    }
+  ];
 }
 
 // The audience gate runs only for a percentage from 1 to 99. At 0 and at 100
@@ -140,6 +293,13 @@ export function scheduleRunsBeforeStop(
   });
 }
 
+export function experimentsInStatus(
+  experiments: Experiment[] | undefined,
+  status: 'WAITING' | 'RUNNING'
+): Experiment[] {
+  return (experiments ?? []).filter(experiment => experiment.status === status);
+}
+
 export function activeEnrollmentExperiment(
   experiments: Experiment[] | undefined
 ): Experiment | undefined {
@@ -157,4 +317,58 @@ export function variationLabel(
   const found = (variations ?? []).find(variation => variation.id === id);
   if (!found) return id;
   return found.name || found.value || id;
+}
+
+const CLAUSE_SENTENCE_KEYS: Record<FeatureRuleClauseOperator, string> = {
+  [FeatureRuleClauseOperator.EQUALS]: 'equals',
+  [FeatureRuleClauseOperator.IN]: 'equals',
+  [FeatureRuleClauseOperator.NOT_EQUALS]: 'not-equals',
+  [FeatureRuleClauseOperator.GREATER]: 'greater',
+  [FeatureRuleClauseOperator.GREATER_OR_EQUAL]: 'greater-or-equal',
+  [FeatureRuleClauseOperator.LESS]: 'less',
+  [FeatureRuleClauseOperator.LESS_OR_EQUAL]: 'less-or-equal',
+  [FeatureRuleClauseOperator.PARTIALLY_MATCH]: 'contains',
+  [FeatureRuleClauseOperator.STARTS_WITH]: 'starts-with',
+  [FeatureRuleClauseOperator.ENDS_WITH]: 'ends-with',
+  [FeatureRuleClauseOperator.BEFORE]: 'before',
+  [FeatureRuleClauseOperator.AFTER]: 'after',
+  [FeatureRuleClauseOperator.SEGMENT]: 'segment',
+  [FeatureRuleClauseOperator.FEATURE_FLAG]: 'flag'
+};
+
+// The i18n key of a clause read as a sentence. A clause matches when the
+// attribute matches any of its values (none of them for NOT_EQUALS).
+export function clauseSentenceKey(
+  operator: FeatureRuleClauseOperator,
+  valueCount: number
+): string {
+  const sentence = CLAUSE_SENTENCE_KEYS[operator] ?? 'equals';
+  return `experiments.clause.${sentence}.${valueCount > 1 ? 'many' : 'one'}`;
+}
+
+// Milliseconds until the start or stop time that changes the status: 0 once
+// that time has passed, undefined when no time-based change is pending.
+export function statusChangeDelay(
+  experiment: { status: string; startAt: string; stopAt: string },
+  now: number = Date.now()
+): number | undefined {
+  const at =
+    experiment.status === 'WAITING'
+      ? experiment.startAt
+      : experiment.status === 'RUNNING'
+        ? experiment.stopAt
+        : undefined;
+  if (at === undefined) return undefined;
+  return Math.max(0, Number(at) * 1000 - now);
+}
+
+// Position of the variation in the flag, which picks its color.
+export function variationIndex(
+  variations: { id: string }[] | undefined,
+  id: string
+): number {
+  return Math.max(
+    0,
+    (variations ?? []).findIndex(variation => variation.id === id)
+  );
 }

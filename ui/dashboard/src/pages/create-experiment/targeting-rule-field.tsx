@@ -1,26 +1,28 @@
+import { Trans } from 'react-i18next';
+import {
+  IconAddOutlined,
+  IconLaunchOutlined
+} from 'react-icons-material-design';
+import { Link } from 'react-router';
 import { useTranslation } from 'i18n';
-import { Feature, FeatureRule } from '@types';
+import { Feature } from '@types';
 import { EnrollmentRuleChoice } from 'utils/experiment-enrollment';
 import { cn } from 'utils/style';
-
-const clauseSummary = (rule: FeatureRule | undefined) =>
-  (rule?.clauses ?? [])
-    .map(clause => {
-      const values = (clause.values ?? []).filter(Boolean).join(', ');
-      return [clause.attribute, values].filter(Boolean).join(' ');
-    })
-    .filter(Boolean)
-    .join(' · ');
+import { StrategySummary } from 'pages/experiments/strategy-summary';
+import Icon from 'components/icon';
+import RuleConditions from './rule-conditions';
 
 const TargetingRuleField = ({
   feature,
   choices,
   ruleId,
+  targetingPath,
   onSelect
 }: {
   feature: Feature;
   choices: EnrollmentRuleChoice[];
   ruleId: string | null;
+  targetingPath: string;
   onSelect: (ruleId: string) => void;
 }) => {
   const { t } = useTranslation(['form', 'table']);
@@ -32,55 +34,63 @@ const TargetingRuleField = ({
         const title = choice.isDefault
           ? t('targeting.default-rule')
           : t('table:feature-flags.rule-index', { index: choice.ruleIndex });
-        const summary = choice.isDefault
-          ? t('targeting.default-rule-desc')
-          : clauseSummary(rule);
         const selected = ruleId === choice.ruleId;
-        const disabled = choice.rejectReason !== null;
         return (
           <button
             key={choice.isDefault ? 'default' : choice.ruleId}
             type="button"
-            disabled={disabled}
             onClick={() => onSelect(choice.ruleId)}
             className={cn(
               'flex flex-col items-start gap-y-1 w-full rounded-lg border p-3 text-left',
-              selected && !disabled
+              selected
                 ? 'border-primary-500 bg-primary-50'
-                : 'border-gray-300 bg-white',
-              disabled && 'cursor-not-allowed bg-gray-100'
+                : 'border-gray-300 bg-white'
             )}
           >
-            <span className="flex w-full items-center justify-between gap-x-3">
-              <span
-                className={cn(
-                  'typo-para-medium',
-                  disabled ? 'text-gray-500' : 'text-gray-800'
-                )}
-              >
-                {title}
+            <span className="typo-para-medium text-gray-800">{title}</span>
+            {choice.isDefault ? (
+              <span className="typo-para-small text-gray-500">
+                {t('targeting.default-rule-desc')}
               </span>
-              {!disabled && (
-                <span className="typo-para-small text-gray-500">
-                  {choice.audiencePercentage}%
-                </span>
-              )}
+            ) : (
+              rule && <RuleConditions rule={rule} />
+            )}
+            <span className="typo-para-small text-gray-600">
+              <Trans
+                i18nKey="form:experiments.serves-now"
+                components={{
+                  value: (
+                    <StrategySummary
+                      variations={feature.variations}
+                      strategy={choice.strategy}
+                    />
+                  )
+                }}
+              />
             </span>
-            {summary && (
-              <span className="typo-para-small text-gray-500">{summary}</span>
-            )}
-            {choice.rejectReason && (
-              <span className="typo-para-small text-gray-600">
-                {t(
-                  choice.rejectReason === 'not-rollout'
-                    ? 'experiments.rule-not-rollout'
-                    : 'experiments.rule-one-variation'
-                )}
-              </span>
-            )}
           </button>
         );
       })}
+      <div className="flex items-center justify-between gap-x-3 rounded-lg border border-dashed border-gray-400 px-3 py-2 typo-para-small">
+        <Link
+          to={targetingPath}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="flex items-center gap-x-1.5 text-primary-500 hover:underline"
+        >
+          <Icon icon={IconAddOutlined} size="xs" />
+          {t('experiments.create-custom-rule')}
+        </Link>
+        <Link
+          to={targetingPath}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="flex items-center gap-x-1 text-primary-500 hover:underline"
+        >
+          {t('experiments.edit-rules')}
+          <Icon icon={IconLaunchOutlined} size="xs" />
+        </Link>
+      </div>
     </div>
   );
 };

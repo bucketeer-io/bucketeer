@@ -1,3 +1,5 @@
+import { IconLaunchOutlined } from 'react-icons-material-design';
+import { Link } from 'react-router';
 import { useTranslation } from 'i18n';
 import { IconClose, IconInfo, IconOutperformed } from '@icons';
 import Icon from 'components/icon';
@@ -11,11 +13,13 @@ import { Tooltip } from 'components/tooltip';
 const SelectedGoalsList = ({
   goalIds,
   getGoalName,
+  getGoalPath,
   editable = false,
   onRemove
 }: {
   goalIds: string[];
   getGoalName: (id: string) => string;
+  getGoalPath?: (id: string) => string;
   editable?: boolean;
   onRemove?: (id: string) => void;
 }) => {
@@ -28,9 +32,21 @@ const SelectedGoalsList = ({
           key={id}
           className="flex items-center justify-between gap-x-2 px-4 py-3 border-b border-gray-200 last:border-b-0"
         >
-          <p className="typo-para-medium text-gray-700 truncate">
-            {getGoalName(id)}
-          </p>
+          {getGoalPath ? (
+            <Link
+              to={getGoalPath(id)}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="flex items-center gap-x-1 min-w-0 typo-para-medium text-primary-500 hover:underline"
+            >
+              <span className="truncate">{getGoalName(id)}</span>
+              <Icon icon={IconLaunchOutlined} size="xs" />
+            </Link>
+          ) : (
+            <p className="typo-para-medium text-gray-700 truncate">
+              {getGoalName(id)}
+            </p>
+          )}
           <div className="flex items-center gap-x-3 shrink-0">
             {index === 0 && (
               <Tooltip
