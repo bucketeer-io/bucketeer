@@ -81,6 +81,16 @@ message GetDemoSiteStatusResponse {
   bool is_demo_site_enabled = 1;
 }
 
+message ExchangeAPIKeyRequest {
+  string api_key = 1;
+}
+
+message ExchangeAPIKeyResponse {
+  string delegated_token = 1;
+  // Unix seconds at which the delegated token expires.
+  int64 expires_at = 2;
+}
+
 service AuthService {
   rpc ExchangeToken(ExchangeTokenRequest) returns (ExchangeTokenResponse) {
     option (google.api.http) = {
@@ -272,4 +282,7 @@ service AuthService {
       operation_id: "web.v1.auth.get_demo_site_status",
     };
   }
+  // ExchangeAPIKey issues a delegated token for an API key, valid 5 minutes.
+  // Only the api service may call it (RFC 0050 step 8).
+  rpc ExchangeAPIKey(ExchangeAPIKeyRequest) returns (ExchangeAPIKeyResponse) {}
 }

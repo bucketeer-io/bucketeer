@@ -19,17 +19,31 @@ import (
 )
 
 // Token use values are stamped by the signer and checked by the matching
-// verifier. Access, refresh, and demo-creation tokens share one signing key,
-// so a token of one kind must not verify as another.
+// verifier. Access, refresh, service, and demo-creation tokens share one
+// signing key, so a token of one kind must not verify as another.
 // Access and refresh tokens that omit the claim still verify as themselves,
 // so a deployment can roll forward or back without replacing those tokens.
 // A demo-creation token must carry the claim: an access token has the same
 // issuer, audience, and email, and the two cannot be told apart without it.
 const (
-	TokenUseAccess  = "access"
-	TokenUseRefresh = "refresh"
-	TokenUseDemo    = "demo"
+	TokenUseAccess    = "access"
+	TokenUseRefresh   = "refresh"
+	TokenUseDemo      = "demo"
+	TokenUseService   = "service"
+	TokenUseDelegated = "delegated"
 )
+
+// Claims is shared by the service, demo-creation and delegated tokens; each kind is a type over it.
+type Claims struct {
+	Issuer   string    `json:"iss"`
+	Subject  string    `json:"sub,omitempty"`
+	Audience string    `json:"aud"`
+	Expiry   time.Time `json:"exp"`
+	IssuedAt time.Time `json:"iat"`
+	Email    string    `json:"email,omitempty"`
+	ID       string    `json:"jti,omitempty"`
+	TokenUse string    `json:"token_use"`
+}
 
 type AccessToken struct {
 	Issuer        string    `json:"iss"`
@@ -77,11 +91,21 @@ func signedInAt(authTime, issuedAt time.Time) time.Time {
 	return authTime
 }
 
-type DemoCreationToken struct {
-	Issuer   string    `json:"iss"`
-	Audience string    `json:"aud"`
-	Expiry   time.Time `json:"exp"`
-	IssuedAt time.Time `json:"iat"`
-	Email    string    `json:"email"`
-	TokenUse string    `json:"token_use"`
+// ServiceToken names in Subject the service it was issued to.
+type ServiceToken Claims
+
+type DemoCreationToken Claims
+
+// DelegatedToken is issued for an API key and names the key's maintainer in
+// Subject and Email. The web services judge the request as the maintainer,
+// within the key's role and scope (RFC 0050).
+type DelegatedToken struct {
+	Claims
+	APIKeyID   string `json:"api_key_id"`
+	APIKeyName string `json:"api_key_name"`
+	// APIKeyToken is the obfuscated key, as the audit log records it.
+	APIKeyToken    string `json:"api_key_token"`
+	APIKeyRole     string `json:"api_key_role"`
+	EnvironmentID  string `json:"environment_id"`
+	OrganizationID string `json:"organization_id"`
 }

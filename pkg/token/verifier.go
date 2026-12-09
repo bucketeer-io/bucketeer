@@ -29,7 +29,9 @@ import (
 type Verifier interface {
 	VerifyAccessToken(string) (*AccessToken, error)
 	VerifyRefreshToken(string) (*RefreshToken, error)
+	VerifyServiceToken(string) (*ServiceToken, error)
 	VerifyDemoCreationToken(string) (*DemoCreationToken, error)
+	VerifyDelegatedToken(string) (*DelegatedToken, error)
 }
 
 type verifier struct {
@@ -129,35 +131,85 @@ func (v *verifier) VerifyRefreshToken(rawRefreshToken string) (*RefreshToken, er
 	return t, nil
 }
 
-func (v *verifier) VerifyDemoCreationToken(rawDemoToken string) (*DemoCreationToken, error) {
-	jws, err := jose.ParseSigned(rawDemoToken, []jose.SignatureAlgorithm{v.algorithm})
+func (v *verifier) VerifyServiceToken(rawServiceToken string) (*ServiceToken, error) {
+	t, err := v.verifyClaims(rawServiceToken, TokenUseService)
 	if err != nil {
-		return nil, fmt.Errorf("malformed jwt: %w", err)
-	}
-	payload, err := jws.Verify(v.pubKey)
-	if err != nil {
-		return nil, fmt.Errorf("invalid jwt: %w", err)
-	}
-	t := &DemoCreationToken{}
-	if err := json.Unmarshal(payload, t); err != nil {
-		return nil, fmt.Errorf("failed to unmarshal claims: %w", err)
-	}
-	if err := checkTokenUse(t.TokenUse, TokenUseDemo); err != nil {
 		return nil, err
 	}
-	if t.Issuer != v.issuer {
-		return nil, fmt.Errorf("demo token issued by a different provider, expected %q got %q", v.issuer, t.Issuer)
+	if t.Subject == "" {
+		return nil, fmt.Errorf("sub must be not empty")
 	}
-	if t.Audience != v.audience {
-		return nil, fmt.Errorf("expected audience %q got %q", v.audience, t.Audience)
+	if t.ID == "" {
+		return nil, fmt.Errorf("jti must be not empty")
 	}
-	if t.Expiry.Before(time.Now()) {
-		return nil, fmt.Errorf("token is expired (Token Expiry: %v)", t.Expiry)
+	return (*ServiceToken)(t), nil
+}
+
+func (v *verifier) VerifyDemoCreationToken(rawDemoToken string) (*DemoCreationToken, error) {
+	t, err := v.verifyClaims(rawDemoToken, TokenUseDemo)
+	if err != nil {
+		return nil, err
 	}
 	if t.Email == "" {
 		return nil, fmt.Errorf("email must be not empty")
 	}
+	return (*DemoCreationToken)(t), nil
+}
+
+func (v *verifier) VerifyDelegatedToken(rawDelegatedToken string) (*DelegatedToken, error) {
+	t := &DelegatedToken{}
+	if err := v.verifyPayload(rawDelegatedToken, TokenUseDelegated, t, &t.Claims); err != nil {
+		return nil, err
+	}
+	for name, value := range map[string]string{
+		"email":           t.Email,
+		"api_key_id":      t.APIKeyID,
+		"api_key_role":    t.APIKeyRole,
+		"environment_id":  t.EnvironmentID,
+		"organization_id": t.OrganizationID,
+	} {
+		if value == "" {
+			return nil, fmt.Errorf("%s must be not empty", name)
+		}
+	}
 	return t, nil
+}
+
+func (v *verifier) verifyClaims(raw, tokenUse string) (*Claims, error) {
+	t := &Claims{}
+	if err := v.verifyPayload(raw, tokenUse, t, t); err != nil {
+		return nil, err
+	}
+	return t, nil
+}
+
+// verifyPayload checks the signature, unmarshals the payload into dst, and
+// checks the kind, issuer, audience and expiry of its claims.
+func (v *verifier) verifyPayload(raw, tokenUse string, dst any, t *Claims) error {
+	jws, err := jose.ParseSigned(raw, []jose.SignatureAlgorithm{v.algorithm})
+	if err != nil {
+		return fmt.Errorf("malformed jwt: %w", err)
+	}
+	payload, err := jws.Verify(v.pubKey)
+	if err != nil {
+		return fmt.Errorf("invalid jwt: %w", err)
+	}
+	if err := json.Unmarshal(payload, dst); err != nil {
+		return fmt.Errorf("failed to unmarshal claims: %w", err)
+	}
+	if err := checkTokenUse(t.TokenUse, tokenUse); err != nil {
+		return err
+	}
+	if t.Issuer != v.issuer {
+		return fmt.Errorf("%s token issued by a different provider, expected %q got %q", tokenUse, v.issuer, t.Issuer)
+	}
+	if t.Audience != v.audience {
+		return fmt.Errorf("expected audience %q got %q", v.audience, t.Audience)
+	}
+	if t.Expiry.Before(time.Now()) {
+		return fmt.Errorf("token is expired (Token Expiry: %v)", t.Expiry)
+	}
+	return nil
 }
 
 func checkTokenUse(got, want string) error {

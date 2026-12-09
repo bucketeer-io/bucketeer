@@ -6699,6 +6699,16 @@ definitions:
         description: if true, the experiment will be archived
       status:
         $ref: '#/definitions/UpdateExperimentRequestUpdatedStatus'
+      enrollmentTarget:
+        $ref: '#/definitions/experimentEnrollmentTarget'
+        description: |-
+          Replaces the audience and the split of a waiting experiment that already
+          has an enrollment. The rule stays the one the experiment has.
+      ruleVariationId:
+        type: string
+        description: |-
+          With the status FORCE_STOPPED: the variation that the bound strategy of
+          the flag serves from the stop on. Unset leaves the flag as it is.
     required:
       - id
   bucketeergatewayUpdateExperimentResponse:
@@ -7693,20 +7703,28 @@ definitions:
         description: ID of the bound rule. Empty means the default strategy.
       samplingSeed:
         type: string
-        description: The sampling seed of the flag when the experiment was created.
+        description: |-
+          The sampling seed of the flag. It is read from the flag when the
+          experiment starts.
       rolloutStrategy:
         $ref: '#/definitions/featureRolloutStrategy'
-        description: The rollout strategy of the bound rule when the experiment was created.
+        description: The audience and the split the experiment runs with.
     description: |-
-      Enrollment binds an experiment to one strategy of its flag. It keeps what
-      that strategy was when the experiment was created, so that whether a user
-      was enrolled can be decided later without reading the flag.
+      Enrollment binds an experiment to one strategy of its flag. The rollout is
+      what the experiment runs with, and it is written onto that strategy when
+      the experiment starts. Whether a user was enrolled is decided from this
+      message, without reading the flag.
   experimentEnrollmentTarget:
     type: object
     properties:
       ruleId:
         type: string
         description: ID of a rule of the flag. Empty selects the default strategy.
+      rolloutStrategy:
+        $ref: '#/definitions/featureRolloutStrategy'
+        description: |-
+          The audience and the split of the experiment. Unset takes the rollout
+          strategy that the bound strategy of the flag has now.
   experimentExperiment:
     type: object
     properties:

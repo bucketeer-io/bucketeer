@@ -521,6 +521,17 @@ func TestCallerFromContext(t *testing.T) {
 		{desc: "user", ctx: userCtx("viewer@example.com"), expected: user("viewer@example.com")},
 		{desc: "service", ctx: serviceCtx(""), expected: Caller{Email: "service@example.com", Service: LegacyService}},
 		{
+			desc: "service token in its own form is named by its subject",
+			ctx: context.WithValue(context.Background(), rpc.AccessTokenKey, &token.AccessToken{
+				Subject:        APIService,
+				Email:          APIService,
+				IsServiceToken: true,
+				IsSystemAdmin:  true,
+				TokenUse:       token.TokenUseService,
+			}),
+			expected: Caller{Email: APIService, Service: APIService},
+		},
+		{
 			desc: "service token without system admin is a user",
 			ctx: context.WithValue(context.Background(), rpc.AccessTokenKey, &token.AccessToken{
 				Email:          "service@example.com",
@@ -529,6 +540,40 @@ func TestCallerFromContext(t *testing.T) {
 			expected: user("service@example.com"),
 		},
 		{desc: "relayed", ctx: serviceCtx("viewer@example.com"), expected: relayed("viewer@example.com")},
+		{
+			desc: "delegated token names the maintainer and the key",
+			ctx: context.WithValue(context.Background(), rpc.AccessTokenKey, &token.DelegatedToken{
+				Claims:         token.Claims{Email: "maintainer@example.com", TokenUse: token.TokenUseDelegated},
+				APIKeyName:     "ci",
+				APIKeyToken:    "abcd....wxyz",
+				APIKeyRole:     "PUBLIC_API_WRITE",
+				EnvironmentID:  "env-1",
+				OrganizationID: "org-1",
+			}),
+			expected: Caller{
+				Email: "maintainer@example.com",
+				PublicAPI: &eventproto.Editor_PublicAPIEditor{
+					Token:      "abcd....wxyz",
+					Maintainer: "maintainer@example.com",
+					Name:       "ci",
+				},
+				Key: &APIKey{Role: WriteKey, EnvironmentID: "env-1", OrganizationID: "org-1"},
+			},
+		},
+		{
+			desc: "delegated token with an unknown role passes no row",
+			ctx: context.WithValue(context.Background(), rpc.AccessTokenKey, &token.DelegatedToken{
+				Claims:         token.Claims{Email: "maintainer@example.com"},
+				APIKeyRole:     "PUBLIC_API_OWNER",
+				EnvironmentID:  "env-1",
+				OrganizationID: "org-1",
+			}),
+			expected: Caller{
+				Email:     "maintainer@example.com",
+				PublicAPI: &eventproto.Editor_PublicAPIEditor{Maintainer: "maintainer@example.com"},
+				Key:       &APIKey{EnvironmentID: "env-1", OrganizationID: "org-1"},
+			},
+		},
 	}
 	for _, p := range patterns {
 		t.Run(p.desc, func(t *testing.T) {

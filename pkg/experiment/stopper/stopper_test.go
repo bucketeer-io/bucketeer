@@ -56,7 +56,6 @@ func listRequest() *experimentproto.ListExperimentsRequest {
 		FeatureId:     testFeatureID,
 		EnvironmentId: testEnvironmentID,
 		Statuses: []experimentproto.Experiment_Status{
-			experimentproto.Experiment_WAITING,
 			experimentproto.Experiment_RUNNING,
 		},
 		Kinds: []experimentproto.Experiment_Kind{
@@ -101,13 +100,13 @@ func TestStop(t *testing.T) {
 			stopped:     nil,
 		},
 		{
-			desc:  "a flag trigger stops the waiting and the running experiment",
+			desc:  "a flag trigger stops the running experiment and leaves the waiting one",
 			cause: CauseFlagTrigger,
 			experiments: []*experimentproto.Experiment{
 				{Id: "waiting", Status: experimentproto.Experiment_WAITING},
 				{Id: "running", Status: experimentproto.Experiment_RUNNING},
 			},
-			stopped: []string{"waiting", "running"},
+			stopped: []string{"running"},
 			comment: "Stopped because a flag trigger changed the feature flag",
 		},
 		{
@@ -120,13 +119,13 @@ func TestStop(t *testing.T) {
 			comment: "Stopped because an auto operation changed the feature flag",
 		},
 		{
-			desc:  "a progressive rollout stops the experiment and is named as the cause",
+			desc:  "a progressive rollout stops the running experiment and leaves the waiting one",
 			cause: CauseProgressiveRollout,
 			experiments: []*experimentproto.Experiment{
 				{Id: "waiting", Status: experimentproto.Experiment_WAITING},
 				{Id: "running", Status: experimentproto.Experiment_RUNNING},
 			},
-			stopped: []string{"waiting", "running"},
+			stopped: []string{"running"},
 			comment: "Stopped because a progressive rollout changed the feature flag",
 		},
 		{
@@ -146,10 +145,10 @@ func TestStop(t *testing.T) {
 			comment: "Stopped because a flag trigger changed the feature flag",
 		},
 		{
-			// An experiment can be created between the commit of the change
-			// and the stop. It has the version that the change committed, so
-			// the flag did not change under it.
-			desc:  "an experiment created on the changed flag is not stopped",
+			// An experiment can start between the commit of the change and the
+			// stop. It holds the version that the change committed, so the
+			// flag did not change under it.
+			desc:  "an experiment that started on the changed flag is not stopped",
 			cause: CauseFlagTrigger,
 			experiments: []*experimentproto.Experiment{
 				{
@@ -159,12 +158,12 @@ func TestStop(t *testing.T) {
 				},
 				{
 					Id:             "created-after",
-					Status:         experimentproto.Experiment_WAITING,
+					Status:         experimentproto.Experiment_RUNNING,
 					FeatureVersion: testFeatureVersion,
 				},
 				{
 					Id:             "created-after-a-later-change",
-					Status:         experimentproto.Experiment_WAITING,
+					Status:         experimentproto.Experiment_RUNNING,
 					FeatureVersion: testFeatureVersion + 1,
 				},
 			},
@@ -277,8 +276,6 @@ func TestStopCountsAStopFailureAndGoesOn(t *testing.T) {
 	gomock.InOrder(
 		client.EXPECT().UpdateExperiment(gomock.Any(), stopRequest("first", comment)).
 			Return(nil, errors.New("unavailable")),
-		client.EXPECT().UpdateExperiment(gomock.Any(), stopRequest("second", comment)).
-			Return(&experimentproto.UpdateExperimentResponse{}, nil),
 		client.EXPECT().UpdateExperiment(gomock.Any(), stopRequest("third", comment)).
 			Return(nil, errors.New("unavailable")),
 	)

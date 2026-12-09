@@ -329,8 +329,8 @@ func TestNewEnrollment(t *testing.T) {
 	}
 }
 
-// The enrollment keeps what the strategy was. A later change of the flag does
-// not reach it.
+// Creating copies the rollout of the bound strategy. The start reads the
+// flag again.
 func TestNewEnrollmentCopiesTheStrategy(t *testing.T) {
 	t.Parallel()
 	feature := newEnrollmentFeature()
@@ -788,13 +788,14 @@ func TestUpdateExperimentPeriodOverlap(t *testing.T) {
 	// The experiment that is updated waits for a period that starts tomorrow.
 	newCurrent := func(enrollment *experimentproto.Enrollment) *experimentproto.Experiment {
 		return &experimentproto.Experiment{
-			Id:         "id-1",
-			FeatureId:  "fid",
-			Name:       "name",
-			Status:     experimentproto.Experiment_WAITING,
-			StartAt:    now + day,
-			StopAt:     now + 2*day,
-			Enrollment: enrollment,
+			Id:              "id-1",
+			FeatureId:       "fid",
+			Name:            "name",
+			Status:          experimentproto.Experiment_WAITING,
+			StartAt:         now + day,
+			StopAt:          now + 2*day,
+			BaseVariationId: "variation-a-id",
+			Enrollment:      enrollment,
 		}
 	}
 	expectRead := func(s *experimentService, current *experimentproto.Experiment) {
@@ -998,7 +999,8 @@ func TestUpdateExperimentPeriodOverlap(t *testing.T) {
 				return
 			}
 			require.NotNil(t, stored)
-			// An update leaves the enrollment as it was created.
+			// The stored enrollment is the one the case expects. A start that
+			// writes the same rollout keeps it.
 			if p.enrollment == nil {
 				assert.Nil(t, stored.Enrollment)
 			} else {

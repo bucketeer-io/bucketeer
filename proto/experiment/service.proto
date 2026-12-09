@@ -24,6 +24,7 @@ import "google/protobuf/wrappers.proto";
 
 import "proto/experiment/goal.proto";
 import "proto/experiment/experiment.proto";
+import "proto/feature/strategy.proto";
 
 message GetGoalRequest {
   string id = 1 [(google.api.field_behavior) = REQUIRED];
@@ -183,6 +184,9 @@ message CreateExperimentRequest {
 message EnrollmentTarget {
   // ID of a rule of the flag. Empty selects the default strategy.
   string rule_id = 1;
+  // The audience and the split of the experiment. Unset takes the rollout
+  // strategy that the bound strategy of the flag has now.
+  bucketeer.feature.RolloutStrategy rollout_strategy = 2;
 }
 
 message CreateExperimentResponse {
@@ -214,6 +218,12 @@ message UpdateExperimentRequest {
   UpdatedStatus status = 14;
   // The reason for the update. It is recorded in the audit log.
   string comment = 15;
+  // Replaces the audience and the split of a waiting experiment that already
+  // has an enrollment. The rule stays the one the experiment has.
+  EnrollmentTarget enrollment_target = 16;
+  // With the status FORCE_STOPPED: the variation that the bound strategy of
+  // the flag serves from the stop on. Unset leaves the flag as it is.
+  google.protobuf.StringValue rule_variation_id = 17;
 }
 
 message UpdateExperimentResponse {

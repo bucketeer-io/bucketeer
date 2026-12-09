@@ -361,9 +361,10 @@ func (x *Experiment) GetEnrollment() *Enrollment {
 	return nil
 }
 
-// Enrollment binds an experiment to one strategy of its flag. It keeps what
-// that strategy was when the experiment was created, so that whether a user
-// was enrolled can be decided later without reading the flag.
+// Enrollment binds an experiment to one strategy of its flag. The rollout is
+// what the experiment runs with, and it is written onto that strategy when
+// the experiment starts. Whether a user was enrolled is decided from this
+// message, without reading the flag.
 type Enrollment struct {
 	state         protoimpl.MessageState
 	sizeCache     protoimpl.SizeCache
@@ -371,9 +372,10 @@ type Enrollment struct {
 
 	// ID of the bound rule. Empty means the default strategy.
 	RuleId string `protobuf:"bytes,1,opt,name=rule_id,json=ruleId,proto3" json:"rule_id"`
-	// The sampling seed of the flag when the experiment was created.
+	// The sampling seed of the flag. It is read from the flag when the
+	// experiment starts.
 	SamplingSeed string `protobuf:"bytes,2,opt,name=sampling_seed,json=samplingSeed,proto3" json:"sampling_seed"`
-	// The rollout strategy of the bound rule when the experiment was created.
+	// The audience and the split the experiment runs with.
 	RolloutStrategy *feature.RolloutStrategy `protobuf:"bytes,3,opt,name=rollout_strategy,json=rolloutStrategy,proto3" json:"rollout_strategy"`
 }
 

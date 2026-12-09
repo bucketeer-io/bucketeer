@@ -216,14 +216,16 @@ func (s *grpcGatewayService) UpdateExperiment(
 	headerMetaData := publicAPIEditorMetadata(envAPIKey)
 	ctx = metadata.NewOutgoingContext(ctx, headerMetaData)
 	_, err = s.experimentClient.UpdateExperiment(ctx, &experimentproto.UpdateExperimentRequest{
-		EnvironmentId: envAPIKey.Environment.Id,
-		Id:            req.Id,
-		Name:          req.Name,
-		Description:   req.Description,
-		StartAt:       req.StartAt,
-		StopAt:        req.StopAt,
-		Archived:      req.Archived,
-		Status:        req.Status,
+		EnvironmentId:    envAPIKey.Environment.Id,
+		Id:               req.Id,
+		Name:             req.Name,
+		Description:      req.Description,
+		StartAt:          req.StartAt,
+		StopAt:           req.StopAt,
+		Archived:         req.Archived,
+		Status:           req.Status,
+		EnrollmentTarget: req.EnrollmentTarget,
+		RuleVariationId:  req.RuleVariationId,
 	})
 	if err != nil {
 		s.logger.Error("Failed to update experiment",

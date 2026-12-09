@@ -117,6 +117,7 @@ func (s *experimentStorage) UpdateExperiment(
 		e.BaseVariationId,
 		e.Maintainer,
 		int32(e.Status),
+		v2es.EnrollmentJSON{Val: e.Enrollment},
 		e.Id,
 		environmentId,
 	)

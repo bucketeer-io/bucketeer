@@ -18,6 +18,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -55,8 +56,16 @@ func (m *mockVerifier) VerifyRefreshToken(string) (*token.RefreshToken, error) {
 	return nil, nil
 }
 
+func (m *mockVerifier) VerifyServiceToken(string) (*token.ServiceToken, error) {
+	return nil, errors.New("not a service token")
+}
+
 func (m *mockVerifier) VerifyDemoCreationToken(string) (*token.DemoCreationToken, error) {
 	return nil, nil
+}
+
+func (m *mockVerifier) VerifyDelegatedToken(string) (*token.DelegatedToken, error) {
+	return nil, errors.New("not a delegated token")
 }
 
 func TestChatHTTPServiceValidation(t *testing.T) {

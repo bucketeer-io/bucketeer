@@ -384,6 +384,14 @@ func (s *authService) SwitchOrganization(
 		)
 		return nil, statusUnauthenticated.Err()
 	}
+	// A service token in the new form does not verify as an access token.
+	if accessToken.IsSystemAdmin && accessToken.IsServiceToken {
+		s.logger.Error(
+			"Service token cannot switch organization",
+			log.FieldsFromIncomingContext(ctx).AddFields(zap.String("email", accessToken.Email))...,
+		)
+		return nil, statusAccessDenied.Err()
+	}
 	if err := s.checkSignInAge(ctx, accessToken.SignedInAt(), accessToken.Email); err != nil {
 		return nil, err
 	}

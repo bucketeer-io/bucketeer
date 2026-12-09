@@ -292,8 +292,8 @@ func (e ExperimentCalculator) computeExperimentSRM(
 		return e.computeHoldoutExperimentSRM(ctx, environmentID, experiment, goalResults)
 	}
 	// An experiment bound to one strategy of its flag holds the split it
-	// expects, as the flag had it when the experiment was created. The flag
-	// is not read: it may have changed since the experiment stopped.
+	// runs with. The flag is not read: it may have changed since the
+	// experiment stopped.
 	if experiment.GetEnrollment() != nil {
 		return computeEnrollmentSRM(goalResults[0].VariationResults, experiment.Enrollment, DefaultSRMThreshold)
 	}
