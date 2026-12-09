@@ -27,6 +27,7 @@ export interface EnrollmentRolloutForm {
 }
 
 export type EnrollmentRolloutIssue =
+  | 'weight-range'
   | 'weights-sum'
   | 'one-variation'
   | 'audience-range'
@@ -58,22 +59,41 @@ export function evenSplit(
   }));
 }
 
-// Every variation of the flag, in the order of the flag, with the weight the
-// rollout gives it. An audience of 0 serves everyone, as 100 does.
+// The variations in `entries` that the flag still has, in their order,
+// followed by the other variations of the flag. Users are bucketed in the
+// order of the rollout, so reordering it would move them.
+function inRolloutOrder<T extends { variation: string }>(
+  entries: T[],
+  variationIds: string[],
+  added: (variation: string) => T
+): T[] {
+  const known = new Set(variationIds);
+  const seen = new Set<string>();
+  const kept = entries.filter(item => {
+    if (!known.has(item.variation) || seen.has(item.variation)) return false;
+    seen.add(item.variation);
+    return true;
+  });
+  return [...kept, ...variationIds.filter(id => !seen.has(id)).map(added)];
+}
+
+// Every variation of the flag with the weight the rollout gives it, in the
+// order of the rollout. An audience of 0 serves everyone, as 100 does.
 export function rolloutToForm(
   variationIds: string[],
   rollout: EnrollmentRolloutStrategy | undefined
 ): EnrollmentRolloutForm {
-  const weights = new Map(
-    (rollout?.variations ?? []).map(item => [item.variation, item.weight])
-  );
   const percentage = Number(rollout?.audience?.percentage ?? 0);
   const gated = audienceLeavesUsersOut(percentage);
   return {
-    variations: variationIds.map(variation => ({
-      variation,
-      weight: weightToPercent(weights.get(variation) ?? 0)
-    })),
+    variations: inRolloutOrder(
+      (rollout?.variations ?? []).map(item => ({
+        variation: item.variation,
+        weight: weightToPercent(Number(item.weight))
+      })),
+      variationIds,
+      variation => ({ variation, weight: 0 })
+    ),
     audience: {
       percentage: gated ? percentage : 100,
       defaultVariation: gated ? (rollout?.audience?.defaultVariation ?? '') : ''
@@ -82,18 +102,15 @@ export function rolloutToForm(
 }
 
 // Fits an edited rollout to the current variations of the flag: kept
-// variations keep their weight, new ones join at 0%, and removed ones leave.
-// Returns the same object when nothing changes.
+// variations keep their weight and place, new ones join at the end at 0%,
+// and removed ones leave. Returns the same object when nothing changes.
 export function reconcileEnrollmentRollout(
   form: EnrollmentRolloutForm,
   variationIds: string[]
 ): EnrollmentRolloutForm {
-  const weights = new Map(
-    form.variations.map(item => [item.variation, item.weight])
-  );
-  const variations = variationIds.map(id => ({
+  const variations = inRolloutOrder(form.variations, variationIds, id => ({
     variation: id,
-    weight: weights.get(id) ?? 0
+    weight: 0
   }));
   const outside = form.audience.defaultVariation;
   const defaultVariation = variationIds.includes(outside) ? outside : '';
@@ -150,13 +167,24 @@ export function enrollmentRolloutIssue(
   baseVariationId: string
 ): EnrollmentRolloutIssue | null {
   if (!form) return 'weights-sum';
+  const outOfRange = form.variations.some(item => {
+    const weight = Number(item.weight);
+    return !Number.isFinite(weight) || weight < 0 || weight > 100;
+  });
+  if (outOfRange) return 'weight-range';
   const rollout = toRolloutStrategy(form);
   const total = rollout.variations.reduce((sum, item) => sum + item.weight, 0);
   if (total !== FULL_WEIGHT) return 'weights-sum';
   const served = servedVariations(rollout.variations);
   if (served.length < 2) return 'one-variation';
   const percentage = rollout.audience?.percentage ?? 0;
-  if (!Number.isInteger(percentage) || percentage < 0 || percentage > 100) {
+  const audienceEntered = String(form.audience?.percentage ?? '').trim() !== '';
+  if (
+    !audienceEntered ||
+    !Number.isInteger(percentage) ||
+    percentage < 0 ||
+    percentage > 100
+  ) {
     return 'audience-range';
   }
   if (audienceLeavesUsersOut(percentage) && !rollout.audience?.defaultVariation)
@@ -300,12 +328,17 @@ export function experimentsInStatus(
   return (experiments ?? []).filter(experiment => experiment.status === status);
 }
 
-export function activeEnrollmentExperiment(
-  experiments: Experiment[] | undefined
+// Several waiting experiments can hold rules of one flag when their periods
+// do not overlap, so each rule looks up its own. An empty ruleId is the
+// default strategy.
+export function enrollmentExperimentForRule(
+  experiments: Experiment[] | undefined,
+  ruleId: string
 ): Experiment | undefined {
   return (experiments ?? []).find(
     experiment =>
       hasEnrollment(experiment.enrollment) &&
+      experiment.enrollment.ruleId === ruleId &&
       (experiment.status === 'WAITING' || experiment.status === 'RUNNING')
   );
 }

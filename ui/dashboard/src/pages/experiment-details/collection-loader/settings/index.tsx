@@ -64,11 +64,13 @@ const CARD = 'flex flex-col w-full gap-y-4 p-5 shadow-card rounded-lg bg-white';
 const ReadOnlyFlag = ({
   experiment,
   feature,
-  targetingPath
+  targetingPath,
+  baselineError
 }: {
   experiment: Experiment;
   feature?: Feature;
   targetingPath: string;
+  baselineError?: string;
 }) => {
   const { t } = useTranslation(['form', 'common']);
   const variations = feature?.variations ?? experiment.variations ?? [];
@@ -98,6 +100,11 @@ const ReadOnlyFlag = ({
           label={variationLabel(variations, experiment.baseVariationId)}
           index={variationIndex(variations, experiment.baseVariationId)}
         />
+        {baselineError && (
+          <p className="typo-para-small text-accent-red-500 mt-0.5">
+            {baselineError}
+          </p>
+        )}
       </div>
     </div>
   );
@@ -192,6 +199,17 @@ const WaitingSettings = ({
     isShow: isDirty && !isSubmitting
   });
 
+  // Fields the user has not touched follow the experiment after a refetch, so
+  // a save does not send back values changed elsewhere.
+  useEffect(() => {
+    (['name', 'description', 'startAt', 'stopAt'] as const).forEach(key => {
+      if (form.getFieldState(key).isDirty) return;
+      form.resetField(key, { defaultValue: experiment[key] });
+    });
+  }, [experiment, form]);
+
+  // An edited rollout is kept whole: mixing its weights with fetched ones
+  // would break the split.
   useEffect(() => {
     if (!isEditingRollout || !feature || !hasEnrollment(enrollment)) return;
     if (form.getFieldState('enrollment').isDirty) return;
@@ -333,6 +351,7 @@ const WaitingSettings = ({
                 experiment={experiment}
                 feature={feature}
                 targetingPath={targetingPath}
+                baselineError={form.formState.errors.baseVariationId?.message}
               />
               <EnrollmentPanel
                 experiment={experiment}

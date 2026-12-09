@@ -107,6 +107,7 @@ const ISSUE_PATHS: Record<
   Exclude<EnrollmentRolloutIssue, 'baseline-unserved'>,
   string
 > = {
+  'weight-range': 'rolloutStrategy.variations',
   'weights-sum': 'rolloutStrategy.variations',
   'one-variation': 'rolloutStrategy.variations',
   'audience-range': 'rolloutStrategy.audience.percentage',

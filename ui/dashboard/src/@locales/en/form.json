@@ -199,6 +199,7 @@
     "rollout-waiting": "The rule serves this rollout from the start of the experiment.",
     "rollout-measured": "The experiment measured the users this rollout enrolled.",
     "rollout-issue": {
+      "weight-range": "Set each weight from 0% to 100%.",
       "weights-sum": "Set weights that add up to 100%.",
       "one-variation": "Give a weight above 0% to at least two variations.",
       "audience-range": "Set the audience to a whole number from 0 to 100.",

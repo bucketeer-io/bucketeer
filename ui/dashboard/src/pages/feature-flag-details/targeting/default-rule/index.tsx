@@ -9,7 +9,7 @@ import {
 } from 'constants/routing';
 import { useTranslation } from 'i18n';
 import { Experiment, Feature, Rollout, StrategyType } from '@types';
-import { hasEnrollment } from 'utils/experiment-enrollment';
+import { enrollmentExperimentForRule } from 'utils/experiment-enrollment';
 import { IconInfo, IconInfoFilled, IconPercentage } from '@icons';
 import Card from 'pages/feature-flag-details/elements/card';
 import Form from 'components/form';
@@ -27,7 +27,7 @@ const DefaultRule = ({
   urlCode,
   feature,
   waitingRunningRollouts,
-  enrollmentExperiment,
+  enrollmentExperiments,
   handleDiscardChanges,
   handleCheckEdit
 }: {
@@ -35,7 +35,7 @@ const DefaultRule = ({
   urlCode: string;
   feature: Feature;
   waitingRunningRollouts: Rollout[];
-  enrollmentExperiment?: Experiment;
+  enrollmentExperiments?: Experiment[];
   handleDiscardChanges: (type: DiscardChangesType) => void;
   handleCheckEdit?: (type: RuleCategory) => boolean;
 }) => {
@@ -46,6 +46,10 @@ const DefaultRule = ({
   const commonName = 'defaultRule';
   const defaultRule = watch(commonName);
   const rolloutStrategy = watch('defaultRule.rolloutStrategy');
+  const defaultExperiment = enrollmentExperimentForRule(
+    enrollmentExperiments,
+    ''
+  );
 
   const variationOptions: VariationOption[] = useMemo(() => {
     const variations = feature.variations.map((item, index) => ({
@@ -113,10 +117,9 @@ const DefaultRule = ({
             <p className="typo-para-medium text-gray-700">
               {t('targeting.default-rule')}
             </p>
-            {hasEnrollment(enrollmentExperiment?.enrollment) &&
-              enrollmentExperiment.enrollment.ruleId === '' && (
-                <ExperimentBadge experiment={enrollmentExperiment} />
-              )}
+            {defaultExperiment && (
+              <ExperimentBadge experiment={defaultExperiment} />
+            )}
             <Tooltip
               align="start"
               alignOffset={-68}

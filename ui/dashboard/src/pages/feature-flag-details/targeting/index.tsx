@@ -29,10 +29,7 @@ import {
   ScheduledChangePayload
 } from '@types';
 import { isEmpty, isNotEmpty } from 'utils/data-type';
-import {
-  activeEnrollmentExperiment,
-  experimentsInStatus
-} from 'utils/experiment-enrollment';
+import { experimentsInStatus } from 'utils/experiment-enrollment';
 import { checkFieldDirty } from 'utils/function';
 import { IconDebugger } from '@icons';
 import { AddDebuggerFormType } from 'pages/debugger/form-schema';
@@ -174,9 +171,7 @@ const TargetingPage = ({
       archived: false
     }
   });
-  const enrollmentExperiment = activeEnrollmentExperiment(
-    experimentCollection?.experiments
-  );
+  const enrollmentExperiments = experimentCollection?.experiments;
   const runningExperiments = experimentsInStatus(
     experimentCollection?.experiments,
     'RUNNING'
@@ -944,7 +939,7 @@ const TargetingPage = ({
                     <TargetSegmentRule
                       feature={feature}
                       features={activeFeatures}
-                      enrollmentExperiment={enrollmentExperiment}
+                      enrollmentExperiments={enrollmentExperiments}
                       segmentRules={segmentRules}
                       isDisableAddPrerequisite={prerequisitesWatch?.length > 0}
                       isDisableAddIndividualRules={individualRules?.length > 0}
@@ -984,7 +979,7 @@ const TargetingPage = ({
                   urlCode={currentEnvironment.urlCode}
                   feature={feature}
                   waitingRunningRollouts={waitingRunningRollouts}
-                  enrollmentExperiment={enrollmentExperiment}
+                  enrollmentExperiments={enrollmentExperiments}
                   handleDiscardChanges={handleDiscardChanges}
                   handleCheckEdit={checkEditRule}
                 />

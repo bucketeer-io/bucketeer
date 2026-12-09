@@ -9,9 +9,9 @@ import {
   StrategyType
 } from '@types';
 import {
-  activeEnrollmentExperiment,
   audienceLeavesUsersOut,
   clauseSentenceKey,
+  enrollmentExperimentForRule,
   enrollmentRolloutIssue,
   evenSplit,
   hasEnrollment,
@@ -21,6 +21,7 @@ import {
   listEnrollmentRules,
   nextScheduleExecution,
   reconcileEnrollmentRollout,
+  rolloutToForm,
   scheduleRunsBeforeStop,
   servedVariations,
   statusChangeDelay,
@@ -242,6 +243,37 @@ describe('enrollmentRolloutIssue', () => {
         'a'
       )
     ).toBe('outside-variation');
+  });
+
+  it('rejects a weight outside 0% to 100% even when the total is 100%', () => {
+    expect(
+      enrollmentRolloutIssue(
+        {
+          ...valid,
+          variations: [
+            { variation: 'a', weight: 60 },
+            { variation: 'b', weight: 60 },
+            { variation: 'c', weight: -20 }
+          ]
+        },
+        'a'
+      )
+    ).toBe('weight-range');
+  });
+
+  it('rejects an empty audience, which the API would read as everyone', () => {
+    expect(
+      enrollmentRolloutIssue(
+        {
+          ...valid,
+          audience: {
+            percentage: '' as unknown as number,
+            defaultVariation: 'a'
+          }
+        },
+        'a'
+      )
+    ).toBe('audience-range');
     expect(
       enrollmentRolloutIssue(
         {
@@ -393,31 +425,35 @@ describe('flag operations', () => {
   });
 });
 
-describe('activeEnrollmentExperiment', () => {
-  it('returns a waiting or running experiment that has an enrollment', () => {
-    const enrolled = {
-      id: 'exp',
-      status: 'RUNNING',
+describe('enrollmentExperimentForRule', () => {
+  const enrolled = (id: string, ruleId: string, status = 'WAITING') =>
+    ({
+      id,
+      status,
       enrollment: {
-        ruleId: 'rule-jp',
+        ruleId,
         samplingSeed: 'seed',
         rolloutStrategy: { variations: [] }
       }
-    } as unknown as Experiment;
+    }) as unknown as Experiment;
+
+  it('returns the waiting or running experiment bound to the rule', () => {
     const plain = {
       id: 'old',
       status: 'RUNNING',
       enrollment: null
     } as unknown as Experiment;
-    const stopped = {
-      ...enrolled,
-      id: 'stopped',
-      status: 'STOPPED'
-    } as Experiment;
-    expect(activeEnrollmentExperiment([plain, stopped, enrolled])?.id).toBe(
-      'exp'
-    );
-    expect(activeEnrollmentExperiment([plain])).toBeUndefined();
+    const experiments = [
+      plain,
+      enrolled('stopped', 'rule-jp', 'STOPPED'),
+      enrolled('jp', 'rule-jp'),
+      enrolled('us', 'rule-us'),
+      enrolled('default', '', 'RUNNING')
+    ];
+    expect(enrollmentExperimentForRule(experiments, 'rule-jp')?.id).toBe('jp');
+    expect(enrollmentExperimentForRule(experiments, 'rule-us')?.id).toBe('us');
+    expect(enrollmentExperimentForRule(experiments, '')?.id).toBe('default');
+    expect(enrollmentExperimentForRule([plain], 'rule-jp')).toBeUndefined();
   });
 });
 
@@ -483,6 +519,47 @@ describe('reconcileEnrollmentRollout', () => {
       variations: [{ variation: 'a', weight: 60 }],
       audience: { percentage: 50, defaultVariation: '' }
     });
+  });
+
+  it('keeps the order of the rollout when the flag lists another order', () => {
+    expect(reconcileEnrollmentRollout(form, ['c', 'b', 'a'])).toEqual({
+      variations: [
+        { variation: 'a', weight: 60 },
+        { variation: 'b', weight: 40 },
+        { variation: 'c', weight: 0 }
+      ],
+      audience: { percentage: 50, defaultVariation: 'b' }
+    });
+  });
+});
+
+describe('rolloutToForm', () => {
+  it('keeps the order of the rollout and appends the other variations', () => {
+    expect(
+      rolloutToForm(['a', 'b', 'c'], {
+        variations: [
+          { variation: 'b', weight: 50000 },
+          { variation: 'a', weight: 50000 }
+        ],
+        audience: { percentage: 100, defaultVariation: '' }
+      }).variations
+    ).toEqual([
+      { variation: 'b', weight: 50 },
+      { variation: 'a', weight: 50 },
+      { variation: 'c', weight: 0 }
+    ]);
+  });
+
+  it('leaves out a variation the flag no longer has', () => {
+    expect(
+      rolloutToForm(['a'], {
+        variations: [
+          { variation: 'gone', weight: 0 },
+          { variation: 'a', weight: 100000 }
+        ],
+        audience: { percentage: 100, defaultVariation: '' }
+      }).variations
+    ).toEqual([{ variation: 'a', weight: 100 }]);
   });
 });
 
