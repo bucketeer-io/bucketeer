@@ -22,6 +22,10 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.uber.org/zap"
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/reflect/protoreflect"
 	"google.golang.org/protobuf/reflect/protoregistry"
 
@@ -39,7 +43,7 @@ import (
 	_ "github.com/bucketeer-io/bucketeer/v2/proto/notification"
 	_ "github.com/bucketeer-io/bucketeer/v2/proto/push"
 	_ "github.com/bucketeer-io/bucketeer/v2/proto/subscription"
-	_ "github.com/bucketeer-io/bucketeer/v2/proto/tag"
+	tagproto "github.com/bucketeer-io/bucketeer/v2/proto/tag"
 	_ "github.com/bucketeer-io/bucketeer/v2/proto/team"
 )
 
@@ -113,6 +117,73 @@ func TestWebRulesSpotChecks(t *testing.T) {
 			for i, n := range rule.needs {
 				assert.Equal(t, []ScopeKind{p.scopes[i]}, n.scope.Kinds())
 			}
+		})
+	}
+}
+
+// TestEnforcedWebRules runs the production WebRules through the interceptor
+// for the services in EnforcedWebServices: a caller without the role is
+// rejected before the handler, and one with it reaches the handler.
+func TestEnforcedWebRules(t *testing.T) {
+	t.Parallel()
+	patterns := []struct {
+		desc         string
+		method       string
+		ctx          context.Context
+		req          interface{}
+		expectedCode codes.Code
+	}{
+		{
+			desc: "tag: no token", method: "/bucketeer.tag.TagService/ListTags",
+			ctx: context.Background(), req: &tagproto.ListTagsRequest{EnvironmentId: "env-1"},
+			expectedCode: codes.Unauthenticated,
+		},
+		{
+			desc:   "tag: a caller without a role in the environment lists its tags",
+			method: "/bucketeer.tag.TagService/ListTags",
+			ctx:    userCtx("member@example.com"), req: &tagproto.ListTagsRequest{EnvironmentId: "env-1"},
+			expectedCode: codes.PermissionDenied,
+		},
+		{
+			desc: "tag: a member lists the organization's tags", method: "/bucketeer.tag.TagService/ListTags",
+			ctx: userCtx("member@example.com"), req: &tagproto.ListTagsRequest{OrganizationId: "org-1"},
+		},
+		{
+			desc: "tag: a viewer lists the environment's tags", method: "/bucketeer.tag.TagService/ListTags",
+			ctx: userCtx("viewer@example.com"), req: &tagproto.ListTagsRequest{EnvironmentId: "env-1"},
+		},
+		{
+			desc: "tag: a viewer creates a tag", method: "/bucketeer.tag.TagService/CreateTag",
+			ctx: userCtx("viewer@example.com"), req: &tagproto.CreateTagRequest{EnvironmentId: "env-1"},
+			expectedCode: codes.PermissionDenied,
+		},
+		{
+			desc: "tag: an editor creates a tag", method: "/bucketeer.tag.TagService/CreateTag",
+			ctx: userCtx("editor@example.com"), req: &tagproto.CreateTagRequest{EnvironmentId: "env-1"},
+		},
+		{
+			desc: "tag: a viewer deletes a tag", method: "/bucketeer.tag.TagService/DeleteTag",
+			ctx: userCtx("viewer@example.com"), req: &tagproto.DeleteTagRequest{EnvironmentId: "env-1"},
+			expectedCode: codes.PermissionDenied,
+		},
+		{
+			desc: "tag: an editor deletes a tag", method: "/bucketeer.tag.TagService/DeleteTag",
+			ctx: userCtx("editor@example.com"), req: &tagproto.DeleteTagRequest{EnvironmentId: "env-1"},
+		},
+	}
+	for _, p := range patterns {
+		t.Run(p.desc, func(t *testing.T) {
+			authorizer := New(WebRules, &fakeAccounts{accounts: testAccounts()})
+			interceptor := NewInterceptor(authorizer, EnforcedWebServices, zap.NewNop())
+			handled := false
+			handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+				handled = true
+				assert.Equal(t, CallerFromContext(ctx).Email, EditorFrom(ctx).GetEmail())
+				return nil, nil
+			}
+			_, err := interceptor.Unary()(p.ctx, p.req, &grpc.UnaryServerInfo{FullMethod: p.method}, handler)
+			assert.Equal(t, p.expectedCode, status.Code(err))
+			assert.Equal(t, p.expectedCode == codes.OK, handled)
 		})
 	}
 }
