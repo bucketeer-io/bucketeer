@@ -174,6 +174,7 @@
         "SegmentInUse": "セグメントがフィーチャーフラグで使用されているため、削除できません",
         "HasWaitingOrRunningExperiment": "開始予定、もしくは実行中のエクスペリメントが存在します。更新する場合はエクスペリメントを停止してください",
         "HasRunningExperiment": "実行中のエクスペリメント「{{experimentName}}」（{{experimentId}}）があるため、フィーチャーフラグを更新できません。",
+        "ExperimentArchived": "エクスペリメント「{{experimentName}}」（{{experimentId}}）はアーカイブされているため、開始できません。",
         "ExperimentPeriodEnded": "エクスペリメント「{{experimentName}}」（{{experimentId}}）は終了時刻を過ぎているため、開始できません。",
         "LaterExperimentOwnsTheStrategy": "実行中のエクスペリメント「{{experimentName}}」（{{experimentId}}）があるため、フィーチャーフラグを変更できません。",
         "WaitingExperimentBlocksArchive": "開始待ちのエクスペリメント「{{experimentName}}」（{{experimentId}}）があるため、フィーチャーフラグをアーカイブできません。",

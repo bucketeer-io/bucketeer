@@ -147,7 +147,7 @@ func (u *experimentStatusUpdater) updateToRunning(
 	})
 	if err != nil {
 		if experimentStartSkipped(err) {
-			u.logger.Info("Skipped starting the experiment because the feature flag is disabled",
+			u.logger.Info("Skipped starting the experiment",
 				zap.Error(err),
 				zap.String("environmentId", environmentId),
 				zap.String("id", experiment.Id))
@@ -162,8 +162,10 @@ func (u *experimentStatusUpdater) updateToRunning(
 }
 
 // experimentStartSkipped reports whether the start was rejected because the
-// flag is disabled. The experiment stays waiting and the job tries again
-// later. Any other rejection is a failure of the job.
+// flag is disabled or the experiment is archived. The experiment stays
+// waiting. A disabled flag is tried again after it is enabled. An archived
+// experiment is tried again after it is unarchived. Any other rejection is
+// a failure of the job.
 func experimentStartSkipped(err error) bool {
 	st, ok := status.FromError(err)
 	if !ok || st.Code() != codes.FailedPrecondition {
@@ -171,7 +173,11 @@ func experimentStartSkipped(err error) bool {
 	}
 	for _, detail := range st.Details() {
 		info, ok := detail.(*errdetails.ErrorInfo)
-		if ok && info.Metadata["messageKey"] == "ExperimentFeatureFlagDisabled" {
+		if !ok {
+			continue
+		}
+		switch info.Metadata["messageKey"] {
+		case "ExperimentFeatureFlagDisabled", "ExperimentArchived":
 			return true
 		}
 	}
@@ -230,6 +236,9 @@ func (u *experimentStatusUpdater) listExperiments(
 			Kinds: []experimentproto.Experiment_Kind{
 				experimentproto.Experiment_KIND_EXPERIMENT,
 			},
+			// An archived experiment is not counted. Starting it would lock
+			// the flag for a run that the caches never read.
+			Archived: &wrapperspb.BoolValue{Value: false},
 		})
 		if err != nil {
 			return nil, err

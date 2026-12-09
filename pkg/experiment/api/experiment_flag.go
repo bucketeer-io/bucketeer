@@ -81,6 +81,16 @@ func (s *experimentService) startOnFlag(
 	updated *domain.Experiment,
 	environmentID string,
 ) (*eventproto.Event, error) {
+	// A deleted experiment is absent from the flag lock and the evaluation
+	// cache. Starting it would change the flag with nothing to track the write.
+	if updated.GetDeleted() {
+		return nil, statusExperimentNotFound.Err()
+	}
+	// An archived experiment is left out of the analytics caches, so a start
+	// would install the rollout and lock the flag without counting anyone.
+	if updated.GetArchived() {
+		return nil, experimentArchived(updated)
+	}
 	// A waiting experiment whose stop time has passed ends without running.
 	// Starting it would set the start at now, after the stop, and write its
 	// rollout onto the flag for a window that has no evaluations.
@@ -150,6 +160,9 @@ func (s *experimentService) stopOnVariation(
 	running, updated *domain.Experiment,
 	variationID, environmentID string,
 ) (*eventproto.Event, error) {
+	if running.GetDeleted() {
+		return nil, statusExperimentNotFound.Err()
+	}
 	if feature == nil || feature.Deleted {
 		return nil, statusFeatureNotFound.Err()
 	}
@@ -269,6 +282,16 @@ func (s *experimentService) laterExperimentOwnsTheStrategy(
 		return statusLaterExperimentOwnsTheStrategy(other)
 	}
 	return nil
+}
+
+func experimentArchived(experiment *domain.Experiment) error {
+	return api.NewGRPCStatus(pkgErr.NewErrorFailedPrecondition(
+		pkgErr.ExperimentPackageName,
+		fmt.Sprintf(
+			"experiment %q (%s) is archived and cannot start",
+			experiment.Name, experiment.Id,
+		),
+	).WithMessageKey("ExperimentArchived").WithEmbeddedKeyValues(experimentKeyValues(experiment.Experiment))).Err()
 }
 
 func experimentPeriodEnded(experiment *domain.Experiment) error {

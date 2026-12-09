@@ -317,6 +317,62 @@ func TestStartOnFlagWritesWhenTheOtherRunningExperimentHasEnded(t *testing.T) {
 	assert.Equal(t, int32(5), experiment.FeatureVersion)
 }
 
+func TestStartOnFlagRejectsADeletedOrArchivedExperiment(t *testing.T) {
+	t.Parallel()
+	enrollment := &experimentproto.Enrollment{
+		RuleId:          experimentFlagRuleID,
+		RolloutStrategy: experimentFlagRollout(),
+	}
+	for _, tt := range []struct {
+		name string
+		set  func(*experimentproto.Experiment)
+		code codes.Code
+	}{
+		{name: "deleted", set: func(e *experimentproto.Experiment) { e.Deleted = true }, code: codes.NotFound},
+		{name: "archived", set: func(e *experimentproto.Experiment) { e.Archived = true }, code: codes.FailedPrecondition},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			feature := &featuredomain.Feature{Feature: experimentFlagWithFixedRule()}
+			service := createExperimentService(gomock.NewController(t), nil, nil, nil)
+			experiment := &domain.Experiment{Experiment: &experimentproto.Experiment{
+				Id:              "exp-id",
+				Name:            "launch",
+				BaseVariationId: "variation-a-id",
+				Enrollment:      enrollment,
+			}}
+			tt.set(experiment.Experiment)
+			_, err := service.startOnFlag(
+				context.Background(), &eventproto.Editor{}, feature, experiment, "ns0",
+			)
+			assert.Equal(t, tt.code, status.Code(err))
+			assert.Equal(t, featureproto.Strategy_FIXED, feature.Rules[0].Strategy.Type)
+			assert.Equal(t, int32(0), experiment.FeatureVersion)
+		})
+	}
+}
+
+func TestStopOnVariationRejectsADeletedExperiment(t *testing.T) {
+	t.Parallel()
+	service := createExperimentService(gomock.NewController(t), nil, nil, nil)
+	feature := &featuredomain.Feature{Feature: experimentFlagWithFixedRule()}
+	experiment := &domain.Experiment{Experiment: &experimentproto.Experiment{
+		Id:        "exp-id",
+		Name:      "launch",
+		Deleted:   true,
+		FeatureId: "fid",
+		Enrollment: &experimentproto.Enrollment{
+			RuleId:          experimentFlagRuleID,
+			RolloutStrategy: experimentFlagRollout(),
+		},
+	}}
+	_, err := service.stopOnVariation(
+		context.Background(), &eventproto.Editor{}, feature, experiment, experiment, "variation-b-id", "ns0",
+	)
+	assert.Equal(t, codes.NotFound, status.Code(err))
+	assert.Equal(t, featureproto.Strategy_FIXED, feature.Rules[0].Strategy.Type)
+}
+
 func TestStartOnFlagSkipsAnUnchangedStrategy(t *testing.T) {
 	t.Parallel()
 	controller := gomock.NewController(t)
