@@ -16,6 +16,7 @@ package rpc
 
 import (
 	"context"
+	"fmt"
 	"strings"
 
 	"google.golang.org/grpc"
@@ -73,7 +74,7 @@ func VerifyCallerToken(v token.Verifier, raw string) (*token.AccessToken, error)
 	}
 	serviceToken, serviceErr := v.VerifyServiceToken(raw)
 	if serviceErr != nil {
-		return nil, err
+		return nil, fmt.Errorf("access token: %w; service token: %w", err, serviceErr)
 	}
 	email := serviceToken.Email
 	if email == "" {
