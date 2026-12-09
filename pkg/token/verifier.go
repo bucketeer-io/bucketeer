@@ -31,6 +31,7 @@ type Verifier interface {
 	VerifyRefreshToken(string) (*RefreshToken, error)
 	VerifyServiceToken(string) (*ServiceToken, error)
 	VerifyDemoCreationToken(string) (*DemoCreationToken, error)
+	VerifyDelegatedToken(string) (*DelegatedToken, error)
 }
 
 type verifier struct {
@@ -155,32 +156,60 @@ func (v *verifier) VerifyDemoCreationToken(rawDemoToken string) (*DemoCreationTo
 	return (*DemoCreationToken)(t), nil
 }
 
+func (v *verifier) VerifyDelegatedToken(rawDelegatedToken string) (*DelegatedToken, error) {
+	t := &DelegatedToken{}
+	if err := v.verifyPayload(rawDelegatedToken, TokenUseDelegated, t, &t.Claims); err != nil {
+		return nil, err
+	}
+	for name, value := range map[string]string{
+		"email":           t.Email,
+		"api_key_id":      t.APIKeyID,
+		"api_key_role":    t.APIKeyRole,
+		"environment_id":  t.EnvironmentID,
+		"organization_id": t.OrganizationID,
+	} {
+		if value == "" {
+			return nil, fmt.Errorf("%s must be not empty", name)
+		}
+	}
+	return t, nil
+}
+
 func (v *verifier) verifyClaims(raw, tokenUse string) (*Claims, error) {
+	t := &Claims{}
+	if err := v.verifyPayload(raw, tokenUse, t, t); err != nil {
+		return nil, err
+	}
+	return t, nil
+}
+
+// verifyPayload checks the signature, unmarshals the payload into dst, and
+// checks the kind, issuer, audience and expiry of its claims.
+func (v *verifier) verifyPayload(raw, tokenUse string, dst any, t *Claims) error {
 	jws, err := jose.ParseSigned(raw, []jose.SignatureAlgorithm{v.algorithm})
 	if err != nil {
-		return nil, fmt.Errorf("malformed jwt: %w", err)
+		return fmt.Errorf("malformed jwt: %w", err)
 	}
 	payload, err := jws.Verify(v.pubKey)
 	if err != nil {
-		return nil, fmt.Errorf("invalid jwt: %w", err)
+		return fmt.Errorf("invalid jwt: %w", err)
 	}
-	t := &Claims{}
-	if err := json.Unmarshal(payload, t); err != nil {
-		return nil, fmt.Errorf("failed to unmarshal claims: %w", err)
+	if err := json.Unmarshal(payload, dst); err != nil {
+		return fmt.Errorf("failed to unmarshal claims: %w", err)
 	}
 	if err := checkTokenUse(t.TokenUse, tokenUse); err != nil {
-		return nil, err
+		return err
 	}
 	if t.Issuer != v.issuer {
-		return nil, fmt.Errorf("%s token issued by a different provider, expected %q got %q", tokenUse, v.issuer, t.Issuer)
+		return fmt.Errorf("%s token issued by a different provider, expected %q got %q", tokenUse, v.issuer, t.Issuer)
 	}
 	if t.Audience != v.audience {
-		return nil, fmt.Errorf("expected audience %q got %q", v.audience, t.Audience)
+		return fmt.Errorf("expected audience %q got %q", v.audience, t.Audience)
 	}
 	if t.Expiry.Before(time.Now()) {
-		return nil, fmt.Errorf("token is expired (Token Expiry: %v)", t.Expiry)
+		return fmt.Errorf("token is expired (Token Expiry: %v)", t.Expiry)
 	}
-	return t, nil
+	return nil
 }
 
 func checkTokenUse(got, want string) error {

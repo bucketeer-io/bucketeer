@@ -112,6 +112,12 @@ func (v *dummyVerifier) VerifyDemoCreationToken(rawDemoToken string) (*token.Dem
 	}, nil
 }
 
+func (v *dummyVerifier) VerifyDelegatedToken(rawDelegatedToken string) (*token.DelegatedToken, error) {
+	return &token.DelegatedToken{
+		Claims: token.Claims{Email: "test@email"},
+	}, nil
+}
+
 type dummyPerRPCCredentials struct {
 	Metadata map[string]string
 }
