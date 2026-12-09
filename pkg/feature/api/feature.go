@@ -1606,7 +1606,15 @@ func (s *FeatureService) BulkCloneFeature(
 	if err := validateBulkCloneFeatureRequest(req); err != nil {
 		return nil, err
 	}
-	editor := authz.EditorFrom(ctx)
+	// The editor carries the roles of the last target checked, which belong
+	// to one organization only, so the events of every target go without them.
+	caller := authz.EditorFrom(ctx)
+	editor := &eventproto.Editor{
+		Email:           caller.Email,
+		Name:            caller.Name,
+		IsAdmin:         caller.IsAdmin,
+		PublicApiEditor: caller.PublicApiEditor,
+	}
 	f, err := s.featureStorage.GetFeature(ctx, req.Id, req.EnvironmentId)
 	if err != nil {
 		if errors.Is(err, v2fs.ErrFeatureNotFound) {

@@ -30,6 +30,7 @@ import (
 	"google.golang.org/protobuf/types/known/wrapperspb"
 
 	"github.com/bucketeer-io/bucketeer/v2/pkg/api/api"
+	"github.com/bucketeer-io/bucketeer/v2/pkg/authz"
 	cachev3mock "github.com/bucketeer-io/bucketeer/v2/pkg/cache/v3/mock"
 	envclientmock "github.com/bucketeer-io/bucketeer/v2/pkg/environment/client/mock"
 	pkgErr "github.com/bucketeer-io/bucketeer/v2/pkg/error"
@@ -37,12 +38,15 @@ import (
 	"github.com/bucketeer-io/bucketeer/v2/pkg/feature/domain"
 	v2fs "github.com/bucketeer-io/bucketeer/v2/pkg/feature/storage/v2"
 	"github.com/bucketeer-io/bucketeer/v2/pkg/feature/storage/v2/mock"
+	"github.com/bucketeer-io/bucketeer/v2/pkg/pubsub/publisher"
 	publishermock "github.com/bucketeer-io/bucketeer/v2/pkg/pubsub/publisher/mock"
 	"github.com/bucketeer-io/bucketeer/v2/pkg/storage"
 	databasemock "github.com/bucketeer-io/bucketeer/v2/pkg/storage/v2/database/mock"
 	tagstoragemock "github.com/bucketeer-io/bucketeer/v2/pkg/tag/storage/mock"
 	"github.com/bucketeer-io/bucketeer/v2/pkg/uuid"
+	accountproto "github.com/bucketeer-io/bucketeer/v2/proto/account"
 	envproto "github.com/bucketeer-io/bucketeer/v2/proto/environment"
+	eventproto "github.com/bucketeer-io/bucketeer/v2/proto/event/domain"
 	exprproto "github.com/bucketeer-io/bucketeer/v2/proto/experiment"
 	featureproto "github.com/bucketeer-io/bucketeer/v2/proto/feature"
 	userproto "github.com/bucketeer-io/bucketeer/v2/proto/user"
@@ -2344,6 +2348,54 @@ func TestBulkCloneFeatureMySQL(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestBulkCloneFeatureEventEditorWithoutRoles(t *testing.T) {
+	t.Parallel()
+	mockController := gomock.NewController(t)
+	defer mockController.Finish()
+
+	ctx := authz.WithEditor(context.TODO(), &eventproto.Editor{
+		Email:            "email",
+		Name:             "name",
+		OrganizationRole: accountproto.AccountV2_Role_Organization_ADMIN,
+		EnvironmentRoles: []*accountproto.AccountV2_EnvironmentRole{
+			{EnvironmentId: "ns2", Role: accountproto.AccountV2_Role_Environment_EDITOR},
+		},
+	})
+	service := createFeatureServiceNew(mockController)
+	service.featureStorage.(*mock.MockFeatureStorage).EXPECT().GetFeature(
+		gomock.Any(), "id-0", "ns0",
+	).Return(&domain.Feature{Feature: &featureproto.Feature{
+		Id:         "id-0",
+		Variations: createFeatureVariations(),
+		DefaultStrategy: &featureproto.Strategy{
+			Type:          featureproto.Strategy_FIXED,
+			FixedStrategy: &featureproto.FixedStrategy{Variation: "variation_id_1"},
+		},
+	}}, nil)
+	service.dbClient.(*databasemock.MockClient).EXPECT().RunInTransactionV2(
+		gomock.Any(), gomock.Any(),
+	).Do(func(ctx context.Context, fn func(ctx context.Context) error) {
+		_ = fn(ctx)
+	}).Return(nil).Times(2)
+	service.featureStorage.(*mock.MockFeatureStorage).EXPECT().CreateFeature(
+		gomock.Any(), gomock.Any(), gomock.Any(),
+	).Return(nil).Times(2)
+	service.domainPublisher.(*publishermock.MockPublisher).EXPECT().Publish(
+		gomock.Any(), gomock.Any(),
+	).DoAndReturn(func(_ context.Context, msg publisher.Message) error {
+		event := msg.(*eventproto.Event)
+		assert.Equal(t, &eventproto.Editor{Email: "email", Name: "name"}, event.Editor)
+		return nil
+	}).Times(2)
+
+	_, err := service.BulkCloneFeature(ctx, &featureproto.BulkCloneFeatureRequest{
+		Id:                   "id-0",
+		EnvironmentId:        "ns0",
+		TargetEnvironmentIds: []string{"ns1", "ns2"},
+	})
+	require.NoError(t, err)
 }
 
 func TestGetTargetFeatures(t *testing.T) {
