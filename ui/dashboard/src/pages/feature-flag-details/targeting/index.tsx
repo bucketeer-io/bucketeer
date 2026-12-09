@@ -230,11 +230,14 @@ const TargetingPage = ({
   const loadLatestFlag = useCallback(() => {
     reset(handleCreateDefaultValues(feature));
     setTrackedFeature(cloneDeep(feature));
+    setIsShowRules(feature.enabled);
     setLoadedVersion(feature.version);
   }, [feature, reset]);
   useEffect(() => {
-    if (flagChanged && !isDirty) loadLatestFlag();
-  }, [flagChanged, isDirty, loadLatestFlag]);
+    if (!flagChanged) return;
+    onCloseConfirmModal();
+    if (!isDirty) loadLatestFlag();
+  }, [flagChanged, isDirty, loadLatestFlag, onCloseConfirmModal]);
 
   const enabledWatch = watch('enabled');
   const prerequisitesWatch = [...(watch('prerequisites') || [])];
@@ -766,7 +769,7 @@ const TargetingPage = ({
       values: TargetingSchema,
       additionalValues?: ConfirmRequiredValues
     ) => {
-      if (editable) {
+      if (editable && !flagChanged) {
         try {
           const {
             enabled,
@@ -842,6 +845,7 @@ const TargetingPage = ({
               );
               reset(handleCreateDefaultValues(updatedFeature));
               setTrackedFeature(cloneDeep(updatedFeature));
+              setLoadedVersion(updatedFeature.version);
               onCloseConfirmModal();
             }
           }
@@ -850,7 +854,7 @@ const TargetingPage = ({
         }
       }
     },
-    [feature, currentEnvironment, editable, buildSchedulePayload]
+    [feature, currentEnvironment, editable, flagChanged, buildSchedulePayload]
   );
 
   return (
