@@ -20,6 +20,8 @@ import (
 	"google.golang.org/grpc/metadata"
 
 	accdomain "github.com/bucketeer-io/bucketeer/v2/pkg/account/domain"
+	"github.com/bucketeer-io/bucketeer/v2/pkg/token"
+	accountproto "github.com/bucketeer-io/bucketeer/v2/proto/account"
 	eventproto "github.com/bucketeer-io/bucketeer/v2/proto/event/domain"
 )
 
@@ -77,6 +79,26 @@ func (c Caller) Relayed(ctx context.Context) Caller {
 		return c
 	}
 	return Caller{Email: publicAPI.Maintainer, PublicAPI: publicAPI}
+}
+
+// DelegatedCaller is the maintainer a delegated token names, with the API key
+// attached. The relay metadata is not read: the token carries the key and its
+// scope, signed (RFC 0050 step 8). An unknown role passes no row.
+func DelegatedCaller(t *token.DelegatedToken) Caller {
+	role, _ := KeyRoleOf(accountproto.APIKey_Role(accountproto.APIKey_Role_value[t.APIKeyRole]))
+	return Caller{
+		Email: t.Email,
+		PublicAPI: &eventproto.Editor_PublicAPIEditor{
+			Token:      t.APIKeyToken,
+			Maintainer: t.Email,
+			Name:       t.APIKeyName,
+		},
+		Key: &APIKey{
+			Role:           role,
+			EnvironmentID:  t.EnvironmentID,
+			OrganizationID: t.OrganizationID,
+		},
+	}
 }
 
 func apiKeyEditorFromContext(ctx context.Context) *eventproto.Editor_PublicAPIEditor {

@@ -58,10 +58,22 @@ var specificAuthMethods = map[string]methodAuth{
 }
 
 var defaultAuth = methodAuth{
-	authFunc: func(v token.Verifier, raw string) (interface{}, error) {
-		return VerifyCallerToken(v, raw)
-	},
-	key: AccessTokenKey,
+	authFunc: verifyCaller,
+	key:      AccessTokenKey,
+}
+
+// verifyCaller accepts the tokens VerifyCallerToken accepts, and a delegated
+// token, which is kept in its own form for the authorizer (RFC 0050 step 8).
+func verifyCaller(v token.Verifier, raw string) (interface{}, error) {
+	accessToken, err := VerifyCallerToken(v, raw)
+	if err == nil {
+		return accessToken, nil
+	}
+	delegatedToken, delegatedErr := v.VerifyDelegatedToken(raw)
+	if delegatedErr != nil {
+		return nil, fmt.Errorf("%w; delegated token: %w", err, delegatedErr)
+	}
+	return delegatedToken, nil
 }
 
 // VerifyCallerToken accepts an access token or a service token. A service
@@ -143,6 +155,12 @@ func AuthUnaryServerInterceptor(verifier token.Verifier) grpc.UnaryServerInterce
 
 func GetAccessToken(ctx context.Context) (*token.AccessToken, bool) {
 	t, ok := ctx.Value(AccessTokenKey).(*token.AccessToken)
+	return t, ok
+}
+
+// GetDelegatedToken returns the delegated token the request was made with, if any.
+func GetDelegatedToken(ctx context.Context) (*token.DelegatedToken, bool) {
+	t, ok := ctx.Value(AccessTokenKey).(*token.DelegatedToken)
 	return t, ok
 }
 
