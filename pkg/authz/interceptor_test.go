@@ -521,6 +521,17 @@ func TestCallerFromContext(t *testing.T) {
 		{desc: "user", ctx: userCtx("viewer@example.com"), expected: user("viewer@example.com")},
 		{desc: "service", ctx: serviceCtx(""), expected: Caller{Email: "service@example.com", Service: LegacyService}},
 		{
+			desc: "service token in its own form is named by its subject",
+			ctx: context.WithValue(context.Background(), rpc.AccessTokenKey, &token.AccessToken{
+				Subject:        APIService,
+				Email:          APIService,
+				IsServiceToken: true,
+				IsSystemAdmin:  true,
+				TokenUse:       token.TokenUseService,
+			}),
+			expected: Caller{Email: APIService, Service: APIService},
+		},
+		{
 			desc: "service token without system admin is a user",
 			ctx: context.WithValue(context.Background(), rpc.AccessTokenKey, &token.AccessToken{
 				Email:          "service@example.com",
