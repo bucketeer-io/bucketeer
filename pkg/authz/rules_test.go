@@ -31,7 +31,7 @@ import (
 
 	_ "github.com/bucketeer-io/bucketeer/v2/proto/account"
 	_ "github.com/bucketeer-io/bucketeer/v2/proto/aichat"
-	_ "github.com/bucketeer-io/bucketeer/v2/proto/auditlog"
+	auditlogproto "github.com/bucketeer-io/bucketeer/v2/proto/auditlog"
 	_ "github.com/bucketeer-io/bucketeer/v2/proto/auth"
 	_ "github.com/bucketeer-io/bucketeer/v2/proto/autoops"
 	_ "github.com/bucketeer-io/bucketeer/v2/proto/coderef"
@@ -268,6 +268,51 @@ func TestEnforcedWebRules(t *testing.T) {
 			desc: "team: a request without an organization", method: "/bucketeer.team.TeamService/ListTeams",
 			ctx: userCtx("member@example.com"), req: &teamproto.ListTeamsRequest{},
 			expectedCode: codes.InvalidArgument,
+		},
+		{
+			desc: "auditlog: no token", method: "/bucketeer.auditlog.AuditLogService/ListAuditLogs",
+			ctx: context.Background(), req: &auditlogproto.ListAuditLogsRequest{EnvironmentId: "env-1"},
+			expectedCode: codes.Unauthenticated,
+		},
+		{
+			desc: "auditlog: a viewer lists the environment's logs", method: "/bucketeer.auditlog.AuditLogService/ListAuditLogs",
+			ctx: userCtx("viewer@example.com"), req: &auditlogproto.ListAuditLogsRequest{EnvironmentId: "env-1"},
+		},
+		{
+			desc: "auditlog: a caller without a role in the environment lists its logs", method: "/bucketeer.auditlog.AuditLogService/ListAuditLogs",
+			ctx: userCtx("member@example.com"), req: &auditlogproto.ListAuditLogsRequest{EnvironmentId: "env-1"},
+			expectedCode: codes.PermissionDenied,
+		},
+		{
+			desc: "auditlog: an admin lists the organization's logs", method: "/bucketeer.auditlog.AuditLogService/ListAuditLogs",
+			ctx: userCtx("admin@example.com"), req: &auditlogproto.ListAuditLogsRequest{OrganizationId: "org-1"},
+		},
+		{
+			desc: "auditlog: a member lists the organization's logs", method: "/bucketeer.auditlog.AuditLogService/ListAuditLogs",
+			ctx: userCtx("member@example.com"), req: &auditlogproto.ListAuditLogsRequest{OrganizationId: "org-1"},
+			expectedCode: codes.PermissionDenied,
+		},
+		{
+			desc: "auditlog: an admin reads a log of the organization's environment", method: "/bucketeer.auditlog.AuditLogService/GetAuditLog",
+			ctx: userCtx("admin@example.com"), req: &auditlogproto.GetAuditLogRequest{OrganizationId: "org-1", EnvironmentId: "env-1"},
+		},
+		{
+			desc: "auditlog: an admin without an account in the organization reads a log of its environment", method: "/bucketeer.auditlog.AuditLogService/GetAuditLog",
+			ctx: userCtx("admin@example.com"), req: &auditlogproto.GetAuditLogRequest{OrganizationId: "org-2", EnvironmentId: "env-1"},
+			expectedCode: codes.Unauthenticated,
+		},
+		{
+			desc: "auditlog: a system admin lists the organization's logs", method: "/bucketeer.auditlog.AuditLogService/ListAuditLogs",
+			ctx: userCtx("root@example.com"), req: &auditlogproto.ListAuditLogsRequest{OrganizationId: "org-1"},
+		},
+		{
+			desc: "auditlog: a viewer lists the feature history", method: "/bucketeer.auditlog.AuditLogService/ListFeatureHistory",
+			ctx: userCtx("viewer@example.com"), req: &auditlogproto.ListFeatureHistoryRequest{EnvironmentId: "env-1"},
+		},
+		{
+			desc: "auditlog: a caller without a role in the environment lists the feature history", method: "/bucketeer.auditlog.AuditLogService/ListFeatureHistory",
+			ctx: userCtx("member@example.com"), req: &auditlogproto.ListFeatureHistoryRequest{EnvironmentId: "env-1"},
+			expectedCode: codes.PermissionDenied,
 		},
 	}
 	for _, p := range patterns {
