@@ -1139,7 +1139,7 @@ func (s *AccountService) checkNotOrganizationOwner(
 func systemAdminSelfUpdate(editor *eventproto.Editor, existing *domain.AccountV2) bool {
 	return editor.IsAdmin &&
 		strings.EqualFold(editor.Email, existing.Email) &&
-		existing.OrganizationRole < accountproto.AccountV2_Role_Organization_ADMIN
+		(existing.Disabled || existing.OrganizationRole < accountproto.AccountV2_Role_Organization_ADMIN)
 }
 
 func selfServicePrivilegeChangeAttempted(

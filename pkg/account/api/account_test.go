@@ -473,6 +473,25 @@ func TestUpdateAccountV2SystemAdminSelfUpdate(t *testing.T) {
 			expectedErr: statusPermissionDenied.Err(),
 		},
 		{
+			desc: "err: re-enabling the own disabled admin account",
+			setup: func(s *AccountService) {
+				s.accountStorage.(*accstoragemock.MockAccountStorage).EXPECT().GetAccountV2(
+					gomock.Any(), "bucketeer@example.com", "org0",
+				).DoAndReturn(func(_ context.Context, _, _ string) (*domain.AccountV2, error) {
+					account := member()
+					account.OrganizationRole = accountproto.AccountV2_Role_Organization_ADMIN
+					account.Disabled = true
+					return account, nil
+				})
+			},
+			req: &accountproto.UpdateAccountV2Request{
+				Email:          "bucketeer@example.com",
+				OrganizationId: "org0",
+				Disabled:       wrapperspb.Bool(false),
+			},
+			expectedErr: statusPermissionDenied.Err(),
+		},
+		{
 			desc: "success: updating the own profile",
 			setup: func(s *AccountService) {
 				s.accountStorage.(*accstoragemock.MockAccountStorage).EXPECT().GetAccountV2(
