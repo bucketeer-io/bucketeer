@@ -580,15 +580,13 @@ func (s *EnvironmentService) UpdateOrganization(
 	if err := s.validateUpdateOrganizationRequest(req); err != nil {
 		return nil, err
 	}
-	var prevOwnerEmail string
-	var newOwnerEmail string
 	var event *eventproto.Event
 	err := s.dbClient.RunInTransactionV2(ctx, func(ctxWithTx context.Context) error {
 		organization, err := s.orgStorage.GetOrganization(ctxWithTx, req.Id)
 		if err != nil {
 			return err
 		}
-		prevOwnerEmail = organization.OwnerEmail
+		prevOwnerEmail := organization.OwnerEmail
 		updated, err := organization.Update(
 			req.Name,
 			req.Description,
@@ -615,11 +613,14 @@ func (s *EnvironmentService) UpdateOrganization(
 		if err != nil {
 			return err
 		}
-		// Set the new owner email if it changes
-		if prevOwnerEmail != updated.OwnerEmail {
-			newOwnerEmail = updated.OwnerEmail
+		if err := s.orgStorage.UpdateOrganization(ctxWithTx, updated); err != nil {
+			return err
 		}
-		return s.orgStorage.UpdateOrganization(ctxWithTx, updated)
+		// Update the organization role when the owner email changes
+		if prevOwnerEmail != updated.OwnerEmail {
+			return s.updateOwnerRole(ctxWithTx, req.Id, prevOwnerEmail, updated.OwnerEmail)
+		}
+		return nil
 	})
 	if err != nil {
 		return nil, s.reportUpdateOrganizationError(ctx, err)
@@ -633,19 +634,6 @@ func (s *EnvironmentService) UpdateOrganization(
 			)...,
 		)
 		return nil, api.NewGRPCStatus(err).Err()
-	}
-
-	// Update the organization role when the owner email changes
-	if prevOwnerEmail != "" && newOwnerEmail != "" {
-		if err := s.updateOwnerRole(ctx, req.Id, prevOwnerEmail, newOwnerEmail); err != nil {
-			s.logger.Error("Failed to update the new owner's role",
-				zap.Error(err),
-				zap.String("organizationId", req.Id),
-				zap.String("prevOwnerEmail", prevOwnerEmail),
-				zap.String("newOwnerEmail", newOwnerEmail),
-			)
-			return nil, api.NewGRPCStatus(err).Err()
-		}
 	}
 
 	return &environmentproto.UpdateOrganizationResponse{}, nil
@@ -776,16 +764,21 @@ func (s *EnvironmentService) updateOwnerRole(
 	ctx context.Context,
 	organizationID, prevOwnerEmail, newOwnerEmail string,
 ) error {
-	// Update the old owner organization role
-	prevOwnerAcc, err := s.accountStorage.GetAccountV2(ctx, prevOwnerEmail, organizationID)
-	if err != nil {
-		return err
-	}
-	if err := prevOwnerAcc.ChangeOrganizationRole(accountproto.AccountV2_Role_Organization_ADMIN); err != nil {
-		return err
-	}
-	if err := s.accountStorage.UpdateAccountV2(ctx, prevOwnerAcc); err != nil {
-		return err
+	// Organizations without an owner email, or whose owner email references no
+	// account, have no previous owner to demote
+	if prevOwnerEmail != "" {
+		prevOwnerAcc, err := s.accountStorage.GetAccountV2(ctx, prevOwnerEmail, organizationID)
+		if err != nil && !errors.Is(err, v2acc.ErrAccountNotFound) {
+			return err
+		}
+		if err == nil {
+			if err := prevOwnerAcc.ChangeOrganizationRole(accountproto.AccountV2_Role_Organization_ADMIN); err != nil {
+				return err
+			}
+			if err := s.accountStorage.UpdateAccountV2(ctx, prevOwnerAcc); err != nil {
+				return err
+			}
+		}
 	}
 	// Update the new owner organization role
 	newOwnerAcc, err := s.accountStorage.GetAccountV2(ctx, newOwnerEmail, organizationID)

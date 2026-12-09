@@ -13,6 +13,7 @@ import (
 	"google.golang.org/protobuf/types/known/wrapperspb"
 
 	accountdomain "github.com/bucketeer-io/bucketeer/v2/pkg/account/domain"
+	v2acc "github.com/bucketeer-io/bucketeer/v2/pkg/account/storage/v2"
 	v2as "github.com/bucketeer-io/bucketeer/v2/pkg/account/storage/v2"
 	accstoragemock "github.com/bucketeer-io/bucketeer/v2/pkg/account/storage/v2/mock"
 	"github.com/bucketeer-io/bucketeer/v2/pkg/api/api"
@@ -1101,11 +1102,109 @@ func TestValidateOwnershipTransfer(t *testing.T) {
 				}, nil).AnyTimes()
 				s.dbClient.(*dbmock.MockClient).EXPECT().RunInTransactionV2(
 					gomock.Any(), gomock.Any(),
-				).Return(nil)
+				).DoAndReturn(func(ctx context.Context, fn func(ctx context.Context) error) error {
+					return fn(ctx)
+				})
+				s.orgStorage.(*storagemock.MockOrganizationStorage).EXPECT().UpdateOrganization(
+					gomock.Any(), gomock.Any(),
+				).DoAndReturn(func(_ context.Context, org *domain.Organization) error {
+					assert.Equal(t, "new-owner@example.com", org.OwnerEmail)
+					return nil
+				})
+				gomock.InOrder(
+					s.accountStorage.(*accstoragemock.MockAccountStorage).EXPECT().UpdateAccountV2(
+						gomock.Any(), gomock.Any(),
+					).DoAndReturn(func(_ context.Context, acc *accountdomain.AccountV2) error {
+						assert.Equal(t, "email", acc.Email)
+						assert.Equal(t, accountproto.AccountV2_Role_Organization_ADMIN, acc.OrganizationRole)
+						return nil
+					}),
+					s.accountStorage.(*accstoragemock.MockAccountStorage).EXPECT().UpdateAccountV2(
+						gomock.Any(), gomock.Any(),
+					).DoAndReturn(func(_ context.Context, acc *accountdomain.AccountV2) error {
+						assert.Equal(t, "new-owner@example.com", acc.Email)
+						assert.Equal(t, accountproto.AccountV2_Role_Organization_OWNER, acc.OrganizationRole)
+						return nil
+					}),
+				)
 				s.publisher.(*publishermock.MockPublisher).EXPECT().Publish(gomock.Any(), gomock.Any()).Return(nil)
+			},
+			req: &proto.UpdateOrganizationRequest{
+				Id:         "org-1",
+				OwnerEmail: wrapperspb.String("new-owner@example.com"),
+			},
+			expectedErr: nil,
+		},
+		{
+			desc: "success: assigning an owner to an organization without an owner email promotes the new owner",
+			ctx:  ctxAdmin,
+			setup: func(s *EnvironmentService) {
+				s.orgStorage.(*storagemock.MockOrganizationStorage).EXPECT().GetOrganization(
+					gomock.Any(), "org-1",
+				).Return(&domain.Organization{
+					Organization: &proto.Organization{Id: "org-1"},
+				}, nil).AnyTimes()
+				s.accountStorage.(*accstoragemock.MockAccountStorage).EXPECT().GetAccountV2(
+					gomock.Any(), "new-owner@example.com", "org-1",
+				).Return(&accountdomain.AccountV2{
+					AccountV2: &accountproto.AccountV2{Email: "new-owner@example.com"},
+				}, nil).Times(2)
+				s.dbClient.(*dbmock.MockClient).EXPECT().RunInTransactionV2(
+					gomock.Any(), gomock.Any(),
+				).DoAndReturn(func(ctx context.Context, fn func(ctx context.Context) error) error {
+					return fn(ctx)
+				})
+				s.orgStorage.(*storagemock.MockOrganizationStorage).EXPECT().UpdateOrganization(
+					gomock.Any(), gomock.Any(),
+				).Return(nil)
 				s.accountStorage.(*accstoragemock.MockAccountStorage).EXPECT().UpdateAccountV2(
 					gomock.Any(), gomock.Any(),
-				).Return(nil).AnyTimes()
+				).DoAndReturn(func(_ context.Context, acc *accountdomain.AccountV2) error {
+					assert.Equal(t, "new-owner@example.com", acc.Email)
+					assert.Equal(t, accountproto.AccountV2_Role_Organization_OWNER, acc.OrganizationRole)
+					return nil
+				})
+				s.publisher.(*publishermock.MockPublisher).EXPECT().Publish(gomock.Any(), gomock.Any()).Return(nil)
+			},
+			req: &proto.UpdateOrganizationRequest{
+				Id:         "org-1",
+				OwnerEmail: wrapperspb.String("new-owner@example.com"),
+			},
+			expectedErr: nil,
+		},
+		{
+			desc: "success: the previous owner email references no account, so only the new owner is promoted",
+			ctx:  ctxAdmin,
+			setup: func(s *EnvironmentService) {
+				s.orgStorage.(*storagemock.MockOrganizationStorage).EXPECT().GetOrganization(
+					gomock.Any(), "org-1",
+				).Return(&domain.Organization{
+					Organization: &proto.Organization{Id: "org-1", OwnerEmail: "ghost@example.com"},
+				}, nil).AnyTimes()
+				s.accountStorage.(*accstoragemock.MockAccountStorage).EXPECT().GetAccountV2(
+					gomock.Any(), "ghost@example.com", "org-1",
+				).Return(nil, v2acc.ErrAccountNotFound)
+				s.accountStorage.(*accstoragemock.MockAccountStorage).EXPECT().GetAccountV2(
+					gomock.Any(), "new-owner@example.com", "org-1",
+				).Return(&accountdomain.AccountV2{
+					AccountV2: &accountproto.AccountV2{Email: "new-owner@example.com"},
+				}, nil).Times(2)
+				s.dbClient.(*dbmock.MockClient).EXPECT().RunInTransactionV2(
+					gomock.Any(), gomock.Any(),
+				).DoAndReturn(func(ctx context.Context, fn func(ctx context.Context) error) error {
+					return fn(ctx)
+				})
+				s.orgStorage.(*storagemock.MockOrganizationStorage).EXPECT().UpdateOrganization(
+					gomock.Any(), gomock.Any(),
+				).Return(nil)
+				s.accountStorage.(*accstoragemock.MockAccountStorage).EXPECT().UpdateAccountV2(
+					gomock.Any(), gomock.Any(),
+				).DoAndReturn(func(_ context.Context, acc *accountdomain.AccountV2) error {
+					assert.Equal(t, "new-owner@example.com", acc.Email)
+					assert.Equal(t, accountproto.AccountV2_Role_Organization_OWNER, acc.OrganizationRole)
+					return nil
+				})
+				s.publisher.(*publishermock.MockPublisher).EXPECT().Publish(gomock.Any(), gomock.Any()).Return(nil)
 			},
 			req: &proto.UpdateOrganizationRequest{
 				Id:         "org-1",
