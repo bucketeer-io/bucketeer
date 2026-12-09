@@ -966,9 +966,12 @@ func newHoldoutService(t *testing.T, controller *gomock.Controller) (*FeatureSer
 	service := createFeatureService(controller)
 	storage := holdoutmock.NewMockHoldoutStorage(controller)
 	service.holdoutStorage = storage
-	// No expectation is set here, so a test that sets none fails when the
+	// A flag update lists the experiments of the flag and finds none. No other
+	// expectation is set here, so a test that sets none fails when the
 	// holdout service reads or writes an experiment.
-	service.experimentStorage = experimentstoragemock.NewMockExperimentStorage(controller)
+	experiments := experimentstoragemock.NewMockExperimentStorage(controller)
+	experiments.EXPECT().ListExperiments(gomock.Any(), gomock.Any()).Return(nil, 0, int64(0), nil).AnyTimes()
+	service.experimentStorage = experiments
 	return service, storage
 }
 

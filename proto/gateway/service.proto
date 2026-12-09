@@ -997,6 +997,12 @@ message UpdateExperimentRequest {
         description: "if true, the experiment will be archived"
       }];
   experiment.UpdateExperimentRequest.UpdatedStatus status = 7;
+  // Replaces the audience and the split of a waiting experiment that already
+  // has an enrollment. The rule stays the one the experiment has.
+  experiment.EnrollmentTarget enrollment_target = 8;
+  // With the status FORCE_STOPPED: the variation that the bound strategy of
+  // the flag serves from the stop on. Unset leaves the flag as it is.
+  google.protobuf.StringValue rule_variation_id = 9;
 }
 
 message UpdateExperimentResponse {

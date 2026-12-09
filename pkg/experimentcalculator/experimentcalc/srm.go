@@ -93,7 +93,7 @@ var (
 	errSRMSmallExpectedCell = errors.New(
 		"smallest expected per-variation count below the chi-square reliability floor")
 	// errSRMEnrollmentStrategyMissing is the skip reason of an experiment that
-	// is bound to a strategy of its flag and holds no copy of that strategy.
+	// is bound to a strategy of its flag and holds no rollout.
 	errSRMEnrollmentStrategyMissing = errors.New("the experiment holds no rollout strategy")
 )
 
@@ -156,9 +156,8 @@ func computeSRM(
 }
 
 // computeEnrollmentSRM is computeSRM for an experiment that is bound to one
-// strategy of its flag. The expected split comes from the copy of that
-// strategy the experiment holds, not from the flag: see
-// enrollmentExpectedFractions.
+// strategy of its flag. The expected split comes from the rollout the
+// experiment runs with, not from the flag: see enrollmentExpectedFractions.
 func computeEnrollmentSRM(
 	variationResults []*eventcounter.VariationResult,
 	enrollment *experimentproto.Enrollment,

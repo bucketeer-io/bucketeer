@@ -27806,6 +27806,11 @@
                 "id": 1,
                 "name": "rule_id",
                 "type": "string"
+              },
+              {
+                "id": 2,
+                "name": "rollout_strategy",
+                "type": "bucketeer.feature.RolloutStrategy"
               }
             ]
           },
@@ -27889,6 +27894,16 @@
                 "id": 15,
                 "name": "comment",
                 "type": "string"
+              },
+              {
+                "id": 16,
+                "name": "enrollment_target",
+                "type": "EnrollmentTarget"
+              },
+              {
+                "id": 17,
+                "name": "rule_variation_id",
+                "type": "google.protobuf.StringValue"
               }
             ],
             "reserved_ids": [
@@ -29301,6 +29316,9 @@
           },
           {
             "path": "proto/experiment/experiment.proto"
+          },
+          {
+            "path": "proto/feature/strategy.proto"
           }
         ],
         "package": {
@@ -43076,6 +43094,16 @@
                 "id": 7,
                 "name": "status",
                 "type": "experiment.UpdateExperimentRequest.UpdatedStatus"
+              },
+              {
+                "id": 8,
+                "name": "enrollment_target",
+                "type": "experiment.EnrollmentTarget"
+              },
+              {
+                "id": 9,
+                "name": "rule_variation_id",
+                "type": "google.protobuf.StringValue"
               }
             ]
           },

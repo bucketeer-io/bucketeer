@@ -18,7 +18,8 @@ SET
     description = ?,
     base_variation_id = ?,
     maintainer = ?,
-    status = ?
+    status = ?,
+    enrollment = ?
 WHERE
     id = ? AND
     environment_id = ?

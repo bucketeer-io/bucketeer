@@ -69,15 +69,17 @@ message Experiment {
   Enrollment enrollment = 23;
 }
 
-// Enrollment binds an experiment to one strategy of its flag. It keeps what
-// that strategy was when the experiment was created, so that whether a user
-// was enrolled can be decided later without reading the flag.
+// Enrollment binds an experiment to one strategy of its flag. The rollout is
+// what the experiment runs with, and it is written onto that strategy when
+// the experiment starts. Whether a user was enrolled is decided from this
+// message, without reading the flag.
 message Enrollment {
   // ID of the bound rule. Empty means the default strategy.
   string rule_id = 1;
-  // The sampling seed of the flag when the experiment was created.
+  // The sampling seed of the flag. It is read from the flag when the
+  // experiment starts.
   string sampling_seed = 2;
-  // The rollout strategy of the bound rule when the experiment was created.
+  // The audience and the split the experiment runs with.
   bucketeer.feature.RolloutStrategy rollout_strategy = 3;
 }
 
