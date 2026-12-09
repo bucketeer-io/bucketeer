@@ -95,13 +95,34 @@ func TestAuthUnaryServerInterceptor(t *testing.T) {
 		IssuedAt: now,
 	})
 	require.NoError(t, err)
+	delegatedClaims := func(expiry time.Time) *token.DelegatedToken {
+		return &token.DelegatedToken{
+			Claims: token.Claims{
+				Issuer:   issuer,
+				Subject:  email,
+				Audience: audience,
+				Email:    email,
+				Expiry:   expiry,
+				IssuedAt: now.Add(-2 * time.Hour),
+			},
+			APIKeyID:       "key-1",
+			APIKeyRole:     "PUBLIC_API_WRITE",
+			EnvironmentID:  "env-1",
+			OrganizationID: "org-1",
+		}
+	}
+	delegatedToken, err := signer.SignDelegatedToken(delegatedClaims(now.Add(time.Hour)))
+	require.NoError(t, err)
+	expiredDelegatedToken, err := signer.SignDelegatedToken(delegatedClaims(now.Add(-time.Hour)))
+	require.NoError(t, err)
 
 	patterns := []struct {
-		desc          string
-		authorization string
-		expected      *token.AccessToken
-		expectedCode  codes.Code
-		expectedErr   string
+		desc              string
+		authorization     string
+		expected          *token.AccessToken
+		expectedDelegated *token.DelegatedToken
+		expectedCode      codes.Code
+		expectedErr       string
 	}{
 		{
 			desc:          "success: access token",
@@ -152,6 +173,17 @@ func TestAuthUnaryServerInterceptor(t *testing.T) {
 			},
 		},
 		{
+			desc:              "success: delegated token is kept in its own form",
+			authorization:     "bearer " + delegatedToken,
+			expectedDelegated: delegatedClaims(now.Add(time.Hour)),
+		},
+		{
+			desc:          "err: expired delegated token reports the expiry",
+			authorization: "bearer " + expiredDelegatedToken,
+			expectedCode:  codes.Unauthenticated,
+			expectedErr:   "delegated token: token is expired",
+		},
+		{
 			desc:          "err: expired service token reports the expiry",
 			authorization: "bearer " + expiredServiceToken,
 			expectedCode:  codes.Unauthenticated,
@@ -180,8 +212,10 @@ func TestAuthUnaryServerInterceptor(t *testing.T) {
 				ctx = metadata.NewIncomingContext(ctx, metadata.Pairs("authorization", p.authorization))
 			}
 			var got *token.AccessToken
+			var gotDelegated *token.DelegatedToken
 			handler := func(ctx context.Context, req interface{}) (interface{}, error) {
 				got, _ = GetAccessToken(ctx)
+				gotDelegated, _ = GetDelegatedToken(ctx)
 				return nil, nil
 			}
 			info := &grpc.UnaryServerInfo{FullMethod: "/bucketeer.feature.FeatureService/GetFeature"}
@@ -193,9 +227,21 @@ func TestAuthUnaryServerInterceptor(t *testing.T) {
 					assert.Contains(t, err.Error(), p.expectedErr)
 				}
 				assert.Nil(t, got)
+				assert.Nil(t, gotDelegated)
 				return
 			}
 			require.NoError(t, err)
+			if p.expectedDelegated != nil {
+				assert.Nil(t, got)
+				require.NotNil(t, gotDelegated)
+				assert.Equal(t, token.TokenUseDelegated, gotDelegated.TokenUse)
+				assert.Equal(t, p.expectedDelegated.Email, gotDelegated.Email)
+				assert.Equal(t, p.expectedDelegated.APIKeyID, gotDelegated.APIKeyID)
+				assert.Equal(t, p.expectedDelegated.APIKeyRole, gotDelegated.APIKeyRole)
+				assert.Equal(t, p.expectedDelegated.EnvironmentID, gotDelegated.EnvironmentID)
+				assert.Equal(t, p.expectedDelegated.OrganizationID, gotDelegated.OrganizationID)
+				return
+			}
 			require.NotNil(t, got)
 			assert.Equal(t, p.expected.Issuer, got.Issuer)
 			assert.Equal(t, p.expected.Subject, got.Subject)

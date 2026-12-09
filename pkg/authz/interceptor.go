@@ -118,8 +118,11 @@ func serviceOf(method string) string {
 	return service
 }
 
-// CallerFromContext builds the caller from the verified access token; empty for an anonymous request.
+// CallerFromContext builds the caller from the verified token; empty for an anonymous request.
 func CallerFromContext(ctx context.Context) Caller {
+	if d, ok := rpc.GetDelegatedToken(ctx); ok {
+		return DelegatedCaller(d)
+	}
 	t, ok := rpc.GetAccessToken(ctx)
 	if !ok || t == nil {
 		return Caller{}
