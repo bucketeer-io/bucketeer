@@ -595,6 +595,74 @@ func TestUpdateExperimentDoesNotEndAnExperimentWhosePeriodWasExtended(t *testing
 	assert.Equal(t, codes.InvalidArgument, status.Code(err))
 }
 
+func TestUpdateExperimentStopsAnExperimentThatStartedAfterTheList(t *testing.T) {
+	t.Parallel()
+	service := createExperimentService(gomock.NewController(t), nil, nil, nil)
+	service.dbClient.(*dbmock.MockClient).EXPECT().RunInTransactionV2(
+		gomock.Any(), gomock.Any(),
+	).DoAndReturn(func(ctx context.Context, fn func(ctx context.Context) error) error {
+		return fn(ctx)
+	})
+	service.experimentStorage.(*storagemock.MockExperimentStorage).EXPECT().GetExperimentForUpdate(
+		gomock.Any(), "id-1", "ns0",
+	).Return(&domain.Experiment{Experiment: &experimentproto.Experiment{
+		Id:      "id-1",
+		Name:    "started",
+		StartAt: time.Now().Unix() - 60,
+		StopAt:  time.Now().Unix() - 30,
+		Status:  experimentproto.Experiment_RUNNING,
+	}}, nil)
+	var stored *domain.Experiment
+	service.experimentStorage.(*storagemock.MockExperimentStorage).EXPECT().UpdateExperiment(
+		gomock.Any(), gomock.Any(), "ns0",
+	).DoAndReturn(func(_ context.Context, e *domain.Experiment, _ string) error {
+		stored = e
+		return nil
+	})
+	service.publisher.(*publishermock.MockPublisher).EXPECT().Publish(
+		gomock.Any(), gomock.Any(),
+	).Return(nil)
+
+	_, err := service.UpdateExperiment(createContextWithToken(), &experimentproto.UpdateExperimentRequest{
+		Id:            "id-1",
+		EnvironmentId: "ns0",
+		Status: &experimentproto.UpdateExperimentRequest_UpdatedStatus{
+			Status: experimentproto.Experiment_STOPPED,
+		},
+	})
+	require.NoError(t, err)
+	require.NotNil(t, stored)
+	assert.Equal(t, experimentproto.Experiment_STOPPED, stored.Status)
+}
+
+func TestUpdateExperimentLeavesAnExperimentThatWasExtendedAndStarted(t *testing.T) {
+	t.Parallel()
+	service := createExperimentService(gomock.NewController(t), nil, nil, nil)
+	service.dbClient.(*dbmock.MockClient).EXPECT().RunInTransactionV2(
+		gomock.Any(), gomock.Any(),
+	).DoAndReturn(func(ctx context.Context, fn func(ctx context.Context) error) error {
+		return fn(ctx)
+	})
+	service.experimentStorage.(*storagemock.MockExperimentStorage).EXPECT().GetExperimentForUpdate(
+		gomock.Any(), "id-1", "ns0",
+	).Return(&domain.Experiment{Experiment: &experimentproto.Experiment{
+		Id:      "id-1",
+		Name:    "extended and started",
+		StartAt: time.Now().Unix() - 60,
+		StopAt:  time.Now().Unix() + 3600,
+		Status:  experimentproto.Experiment_RUNNING,
+	}}, nil)
+
+	_, err := service.UpdateExperiment(createContextWithToken(), &experimentproto.UpdateExperimentRequest{
+		Id:            "id-1",
+		EnvironmentId: "ns0",
+		Status: &experimentproto.UpdateExperimentRequest_UpdatedStatus{
+			Status: experimentproto.Experiment_STOPPED,
+		},
+	})
+	assert.Equal(t, codes.InvalidArgument, status.Code(err))
+}
+
 func TestUpdateExperimentStopWithAMovedPeriodLeavesTheLaterExperiment(t *testing.T) {
 	t.Parallel()
 	now := time.Now().Unix()
