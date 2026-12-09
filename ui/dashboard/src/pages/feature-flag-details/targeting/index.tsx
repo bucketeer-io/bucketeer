@@ -4,7 +4,10 @@ import { Link } from 'react-router';
 import { featureUpdater } from '@api/features';
 import { yupResolver } from '@hookform/resolvers/yup';
 import { useQueryExperiments } from '@queries/experiments';
-import { updateFeatureCache } from '@queries/feature-details';
+import {
+  FEATURE_QUERY_KEY,
+  updateFeatureCache
+} from '@queries/feature-details';
 import { useQueryFeatures } from '@queries/features';
 import { useQueryRollouts } from '@queries/rollouts';
 import { useCreateScheduledFlagChange } from '@queries/scheduled-flag-changes';
@@ -175,12 +178,18 @@ const TargetingPage = ({
     });
 
   // An experiment can start or stop in another window, which changes what
-  // this page lets the user edit.
+  // this page lets the user edit and can rewrite the bound rule of the flag.
   useEffect(() => {
-    const onFocus = () => refetchExperiments({ cancelRefetch: false });
+    const onFocus = () => {
+      refetchExperiments({ cancelRefetch: false });
+      queryClient.refetchQueries({
+        queryKey: [FEATURE_QUERY_KEY],
+        type: 'active'
+      });
+    };
     window.addEventListener('focus', onFocus);
     return () => window.removeEventListener('focus', onFocus);
-  }, [refetchExperiments]);
+  }, [refetchExperiments, queryClient]);
   const enrollmentExperiments = experimentCollection?.experiments;
   const runningExperiments = experimentsInStatus(
     experimentCollection?.experiments,
@@ -213,6 +222,19 @@ const TargetingPage = ({
   useUnsavedLeavePage({
     isShow: isDirty && !isSubmitting
   });
+
+  // Save sends the default strategy whole, so edits made on an older version
+  // of the flag would overwrite what changed since.
+  const [loadedVersion, setLoadedVersion] = useState(feature.version);
+  const flagChanged = feature.version !== loadedVersion;
+  const loadLatestFlag = useCallback(() => {
+    reset(handleCreateDefaultValues(feature));
+    setTrackedFeature(cloneDeep(feature));
+    setLoadedVersion(feature.version);
+  }, [feature, reset]);
+  useEffect(() => {
+    if (flagChanged && !isDirty) loadLatestFlag();
+  }, [flagChanged, isDirty, loadLatestFlag]);
 
   const enabledWatch = watch('enabled');
   const prerequisitesWatch = [...(watch('prerequisites') || [])];
@@ -854,6 +876,27 @@ const TargetingPage = ({
               )}
             </div>
           )}
+          {flagChanged && (
+            <InfoMessage
+              className="mb-4"
+              typeOfIcon="warning"
+              isToggleable={false}
+              title={t('form:targeting.flag-updated')}
+              description={
+                <span className="flex flex-col items-start gap-y-2">
+                  {t('form:targeting.flag-updated-desc')}
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    size="sm"
+                    onClick={loadLatestFlag}
+                  >
+                    {t('form:targeting.load-latest')}
+                  </Button>
+                </span>
+              }
+            />
+          )}
           {runningExperiments.length > 0 && (
             <InfoMessage
               className="mb-4"
@@ -1027,10 +1070,14 @@ const TargetingPage = ({
             }
             secondaryButton={
               <DisabledButtonTooltip
-                hidden={editable && runningExperiments.length === 0}
+                hidden={
+                  editable && runningExperiments.length === 0 && !flagChanged
+                }
                 {...(editable && runningExperiments.length > 0
                   ? { content: t('form:experiments.targeting-running-desc') }
-                  : {})}
+                  : editable && flagChanged
+                    ? { content: t('form:targeting.flag-updated-desc') }
+                    : {})}
                 trigger={
                   <Button
                     type="button"
@@ -1038,7 +1085,8 @@ const TargetingPage = ({
                       !isDirty ||
                       !isValid ||
                       !editable ||
-                      runningExperiments.length > 0
+                      runningExperiments.length > 0 ||
+                      flagChanged
                     }
                     onClick={onOpenConfirmModal}
                   >
