@@ -56,6 +56,14 @@ var (
 			Help:      "Histogram of response latency (seconds) of gRPC that had been application-level handled by the server.",
 			Buckets:   prometheus.DefBuckets,
 		}, []string{"type", "service", "method"})
+
+	publicListenerServiceTokenCounter = prometheus.NewCounterVec(
+		prometheus.CounterOpts{
+			Namespace: "bucketeer",
+			Subsystem: "grpc",
+			Name:      "public_listener_service_token_total",
+			Help:      "Total number of requests that presented a service token through the public listener.",
+		}, []string{"service", "method"})
 )
 
 func registerMetrics(r metrics.Registerer) {
@@ -64,6 +72,7 @@ func registerMetrics(r metrics.Registerer) {
 			serverStartedCounter,
 			serverHandledCounter,
 			serverHandledHistogram,
+			publicListenerServiceTokenCounter,
 		)
 	})
 }

@@ -19,8 +19,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/prometheus/client_golang/prometheus/testutil"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.uber.org/zap"
+	"go.uber.org/zap/zapcore"
+	"go.uber.org/zap/zaptest/observer"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/metadata"
@@ -185,7 +189,7 @@ func TestAuthUnaryServerInterceptor(t *testing.T) {
 				return nil, nil
 			}
 			info := &grpc.UnaryServerInfo{FullMethod: "/bucketeer.feature.FeatureService/GetFeature"}
-			_, err := AuthUnaryServerInterceptor(verifier)(ctx, nil, info, handler)
+			_, err := AuthUnaryServerInterceptor(verifier, zap.NewNop())(ctx, nil, info, handler)
 			if p.expectedCode != codes.OK {
 				require.Error(t, err)
 				assert.Equal(t, p.expectedCode, status.Code(err))
@@ -205,6 +209,122 @@ func TestAuthUnaryServerInterceptor(t *testing.T) {
 			assert.Equal(t, p.expected.IsServiceToken, got.IsServiceToken)
 			assert.Equal(t, p.expected.TokenUse, got.TokenUse)
 			assert.True(t, now.Add(time.Hour).Equal(got.Expiry))
+		})
+	}
+}
+
+func TestAuthUnaryServerInterceptorReportsPublicListener(t *testing.T) {
+	t.Parallel()
+	const (
+		issuer   = "test-issuer"
+		audience = "test-audience"
+		email    = "batch@example.com"
+	)
+	privateKeyPath, publicKeyPath := tokentesting.WriteKeyPair(t)
+	signer, err := token.NewSigner(privateKeyPath)
+	require.NoError(t, err)
+	verifier, err := token.NewVerifier(publicKeyPath, issuer, audience)
+	require.NoError(t, err)
+	now := time.Now()
+	accessToken, err := signer.SignAccessToken(&token.AccessToken{
+		Issuer:   issuer,
+		Audience: audience,
+		Email:    email,
+		Expiry:   now.Add(time.Hour),
+		IssuedAt: now,
+	})
+	require.NoError(t, err)
+	legacyServiceToken, err := signer.SignAccessToken(&token.AccessToken{
+		Issuer:         issuer,
+		Audience:       audience,
+		Email:          email,
+		Expiry:         now.Add(time.Hour),
+		IssuedAt:       now,
+		IsSystemAdmin:  true,
+		IsServiceToken: true,
+	})
+	require.NoError(t, err)
+	serviceToken, err := signer.SignServiceToken(&token.ServiceToken{
+		Issuer:   issuer,
+		Subject:  "batch",
+		Audience: audience,
+		Email:    email,
+		Expiry:   now.Add(time.Hour),
+		IssuedAt: now,
+		ID:       "token-1",
+	})
+	require.NoError(t, err)
+
+	// Each case calls its own method so the counter is read per case.
+	patterns := []struct {
+		desc             string
+		authorization    string
+		listener         string
+		fullMethod       string
+		expectedReported bool
+	}{
+		{
+			desc:             "reported: service token through the public listener",
+			authorization:    "bearer " + serviceToken,
+			listener:         PublicListener,
+			fullMethod:       "/bucketeer.feature.FeatureService/ReportServiceToken",
+			expectedReported: true,
+		},
+		{
+			desc:             "reported: legacy service token through the public listener",
+			authorization:    "bearer " + legacyServiceToken,
+			listener:         PublicListener,
+			fullMethod:       "/bucketeer.feature.FeatureService/ReportLegacyServiceToken",
+			expectedReported: true,
+		},
+		{
+			desc:          "not reported: service token without the mark",
+			authorization: "bearer " + serviceToken,
+			fullMethod:    "/bucketeer.feature.FeatureService/NoMark",
+		},
+		{
+			desc:          "not reported: service token through another listener",
+			authorization: "bearer " + serviceToken,
+			listener:      "internal",
+			fullMethod:    "/bucketeer.feature.FeatureService/OtherListener",
+		},
+		{
+			desc:          "not reported: access token through the public listener",
+			authorization: "bearer " + accessToken,
+			listener:      PublicListener,
+			fullMethod:    "/bucketeer.feature.FeatureService/AccessToken",
+		},
+	}
+	for _, p := range patterns {
+		t.Run(p.desc, func(t *testing.T) {
+			t.Parallel()
+			pairs := []string{"authorization", p.authorization}
+			if p.listener != "" {
+				pairs = append(pairs, ListenerHeader, p.listener)
+			}
+			ctx := metadata.NewIncomingContext(context.Background(), metadata.Pairs(pairs...))
+			handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+				return nil, nil
+			}
+			info := &grpc.UnaryServerInfo{FullMethod: p.fullMethod}
+			core, logs := observer.New(zapcore.WarnLevel)
+			_, err := AuthUnaryServerInterceptor(verifier, zap.New(core))(ctx, nil, info, handler)
+			require.NoError(t, err)
+			service, method := splitFullMethodName(p.fullMethod)
+			count := testutil.ToFloat64(publicListenerServiceTokenCounter.WithLabelValues(service, method))
+			if !p.expectedReported {
+				assert.Equal(t, float64(0), count)
+				assert.Equal(t, 0, logs.Len())
+				return
+			}
+			assert.Equal(t, float64(1), count)
+			require.Equal(t, 1, logs.Len())
+			entry := logs.All()[0]
+			assert.Equal(t, "Service token arrived through the public listener", entry.Message)
+			fields := entry.ContextMap()
+			assert.Equal(t, service, fields["service"])
+			assert.Equal(t, method, fields["method"])
+			assert.Equal(t, email, fields["subject"])
 		})
 	}
 }

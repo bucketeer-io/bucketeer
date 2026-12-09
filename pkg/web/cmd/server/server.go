@@ -1450,7 +1450,9 @@ func (s *server) Run(ctx context.Context, metrics metrics.Metrics, logger *zap.L
 		// This keeps HTTP clients from setting arbitrary metadata through
 		// "Grpc-Metadata-*" headers, such as the API key metadata that is
 		// reserved for requests relayed by the public API gateway.
-		gatewayapi.WithIncomingHeaderMatcher(gatewayapi.AllowedIncomingHeaderMatcher("authorization")),
+		gatewayapi.WithIncomingHeaderMatcher(
+			gatewayapi.AllowedIncomingHeaderMatcher("authorization", rpc.ListenerHeader),
+		),
 	)
 	if err != nil {
 		return fmt.Errorf("failed to create web gRPC gateway: %w", err)
