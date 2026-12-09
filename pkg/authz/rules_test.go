@@ -22,6 +22,10 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.uber.org/zap"
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/reflect/protoreflect"
 	"google.golang.org/protobuf/reflect/protoregistry"
 
@@ -36,7 +40,7 @@ import (
 	_ "github.com/bucketeer-io/bucketeer/v2/proto/experiment"
 	_ "github.com/bucketeer-io/bucketeer/v2/proto/feature"
 	_ "github.com/bucketeer-io/bucketeer/v2/proto/insights"
-	_ "github.com/bucketeer-io/bucketeer/v2/proto/notification"
+	notificationproto "github.com/bucketeer-io/bucketeer/v2/proto/notification"
 	_ "github.com/bucketeer-io/bucketeer/v2/proto/push"
 	_ "github.com/bucketeer-io/bucketeer/v2/proto/subscription"
 	_ "github.com/bucketeer-io/bucketeer/v2/proto/tag"
@@ -113,6 +117,77 @@ func TestWebRulesSpotChecks(t *testing.T) {
 			for i, n := range rule.needs {
 				assert.Equal(t, []ScopeKind{p.scopes[i]}, n.scope.Kinds())
 			}
+		})
+	}
+}
+
+// TestEnforcedWebRules runs the production WebRules through the interceptor
+// for the services in EnforcedWebServices: a caller without the role is
+// rejected before the handler, and one with it reaches the handler.
+func TestEnforcedWebRules(t *testing.T) {
+	t.Parallel()
+	patterns := []struct {
+		desc         string
+		method       string
+		ctx          context.Context
+		req          interface{}
+		expectedCode codes.Code
+	}{
+		{
+			desc: "notification: no token", method: "/bucketeer.notification.NotificationService/ListNotifications",
+			ctx: context.Background(), req: &notificationproto.ListNotificationsRequest{},
+			expectedCode: codes.Unauthenticated,
+		},
+		{
+			desc: "notification: a member lists the notifications", method: "/bucketeer.notification.NotificationService/ListNotifications",
+			ctx: userCtx("member@example.com"), req: &notificationproto.ListNotificationsRequest{},
+		},
+		{
+			desc: "notification: a member reads the unread count", method: "/bucketeer.notification.NotificationService/GetNotificationUnreadCount",
+			ctx: userCtx("member@example.com"), req: &notificationproto.GetNotificationUnreadCountRequest{},
+		},
+		{
+			desc: "notification: a member marks the notifications as read", method: "/bucketeer.notification.NotificationService/MarkAllNotificationsAsRead",
+			ctx: userCtx("member@example.com"), req: &notificationproto.MarkAllNotificationsAsReadRequest{},
+		},
+		{
+			desc: "notification: an admin lists the draft admin notifications", method: "/bucketeer.notification.NotificationService/ListDraftAdminNotifications",
+			ctx: userCtx("admin@example.com"), req: &notificationproto.ListDraftAdminNotificationsRequest{},
+			expectedCode: codes.PermissionDenied,
+		},
+		{
+			desc: "notification: an admin creates an admin notification", method: "/bucketeer.notification.NotificationService/CreateAdminNotification",
+			ctx: userCtx("admin@example.com"), req: &notificationproto.CreateAdminNotificationRequest{},
+			expectedCode: codes.PermissionDenied,
+		},
+		{
+			desc: "notification: a system admin creates an admin notification", method: "/bucketeer.notification.NotificationService/CreateAdminNotification",
+			ctx: userCtx("root@example.com"), req: &notificationproto.CreateAdminNotificationRequest{},
+		},
+		{
+			desc: "notification: a system admin publishes an admin notification", method: "/bucketeer.notification.NotificationService/PublishAdminNotification",
+			ctx: userCtx("root@example.com"), req: &notificationproto.PublishAdminNotificationRequest{},
+		},
+		{
+			desc: "notification: a member deletes an admin notification", method: "/bucketeer.notification.NotificationService/DeleteAdminNotification",
+			ctx: userCtx("member@example.com"), req: &notificationproto.DeleteAdminNotificationRequest{},
+			expectedCode: codes.PermissionDenied,
+		},
+	}
+	for _, p := range patterns {
+		t.Run(p.desc, func(t *testing.T) {
+			accounts := &fakeAccounts{accounts: testAccounts(), systemAdmins: map[string]bool{"root@example.com": true}}
+			authorizer := New(WebRules, accounts, WithLookups(fakeLookups{"proj-1": "org-1"}))
+			interceptor := NewInterceptor(authorizer, EnforcedWebServices, zap.NewNop())
+			handled := false
+			handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+				handled = true
+				assert.Equal(t, CallerFromContext(ctx).Email, EditorFrom(ctx).GetEmail())
+				return nil, nil
+			}
+			_, err := interceptor.Unary()(p.ctx, p.req, &grpc.UnaryServerInfo{FullMethod: p.method}, handler)
+			assert.Equal(t, p.expectedCode, status.Code(err))
+			assert.Equal(t, p.expectedCode == codes.OK, handled)
 		})
 	}
 }
