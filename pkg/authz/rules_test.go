@@ -22,6 +22,10 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.uber.org/zap"
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/reflect/protoreflect"
 	"google.golang.org/protobuf/reflect/protoregistry"
 
@@ -33,7 +37,7 @@ import (
 	_ "github.com/bucketeer-io/bucketeer/v2/proto/coderef"
 	_ "github.com/bucketeer-io/bucketeer/v2/proto/environment"
 	_ "github.com/bucketeer-io/bucketeer/v2/proto/eventcounter"
-	_ "github.com/bucketeer-io/bucketeer/v2/proto/experiment"
+	experimentproto "github.com/bucketeer-io/bucketeer/v2/proto/experiment"
 	_ "github.com/bucketeer-io/bucketeer/v2/proto/feature"
 	_ "github.com/bucketeer-io/bucketeer/v2/proto/insights"
 	_ "github.com/bucketeer-io/bucketeer/v2/proto/notification"
@@ -113,6 +117,93 @@ func TestWebRulesSpotChecks(t *testing.T) {
 			for i, n := range rule.needs {
 				assert.Equal(t, []ScopeKind{p.scopes[i]}, n.scope.Kinds())
 			}
+		})
+	}
+}
+
+// TestEnforcedWebRules runs the production WebRules through the interceptor
+// for the services in EnforcedWebServices: a caller without the role is
+// rejected before the handler, and one with it reaches the handler.
+func TestEnforcedWebRules(t *testing.T) {
+	t.Parallel()
+	patterns := []struct {
+		desc         string
+		method       string
+		ctx          context.Context
+		req          interface{}
+		expectedCode codes.Code
+	}{
+		{
+			desc: "experiment: no token", method: "/bucketeer.experiment.ExperimentService/GetGoal",
+			ctx: context.Background(), req: &experimentproto.GetGoalRequest{EnvironmentId: "env-1"},
+			expectedCode: codes.Unauthenticated,
+		},
+		{
+			desc: "experiment: a viewer reads a goal", method: "/bucketeer.experiment.ExperimentService/GetGoal",
+			ctx: userCtx("viewer@example.com"), req: &experimentproto.GetGoalRequest{EnvironmentId: "env-1"},
+		},
+		{
+			desc: "experiment: a caller without a role in the environment lists its goals", method: "/bucketeer.experiment.ExperimentService/ListGoals",
+			ctx: userCtx("member@example.com"), req: &experimentproto.ListGoalsRequest{EnvironmentId: "env-1"},
+			expectedCode: codes.PermissionDenied,
+		},
+		{
+			desc: "experiment: a viewer creates a goal", method: "/bucketeer.experiment.ExperimentService/CreateGoal",
+			ctx: userCtx("viewer@example.com"), req: &experimentproto.CreateGoalRequest{EnvironmentId: "env-1"},
+			expectedCode: codes.PermissionDenied,
+		},
+		{
+			desc: "experiment: an editor creates a goal", method: "/bucketeer.experiment.ExperimentService/CreateGoal",
+			ctx: userCtx("editor@example.com"), req: &experimentproto.CreateGoalRequest{EnvironmentId: "env-1"},
+		},
+		{
+			desc: "experiment: an editor deletes a goal of an environment it only views", method: "/bucketeer.experiment.ExperimentService/DeleteGoal",
+			ctx: userCtx("editor@example.com"), req: &experimentproto.DeleteGoalRequest{EnvironmentId: "env-2"},
+			expectedCode: codes.PermissionDenied,
+		},
+		{
+			desc: "experiment: a viewer lists the experiments", method: "/bucketeer.experiment.ExperimentService/ListExperiments",
+			ctx: userCtx("viewer@example.com"), req: &experimentproto.ListExperimentsRequest{EnvironmentId: "env-1"},
+		},
+		{
+			desc: "experiment: a caller without a role in the environment reads an experiment", method: "/bucketeer.experiment.ExperimentService/GetExperiment",
+			ctx: userCtx("member@example.com"), req: &experimentproto.GetExperimentRequest{EnvironmentId: "env-1"},
+			expectedCode: codes.PermissionDenied,
+		},
+		{
+			desc: "experiment: a viewer creates an experiment", method: "/bucketeer.experiment.ExperimentService/CreateExperiment",
+			ctx: userCtx("viewer@example.com"), req: &experimentproto.CreateExperimentRequest{EnvironmentId: "env-1"},
+			expectedCode: codes.PermissionDenied,
+		},
+		{
+			desc: "experiment: an editor updates an experiment", method: "/bucketeer.experiment.ExperimentService/UpdateExperiment",
+			ctx: userCtx("editor@example.com"), req: &experimentproto.UpdateExperimentRequest{EnvironmentId: "env-1"},
+		},
+		{
+			desc: "experiment: an editor deletes an experiment of an environment it only views", method: "/bucketeer.experiment.ExperimentService/DeleteExperiment",
+			ctx: userCtx("editor@example.com"), req: &experimentproto.DeleteExperimentRequest{EnvironmentId: "env-2"},
+			expectedCode: codes.PermissionDenied,
+		},
+		{
+			desc: "experiment: a request without an environment", method: "/bucketeer.experiment.ExperimentService/CreateExperiment",
+			ctx: userCtx("editor@example.com"), req: &experimentproto.CreateExperimentRequest{},
+			expectedCode: codes.InvalidArgument,
+		},
+	}
+	for _, p := range patterns {
+		t.Run(p.desc, func(t *testing.T) {
+			accounts := &fakeAccounts{accounts: testAccounts(), systemAdmins: map[string]bool{"root@example.com": true}}
+			authorizer := New(WebRules, accounts, WithLookups(fakeLookups{"proj-1": "org-1"}))
+			interceptor := NewInterceptor(authorizer, EnforcedWebServices, zap.NewNop())
+			handled := false
+			handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+				handled = true
+				assert.Equal(t, CallerFromContext(ctx).Email, EditorFrom(ctx).GetEmail())
+				return nil, nil
+			}
+			_, err := interceptor.Unary()(p.ctx, p.req, &grpc.UnaryServerInfo{FullMethod: p.method}, handler)
+			assert.Equal(t, p.expectedCode, status.Code(err))
+			assert.Equal(t, p.expectedCode == codes.OK, handled)
 		})
 	}
 }
