@@ -86,7 +86,7 @@ func experimentFlagWithFixedRule() *featureproto.Feature {
 	}
 }
 
-func TestAlignRolloutFollowsTheFlag(t *testing.T) {
+func TestAlignRolloutKeepsTheStoredOrder(t *testing.T) {
 	t.Parallel()
 	feature := experimentFlagWithFixedRule()
 	rollout := &featureproto.RolloutStrategy{
@@ -101,10 +101,10 @@ func TestAlignRolloutFollowsTheFlag(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, proto.Equal(&featureproto.RolloutStrategy{
 		Variations: []*featureproto.RolloutStrategy_Variation{
-			{Variation: "variation-a-id", Weight: 60000},
 			{Variation: "variation-b-id", Weight: 40000},
-			{Variation: "variation-c-id", Weight: 0},
+			{Variation: "variation-a-id", Weight: 60000},
 			{Variation: "still-served", Weight: 1},
+			{Variation: "variation-c-id", Weight: 0},
 		},
 	}, aligned))
 }

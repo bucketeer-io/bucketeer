@@ -350,8 +350,9 @@ func fixedStrategy(variationID string) *featureproto.Strategy {
 }
 
 // rolloutForFlag checks a rollout sent by a caller and returns it with every
-// variation of the flag, the ones it did not list filled with weight 0, in
-// the order of the flag.
+// variation of the flag. The entries keep the order they were stored in.
+// A variation the rollout does not list is appended with weight 0, in the
+// order of the flag.
 func rolloutForFlag(
 	feature *featureproto.Feature,
 	rollout *featureproto.RolloutStrategy,
@@ -389,36 +390,39 @@ func acceptRollout(
 	return nil
 }
 
-// alignRollout returns the rollout with one entry per variation of the flag,
-// in the order of the flag. A variation the rollout does not list is added
-// with weight 0. A variation with weight 0 that the flag no longer has is
-// dropped. A variation with a weight above 0 that the flag no longer has is
-// kept, so the rollout check rejects it.
+// alignRollout keeps the stored entry order. Evaluation assigns buckets in
+// that order, so the entries are not sorted into the order of the flag.
+// A variation with weight 0 that the flag no longer has is dropped. A
+// variation with a weight above 0 that the flag no longer has is kept, so
+// the rollout check rejects it. A variation of the flag that the rollout
+// does not list is appended with weight 0, in the order of the flag.
 func alignRollout(
 	feature *featureproto.Feature,
 	rollout *featureproto.RolloutStrategy,
 ) (*featureproto.RolloutStrategy, error) {
-	weights := make(map[string]int32, len(rollout.GetVariations()))
-	for _, v := range rollout.GetVariations() {
-		weights[v.GetVariation()] = v.GetWeight()
-	}
 	onFlag := make(map[string]struct{}, len(feature.GetVariations()))
+	for _, variation := range feature.GetVariations() {
+		onFlag[variation.GetId()] = struct{}{}
+	}
 	aligned := &featureproto.RolloutStrategy{}
 	if rollout.GetAudience() != nil {
 		aligned.Audience = proto.Clone(rollout.Audience).(*featureproto.Audience)
 	}
-	for _, variation := range feature.GetVariations() {
-		onFlag[variation.GetId()] = struct{}{}
-		aligned.Variations = append(aligned.Variations, &featureproto.RolloutStrategy_Variation{
-			Variation: variation.GetId(),
-			Weight:    weights[variation.GetId()],
-		})
-	}
+	listed := make(map[string]struct{}, len(rollout.GetVariations()))
 	for _, v := range rollout.GetVariations() {
-		if _, ok := onFlag[v.GetVariation()]; ok || v.GetWeight() == 0 {
+		if _, ok := onFlag[v.GetVariation()]; !ok && v.GetWeight() == 0 {
 			continue
 		}
 		aligned.Variations = append(aligned.Variations, proto.Clone(v).(*featureproto.RolloutStrategy_Variation))
+		listed[v.GetVariation()] = struct{}{}
+	}
+	for _, variation := range feature.GetVariations() {
+		if _, ok := listed[variation.GetId()]; ok {
+			continue
+		}
+		aligned.Variations = append(aligned.Variations, &featureproto.RolloutStrategy_Variation{
+			Variation: variation.GetId(),
+		})
 	}
 	return aligned, nil
 }
