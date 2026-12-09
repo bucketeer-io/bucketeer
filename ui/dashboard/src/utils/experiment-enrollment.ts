@@ -77,13 +77,22 @@ function inRolloutOrder<T extends { variation: string }>(
   return [...kept, ...variationIds.filter(id => !seen.has(id)).map(added)];
 }
 
+// The share of users a stored rollout enrolls. The API treats an audience of
+// 0, or none, as everyone.
+export function storedAudiencePercentage(
+  rollout: EnrollmentRolloutStrategy | undefined
+): number {
+  const percentage = Number(rollout?.audience?.percentage ?? 0);
+  return audienceLeavesUsersOut(percentage) ? percentage : 100;
+}
+
 // Every variation of the flag with the weight the rollout gives it, in the
 // order of the rollout. An audience of 0 serves everyone, as 100 does.
 export function rolloutToForm(
   variationIds: string[],
   rollout: EnrollmentRolloutStrategy | undefined
 ): EnrollmentRolloutForm {
-  const percentage = Number(rollout?.audience?.percentage ?? 0);
+  const percentage = storedAudiencePercentage(rollout);
   const gated = audienceLeavesUsersOut(percentage);
   return {
     variations: inRolloutOrder(
@@ -95,7 +104,7 @@ export function rolloutToForm(
       variation => ({ variation, weight: 0 })
     ),
     audience: {
-      percentage: gated ? percentage : 100,
+      percentage,
       defaultVariation: gated ? (rollout?.audience?.defaultVariation ?? '') : ''
     }
   };

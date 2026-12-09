@@ -11,6 +11,7 @@ import {
   EnrollmentRolloutForm,
   hasEnrollment,
   servedVariations,
+  storedAudiencePercentage,
   variationIndex,
   variationLabel,
   weightToPercent
@@ -39,7 +40,7 @@ const storedRollout = (
       weight: weightToPercent(Number(item.weight))
     })),
     audience: {
-      percentage: Number(strategy.audience?.percentage ?? 0),
+      percentage: storedAudiencePercentage(strategy),
       defaultVariation: strategy.audience?.defaultVariation ?? ''
     }
   };
@@ -99,7 +100,7 @@ const ExperimentPreview = ({
               isDefault: rule?.isDefault ?? false,
               percentage,
               outsideLabel: variationLabel(
-                variations,
+                [...(variations ?? []), ...(feature?.variations ?? [])],
                 rollout.audience.defaultVariation
               ),
               leavesUsersOut: audienceLeavesUsersOut(percentage)

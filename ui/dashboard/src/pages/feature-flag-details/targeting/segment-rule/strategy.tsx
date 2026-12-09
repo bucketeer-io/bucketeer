@@ -63,6 +63,14 @@ const Strategy = ({
   ).length;
   const showPercentageBar =
     weightedVariationCount > 0 || percentageValueCount > 0;
+  // The rollout can list its variations in another order than the flag, and
+  // the labels take their color from the order of the flag.
+  const variationColorIndex = (variationId: string, rowIndex: number) => {
+    const found = variationOptions.findIndex(
+      option => option.value === variationId
+    );
+    return found < 0 ? rowIndex : found;
+  };
 
   const [isCustomExperiment, setIsCustomExperiment] = useState(false);
   const [splitOptionType, setSplitOptionType] = useState<SplitOptionType>();
@@ -440,7 +448,10 @@ const Strategy = ({
                               <PercentageBar
                                 key={index}
                                 weight={item.weight}
-                                currentIndex={index}
+                                currentIndex={variationColorIndex(
+                                  item.variation,
+                                  index
+                                )}
                                 isRoundedFull={weightedVariationCount === 1}
                               />
                             )

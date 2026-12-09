@@ -24,6 +24,7 @@ import {
   rolloutToForm,
   scheduleRunsBeforeStop,
   servedVariations,
+  storedAudiencePercentage,
   statusChangeDelay,
   startsWhenFlagEnabled,
   toRolloutStrategy,
@@ -548,6 +549,22 @@ describe('reconcileEnrollmentRollout', () => {
       ],
       audience: { percentage: 50, defaultVariation: 'b' }
     });
+  });
+});
+
+describe('storedAudiencePercentage', () => {
+  it('reads an audience of 0, or none, as everyone', () => {
+    const rollout = (percentage?: number) => ({
+      variations: [],
+      audience:
+        percentage === undefined
+          ? undefined
+          : { percentage, defaultVariation: 'a' }
+    });
+    expect(storedAudiencePercentage(rollout(0))).toBe(100);
+    expect(storedAudiencePercentage(rollout())).toBe(100);
+    expect(storedAudiencePercentage(undefined)).toBe(100);
+    expect(storedAudiencePercentage(rollout(30))).toBe(30);
   });
 });
 

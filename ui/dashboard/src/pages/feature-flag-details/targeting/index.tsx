@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { FormProvider, useFieldArray, useForm } from 'react-hook-form';
 import { Link } from 'react-router';
 import { featureUpdater } from '@api/features';
@@ -161,16 +161,26 @@ const TargetingPage = ({
       ['WAITING', 'RUNNING'].includes(item.status)
     ) || [];
 
-  const { data: experimentCollection } = useQueryExperiments({
-    params: {
-      cursor: String(0),
-      environmentId: currentEnvironment.id,
-      featureId: feature.id,
-      statuses: ['WAITING', 'RUNNING'],
-      kinds: ['KIND_EXPERIMENT'],
-      archived: false
-    }
-  });
+  // Archived experiments are included because an archived waiting experiment
+  // still holds its rule.
+  const { data: experimentCollection, refetch: refetchExperiments } =
+    useQueryExperiments({
+      params: {
+        cursor: String(0),
+        environmentId: currentEnvironment.id,
+        featureId: feature.id,
+        statuses: ['WAITING', 'RUNNING'],
+        kinds: ['KIND_EXPERIMENT']
+      }
+    });
+
+  // An experiment can start or stop in another window, which changes what
+  // this page lets the user edit.
+  useEffect(() => {
+    const onFocus = () => refetchExperiments({ cancelRefetch: false });
+    window.addEventListener('focus', onFocus);
+    return () => window.removeEventListener('focus', onFocus);
+  }, [refetchExperiments]);
   const enrollmentExperiments = experimentCollection?.experiments;
   const runningExperiments = experimentsInStatus(
     experimentCollection?.experiments,

@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Trans } from 'react-i18next';
 import { experimentUpdater, ExperimentUpdaterParams } from '@api/experiment';
 import { useMutation } from '@tanstack/react-query';
@@ -7,7 +7,10 @@ import { useToast, useToggleOpen } from 'hooks';
 import { useTranslation } from 'i18n';
 import { Experiment, ExperimentResult, Feature } from '@types';
 import { formatLongDateTime } from 'utils/date-time';
-import { startsWhenFlagEnabled } from 'utils/experiment-enrollment';
+import {
+  startsWhenFlagEnabled,
+  statusChangeDelay
+} from 'utils/experiment-enrollment';
 import {
   IconExperiment,
   IconMember,
@@ -22,6 +25,8 @@ import Button from 'components/button';
 import Icon from 'components/icon';
 import ConfirmModal from 'elements/confirm-modal';
 import DisabledButtonTooltip from 'elements/disabled-button-tooltip';
+
+const MAX_TIMEOUT_MS = 2 ** 31 - 1;
 
 const ExperimentState = ({
   experimentResult,
@@ -41,10 +46,19 @@ const ExperimentState = ({
   const isRunning = experiment.status === 'RUNNING',
     isWaiting = experiment.status === 'WAITING',
     isStopped = ['STOPPED', 'FORCE_STOPPED'].includes(experiment.status);
+  // The refetch at the start time can return the same experiment, which does
+  // not render again, so the clock moves on its own at that time.
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const delay = statusChangeDelay(experiment, now);
+    if (delay === undefined || delay === 0 || delay > MAX_TIMEOUT_MS) return;
+    const timer = setTimeout(() => setNow(Date.now()), delay);
+    return () => clearTimeout(timer);
+  }, [experiment, now]);
   const waitsForFlag = startsWhenFlagEnabled(
     experiment,
     feature?.enabled,
-    Date.now() / 1000
+    now / 1000
   );
 
   const totalUsers = useMemo(() => {

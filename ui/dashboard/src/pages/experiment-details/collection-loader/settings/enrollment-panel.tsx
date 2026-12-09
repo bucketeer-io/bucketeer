@@ -11,6 +11,7 @@ import {
   audienceLeavesUsersOut,
   hasEnrollment,
   servedVariations,
+  storedAudiencePercentage,
   variationIndex,
   variationLabel,
   weightToPercent
@@ -72,7 +73,7 @@ const EnrollmentPanel = ({
 
   const variations = feature?.variations ?? experiment.variations;
   const served = servedVariations(enrollment.rolloutStrategy?.variations);
-  const percentage = Number(enrollment.rolloutStrategy?.audience?.percentage);
+  const percentage = storedAudiencePercentage(enrollment.rolloutStrategy);
   const outsideId =
     enrollment.rolloutStrategy?.audience?.defaultVariation ?? '';
   const missing = isError || rule?.missing === true;
