@@ -33,7 +33,7 @@ import (
 	_ "github.com/bucketeer-io/bucketeer/v2/proto/aichat"
 	_ "github.com/bucketeer-io/bucketeer/v2/proto/auditlog"
 	_ "github.com/bucketeer-io/bucketeer/v2/proto/auth"
-	_ "github.com/bucketeer-io/bucketeer/v2/proto/autoops"
+	autoopsproto "github.com/bucketeer-io/bucketeer/v2/proto/autoops"
 	_ "github.com/bucketeer-io/bucketeer/v2/proto/coderef"
 	_ "github.com/bucketeer-io/bucketeer/v2/proto/environment"
 	_ "github.com/bucketeer-io/bucketeer/v2/proto/eventcounter"
@@ -267,6 +267,66 @@ func TestEnforcedWebRules(t *testing.T) {
 		{
 			desc: "team: a request without an organization", method: "/bucketeer.team.TeamService/ListTeams",
 			ctx: userCtx("member@example.com"), req: &teamproto.ListTeamsRequest{},
+			expectedCode: codes.InvalidArgument,
+		},
+		{
+			desc: "autoops: no token", method: "/bucketeer.autoops.AutoOpsService/GetAutoOpsRule",
+			ctx: context.Background(), req: &autoopsproto.GetAutoOpsRuleRequest{EnvironmentId: "env-1"},
+			expectedCode: codes.Unauthenticated,
+		},
+		{
+			desc: "autoops: a viewer reads a rule", method: "/bucketeer.autoops.AutoOpsService/GetAutoOpsRule",
+			ctx: userCtx("viewer@example.com"), req: &autoopsproto.GetAutoOpsRuleRequest{EnvironmentId: "env-1"},
+		},
+		{
+			desc: "autoops: a caller without a role in the environment lists its rules", method: "/bucketeer.autoops.AutoOpsService/ListAutoOpsRules",
+			ctx: userCtx("member@example.com"), req: &autoopsproto.ListAutoOpsRulesRequest{EnvironmentId: "env-1"},
+			expectedCode: codes.PermissionDenied,
+		},
+		{
+			desc: "autoops: a viewer creates a rule", method: "/bucketeer.autoops.AutoOpsService/CreateAutoOpsRule",
+			ctx: userCtx("viewer@example.com"), req: &autoopsproto.CreateAutoOpsRuleRequest{EnvironmentId: "env-1"},
+			expectedCode: codes.PermissionDenied,
+		},
+		{
+			desc: "autoops: an editor creates a rule", method: "/bucketeer.autoops.AutoOpsService/CreateAutoOpsRule",
+			ctx: userCtx("editor@example.com"), req: &autoopsproto.CreateAutoOpsRuleRequest{EnvironmentId: "env-1"},
+		},
+		{
+			desc: "autoops: an editor executes a rule of an environment it only views", method: "/bucketeer.autoops.AutoOpsService/ExecuteAutoOps",
+			ctx: userCtx("editor@example.com"), req: &autoopsproto.ExecuteAutoOpsRequest{EnvironmentId: "env-2"},
+			expectedCode: codes.PermissionDenied,
+		},
+		{
+			desc: "autoops: a viewer lists the ops counts", method: "/bucketeer.autoops.AutoOpsService/ListOpsCounts",
+			ctx: userCtx("viewer@example.com"), req: &autoopsproto.ListOpsCountsRequest{EnvironmentId: "env-1"},
+		},
+		{
+			desc: "autoops: a viewer lists the progressive rollouts", method: "/bucketeer.autoops.AutoOpsService/ListProgressiveRollouts",
+			ctx: userCtx("viewer@example.com"), req: &autoopsproto.ListProgressiveRolloutsRequest{EnvironmentId: "env-1"},
+		},
+		{
+			desc: "autoops: a caller without a role in the environment reads a progressive rollout", method: "/bucketeer.autoops.AutoOpsService/GetProgressiveRollout",
+			ctx: userCtx("member@example.com"), req: &autoopsproto.GetProgressiveRolloutRequest{EnvironmentId: "env-1"},
+			expectedCode: codes.PermissionDenied,
+		},
+		{
+			desc: "autoops: a viewer creates a progressive rollout", method: "/bucketeer.autoops.AutoOpsService/CreateProgressiveRollout",
+			ctx: userCtx("viewer@example.com"), req: &autoopsproto.CreateProgressiveRolloutRequest{EnvironmentId: "env-1"},
+			expectedCode: codes.PermissionDenied,
+		},
+		{
+			desc: "autoops: an editor stops a progressive rollout", method: "/bucketeer.autoops.AutoOpsService/StopProgressiveRollout",
+			ctx: userCtx("editor@example.com"), req: &autoopsproto.StopProgressiveRolloutRequest{EnvironmentId: "env-1"},
+		},
+		{
+			desc: "autoops: an editor deletes a progressive rollout of an environment it only views", method: "/bucketeer.autoops.AutoOpsService/DeleteProgressiveRollout",
+			ctx: userCtx("editor@example.com"), req: &autoopsproto.DeleteProgressiveRolloutRequest{EnvironmentId: "env-2"},
+			expectedCode: codes.PermissionDenied,
+		},
+		{
+			desc: "autoops: a request without an environment", method: "/bucketeer.autoops.AutoOpsService/GetProgressiveRollout",
+			ctx: userCtx("viewer@example.com"), req: &autoopsproto.GetProgressiveRolloutRequest{},
 			expectedCode: codes.InvalidArgument,
 		},
 	}
