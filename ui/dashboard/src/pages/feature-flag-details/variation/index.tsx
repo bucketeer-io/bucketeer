@@ -68,15 +68,24 @@ const Variation = ({ feature, editable }: VariationProps) => {
     }
   });
 
-  const { data: experimentCollection } = useQueryExperiments({
-    params: {
-      cursor: String(0),
-      environmentId: currentEnvironment.id,
-      featureId: feature.id,
-      statuses: ['WAITING', 'RUNNING'],
-      kinds: ['KIND_EXPERIMENT']
-    }
-  });
+  const { data: experimentCollection, refetch: refetchExperiments } =
+    useQueryExperiments({
+      params: {
+        cursor: String(0),
+        environmentId: currentEnvironment.id,
+        featureId: feature.id,
+        statuses: ['WAITING', 'RUNNING'],
+        kinds: ['KIND_EXPERIMENT']
+      }
+    });
+
+  // An experiment can be created, started or stopped in another window,
+  // which changes the variations this page lets the user delete.
+  useEffect(() => {
+    const onFocus = () => refetchExperiments({ cancelRefetch: false });
+    window.addEventListener('focus', onFocus);
+    return () => window.removeEventListener('focus', onFocus);
+  }, [refetchExperiments]);
 
   const runningExperiments = experimentsInStatus(
     experimentCollection?.experiments,
