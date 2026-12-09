@@ -22,6 +22,10 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.uber.org/zap"
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/reflect/protoreflect"
 	"google.golang.org/protobuf/reflect/protoregistry"
 
@@ -38,7 +42,7 @@ import (
 	_ "github.com/bucketeer-io/bucketeer/v2/proto/insights"
 	_ "github.com/bucketeer-io/bucketeer/v2/proto/notification"
 	_ "github.com/bucketeer-io/bucketeer/v2/proto/push"
-	_ "github.com/bucketeer-io/bucketeer/v2/proto/subscription"
+	subscriptionproto "github.com/bucketeer-io/bucketeer/v2/proto/subscription"
 	_ "github.com/bucketeer-io/bucketeer/v2/proto/tag"
 	_ "github.com/bucketeer-io/bucketeer/v2/proto/team"
 )
@@ -113,6 +117,88 @@ func TestWebRulesSpotChecks(t *testing.T) {
 			for i, n := range rule.needs {
 				assert.Equal(t, []ScopeKind{p.scopes[i]}, n.scope.Kinds())
 			}
+		})
+	}
+}
+
+// TestEnforcedWebRules runs the production WebRules through the interceptor
+// for the services in EnforcedWebServices: a caller without the role is
+// rejected before the handler, and one with it reaches the handler.
+func TestEnforcedWebRules(t *testing.T) {
+	t.Parallel()
+	patterns := []struct {
+		desc         string
+		method       string
+		ctx          context.Context
+		req          interface{}
+		expectedCode codes.Code
+	}{
+		{
+			desc: "subscription: no token", method: "/bucketeer.subscription.SubscriptionService/GetSubscription",
+			ctx: context.Background(), req: &subscriptionproto.GetSubscriptionRequest{EnvironmentId: "env-1"},
+			expectedCode: codes.Unauthenticated,
+		},
+		{
+			desc: "subscription: an admin lists the admin subscriptions", method: "/bucketeer.subscription.SubscriptionService/ListAdminSubscriptions",
+			ctx: userCtx("admin@example.com"), req: &subscriptionproto.ListAdminSubscriptionsRequest{},
+			expectedCode: codes.PermissionDenied,
+		},
+		{
+			desc: "subscription: a system admin lists the admin subscriptions", method: "/bucketeer.subscription.SubscriptionService/ListAdminSubscriptions",
+			ctx: userCtx("root@example.com"), req: &subscriptionproto.ListAdminSubscriptionsRequest{},
+		},
+		{
+			desc: "subscription: an admin creates an admin subscription", method: "/bucketeer.subscription.SubscriptionService/CreateAdminSubscription",
+			ctx: userCtx("admin@example.com"), req: &subscriptionproto.CreateAdminSubscriptionRequest{},
+			expectedCode: codes.PermissionDenied,
+		},
+		{
+			desc: "subscription: a viewer reads a subscription", method: "/bucketeer.subscription.SubscriptionService/GetSubscription",
+			ctx: userCtx("viewer@example.com"), req: &subscriptionproto.GetSubscriptionRequest{EnvironmentId: "env-1"},
+		},
+		{
+			desc: "subscription: a caller without a role in the environment reads a subscription", method: "/bucketeer.subscription.SubscriptionService/GetSubscription",
+			ctx: userCtx("member@example.com"), req: &subscriptionproto.GetSubscriptionRequest{EnvironmentId: "env-1"},
+			expectedCode: codes.PermissionDenied,
+		},
+		{
+			desc: "subscription: a member lists the organization's subscriptions", method: "/bucketeer.subscription.SubscriptionService/ListSubscriptions",
+			ctx: userCtx("member@example.com"), req: &subscriptionproto.ListSubscriptionsRequest{OrganizationId: "org-1"},
+		},
+		{
+			desc: "subscription: a viewer creates a subscription", method: "/bucketeer.subscription.SubscriptionService/CreateSubscription",
+			ctx: userCtx("viewer@example.com"), req: &subscriptionproto.CreateSubscriptionRequest{EnvironmentId: "env-1"},
+			expectedCode: codes.PermissionDenied,
+		},
+		{
+			desc: "subscription: an editor creates a subscription", method: "/bucketeer.subscription.SubscriptionService/CreateSubscription",
+			ctx: userCtx("editor@example.com"), req: &subscriptionproto.CreateSubscriptionRequest{EnvironmentId: "env-1"},
+		},
+		{
+			desc: "subscription: an editor deletes a subscription of an environment it only views", method: "/bucketeer.subscription.SubscriptionService/DeleteSubscription",
+			ctx: userCtx("editor@example.com"), req: &subscriptionproto.DeleteSubscriptionRequest{EnvironmentId: "env-2"},
+			expectedCode: codes.PermissionDenied,
+		},
+		{
+			desc: "subscription: a request without a scope", method: "/bucketeer.subscription.SubscriptionService/GetSubscription",
+			ctx: userCtx("viewer@example.com"), req: &subscriptionproto.GetSubscriptionRequest{},
+			expectedCode: codes.InvalidArgument,
+		},
+	}
+	for _, p := range patterns {
+		t.Run(p.desc, func(t *testing.T) {
+			accounts := &fakeAccounts{accounts: testAccounts(), systemAdmins: map[string]bool{"root@example.com": true}}
+			authorizer := New(WebRules, accounts, WithLookups(fakeLookups{"proj-1": "org-1"}))
+			interceptor := NewInterceptor(authorizer, EnforcedWebServices, zap.NewNop())
+			handled := false
+			handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+				handled = true
+				assert.Equal(t, CallerFromContext(ctx).Email, EditorFrom(ctx).GetEmail())
+				return nil, nil
+			}
+			_, err := interceptor.Unary()(p.ctx, p.req, &grpc.UnaryServerInfo{FullMethod: p.method}, handler)
+			assert.Equal(t, p.expectedCode, status.Code(err))
+			assert.Equal(t, p.expectedCode == codes.OK, handled)
 		})
 	}
 }
