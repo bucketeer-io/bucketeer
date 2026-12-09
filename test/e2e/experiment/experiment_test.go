@@ -582,10 +582,13 @@ func TestStatusUpdateFromRunningToStopped(t *testing.T) {
 	featureID := createFeatureID(t)
 	createFeature(ctx, t, featureID)
 	goalIDs := createGoals(ctx, t, c, 1)
-	now := time.Now()
-	startAt := now.Local().Add(-4 * 24 * time.Hour)
-	stopAt := now.Local().Add(-3 * 24 * time.Hour)
 	feature := getFeature(ctx, t, featureID)
+	// The start stays ahead of the status job, so this test is what starts
+	// the experiment. The stop is still ahead of now: a start whose stop has
+	// already passed is rejected. After the stop passes, the job stores stopped.
+	now := time.Now()
+	startAt := now.Add(2 * time.Minute)
+	stopAt := now.Add(2*time.Minute + 15*time.Second)
 	expected := createExperimentWithMultiGoals(ctx, t, c, featureID, feature.Variations[0].Id, goalIDs, startAt, stopAt)
 	resp, err := c.GetExperiment(ctx, &experimentproto.GetExperimentRequest{
 		Id:            expected.Id,
@@ -625,7 +628,7 @@ func TestStatusUpdateFromRunningToStopped(t *testing.T) {
 			break
 		}
 		if i == retryTimes-1 {
-			t.Fatalf("retry timeout: %s", resp.Experiment.Name)
+			t.Fatalf("retry timeout: %s status %s", resp.Experiment.Name, resp.Experiment.Status)
 		}
 		time.Sleep(time.Second)
 	}
