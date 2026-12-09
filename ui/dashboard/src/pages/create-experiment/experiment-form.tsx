@@ -359,7 +359,7 @@ const ExperimentForm = () => {
   };
 
   const selectRule = (nextRuleId: string) => {
-    if (!feature) return;
+    if (!feature || nextRuleId === form.getValues('ruleId')) return;
     setFlagUpdate(null);
     form.setValue('ruleId', nextRuleId, {
       shouldDirty: true,

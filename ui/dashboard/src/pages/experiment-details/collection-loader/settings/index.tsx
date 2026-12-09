@@ -319,7 +319,12 @@ const WaitingSettings = ({
             />
           </div>
           <div className="grid grid-cols-1 items-start gap-6 xl:grid-cols-[minmax(0,1fr)_380px]">
-            <div className="flex flex-col w-full gap-y-6">
+            {/* Saving marks the current values as saved, so they hold still
+                until the request ends. */}
+            <fieldset
+              disabled={mutationState.isPending}
+              className="flex flex-col w-full min-w-0 gap-y-6"
+            >
               <div className={CARD}>
                 <p className="text-gray-800 typo-head-bold-small">
                   {t('general-info')}
@@ -387,7 +392,7 @@ const WaitingSettings = ({
                   }
                 />
               </div>
-            </div>
+            </fieldset>
             <div className="xl:sticky xl:top-6">
               <ExperimentPreview
                 experiment={experiment}
