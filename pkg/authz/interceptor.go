@@ -31,6 +31,7 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"github.com/bucketeer-io/bucketeer/v2/pkg/rpc"
+	"github.com/bucketeer-io/bucketeer/v2/pkg/token"
 	eventproto "github.com/bucketeer-io/bucketeer/v2/proto/event/domain"
 )
 
@@ -125,8 +126,11 @@ func CallerFromContext(ctx context.Context) Caller {
 	}
 	caller := Caller{Email: t.Email}
 	if t.IsServiceToken && t.IsSystemAdmin {
-		// Service tokens carry no name yet (RFC 0050 step 2).
+		// The shared token issued before tokens were named has no subject (RFC 0050 step 2).
 		caller.Service = LegacyService
+		if t.TokenUse == token.TokenUseService {
+			caller.Service = t.Subject
+		}
 	}
 	return caller.Relayed(ctx)
 }

@@ -120,6 +120,7 @@ func TestAuthUnaryServerInterceptor(t *testing.T) {
 			authorization: "bearer " + serviceToken,
 			expected: &token.AccessToken{
 				Issuer:         issuer,
+				Subject:        "batch",
 				Audience:       audience,
 				Email:          email,
 				IsSystemAdmin:  true,
@@ -132,6 +133,7 @@ func TestAuthUnaryServerInterceptor(t *testing.T) {
 			authorization: "bearer " + serviceTokenWithoutEmail,
 			expected: &token.AccessToken{
 				Issuer:         issuer,
+				Subject:        "batch",
 				Audience:       audience,
 				Email:          "batch",
 				IsSystemAdmin:  true,
@@ -177,6 +179,7 @@ func TestAuthUnaryServerInterceptor(t *testing.T) {
 			require.NoError(t, err)
 			require.NotNil(t, got)
 			assert.Equal(t, p.expected.Issuer, got.Issuer)
+			assert.Equal(t, p.expected.Subject, got.Subject)
 			assert.Equal(t, p.expected.Audience, got.Audience)
 			assert.Equal(t, p.expected.Email, got.Email)
 			assert.Equal(t, p.expected.IsSystemAdmin, got.IsSystemAdmin)

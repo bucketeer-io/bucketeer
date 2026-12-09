@@ -81,6 +81,7 @@ func VerifyCallerToken(v token.Verifier, raw string) (*token.AccessToken, error)
 	}
 	return &token.AccessToken{
 		Issuer:         serviceToken.Issuer,
+		Subject:        serviceToken.Subject,
 		Audience:       serviceToken.Audience,
 		Expiry:         serviceToken.Expiry,
 		IssuedAt:       serviceToken.IssuedAt,
