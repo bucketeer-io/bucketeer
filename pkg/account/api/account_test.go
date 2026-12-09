@@ -424,6 +424,100 @@ func TestUpdateAccountV2MySQL(t *testing.T) {
 	}
 }
 
+func TestUpdateAccountV2SystemAdminSelfUpdate(t *testing.T) {
+	t.Parallel()
+	mockController := gomock.NewController(t)
+	defer mockController.Finish()
+
+	// A system admin who is a member of the organization, as the authz
+	// interceptor admits a self-update.
+	ctx := createContextWithEditor(t, &eventproto.Editor{
+		Email:   "bucketeer@example.com",
+		IsAdmin: true,
+	})
+	ctx = metadata.NewIncomingContext(ctx, metadata.MD{
+		"accept-language": []string{"ja"},
+	})
+	member := func() *domain.AccountV2 {
+		return &domain.AccountV2{
+			AccountV2: &accountproto.AccountV2{
+				Email:            "Bucketeer@example.com",
+				FirstName:        "Test",
+				LastName:         "User",
+				Language:         "en",
+				OrganizationId:   "org0",
+				OrganizationRole: accountproto.AccountV2_Role_Organization_MEMBER,
+			},
+		}
+	}
+	patterns := []struct {
+		desc        string
+		setup       func(*AccountService)
+		req         *accountproto.UpdateAccountV2Request
+		expectedErr error
+	}{
+		{
+			desc: "err: promoting the own account",
+			setup: func(s *AccountService) {
+				s.accountStorage.(*accstoragemock.MockAccountStorage).EXPECT().GetAccountV2(
+					gomock.Any(), "bucketeer@example.com", "org0",
+				).Return(member(), nil)
+			},
+			req: &accountproto.UpdateAccountV2Request{
+				Email:          "bucketeer@example.com",
+				OrganizationId: "org0",
+				OrganizationRole: &accountproto.UpdateAccountV2Request_OrganizationRoleValue{
+					Role: accountproto.AccountV2_Role_Organization_OWNER,
+				},
+			},
+			expectedErr: statusPermissionDenied.Err(),
+		},
+		{
+			desc: "success: updating the own profile",
+			setup: func(s *AccountService) {
+				s.accountStorage.(*accstoragemock.MockAccountStorage).EXPECT().GetAccountV2(
+					gomock.Any(), "bucketeer@example.com", "org0",
+				).Return(member(), nil).Times(2)
+				s.accountStorage.(*accstoragemock.MockAccountStorage).EXPECT().UpdateAccountV2(
+					gomock.Any(), gomock.Any(),
+				).DoAndReturn(func(_ context.Context, account *domain.AccountV2) error {
+					assert.Equal(t, "newFirstName", account.FirstName)
+					assert.Equal(t, accountproto.AccountV2_Role_Organization_MEMBER, account.OrganizationRole)
+					return nil
+				})
+				s.publisher.(*publishermock.MockPublisher).EXPECT().Publish(
+					gomock.Any(), gomock.Any(),
+				).Return(nil)
+				s.dbClient.(*dbmock.MockClient).EXPECT().RunInTransactionV2(
+					gomock.Any(), gomock.Any(),
+				).Do(func(ctx context.Context, fn func(ctx context.Context) error) {
+					err := fn(ctx)
+					require.NoError(t, err)
+				}).Return(nil)
+				s.auditLogStorage.(*alstoragemock.MockAuditLogStorage).EXPECT().CreateAuditLog(
+					gomock.Any(), gomock.Any(),
+				).Return(nil)
+			},
+			req: &accountproto.UpdateAccountV2Request{
+				Email:          "bucketeer@example.com",
+				OrganizationId: "org0",
+				FirstName:      wrapperspb.String("newFirstName"),
+			},
+			expectedErr: nil,
+		},
+	}
+	for _, p := range patterns {
+		t.Run(p.desc, func(t *testing.T) {
+			service := createAccountService(t, mockController, nil)
+			if p.setup != nil {
+				p.setup(service)
+			}
+			_, err := service.UpdateAccountV2(ctx, p.req)
+			assert.Equal(t, p.expectedErr, err, p.desc)
+		})
+	}
+}
+
 func TestEnableAccountV2MySQL(t *testing.T) {
 	t.Parallel()
 	mockController := gomock.NewController(t)
