@@ -175,7 +175,7 @@
         "HasWaitingOrRunningExperiment": "開始予定、もしくは実行中のエクスペリメントが存在します。更新する場合はエクスペリメントを停止してください",
         "HasRunningExperiment": "実行中のエクスペリメント「{{experimentName}}」（{{experimentId}}）があるため、フィーチャーフラグを更新できません。",
         "ExperimentPeriodEnded": "エクスペリメント「{{experimentName}}」（{{experimentId}}）は終了時刻を過ぎているため、開始できません。",
-        "LaterExperimentOwnsTheStrategy": "エクスペリメント「{{experimentName}}」（{{experimentId}}）がすでにこの戦略で実行中のため、戦略を変更できません。",
+        "LaterExperimentOwnsTheStrategy": "実行中のエクスペリメント「{{experimentName}}」（{{experimentId}}）があるため、フィーチャーフラグを変更できません。",
         "WaitingExperimentBlocksArchive": "開始待ちのエクスペリメント「{{experimentName}}」（{{experimentId}}）があるため、フィーチャーフラグをアーカイブできません。",
         "WaitingExperimentBlocksRuleDeletion": "開始待ちのエクスペリメント「{{experimentName}}」（{{experimentId}}）が使用しているため、ルールを削除できません。",
         "InvalidArchive": "前提条件のフラグとして登録されているフラグをアーカイブすることはできません",

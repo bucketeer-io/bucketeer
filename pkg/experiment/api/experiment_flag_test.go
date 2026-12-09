@@ -443,6 +443,51 @@ func TestStopOnVariationLeavesALaterExperimentOnTheSameStrategy(t *testing.T) {
 	assert.Equal(t, featureproto.Strategy_ROLLOUT, feature.Rules[0].Strategy.Type)
 }
 
+func TestStopOnVariationLeavesALaterExperimentOnTheFlag(t *testing.T) {
+	t.Parallel()
+	laterExperiments := []*experimentproto.Experiment{
+		{
+			Id:         "later-rule",
+			Name:       "other rule",
+			StartAt:    30,
+			Status:     experimentproto.Experiment_RUNNING,
+			Enrollment: &experimentproto.Enrollment{RuleId: "22222222-2222-4222-8222-222222222222"},
+		},
+		{
+			Id:      "later-plain",
+			Name:    "no enrollment",
+			StartAt: 30,
+			Status:  experimentproto.Experiment_RUNNING,
+		},
+	}
+	for _, later := range laterExperiments {
+		t.Run(later.Id, func(t *testing.T) {
+			service := createExperimentService(gomock.NewController(t), nil, nil, nil)
+			feature := &featuredomain.Feature{Feature: experimentFlagWithFixedRule()}
+			feature.Rules[0].Strategy = rolloutStrategy(experimentFlagRollout())
+			service.experimentStorage.(*storagemock.MockExperimentStorage).EXPECT().ListExperiments(
+				gomock.Any(), gomock.Any(),
+			).Return([]*experimentproto.Experiment{later}, 0, int64(0), nil)
+			experiment := &domain.Experiment{Experiment: &experimentproto.Experiment{
+				Id:              "exp-id",
+				Name:            "launch",
+				FeatureId:       "fid",
+				StartAt:         10,
+				Status:          experimentproto.Experiment_RUNNING,
+				BaseVariationId: "variation-a-id",
+				Enrollment:      &experimentproto.Enrollment{RuleId: experimentFlagRuleID},
+			}}
+			_, err := service.stopOnVariation(
+				context.Background(), &eventproto.Editor{}, feature, experiment, "variation-b-id", "ns0",
+			)
+			st, ok := status.FromError(err)
+			require.True(t, ok)
+			assert.Equal(t, codes.FailedPrecondition, st.Code())
+			assert.Equal(t, featureproto.Strategy_ROLLOUT, feature.Rules[0].Strategy.Type)
+		})
+	}
+}
+
 func TestUpdateExperimentRejectsCombinedEnrollmentFields(t *testing.T) {
 	t.Parallel()
 	service := createExperimentService(gomock.NewController(t), nil, nil, nil)

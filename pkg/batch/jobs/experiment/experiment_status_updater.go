@@ -101,11 +101,13 @@ func (u *experimentStatusUpdater) updateStatus(
 	experiment *experimentproto.Experiment,
 ) error {
 	if experiment.Status == experimentproto.Experiment_WAITING {
-		// A waiting experiment whose stop time has passed never ran. Stop it
-		// instead of starting it: a start would write its rollout onto the
-		// flag and then leave that rollout there when the experiment stops.
+		// A waiting experiment whose stop time has passed never ran. End it
+		// instead of starting it, so its rollout is never written onto the
+		// flag. The status is force-stopped: a stopped experiment stays in
+		// the analytics caches for two days with the flag version and window
+		// stored on it, and this one never had a rollout or rows of its own.
 		if experiment.StopAt > 0 && experiment.StopAt <= time.Now().Unix() {
-			return u.updateToStopped(ctx, environmentId, experiment)
+			return u.updateToStopped(ctx, environmentId, experiment, experimentproto.Experiment_FORCE_STOPPED)
 		}
 		if err := u.updateToRunning(ctx, environmentId, experiment); err != nil {
 			return err
@@ -113,7 +115,7 @@ func (u *experimentStatusUpdater) updateStatus(
 		return nil
 	}
 	if experiment.Status == experimentproto.Experiment_RUNNING {
-		if err := u.updateToStopped(ctx, environmentId, experiment); err != nil {
+		if err := u.updateToStopped(ctx, environmentId, experiment, experimentproto.Experiment_STOPPED); err != nil {
 			return err
 		}
 	}
@@ -179,6 +181,7 @@ func (u *experimentStatusUpdater) updateToStopped(
 	ctx context.Context,
 	environmentId string,
 	experiment *experimentproto.Experiment,
+	stopped experimentproto.Experiment_Status,
 ) error {
 	de := domain.Experiment{Experiment: experiment}
 	if err := de.Finish(); err != nil {
@@ -194,7 +197,7 @@ func (u *experimentStatusUpdater) updateToStopped(
 		EnvironmentId: environmentId,
 		Id:            experiment.Id,
 		Status: &experimentproto.UpdateExperimentRequest_UpdatedStatus{
-			Status: experimentproto.Experiment_STOPPED,
+			Status: stopped,
 		},
 	})
 	if err != nil {

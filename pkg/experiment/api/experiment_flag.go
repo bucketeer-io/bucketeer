@@ -143,9 +143,8 @@ func (s *experimentService) stopOnVariation(
 	if !flagHasVariation(feature.Feature, variationID) {
 		return nil, statusRuleVariationUnknown.Err()
 	}
-	// A later experiment on the same strategy already wrote its own rollout.
-	// Setting a variation here would replace that rollout while the later
-	// experiment is still running.
+	// A later experiment on this flag is counted on the version its start
+	// stored. Setting a variation increments that version.
 	if err := s.laterExperimentOwnsTheStrategy(ctx, updated, environmentID); err != nil {
 		return nil, err
 	}
@@ -197,8 +196,10 @@ func (s *experimentService) writeBoundStrategy(
 }
 
 // laterExperimentOwnsTheStrategy rejects a variation stop when another
-// running experiment, bound to the same strategy, started at the same time
-// or later. That experiment owns the rollout the flag serves now.
+// running experiment on the same flag started at the same time or later.
+// The write gives the flag a new version, and that experiment is counted
+// on the version its start stored, whether or not it has an enrollment and
+// whichever strategy it is bound to.
 func (s *experimentService) laterExperimentOwnsTheStrategy(
 	ctx context.Context,
 	updated *domain.Experiment,
@@ -216,12 +217,8 @@ func (s *experimentService) laterExperimentOwnsTheStrategy(
 	if err != nil {
 		return err
 	}
-	ruleID := updated.Enrollment.GetRuleId()
 	for _, other := range others {
-		if other.GetDeleted() || other.GetId() == updated.Id || !domain.HasEnrollment(other) {
-			continue
-		}
-		if other.Enrollment.GetRuleId() != ruleID || other.GetStartAt() < updated.StartAt {
+		if other.GetDeleted() || other.GetId() == updated.Id || other.GetStartAt() < updated.StartAt {
 			continue
 		}
 		return statusLaterExperimentOwnsTheStrategy(other)
@@ -243,7 +240,7 @@ func statusLaterExperimentOwnsTheStrategy(experiment *experimentproto.Experiment
 	return api.NewGRPCStatus(pkgErr.NewErrorFailedPrecondition(
 		pkgErr.ExperimentPackageName,
 		fmt.Sprintf(
-			"the bound strategy is already used by experiment %q (%s)",
+			"the flag cannot be changed while experiment %q (%s) is running",
 			experiment.Name, experiment.Id,
 		),
 	).WithMessageKey("LaterExperimentOwnsTheStrategy").WithEmbeddedKeyValues(experimentKeyValues(experiment))).Err()
