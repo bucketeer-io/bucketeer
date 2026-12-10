@@ -45,8 +45,8 @@ spec:
                   mountPath: /usr/local/service-token
                   readOnly: true
               env:
-                - name: WEB_GATEWAY_ADDRESS
-                  value: "{{ $.Values.cronjob.webGatewayAddress }}"
+                - name: BATCH_SERVER_ADDRESS
+                  value: "{{ $.Values.cronjob.batchServerAddress | default (printf "https://%s.%s.svc.cluster.local:%v" (include "batch-server.fullname" $) $.Values.namespace $.Values.service.externalPort) }}"
                 - name: JOB_NAME
                   value: "{{ .name }}"
                 - name: JOB_ID
@@ -57,7 +57,7 @@ spec:
                 - -c
                 - |
                   START_TIME=$(date +%s)
-                  ENDPOINT="${WEB_GATEWAY_ADDRESS}/bucketeer.batch.BatchService/ExecuteBatchJob"
+                  ENDPOINT="${BATCH_SERVER_ADDRESS}/bucketeer.batch.BatchService/ExecuteBatchJob"
                   TOKEN=`cat /usr/local/service-token/token`
                   RESPONSE=$(mktemp)
                   MAX_RETRIES=3
