@@ -222,6 +222,8 @@
     "enrollment-badge-waiting": "Replaced at the start of",
     "rule-delete-held": "{{name}} uses this rule. Stop the experiment to delete it.",
     "variation-delete-held": "{{name}} uses this variation. Stop the experiment, or give the variation a weight of 0% in the experiment's rollout, to delete it.",
+    "variation-delete-baseline": "{{name}} uses this variation as its baseline. Stop the experiment to delete it.",
+    "variation-delete-outside": "{{name}} serves this variation to the users outside its audience. Choose another variation for them in the experiment's rollout, or stop the experiment, to delete it.",
     "targeting-running": "This flag serves the rollout of a running experiment.",
     "targeting-running-desc": "Stop the experiment to change the targeting of this flag.",
     "baseline": "Baseline",

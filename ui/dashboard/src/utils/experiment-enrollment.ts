@@ -224,6 +224,26 @@ export function heldVariationIds(experiment: Experiment): string[] {
   return [...new Set(ids)];
 }
 
+// Why a waiting experiment holds the variation, which decides how to free
+// it: the baseline only by stopping, the outside variation by choosing
+// another one for those users, a counted one also by a weight of 0%.
+export function variationHoldReason(
+  experiment: Experiment,
+  variationId: string
+): 'baseline' | 'outside' | 'served' | undefined {
+  if (!heldVariationIds(experiment).includes(variationId)) return undefined;
+  if (experiment.baseVariationId === variationId) return 'baseline';
+  const audience = experiment.enrollment?.rolloutStrategy?.audience;
+  if (
+    audience &&
+    audienceLeavesUsersOut(Number(audience.percentage ?? 0)) &&
+    audience.defaultVariation === variationId
+  ) {
+    return 'outside';
+  }
+  return 'served';
+}
+
 // A waiting experiment cannot start on a disabled flag. Once its start time
 // has passed, it starts on the first run after the flag is enabled.
 export function startsWhenFlagEnabled(

@@ -18,6 +18,7 @@ import {
   hasEnrollment,
   hasWaitingOrRunningRollout,
   heldVariationIds,
+  variationHoldReason,
   initialEnrollmentRollout,
   listEnrollmentRules,
   nextScheduleExecution,
@@ -328,6 +329,31 @@ describe('heldVariationIds', () => {
         }
       })
     ).toEqual(['b', 'c']);
+  });
+});
+
+describe('variationHoldReason', () => {
+  const experiment = {
+    baseVariationId: 'b',
+    variations: [{ id: 'b' }, { id: 'c' }],
+    enrollment: {
+      ruleId: '',
+      samplingSeed: '',
+      rolloutStrategy: {
+        variations: [],
+        audience: { percentage: 30, defaultVariation: 'a' }
+      }
+    }
+  } as unknown as Experiment;
+
+  it('names the baseline, the outside variation and a counted one', () => {
+    expect(variationHoldReason(experiment, 'b')).toBe('baseline');
+    expect(variationHoldReason(experiment, 'a')).toBe('outside');
+    expect(variationHoldReason(experiment, 'c')).toBe('served');
+  });
+
+  it('is undefined for a variation the experiment does not hold', () => {
+    expect(variationHoldReason(experiment, 'd')).toBeUndefined();
   });
 });
 

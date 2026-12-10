@@ -241,12 +241,20 @@ const ExperimentForm = () => {
     isInitialLoading: isLoadingFeature,
     hasMore,
     onSearchChange,
-    loadMore
+    loadMore,
+    refetch: refetchFlags
   } = useFeatureFlagsLoader({
     environmentId: currentEnvironment.id,
     selectedFlagIds: featureId ? [featureId] : [],
     filterSelected: true
   });
+  // A flag enabled or disabled in another window changes which flags can be
+  // chosen.
+  useEffect(() => {
+    const onFocus = () => refetchFlags({ cancelRefetch: false });
+    window.addEventListener('focus', onFocus);
+    return () => window.removeEventListener('focus', onFocus);
+  }, [refetchFlags]);
 
   const featureFlagOptions = useMemo(
     () =>
