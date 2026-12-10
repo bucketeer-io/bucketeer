@@ -1,4 +1,5 @@
 import { useFormContext } from 'react-hook-form';
+import { cn } from 'utils/style';
 import Form from 'components/form';
 import Input from 'components/input';
 import InputGroup from 'components/input-group';
@@ -10,6 +11,7 @@ interface Props {
   variationId?: string;
   showVariationName?: boolean;
   isDisabled?: boolean;
+  compact?: boolean;
   handleChangeRolloutWeight: (value: number) => void;
 }
 
@@ -19,6 +21,7 @@ const PercentageInput = ({
   variationId,
   showVariationName = true,
   isDisabled,
+  compact,
   handleChangeRolloutWeight
 }: Props) => {
   const { control, watch } = useFormContext();
@@ -51,7 +54,10 @@ const PercentageInput = ({
                     addon={'%'}
                     addonSlot="right"
                     className="w-[82px] overflow-hidden"
-                    addonClassName="top-[1px] bottom-[1px] right-[1px] translate-x-0 translate-y-0 !flex-center rounded-r-lg bg-gray-200 w-[29px] typo-para-medium text-gray-700"
+                    addonClassName={cn(
+                      'top-[1px] bottom-[1px] right-[1px] translate-x-0 translate-y-0 !flex-center rounded-r-lg bg-gray-200 w-[29px] text-gray-700',
+                      compact ? 'typo-para-small' : 'typo-para-medium'
+                    )}
                   >
                     <Input
                       {...field}
@@ -63,7 +69,11 @@ const PercentageInput = ({
                       }}
                       onWheel={e => e.currentTarget.blur()}
                       type="number"
-                      className="text-right pl-[5px]"
+                      size={compact ? 'sm' : 'md'}
+                      className={cn(
+                        'text-right pl-[5px]',
+                        compact && 'typo-para-small'
+                      )}
                     />
                   </InputGroup>
                 </div>

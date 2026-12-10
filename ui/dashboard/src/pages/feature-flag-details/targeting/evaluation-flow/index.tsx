@@ -1,4 +1,4 @@
-import { ReactNode } from 'react';
+import { FunctionComponent, ReactNode } from 'react';
 import { cn } from 'utils/style';
 import {
   IconFlagSwitch,
@@ -97,6 +97,8 @@ interface FlowStepProps {
   align?: 'top' | 'center';
   /** Visual tone for the node and label. Default flows from kind. */
   tone?: 'default' | 'muted' | 'accent';
+  /** Replaces the node's default icon for the kind. */
+  icon?: FunctionComponent;
   children: ReactNode;
   className?: string;
 }
@@ -110,6 +112,7 @@ export const FlowStep = ({
   stepLabel,
   align = 'top',
   tone,
+  icon,
   children,
   className
 }: FlowStepProps) => {
@@ -118,7 +121,7 @@ export const FlowStep = ({
 
   return (
     <div className={cn('relative w-full', className)}>
-      <FlowNode kind={kind} align={align} tone={resolvedTone} />
+      <FlowNode kind={kind} align={align} tone={resolvedTone} icon={icon} />
       {stepLabel && (
         <span
           className={cn(
@@ -146,9 +149,10 @@ interface FlowNodeProps {
   kind: FlowKind;
   align: 'top' | 'center';
   tone: 'default' | 'muted' | 'accent';
+  icon?: FunctionComponent;
 }
 
-const FlowNode = ({ kind, align, tone }: FlowNodeProps) => {
+const FlowNode = ({ kind, align, tone, icon }: FlowNodeProps) => {
   const baseClasses =
     'absolute z-10 flex items-center justify-center rounded-full ring-4 ring-white';
 
@@ -207,6 +211,16 @@ const FlowNode = ({ kind, align, tone }: FlowNodeProps) => {
         <span className="size-2 rounded-full bg-gray-400" aria-hidden />
       );
       break;
+  }
+
+  if (icon) {
+    content = (
+      <Icon
+        icon={icon}
+        size="xxs"
+        color={tone === 'muted' ? 'gray-500' : 'primary-500'}
+      />
+    );
   }
 
   // Spine is at x=14px from EvaluationFlow's left edge. FlowStep starts at

@@ -19,6 +19,7 @@ import Variations from './variations';
 const VariationList = ({
   feature,
   isRunningExperiment,
+  waitingExperiments,
   editable
 }: VariationProps) => {
   const { t } = useTranslation(['common', 'form', 'table']);
@@ -95,6 +96,7 @@ const VariationList = ({
                 feature={feature}
                 rollouts={rollouts}
                 isRunningExperiment={isRunningExperiment}
+                waitingExperiments={waitingExperiments}
                 eventRateOperations={eventRateOperations}
                 editable={editable}
                 features={collection?.features || []}

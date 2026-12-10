@@ -1,5 +1,6 @@
 import { RouteObject, useRoutes } from 'react-router';
 import { ID_CLONE, ID_NEW } from 'constants/routing';
+import CreateExperimentPage from 'pages/create-experiment';
 import CreateFlagPage from 'pages/create-flag';
 import CreateUpdateSegmentPage from 'pages/create-update-segment';
 import ExperimentDetailsPage from 'pages/experiment-details';
@@ -33,7 +34,7 @@ export const projectsRoutes: RouteObject[] = [
 
 export const experimentsRoutes: RouteObject[] = [
   { index: true, element: <ExperimentsPage /> },
-  { path: 'new', element: <ExperimentsPage /> },
+  { path: ID_NEW, element: <CreateExperimentPage /> },
   { path: ':experimentId', element: <ExperimentsPage /> },
   { path: ':experimentId/:tab', element: <ExperimentDetailsPage /> }
 ];

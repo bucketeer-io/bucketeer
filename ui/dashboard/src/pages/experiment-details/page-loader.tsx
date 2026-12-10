@@ -1,11 +1,16 @@
+import { useEffect, useState } from 'react';
 import { useNavigate, useParams } from 'react-router';
 import { useQueryExperimentDetails } from '@queries/experiment-details';
 import { getCurrentEnvironment, useAuth } from 'auth';
 import { PAGE_PATH_EXPERIMENTS } from 'constants/routing';
+import { statusChangeDelay } from 'utils/experiment-enrollment';
 import NotFoundPage from 'pages/not-found';
 import PageDetailsHeader from 'elements/page-details-header';
 import PageLayout from 'elements/page-layout';
 import PageContent from './page-content';
+
+const STATUS_POLL_MS = 30_000;
+const MAX_TIMEOUT_MS = 2 ** 31 - 1;
 
 const PageLoader = () => {
   const navigate = useNavigate();
@@ -16,17 +21,46 @@ const PageLoader = () => {
   const {
     data: experimentCollection,
     isLoading,
-    isError,
     refetch
   } = useQueryExperimentDetails({
     params: {
       id: params?.experimentId || '',
       environmentId: currentEnvironment.id
+    },
+    staleTime: 0,
+    refetchInterval: query => {
+      const current = query.state.data?.experiment;
+      return current && statusChangeDelay(current) === 0
+        ? STATUS_POLL_MS
+        : false;
     }
   });
 
   const experiment = experimentCollection?.experiment;
-  const isErrorState = isError || !experiment;
+
+  // The status changes in the background when the start or stop time passes.
+  // A timer cannot wait longer than MAX_TIMEOUT_MS, so a distant time is
+  // reached in steps.
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (!experiment) return;
+    const delay = statusChangeDelay(experiment, Date.now());
+    if (delay === undefined || delay === 0) return;
+    const timer =
+      delay > MAX_TIMEOUT_MS
+        ? setTimeout(() => setNow(Date.now()), MAX_TIMEOUT_MS)
+        : setTimeout(() => refetch(), delay);
+    return () => clearTimeout(timer);
+  }, [experiment, refetch, now]);
+
+  useEffect(() => {
+    const onFocus = () => refetch({ cancelRefetch: false });
+    window.addEventListener('focus', onFocus);
+    return () => window.removeEventListener('focus', onFocus);
+  }, [refetch]);
+  // A failed background refetch keeps the cached experiment, so the open
+  // settings and their unsaved edits stay.
+  const isErrorState = !experiment;
 
   if (params?.tab && !['results', 'settings'].includes(params.tab))
     return <NotFoundPage />;

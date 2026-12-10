@@ -13,6 +13,7 @@ import IconChecked from './customized-icons/checked.svg?react';
 import IconChevronDown from './customized-icons/chevron-down.svg?react';
 import IconChevronRight from './customized-icons/chevron-right.svg?react';
 import IconCircleDashed from './customized-icons/circle-dashed.svg?react';
+import IconClock from './customized-icons/clock.svg?react';
 import IconClose from './customized-icons/close.svg?react';
 import IconCollapse from './customized-icons/collapse.svg?react';
 import IconCopy from './customized-icons/copy.svg?react';
@@ -150,6 +151,7 @@ export {
   IconCopy,
   IconUpload,
   IconCalendar,
+  IconClock,
   IconChevronDown,
   IconAngleDown,
   IconInfoFilled,

@@ -8,13 +8,15 @@ import {
   PAGE_PATH_FEATURES
 } from 'constants/routing';
 import { useTranslation } from 'i18n';
-import { Feature, Rollout, StrategyType } from '@types';
+import { Experiment, Feature, Rollout, StrategyType } from '@types';
+import { enrollmentExperimentForRule } from 'utils/experiment-enrollment';
 import { IconInfo, IconInfoFilled, IconPercentage } from '@icons';
 import Card from 'pages/feature-flag-details/elements/card';
 import Form from 'components/form';
 import Icon from 'components/icon';
 import { Tooltip } from 'components/tooltip';
 import VariationLabel from 'elements/variation-label';
+import ExperimentBadge from '../experiment-badge';
 import { DefaultRuleSchema, TargetingSchema } from '../form-schema';
 import Strategy from '../segment-rule/strategy';
 import { VariationOption } from '../segment-rule/variation';
@@ -25,6 +27,7 @@ const DefaultRule = ({
   urlCode,
   feature,
   waitingRunningRollouts,
+  enrollmentExperiments,
   handleDiscardChanges,
   handleCheckEdit
 }: {
@@ -32,6 +35,7 @@ const DefaultRule = ({
   urlCode: string;
   feature: Feature;
   waitingRunningRollouts: Rollout[];
+  enrollmentExperiments?: Experiment[];
   handleDiscardChanges: (type: DiscardChangesType) => void;
   handleCheckEdit?: (type: RuleCategory) => boolean;
 }) => {
@@ -42,6 +46,10 @@ const DefaultRule = ({
   const commonName = 'defaultRule';
   const defaultRule = watch(commonName);
   const rolloutStrategy = watch('defaultRule.rolloutStrategy');
+  const defaultExperiment = enrollmentExperimentForRule(
+    enrollmentExperiments,
+    ''
+  );
 
   const variationOptions: VariationOption[] = useMemo(() => {
     const variations = feature.variations.map((item, index) => ({
@@ -109,6 +117,9 @@ const DefaultRule = ({
             <p className="typo-para-medium text-gray-700">
               {t('targeting.default-rule')}
             </p>
+            {defaultExperiment && (
+              <ExperimentBadge experiment={defaultExperiment} />
+            )}
             <Tooltip
               align="start"
               alignOffset={-68}

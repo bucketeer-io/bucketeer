@@ -107,6 +107,127 @@
     "select-flag": "Select Flag",
     "select-goal": "Select Goal",
     "select-rule": "Select Rule",
+    "targeting-rule": "Targeting rule",
+    "targeting-rule-hint": "Named the same way as on the targeting page. Every rule and the default strategy can be chosen.",
+    "flag-off": "Choose an enabled flag. A disabled flag serves the off variation to everyone.",
+    "open-targeting": "Open targeting",
+    "served-outside": "Served outside the audience",
+    "nobody-left-out": "Every user is in the audience",
+    "split": "Split",
+    "rule-locked": "The experiment keeps this targeting rule until it ends.",
+    "rule-missing": "This rule was removed from the flag. Results use the audience and the split saved on the experiment.",
+    "preview": "Preview",
+    "preview-counted": "Results count the users this rule enrolled. They matched the rule and passed the audience gate.",
+    "preview-miss-rule": "Results count only the users who match this rule.",
+    "preview-miss-default": "Results count only the users who reach the default strategy after every rule.",
+    "preview-outside": "{{percent}}% of users this rule serves get {{variation}} and stay out of the results.",
+    "preview-everyone": "Every user this strategy serves is in the experiment.",
+    "preview-of-audience": "Of the users inside the audience.",
+    "preview-needs-rollout": "The flow appears once you choose a targeting rule.",
+    "progressive-rollout-block": "This flag has a progressive rollout that is waiting or running. Stop it before creating an experiment.",
+    "schedule-block": "A schedule on this flag runs on {{time}}, before the experiment ends. Move the schedule, or end the experiment sooner.",
+    "view-operations": "View operations",
+    "set-primary-goal": "Set as primary",
+    "baseline-of": "Baseline: {{variation}}",
+    "create-experiment": "Create Experiment",
+    "results-enrolled": "These results count the users {{rule}} enrolled on {{flag}}.",
+    "enrollment-badge": "Experiment",
+    "serves-now": "Serves now: <value/>",
+    "edit": "Edit",
+    "create-custom-rule": "Create a custom rule",
+    "edit-rules": "Edit rules",
+    "flag-updated": "The flag was updated",
+    "flag-updated-desc": "The rules below show the latest targeting of the flag. Your entries stay as they are.",
+    "flag-updated-rule-removed": "The rule you chose was removed from the flag. Choose a rule to continue.",
+    "flag-turned-off": "The flag is now disabled. Enable it on the flag page to create the experiment.",
+    "clause": {
+      "first": "If <clause/>",
+      "next": "and <clause/>",
+      "equals": {
+        "one": "<attr/> is <values/>",
+        "many": "<attr/> is one of <values/>"
+      },
+      "not-equals": {
+        "one": "<attr/> differs from <values/>",
+        "many": "<attr/> differs from each of <values/>"
+      },
+      "greater": {
+        "one": "<attr/> is greater than <values/>",
+        "many": "<attr/> is greater than one of <values/>"
+      },
+      "greater-or-equal": {
+        "one": "<attr/> is <values/> or greater",
+        "many": "<attr/> is one of <values/> or greater"
+      },
+      "less": {
+        "one": "<attr/> is less than <values/>",
+        "many": "<attr/> is less than one of <values/>"
+      },
+      "less-or-equal": {
+        "one": "<attr/> is <values/> or less",
+        "many": "<attr/> is one of <values/> or less"
+      },
+      "contains": {
+        "one": "<attr/> contains <values/>",
+        "many": "<attr/> contains one of <values/>"
+      },
+      "starts-with": {
+        "one": "<attr/> starts with <values/>",
+        "many": "<attr/> starts with one of <values/>"
+      },
+      "ends-with": {
+        "one": "<attr/> ends with <values/>",
+        "many": "<attr/> ends with one of <values/>"
+      },
+      "before": {
+        "one": "<attr/> is before <values/>",
+        "many": "<attr/> is before one of <values/>"
+      },
+      "after": {
+        "one": "<attr/> is after <values/>",
+        "many": "<attr/> is after one of <values/>"
+      },
+      "segment": {
+        "one": "the user is in the segment <values/>",
+        "many": "the user is in one of the segments <values/>"
+      },
+      "flag": {
+        "one": "<attr/> serves <values/>",
+        "many": "<attr/> serves one of <values/>"
+      }
+    },
+    "split-of-audience": "<split/> for {{percentage}}% of users",
+    "rollout-of-experiment": "Rollout of the experiment",
+    "rollout-variation-split": "Rollout & Variation Split",
+    "flag-and-targeting": "Flag & Targeting",
+    "variation-allocation-baseline": "Variation Allocation & Baseline",
+    "serves-from-start": "{{rule}} serves its current strategy until the experiment starts. From the start of the experiment, it serves this rollout.",
+    "rollout-running": "The rule serves this rollout while the experiment runs.",
+    "rollout-waiting": "The rule serves this rollout from the start of the experiment.",
+    "rollout-measured": "The experiment measured the users this rollout enrolled.",
+    "rollout-issue": {
+      "weight-range": "Set each weight from 0% to 100%.",
+      "weights-sum": "Set weights that add up to 100%.",
+      "one-variation": "Give a weight above 0% to at least two variations.",
+      "audience-range": "Set the audience to a whole number from 1 to 100.",
+      "outside-variation": "Choose the variation served outside the audience.",
+      "baseline-unserved": "Choose a baseline variation with a weight above 0%."
+    },
+    "starts-when-flag-enabled": "Starts when the flag is enabled",
+    "after-stop": "What {{rule}} serves after the stop",
+    "after-stop-split": "Keep the split of the experiment",
+    "after-stop-split-desc": "The rule keeps serving the rollout of the experiment. You can change it on the targeting page afterwards.",
+    "after-stop-one": "Serve one variation",
+    "after-stop-one-desc": "The rule serves the chosen variation to every user it matches.",
+    "enrollment-badge-waiting": "Replaced at the start of",
+    "rule-delete-held": "{{name}} uses this rule. Stop the experiment to delete it.",
+    "variation-delete-held": "{{name}} uses this variation. Stop the experiment, or give the variation a weight of 0% in the experiment's rollout, to delete it.",
+    "variation-delete-baseline": "{{name}} uses this variation as its baseline. Stop the experiment to delete it.",
+    "variation-delete-outside": "{{name}} serves this variation to the users outside its audience. Choose another variation for them in the experiment's rollout, or stop the experiment, to delete it.",
+    "targeting-running": "This flag serves the rollout of a running experiment.",
+    "targeting-running-desc": "Stop the experiment to change the targeting of this flag.",
+    "baseline": "Baseline",
+    "period": "Period",
     "archive-desc": "Once the experiment is archived, it will only show on the list page when clicking on the Archived tab.",
     "archive-warning-desc": "You cannot archive the experiment when it is running",
     "base-variation": "Baseline Variation",
@@ -126,6 +247,7 @@
   "advanced": "Advanced",
   "link": "Link",
   "select-date": "Select date",
+  "select-time": "Select time",
   "start-at": "Start At",
   "end-at": "End At",
   "select-evaluation": "Select Evaluation",
@@ -419,6 +541,10 @@
   },
   "has-rollout-running": "There is a <comp>Progressive Rollout</comp> in progress. It will stop it.",
   "targeting": {
+    "flag-updated": "This flag was updated in another window.",
+    "flag-updated-desc": "Load the latest version of the flag, then make your changes again.",
+    "load-latest": "Load the latest version",
+    "flag-refreshing": "Save becomes available once the latest version of the flag loads. Return to this window to load it again.",
     "all-audience-traffic": "All Audience Traffic",
     "flag-switch-on": "Flag is <switch></switch> serving variations based on the rules below",
     "flag-switch-off": "Flag is <switch></switch> serving the off variation",

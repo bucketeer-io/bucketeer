@@ -1,13 +1,16 @@
-import { useMemo } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Trans } from 'react-i18next';
 import { experimentUpdater, ExperimentUpdaterParams } from '@api/experiment';
 import { useMutation } from '@tanstack/react-query';
 import { getCurrentEnvironment, hasEditable, useAuth } from 'auth';
 import { useToast, useToggleOpen } from 'hooks';
 import { useTranslation } from 'i18n';
-import { Experiment, ExperimentResult } from '@types';
+import { Experiment, ExperimentResult, Feature } from '@types';
 import { formatLongDateTime } from 'utils/date-time';
-import { cn } from 'utils/style';
+import {
+  startsWhenFlagEnabled,
+  statusChangeDelay
+} from 'utils/experiment-enrollment';
 import {
   IconExperiment,
   IconMember,
@@ -17,17 +20,22 @@ import {
   IconStoppedExperiment,
   IconWaitingExperiment
 } from '@icons';
+import StopExperimentModal from 'pages/experiments/stop-experiment-modal';
 import Button from 'components/button';
 import Icon from 'components/icon';
 import ConfirmModal from 'elements/confirm-modal';
 import DisabledButtonTooltip from 'elements/disabled-button-tooltip';
 
+const MAX_TIMEOUT_MS = 2 ** 31 - 1;
+
 const ExperimentState = ({
   experimentResult,
-  experiment
+  experiment,
+  feature
 }: {
   experiment: Experiment;
   experimentResult?: ExperimentResult;
+  feature?: Feature;
 }) => {
   const { t } = useTranslation(['table', 'form', 'common', 'message']);
   const { consoleAccount } = useAuth();
@@ -38,6 +46,28 @@ const ExperimentState = ({
   const isRunning = experiment.status === 'RUNNING',
     isWaiting = experiment.status === 'WAITING',
     isStopped = ['STOPPED', 'FORCE_STOPPED'].includes(experiment.status);
+  // The refetch at the start time can return the same experiment, which does
+  // not render again, so the clock moves on its own at that time. A refetch
+  // can also bring a time that has already passed, which the clock catches.
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const delay = statusChangeDelay(experiment, Date.now());
+    if (delay === undefined) return;
+    if (delay === 0) {
+      if ((statusChangeDelay(experiment, now) ?? 0) > 0) setNow(Date.now());
+      return;
+    }
+    const timer = setTimeout(
+      () => setNow(Date.now()),
+      Math.min(delay, MAX_TIMEOUT_MS)
+    );
+    return () => clearTimeout(timer);
+  }, [experiment, now]);
+  const waitsForFlag = startsWhenFlagEnabled(
+    experiment,
+    feature?.enabled,
+    now / 1000
+  );
 
   const totalUsers = useMemo(() => {
     const formatNumber = (num: number): string => {
@@ -59,6 +89,11 @@ const ExperimentState = ({
     onOpenToggleExperimentModal,
     onCloseToggleExperimentModal
   ] = useToggleOpen(false);
+  const [isStopping, setIsStopping] = useState(false);
+  const openToggle = (stop: boolean) => {
+    setIsStopping(stop);
+    onOpenToggleExperimentModal();
+  };
 
   const mutation = useMutation({
     mutationFn: async (params: ExperimentUpdaterParams) => {
@@ -82,14 +117,15 @@ const ExperimentState = ({
     onError: error => errorNotify(error)
   });
 
-  const onToggleExperiment = () => {
+  const onToggleExperiment = (ruleVariationId?: string) => {
     if (experiment?.id) {
       mutation.mutate({
         id: experiment?.id,
         environmentId: currentEnvironment.id,
         status: {
-          status: isRunning ? 'FORCE_STOPPED' : 'RUNNING'
-        }
+          status: isStopping ? 'FORCE_STOPPED' : 'RUNNING'
+        },
+        ...(ruleVariationId ? { ruleVariationId } : {})
       });
     }
   };
@@ -124,30 +160,34 @@ const ExperimentState = ({
           </p>
         </div>
         <div className="px-3 typo-para-small text-gray-700 whitespace-nowrap">
-          <Trans
-            i18nKey={
-              isRunning
-                ? 'table:experiment.running-experiment-desc'
-                : isWaiting
-                  ? 'table:experiment.scheduled-experiment-desc'
-                  : isStopped
-                    ? 'table:experiment.stopped-experiment-desc'
-                    : 'table:experiment.not-started-experiment-desc'
-            }
-            values={{
-              date: formatLongDateTime({
-                value: isWaiting ? experiment.startAt : experiment.stopAt,
-                overrideOptions: {
-                  month: '2-digit',
-                  day: '2-digit',
-                  hour: '2-digit',
-                  minute: '2-digit',
-                  hour12: false
-                },
-                locale: 'ja-JP'
-              })?.replace(' ', ' - ')
-            }}
-          />
+          {waitsForFlag ? (
+            t('form:experiments.starts-when-flag-enabled')
+          ) : (
+            <Trans
+              i18nKey={
+                isRunning
+                  ? 'table:experiment.running-experiment-desc'
+                  : isWaiting
+                    ? 'table:experiment.scheduled-experiment-desc'
+                    : isStopped
+                      ? 'table:experiment.stopped-experiment-desc'
+                      : 'table:experiment.not-started-experiment-desc'
+              }
+              values={{
+                date: formatLongDateTime({
+                  value: isWaiting ? experiment.startAt : experiment.stopAt,
+                  overrideOptions: {
+                    month: '2-digit',
+                    day: '2-digit',
+                    hour: '2-digit',
+                    minute: '2-digit',
+                    hour12: false
+                  },
+                  locale: 'ja-JP'
+                })?.replace(' ', ' - ')
+              }}
+            />
+          )}
         </div>
         <div className="flex items-center gap-x-3 pl-3 typo-para-small text-gray-700 whitespace-nowrap border-l border-gray-400">
           <Icon icon={IconMember} size="sm" />
@@ -164,44 +204,58 @@ const ExperimentState = ({
           </p>
         </div>
       </div>
-      <DisabledButtonTooltip
-        hidden={editable}
-        trigger={
-          <Button
-            disabled={isStopped || !editable}
-            variant={'text'}
-            className={cn('!typo-para-small h-10 whitespace-nowrap', {
-              'text-accent-red-500 hover:text-accent-red-600': isRunning
-            })}
-            onClick={onOpenToggleExperimentModal}
-          >
-            <Icon
-              icon={isRunning ? IconStopExperiment : IconStartExperiment}
-              size={'sm'}
-            />
-            {t(
-              isRunning ? `popover.stop-experiment` : `popover.start-experiment`
-            )}
-          </Button>
-        }
-      />
-      {openToggleExperimentModal && (
-        <ConfirmModal
+      <div className="flex items-center gap-x-2">
+        {!isRunning && (
+          <DisabledButtonTooltip
+            hidden={editable}
+            trigger={
+              <Button
+                disabled={isStopped || !editable}
+                variant={'text'}
+                className="!typo-para-small h-10 whitespace-nowrap"
+                onClick={() => openToggle(false)}
+              >
+                <Icon icon={IconStartExperiment} size={'sm'} />
+                {t(`popover.start-experiment`)}
+              </Button>
+            }
+          />
+        )}
+        {(isRunning || isWaiting) && (
+          <DisabledButtonTooltip
+            hidden={editable}
+            trigger={
+              <Button
+                disabled={!editable}
+                variant={'text'}
+                className="!typo-para-small h-10 whitespace-nowrap text-accent-red-500 hover:text-accent-red-600"
+                onClick={() => openToggle(true)}
+              >
+                <Icon icon={IconStopExperiment} size={'sm'} />
+                {t(`popover.stop-experiment`)}
+              </Button>
+            }
+          />
+        )}
+      </div>
+      {openToggleExperimentModal && isStopping && (
+        <StopExperimentModal
+          experiment={experiment}
           isOpen={openToggleExperimentModal}
           onClose={onCloseToggleExperimentModal}
           onSubmit={onToggleExperiment}
-          title={
-            isRunning
-              ? t(`table:popover.stop-experiment`)
-              : t(`table:popover.start-experiment`)
-          }
+          loading={mutation.isPending}
+        />
+      )}
+      {openToggleExperimentModal && !isStopping && (
+        <ConfirmModal
+          isOpen={openToggleExperimentModal}
+          onClose={onCloseToggleExperimentModal}
+          onSubmit={() => onToggleExperiment()}
+          title={t(`table:popover.start-experiment`)}
           description={
             <Trans
-              i18nKey={
-                isRunning
-                  ? 'table:experiment.confirm-stop-desc'
-                  : 'table:experiment.confirm-start-desc'
-              }
+              i18nKey="table:experiment.confirm-start-desc"
               values={{ name: experiment?.name }}
               components={{ bold: <strong /> }}
             />

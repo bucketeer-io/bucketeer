@@ -10,11 +10,12 @@ import { useSortable } from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
 import { useTranslation } from 'i18n';
 import { GripVertical } from 'lucide-react';
-import { Feature } from '@types';
+import { Experiment, Feature } from '@types';
 import { IconClose, IconDropZone, IconInfo } from '@icons';
 import Icon from 'components/icon';
 import { Tooltip } from 'components/tooltip';
 import Card from '../../elements/card';
+import ExperimentBadge from '../experiment-badge';
 import { RuleSchema, TargetingSchema } from '../form-schema';
 import { DiscardChangesType } from '../types';
 import RuleForm from './rule';
@@ -39,6 +40,7 @@ export interface SortableCardProps {
   feature: Feature;
   features: Feature[];
   sdkAttributeKeys: string[];
+  enrollmentExperiment?: Experiment;
   ghostHeight?: number | null;
   editSegmentRule: (index: number) => boolean;
   handleChangeIndexRule: (type: 'increase' | 'decrease', index: number) => void;
@@ -64,6 +66,7 @@ export const CardContent = ({
   feature,
   features,
   sdkAttributeKeys,
+  enrollmentExperiment,
   editSegmentRule,
   handleChangeIndexRule,
   handleDiscardChanges,
@@ -91,6 +94,9 @@ export const CardContent = ({
               values={{ index: (displayIndex ?? segmentIndex) + 1 }}
             />
           </p>
+          {enrollmentExperiment && (
+            <ExperimentBadge experiment={enrollmentExperiment} />
+          )}
           <Tooltip
             align="start"
             alignOffset={-68}
@@ -150,16 +156,38 @@ export const CardContent = ({
               )}
             </div>
           )}
-          <div
-            className="flex-center cursor-pointer group"
-            onClick={() => segmentRulesRemove(segmentIndex)}
-          >
-            <Icon
-              icon={IconClose}
-              size={'sm'}
-              className="flex-center text-gray-500 group-hover:text-gray-700"
+          {enrollmentExperiment ? (
+            <Tooltip
+              align="end"
+              className="max-w-[320px]"
+              content={t('form:experiments.rule-delete-held', {
+                name: enrollmentExperiment.name
+              })}
+              trigger={
+                <div
+                  aria-disabled
+                  className="flex-center cursor-not-allowed opacity-50"
+                >
+                  <Icon
+                    icon={IconClose}
+                    size={'sm'}
+                    className="flex-center text-gray-500"
+                  />
+                </div>
+              }
             />
-          </div>
+          ) : (
+            <div
+              className="flex-center cursor-pointer group"
+              onClick={() => segmentRulesRemove(segmentIndex)}
+            >
+              <Icon
+                icon={IconClose}
+                size={'sm'}
+                className="flex-center text-gray-500 group-hover:text-gray-700"
+              />
+            </div>
+          )}
         </div>
       </div>
       <Fragment>
@@ -224,6 +252,7 @@ const SortableCard = ({
   features,
   sdkAttributeKeys,
   ghostHeight,
+  enrollmentExperiment,
   editSegmentRule,
   handleChangeIndexRule,
   handleDiscardChanges,
@@ -260,6 +289,7 @@ const SortableCard = ({
           feature={feature}
           features={features}
           sdkAttributeKeys={sdkAttributeKeys}
+          enrollmentExperiment={enrollmentExperiment}
           editSegmentRule={editSegmentRule}
           handleChangeIndexRule={handleChangeIndexRule}
           handleDiscardChanges={handleDiscardChanges}
