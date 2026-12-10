@@ -455,8 +455,11 @@ const ExperimentSettings = ({
   );
 
   if (['WAITING', 'NOT_STARTED'].includes(experiment.status)) {
+    // Each experiment gets its own form, so Save never sends one
+    // experiment's values to another.
     return (
       <WaitingSettings
+        key={`${currentEnvironment.id}:${experiment.id}`}
         experiment={experiment}
         feature={feature}
         featureError={featureError}
