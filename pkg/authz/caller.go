@@ -48,12 +48,21 @@ type Caller struct {
 	Service string
 	// PublicAPI is set when the request was relayed by the public API gateway.
 	PublicAPI *eventproto.Editor_PublicAPIEditor
+	// Key is the API key of a relayed or SDK request, once the gateway passes
+	// its role and scope on (RFC 0050 step 8); until then the maintainer alone is judged.
+	Key *APIKey
 }
 
 // HasFullAccess reports whether the caller skips the permission checks: a
-// service identity that is not relaying a public API request.
+// service identity that is not acting for an API key.
 func (c Caller) HasFullAccess() bool {
-	return c.Service != "" && c.PublicAPI == nil
+	return c.Service != "" && !c.keyed()
+}
+
+// keyed reports whether the request is made for an API key: relayed by the
+// public API gateway, or carrying the key itself.
+func (c Caller) keyed() bool {
+	return c.PublicAPI != nil || c.Key != nil
 }
 
 // Relayed returns the API key's maintainer as the caller when the public API
