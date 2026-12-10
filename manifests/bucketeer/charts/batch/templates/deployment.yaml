@@ -57,6 +57,9 @@ spec:
         - name: oauth-key-secret
           secret:
             secretName: {{ template "oauth-key-secret" . }}
+            items:
+              - key: public.pem
+                path: public.pem
       {{- if .Values.serviceAccount.annotations }}
       serviceAccountName: {{ template "batch-server.fullname" . }}
       {{- end }}
