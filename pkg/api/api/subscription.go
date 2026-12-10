@@ -106,7 +106,10 @@ func (s *grpcGatewayService) ListSubscriptions(
 	}
 	// Act as the key's maintainer so the backend applies its membership and
 	// environment role checks instead of the gateway's service token access.
-	ctx = s.relayContext(ctx, envAPIKey)
+	ctx, err = s.relayContext(ctx, envAPIKey)
+	if err != nil {
+		return nil, err
+	}
 	res, err := s.subscriptionClient.ListSubscriptions(ctx, &subscription.ListSubscriptionsRequest{
 		PageSize:       req.PageSize,
 		Cursor:         req.Cursor,
@@ -162,7 +165,10 @@ func (s *grpcGatewayService) CreateSubscription(
 		envAPIKey.Environment.OrganizationId, envAPIKey.ProjectId, envAPIKey.ProjectUrlCode,
 		envAPIKey.Environment.Id, envAPIKey.Environment.UrlCode, methodCreateSubscription, "").Inc()
 
-	ctx = s.relayContext(ctx, envAPIKey)
+	ctx, err = s.relayContext(ctx, envAPIKey)
+	if err != nil {
+		return nil, err
+	}
 	res, err := s.subscriptionClient.CreateSubscription(ctx, &subscription.CreateSubscriptionRequest{
 		EnvironmentId:   envAPIKey.Environment.Id,
 		Name:            req.Name,
@@ -214,7 +220,10 @@ func (s *grpcGatewayService) DeleteSubscription(
 		envAPIKey.Environment.OrganizationId, envAPIKey.ProjectId, envAPIKey.ProjectUrlCode,
 		envAPIKey.Environment.Id, envAPIKey.Environment.UrlCode, methodDeleteSubscription, "").Inc()
 
-	ctx = s.relayContext(ctx, envAPIKey)
+	ctx, err = s.relayContext(ctx, envAPIKey)
+	if err != nil {
+		return nil, err
+	}
 	_, err = s.subscriptionClient.DeleteSubscription(ctx, &subscription.DeleteSubscriptionRequest{
 		EnvironmentId: envAPIKey.Environment.Id,
 		Id:            req.Id,
@@ -253,7 +262,10 @@ func (s *grpcGatewayService) UpdateSubscription(
 		envAPIKey.Environment.OrganizationId, envAPIKey.ProjectId, envAPIKey.ProjectUrlCode,
 		envAPIKey.Environment.Id, envAPIKey.Environment.UrlCode, methodUpdateSubscription, "").Inc()
 
-	ctx = s.relayContext(ctx, envAPIKey)
+	ctx, err = s.relayContext(ctx, envAPIKey)
+	if err != nil {
+		return nil, err
+	}
 	_, err = s.subscriptionClient.UpdateSubscription(ctx, &subscription.UpdateSubscriptionRequest{
 		EnvironmentId:   envAPIKey.Environment.Id,
 		Id:              req.Id,

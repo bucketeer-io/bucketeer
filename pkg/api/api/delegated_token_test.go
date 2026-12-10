@@ -60,11 +60,11 @@ func TestRelayContext(t *testing.T) {
 	}
 
 	patterns := []struct {
-		desc             string
-		setup            func(*authclientmock.MockClient)
-		calls            int
-		expectedBearer   string
-		expectedMetadata bool
+		desc           string
+		setup          func(*authclientmock.MockClient)
+		calls          int
+		expectedBearer string
+		expectedErr    error
 	}{
 		{
 			desc: "the delegated token is sent and kept for the next call",
@@ -85,14 +85,13 @@ func TestRelayContext(t *testing.T) {
 			expectedBearer: "bearer delegated-token",
 		},
 		{
-			desc: "the metadata and the service token are sent while the exchange fails",
+			desc: "the request fails while the exchange fails",
 			setup: func(m *authclientmock.MockClient) {
 				m.EXPECT().ExchangeAPIKey(gomock.Any(), gomock.Any()).
 					Return(nil, errors.New("auth unavailable")).Times(2)
 			},
-			calls:            2,
-			expectedBearer:   "bearer service-token",
-			expectedMetadata: true,
+			calls:       2,
+			expectedErr: ErrInternal,
 		},
 	}
 	for _, p := range patterns {
@@ -107,14 +106,16 @@ func TestRelayContext(t *testing.T) {
 				ctx := metadata.NewIncomingContext(context.Background(), metadata.Pairs("authorization", rawKey))
 				// Metadata set by the caller must not reach the services.
 				ctx = metadata.NewOutgoingContext(ctx, metadata.Pairs(role.APIKeyMaintainerMDKey, "other@bucketeer.io"))
-				ctx = s.relayContext(ctx, envAPIKey)
+				ctx, err := s.relayContext(ctx, envAPIKey)
+				if p.expectedErr != nil {
+					assert.Equal(t, p.expectedErr, err)
+					assert.Nil(t, ctx)
+					continue
+				}
+				require.NoError(t, err)
 				assert.Equal(t, p.expectedBearer, bearer(ctx))
 				md, _ := metadata.FromOutgoingContext(ctx)
-				if p.expectedMetadata {
-					assert.Equal(t, []string{"maintainer@bucketeer.io"}, md.Get(role.APIKeyMaintainerMDKey))
-				} else {
-					assert.Empty(t, md.Get(role.APIKeyMaintainerMDKey))
-				}
+				assert.Empty(t, md.Get(role.APIKeyMaintainerMDKey))
 			}
 		})
 	}

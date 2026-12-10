@@ -158,7 +158,10 @@ func (s *grpcGatewayService) CreateExperiment(
 		envAPIKey.Environment.Id, envAPIKey.Environment.UrlCode, methodCreateExperiment, "",
 	).Inc()
 
-	ctx = s.relayContext(ctx, envAPIKey)
+	ctx, err = s.relayContext(ctx, envAPIKey)
+	if err != nil {
+		return nil, err
+	}
 	resp, err := s.experimentClient.CreateExperiment(ctx, &experimentproto.CreateExperimentRequest{
 		EnvironmentId:   envAPIKey.Environment.Id,
 		Name:            req.Name,
@@ -211,7 +214,10 @@ func (s *grpcGatewayService) UpdateExperiment(
 		envAPIKey.Environment.Id, envAPIKey.Environment.UrlCode, methodUpdateExperiment, "",
 	).Inc()
 
-	ctx = s.relayContext(ctx, envAPIKey)
+	ctx, err = s.relayContext(ctx, envAPIKey)
+	if err != nil {
+		return nil, err
+	}
 	_, err = s.experimentClient.UpdateExperiment(ctx, &experimentproto.UpdateExperimentRequest{
 		EnvironmentId:    envAPIKey.Environment.Id,
 		Id:               req.Id,

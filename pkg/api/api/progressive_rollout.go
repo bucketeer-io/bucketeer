@@ -47,7 +47,10 @@ func (s *grpcGatewayService) CreateProgressiveRollout(
 		envAPIKey.Environment.OrganizationId, envAPIKey.ProjectId, envAPIKey.ProjectUrlCode,
 		envAPIKey.Environment.Id, envAPIKey.Environment.UrlCode, methodCreateProgressiveRollout, "").Inc()
 
-	ctx = s.relayContext(ctx, envAPIKey)
+	ctx, err = s.relayContext(ctx, envAPIKey)
+	if err != nil {
+		return nil, err
+	}
 	resp, err := s.autoOpsClient.CreateProgressiveRollout(
 		ctx,
 		&autoops.CreateProgressiveRolloutRequest{
@@ -153,7 +156,10 @@ func (s *grpcGatewayService) StopProgressiveRollout(
 		envAPIKey.Environment.OrganizationId, envAPIKey.ProjectId, envAPIKey.ProjectUrlCode,
 		envAPIKey.Environment.Id, envAPIKey.Environment.UrlCode, methodStopProgressiveRollout, "").Inc()
 
-	ctx = s.relayContext(ctx, envAPIKey)
+	ctx, err = s.relayContext(ctx, envAPIKey)
+	if err != nil {
+		return nil, err
+	}
 	_, err = s.autoOpsClient.StopProgressiveRollout(
 		ctx,
 		&autoops.StopProgressiveRolloutRequest{
@@ -196,7 +202,10 @@ func (s *grpcGatewayService) DeleteProgressiveRollout(
 		envAPIKey.Environment.OrganizationId, envAPIKey.ProjectId, envAPIKey.ProjectUrlCode,
 		envAPIKey.Environment.Id, envAPIKey.Environment.UrlCode, methodDeleteProgressiveRollout, "").Inc()
 
-	ctx = s.relayContext(ctx, envAPIKey)
+	ctx, err = s.relayContext(ctx, envAPIKey)
+	if err != nil {
+		return nil, err
+	}
 	_, err = s.autoOpsClient.DeleteProgressiveRollout(
 		ctx,
 		&autoops.DeleteProgressiveRolloutRequest{
@@ -292,7 +301,10 @@ func (s *grpcGatewayService) ExecuteProgressiveRollout(
 		envAPIKey.Environment.OrganizationId, envAPIKey.ProjectId, envAPIKey.ProjectUrlCode,
 		envAPIKey.Environment.Id, envAPIKey.Environment.UrlCode, methodExecuteProgressiveRollout, "").Inc()
 
-	ctx = s.relayContext(ctx, envAPIKey)
+	ctx, err = s.relayContext(ctx, envAPIKey)
+	if err != nil {
+		return nil, err
+	}
 	resp, err := s.autoOpsClient.ExecuteProgressiveRollout(
 		ctx,
 		&autoops.ExecuteProgressiveRolloutRequest{

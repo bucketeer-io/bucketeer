@@ -47,7 +47,10 @@ func (s *grpcGatewayService) CreateFlagTrigger(
 		envAPIKey.Environment.OrganizationId, envAPIKey.ProjectId, envAPIKey.ProjectUrlCode,
 		envAPIKey.Environment.Id, envAPIKey.Environment.UrlCode, methodCreateFlagTrigger, "").Inc()
 
-	ctx = s.relayContext(ctx, envAPIKey)
+	ctx, err = s.relayContext(ctx, envAPIKey)
+	if err != nil {
+		return nil, err
+	}
 	resp, err := s.featureClient.CreateFlagTrigger(ctx, &featureproto.CreateFlagTriggerRequest{
 		EnvironmentId: envAPIKey.Environment.Id,
 		FeatureId:     req.FeatureId,
@@ -99,7 +102,10 @@ func (s *grpcGatewayService) DeleteFlagTrigger(
 		envAPIKey.Environment.OrganizationId, envAPIKey.ProjectId, envAPIKey.ProjectUrlCode,
 		envAPIKey.Environment.Id, envAPIKey.Environment.UrlCode, methodDeleteFlagTrigger, "").Inc()
 
-	ctx = s.relayContext(ctx, envAPIKey)
+	ctx, err = s.relayContext(ctx, envAPIKey)
+	if err != nil {
+		return nil, err
+	}
 	_, err = s.featureClient.DeleteFlagTrigger(ctx, &featureproto.DeleteFlagTriggerRequest{
 		EnvironmentId: envAPIKey.Environment.Id,
 		Id:            req.Id,
@@ -138,7 +144,10 @@ func (s *grpcGatewayService) UpdateFlagTrigger(
 		envAPIKey.Environment.OrganizationId, envAPIKey.ProjectId, envAPIKey.ProjectUrlCode,
 		envAPIKey.Environment.Id, envAPIKey.Environment.UrlCode, methodUpdateFlagTrigger, "").Inc()
 
-	ctx = s.relayContext(ctx, envAPIKey)
+	ctx, err = s.relayContext(ctx, envAPIKey)
+	if err != nil {
+		return nil, err
+	}
 	resp, err := s.featureClient.UpdateFlagTrigger(ctx, &featureproto.UpdateFlagTriggerRequest{
 		EnvironmentId: envAPIKey.Environment.Id,
 		Id:            req.Id,

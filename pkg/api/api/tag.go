@@ -47,7 +47,10 @@ func (s *grpcGatewayService) CreateTag(
 		envAPIKey.Environment.OrganizationId, envAPIKey.ProjectId, envAPIKey.ProjectUrlCode,
 		envAPIKey.Environment.Id, envAPIKey.Environment.UrlCode, methodCreateTag, "").Inc()
 
-	ctx = s.relayContext(ctx, envAPIKey)
+	ctx, err = s.relayContext(ctx, envAPIKey)
+	if err != nil {
+		return nil, err
+	}
 	res, err := s.tagClient.CreateTag(
 		ctx,
 		&tagproto.CreateTagRequest{
@@ -100,7 +103,10 @@ func (s *grpcGatewayService) DeleteTag(
 		envAPIKey.Environment.OrganizationId, envAPIKey.ProjectId, envAPIKey.ProjectUrlCode,
 		envAPIKey.Environment.Id, envAPIKey.Environment.UrlCode, methodDeleteTag, "").Inc()
 
-	ctx = s.relayContext(ctx, envAPIKey)
+	ctx, err = s.relayContext(ctx, envAPIKey)
+	if err != nil {
+		return nil, err
+	}
 	_, err = s.tagClient.DeleteTag(
 		ctx,
 		&tagproto.DeleteTagRequest{
@@ -149,7 +155,10 @@ func (s *grpcGatewayService) ListTags(
 	}
 	// Act as the key's maintainer so the backend applies its role checks
 	// instead of the gateway's service token access.
-	ctx = s.relayContext(ctx, envAPIKey)
+	ctx, err = s.relayContext(ctx, envAPIKey)
+	if err != nil {
+		return nil, err
+	}
 	res, err := s.tagClient.ListTags(
 		ctx,
 		&tagproto.ListTagsRequest{

@@ -100,7 +100,10 @@ func (s *grpcGatewayService) CreatePush(
 		envAPIKey.Environment.OrganizationId, envAPIKey.ProjectId, envAPIKey.ProjectUrlCode,
 		envAPIKey.Environment.Id, envAPIKey.Environment.UrlCode, methodCreatePush, "").Inc()
 
-	ctx = s.relayContext(ctx, envAPIKey)
+	ctx, err = s.relayContext(ctx, envAPIKey)
+	if err != nil {
+		return nil, err
+	}
 	res, err := s.pushClient.CreatePush(
 		ctx,
 		&pushproto.CreatePushRequest{
@@ -196,7 +199,10 @@ func (s *grpcGatewayService) UpdatePush(
 		envAPIKey.Environment.OrganizationId, envAPIKey.ProjectId, envAPIKey.ProjectUrlCode,
 		envAPIKey.Environment.Id, envAPIKey.Environment.UrlCode, methodUpdatePush, "").Inc()
 
-	ctx = s.relayContext(ctx, envAPIKey)
+	ctx, err = s.relayContext(ctx, envAPIKey)
+	if err != nil {
+		return nil, err
+	}
 
 	if req.Deleted != nil && req.Deleted.Value {
 		_, err := s.pushClient.DeletePush(

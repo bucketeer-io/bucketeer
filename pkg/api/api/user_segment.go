@@ -47,7 +47,10 @@ func (s *grpcGatewayService) CreateSegment(
 		envAPIKey.Environment.OrganizationId, envAPIKey.ProjectId, envAPIKey.ProjectUrlCode,
 		envAPIKey.Environment.Id, envAPIKey.Environment.UrlCode, methodCreateSegment, "").Inc()
 
-	ctx = s.relayContext(ctx, envAPIKey)
+	ctx, err = s.relayContext(ctx, envAPIKey)
+	if err != nil {
+		return nil, err
+	}
 	res, err := s.featureClient.CreateSegment(ctx, &featureproto.CreateSegmentRequest{
 		EnvironmentId: envAPIKey.Environment.Id,
 		Name:          req.Name,
@@ -192,7 +195,10 @@ func (s *grpcGatewayService) DeleteSegment(
 		envAPIKey.Environment.OrganizationId, envAPIKey.ProjectId, envAPIKey.ProjectUrlCode,
 		envAPIKey.Environment.Id, envAPIKey.Environment.UrlCode, methodDeleteSegment, "").Inc()
 
-	ctx = s.relayContext(ctx, envAPIKey)
+	ctx, err = s.relayContext(ctx, envAPIKey)
+	if err != nil {
+		return nil, err
+	}
 	_, err = s.featureClient.DeleteSegment(
 		ctx,
 		&featureproto.DeleteSegmentRequest{
@@ -228,7 +234,10 @@ func (s *grpcGatewayService) UpdateSegment(
 		envAPIKey.Environment.OrganizationId, envAPIKey.ProjectId, envAPIKey.ProjectUrlCode,
 		envAPIKey.Environment.Id, envAPIKey.Environment.UrlCode, methodUpdateSegment, "").Inc()
 
-	ctx = s.relayContext(ctx, envAPIKey)
+	ctx, err = s.relayContext(ctx, envAPIKey)
+	if err != nil {
+		return nil, err
+	}
 	res, err := s.featureClient.UpdateSegment(
 		ctx,
 		&featureproto.UpdateSegmentRequest{
@@ -276,7 +285,10 @@ func (s *grpcGatewayService) BulkUploadSegmentUsers(
 		envAPIKey.Environment.OrganizationId, envAPIKey.ProjectId, envAPIKey.ProjectUrlCode,
 		envAPIKey.Environment.Id, envAPIKey.Environment.UrlCode, methodBulkUploadSegmentUsers, "").Inc()
 
-	ctx = s.relayContext(ctx, envAPIKey)
+	ctx, err = s.relayContext(ctx, envAPIKey)
+	if err != nil {
+		return nil, err
+	}
 	_, err = s.featureClient.BulkUploadSegmentUsers(
 		ctx,
 		&featureproto.BulkUploadSegmentUsersRequest{

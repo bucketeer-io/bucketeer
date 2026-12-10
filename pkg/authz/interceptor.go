@@ -135,7 +135,7 @@ func CallerFromContext(ctx context.Context) Caller {
 			caller.Service = t.Subject
 		}
 	}
-	return caller.Relayed(ctx)
+	return caller
 }
 
 // Unary returns the interceptor for unary RPCs.

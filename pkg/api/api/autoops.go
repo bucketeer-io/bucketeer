@@ -100,7 +100,10 @@ func (s *grpcGatewayService) CreateAutoOpsRule(
 		envAPIKey.Environment.OrganizationId, envAPIKey.ProjectId, envAPIKey.ProjectUrlCode,
 		envAPIKey.Environment.Id, envAPIKey.Environment.UrlCode, methodCreateAutoOpsRule, "").Inc()
 
-	ctx = s.relayContext(ctx, envAPIKey)
+	ctx, err = s.relayContext(ctx, envAPIKey)
+	if err != nil {
+		return nil, err
+	}
 	res, err := s.autoOpsClient.CreateAutoOpsRule(
 		ctx,
 		&autoopsproto.CreateAutoOpsRuleRequest{
@@ -213,7 +216,10 @@ func (s *grpcGatewayService) StopAutoOpsRule(
 		envAPIKey.Environment.OrganizationId, envAPIKey.ProjectId, envAPIKey.ProjectUrlCode,
 		envAPIKey.Environment.Id, envAPIKey.Environment.UrlCode, methodStopAutoOpsRule, "").Inc()
 
-	ctx = s.relayContext(ctx, envAPIKey)
+	ctx, err = s.relayContext(ctx, envAPIKey)
+	if err != nil {
+		return nil, err
+	}
 	_, err = s.autoOpsClient.StopAutoOpsRule(
 		ctx,
 		&autoopsproto.StopAutoOpsRuleRequest{
@@ -255,7 +261,10 @@ func (s *grpcGatewayService) DeleteAutoOpsRule(
 		envAPIKey.Environment.OrganizationId, envAPIKey.ProjectId, envAPIKey.ProjectUrlCode,
 		envAPIKey.Environment.Id, envAPIKey.Environment.UrlCode, methodDeleteAutoOpsRule, "").Inc()
 
-	ctx = s.relayContext(ctx, envAPIKey)
+	ctx, err = s.relayContext(ctx, envAPIKey)
+	if err != nil {
+		return nil, err
+	}
 	_, err = s.autoOpsClient.DeleteAutoOpsRule(
 		ctx,
 		&autoopsproto.DeleteAutoOpsRuleRequest{
@@ -297,7 +306,10 @@ func (s *grpcGatewayService) UpdateAutoOpsRule(
 		envAPIKey.Environment.OrganizationId, envAPIKey.ProjectId, envAPIKey.ProjectUrlCode,
 		envAPIKey.Environment.Id, envAPIKey.Environment.UrlCode, methodUpdateAutoOpsRule, "").Inc()
 
-	ctx = s.relayContext(ctx, envAPIKey)
+	ctx, err = s.relayContext(ctx, envAPIKey)
+	if err != nil {
+		return nil, err
+	}
 	_, err = s.autoOpsClient.UpdateAutoOpsRule(
 		ctx,
 		&autoopsproto.UpdateAutoOpsRuleRequest{
@@ -340,7 +352,10 @@ func (s *grpcGatewayService) ExecuteAutoOps(
 		envAPIKey.Environment.OrganizationId, envAPIKey.ProjectId, envAPIKey.ProjectUrlCode,
 		envAPIKey.Environment.Id, envAPIKey.Environment.UrlCode, methodExecuteAutoOps, "").Inc()
 
-	ctx = s.relayContext(ctx, envAPIKey)
+	ctx, err = s.relayContext(ctx, envAPIKey)
+	if err != nil {
+		return nil, err
+	}
 	res, err := s.autoOpsClient.ExecuteAutoOps(
 		ctx,
 		&autoopsproto.ExecuteAutoOpsRequest{

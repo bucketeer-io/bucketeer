@@ -22,7 +22,6 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc/codes"
-	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
 
@@ -205,7 +204,7 @@ func keyed(maintainer string, role KeyRole, scope ...string) Caller {
 	return c
 }
 
-// keyOnly is a request carrying the key without the relay metadata.
+// keyOnly is a request carrying the key without the maintainer named as the editor.
 func keyOnly(maintainer string, role KeyRole, scope ...string) Caller {
 	return Caller{Email: maintainer, Key: apiKey(role, scope...)}
 }
@@ -1001,39 +1000,6 @@ func TestEditorContext(t *testing.T) {
 	assert.Nil(t, EditorFrom(context.Background()))
 	editor := &eventproto.Editor{Email: "editor@example.com"}
 	assert.Same(t, editor, EditorFrom(WithEditor(context.Background(), editor)))
-}
-
-func TestCallerRelayed(t *testing.T) {
-	t.Parallel()
-	md := metadata.Pairs(APIKeyTokenMDKey, rawAPIKey, APIKeyMaintainerMDKey, "editor@example.com", APIKeyNameMDKey, "key")
-	withKey := metadata.NewIncomingContext(context.Background(), md)
-	patterns := []struct {
-		desc     string
-		ctx      context.Context
-		caller   Caller
-		expected Caller
-	}{
-		{desc: "service with an API key", ctx: withKey, caller: service(), expected: relayed("editor@example.com")},
-		{desc: "service without an API key", ctx: context.Background(), caller: service(), expected: service()},
-		{
-			desc: "legacy token with an API key", ctx: withKey,
-			caller: Caller{Service: LegacyService}, expected: relayed("editor@example.com"),
-		},
-		{
-			desc: "other services do not relay", ctx: withKey,
-			caller: Caller{Service: "batch"}, expected: Caller{Service: "batch"},
-		},
-		{
-			desc: "service with empty metadata", caller: service(), expected: service(),
-			ctx: metadata.NewIncomingContext(context.Background(), metadata.Pairs(APIKeyMaintainerMDKey, "x")),
-		},
-		{desc: "user metadata is ignored", ctx: withKey, caller: user("viewer@example.com"), expected: user("viewer@example.com")},
-	}
-	for _, p := range patterns {
-		t.Run(p.desc, func(t *testing.T) {
-			assert.Equal(t, p.expected, p.caller.Relayed(p.ctx))
-		})
-	}
 }
 
 func TestCallerHasFullAccess(t *testing.T) {
