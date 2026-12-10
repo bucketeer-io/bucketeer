@@ -1,9 +1,10 @@
 import enTable from '@locales/en/table.json';
 import jaTable from '@locales/ja/table.json';
 import { describe, expect, it } from 'vitest';
-import { DomainEventType } from '@types';
+import { AuditLog, AuditLogEditor, DomainEventType } from '@types';
 import {
   convertJSONToRender,
+  fillEditorAvatars,
   formatJSONWithIndent,
   getActionText,
   getAuditLogTitleKey,
@@ -384,5 +385,74 @@ describe('resolveAuditLogEntityName', () => {
         null
       )
     ).toBe('');
+  });
+});
+
+describe('fillEditorAvatars', () => {
+  const row = (id: string, editor: Partial<AuditLogEditor>) =>
+    ({
+      id,
+      editor: { avatarImage: '', avatarFileType: '', ...editor }
+    }) as AuditLog;
+
+  it("copies each editor's avatar from their first row to their other rows", () => {
+    const rows = [
+      row('1', {
+        email: 'a@example.com',
+        avatarImage: 'AAA',
+        avatarFileType: 'image/png'
+      }),
+      row('2', {
+        email: 'b@example.com',
+        avatarImage: 'BBB',
+        avatarFileType: 'image/jpeg'
+      }),
+      row('3', { email: 'a@example.com' }),
+      row('4', { email: 'b@example.com' })
+    ];
+    const filled = fillEditorAvatars(rows);
+    expect(filled.map(r => r.editor.avatarImage)).toEqual([
+      'AAA',
+      'BBB',
+      'AAA',
+      'BBB'
+    ]);
+    expect(filled.map(r => r.editor.avatarFileType)).toEqual([
+      'image/png',
+      'image/jpeg',
+      'image/png',
+      'image/jpeg'
+    ]);
+    expect(filled[2].editor.email).toBe('a@example.com');
+  });
+
+  it('leaves editors without any avatar on the page empty', () => {
+    const rows = [
+      row('1', {
+        email: 'a@example.com',
+        avatarImage: 'AAA',
+        avatarFileType: 'image/png'
+      }),
+      row('2', { email: 'c@example.com' })
+    ];
+    expect(fillEditorAvatars(rows)[1].editor.avatarImage).toBe('');
+  });
+
+  it('does not change the rows it is given', () => {
+    const rows = [
+      row('1', {
+        email: 'a@example.com',
+        avatarImage: 'AAA',
+        avatarFileType: 'image/png'
+      }),
+      row('2', { email: 'a@example.com' })
+    ];
+    fillEditorAvatars(rows);
+    expect(rows[1].editor.avatarImage).toBe('');
+  });
+
+  it('returns the same array when no row has an avatar', () => {
+    const rows = [row('1', { email: 'a@example.com' })];
+    expect(fillEditorAvatars(rows)).toBe(rows);
   });
 });

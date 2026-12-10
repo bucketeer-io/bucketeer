@@ -40,6 +40,9 @@ import (
 const (
 	// Maximum page size for audit logs. Also used as default when page_size is not set or exceeds this value.
 	maxAuditLogPageSize = 200
+	// Caps the avatar bytes in one ListAuditLogs response. Row payloads are not capped and share
+	// the 4 MiB gRPC receive limit of the gateway and the public API client.
+	maxListAvatarBytes = 1024 * 1024
 )
 
 type options struct {
@@ -203,15 +206,16 @@ func (s *auditlogService) ListAuditLogs(
 			return nil, err
 		}
 	}
+	if skipped := attachEditorAvatars(auditlogs, accounts, maxListAvatarBytes); skipped > 0 {
+		s.logger.Info("Omitted editor avatars from audit log list to stay within the size budget",
+			log.FieldsFromIncomingContext(ctx).AddFields(
+				zap.String("environmentId", req.EnvironmentId),
+				zap.Int("skippedAvatars", skipped),
+				zap.Int("maxAvatarBytes", maxListAvatarBytes),
+			)...,
+		)
+	}
 	for i := range auditlogs {
-		if account, ok := accounts[auditlogs[i].Editor.Email]; ok {
-			auditlogs[i].Editor.AvatarImage = account.AvatarImage
-			auditlogs[i].Editor.AvatarFileType = account.AvatarFileType
-			if auditlogs[i].Editor.PublicApiEditor != nil {
-				auditlogs[i].Editor.PublicApiEditor.AvatarImage = account.AvatarImage
-				auditlogs[i].Editor.PublicApiEditor.AvatarFileType = account.AvatarFileType
-			}
-		}
 		auditlogs[i].LocalizedMessage = domainevent.LocalizedMessage(auditlogs[i].Type, localizer)
 	}
 	s.obfuscateAPIKeys(auditlogs)
@@ -222,6 +226,44 @@ func (s *auditlogService) ListAuditLogs(
 		Cursor:     strconv.Itoa(nextCursor),
 		TotalCount: totalCount,
 	}, nil
+}
+
+// attachEditorAvatars sets each editor's avatar on their first row only, within maxBytes in total.
+// It returns how many editors were left without their avatar.
+func attachEditorAvatars(
+	auditlogs []*proto.AuditLog,
+	accounts map[string]*accountproto.AccountV2,
+	maxBytes int,
+) (skipped int) {
+	seen := make(map[string]struct{}, len(accounts))
+	total := 0
+	for _, auditlog := range auditlogs {
+		email := auditlog.GetEditor().GetEmail()
+		if _, ok := seen[email]; ok {
+			continue
+		}
+		seen[email] = struct{}{}
+		account, ok := accounts[email]
+		if !ok || len(account.AvatarImage) == 0 {
+			continue
+		}
+		size := len(account.AvatarImage)
+		if auditlog.Editor.PublicApiEditor != nil {
+			size *= 2
+		}
+		if total+size > maxBytes {
+			skipped++
+			continue
+		}
+		total += size
+		auditlog.Editor.AvatarImage = account.AvatarImage
+		auditlog.Editor.AvatarFileType = account.AvatarFileType
+		if auditlog.Editor.PublicApiEditor != nil {
+			auditlog.Editor.PublicApiEditor.AvatarImage = account.AvatarImage
+			auditlog.Editor.PublicApiEditor.AvatarFileType = account.AvatarFileType
+		}
+	}
+	return skipped
 }
 
 func listAuditLogsParams(req *proto.ListAuditLogsRequest) (v2als.ListAuditLogsParams, error) {
