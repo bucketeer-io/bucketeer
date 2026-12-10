@@ -303,7 +303,7 @@ func TestCheckFeatureAcceptsExperiment(t *testing.T) {
 			mockController := gomock.NewController(t)
 			// The schedules of the flag are not read here: the mock of their
 			// storage has no expectation.
-			s := createExperimentService(mockController, nil, nil, nil)
+			s := createExperimentService(mockController)
 			if p.listRollouts != nil {
 				// The list is scoped to the flag and to the environment.
 				s.autoOpsClient.(*autoopsclientmock.MockClient).EXPECT().ListProgressiveRollouts(
@@ -473,7 +473,7 @@ func TestCheckNoScheduleBeforeStop(t *testing.T) {
 			mockController := gomock.NewController(t)
 			// The rules are read from the storage and not from the auto ops
 			// service: the mock of its client has no expectation.
-			s := createExperimentService(mockController, nil, nil, nil)
+			s := createExperimentService(mockController)
 			var rules []*autoopsproto.AutoOpsRule
 			if p.rules != nil {
 				rules = p.rules(t)
@@ -519,7 +519,7 @@ func TestLockFlag(t *testing.T) {
 	for _, p := range patterns {
 		t.Run(p.desc, func(t *testing.T) {
 			t.Parallel()
-			s := createExperimentService(gomock.NewController(t), nil, nil, nil)
+			s := createExperimentService(gomock.NewController(t))
 			// The lock is the row lock of that flag in that environment.
 			lock := expectFlagLock(s, "fid", "ns0")
 			if p.lockErr != nil {
@@ -579,7 +579,7 @@ func TestLockUnchangedFlag(t *testing.T) {
 	for _, p := range patterns {
 		t.Run(p.desc, func(t *testing.T) {
 			t.Parallel()
-			s := createExperimentService(gomock.NewController(t), nil, nil, nil)
+			s := createExperimentService(gomock.NewController(t))
 			expectFlagLock(s, "fid", "ns0").Return(p.locked, p.lockErr)
 
 			err := s.lockUnchangedFlag(context.Background(), "fid", "ns0", guardFlagVersion)
@@ -601,7 +601,7 @@ func expectCreateTransaction(s *experimentService) {
 // of the storage and of the publisher have no expectation.
 func TestCreateExperimentRejectedByFlagOperation(t *testing.T) {
 	t.Parallel()
-	ctx := createContextWithToken()
+	ctx := createContextWithEditor()
 
 	patterns := []struct {
 		desc    string
@@ -714,7 +714,7 @@ func TestCreateExperimentRejectedByFlagOperation(t *testing.T) {
 		t.Run(p.desc, func(t *testing.T) {
 			t.Parallel()
 			mockController := gomock.NewController(t)
-			s := createExperimentService(mockController, nil, nil, nil)
+			s := createExperimentService(mockController)
 			featureClient := featureclientmock.NewMockClient(mockController)
 			featureClient.EXPECT().GetFeature(gomock.Any(), gomock.Any()).Return(&featureproto.GetFeatureResponse{
 				Feature: &featureproto.Feature{
@@ -749,7 +749,7 @@ func TestCreateExperimentRejectedByFlagOperation(t *testing.T) {
 // the experiment only after it has read the schedules.
 func TestCreateExperimentChecksThePeriodAndTheSchedulesUnderTheFlagLock(t *testing.T) {
 	t.Parallel()
-	s := createExperimentService(gomock.NewController(t), nil, nil, nil)
+	s := createExperimentService(gomock.NewController(t))
 	expectNoProgressiveRollout(s)
 	expectCreateTransaction(s)
 	gomock.InOrder(
@@ -769,7 +769,7 @@ func TestCreateExperimentChecksThePeriodAndTheSchedulesUnderTheFlagLock(t *testi
 	)
 	s.publisher.(*publishermock.MockPublisher).EXPECT().Publish(gomock.Any(), gomock.Any()).Return(nil)
 
-	_, err := s.CreateExperiment(createContextWithToken(), &experimentproto.CreateExperimentRequest{
+	_, err := s.CreateExperiment(createContextWithEditor(), &experimentproto.CreateExperimentRequest{
 		FeatureId:       "fid",
 		GoalIds:         []string{"goalId"},
 		Name:            "exp0",
@@ -783,7 +783,7 @@ func TestCreateExperimentChecksThePeriodAndTheSchedulesUnderTheFlagLock(t *testi
 
 func TestUpdateExperimentScheduleCheck(t *testing.T) {
 	t.Parallel()
-	ctx := createContextWithToken()
+	ctx := createContextWithEditor()
 
 	// The stored experiment has started and stops in the future. The schedule
 	// of the flag runs at scheduleAt, after the experiment.
@@ -1130,7 +1130,7 @@ func TestUpdateExperimentScheduleCheck(t *testing.T) {
 		t.Run(p.desc, func(t *testing.T) {
 			t.Parallel()
 			mockController := gomock.NewController(t)
-			s := createExperimentService(mockController, nil, nil, nil)
+			s := createExperimentService(mockController)
 			p.setup(s)
 
 			_, err := s.UpdateExperiment(ctx, p.req)
@@ -1147,7 +1147,7 @@ func TestUpdateExperimentScheduleCheck(t *testing.T) {
 // a flag trigger or by an auto operation from a stop requested by a user.
 func TestUpdateExperimentRecordsComment(t *testing.T) {
 	t.Parallel()
-	ctx := createContextWithToken()
+	ctx := createContextWithEditor()
 
 	patterns := []struct {
 		desc    string
@@ -1160,7 +1160,7 @@ func TestUpdateExperimentRecordsComment(t *testing.T) {
 		t.Run(p.desc, func(t *testing.T) {
 			t.Parallel()
 			mockController := gomock.NewController(t)
-			s := createExperimentService(mockController, nil, nil, nil)
+			s := createExperimentService(mockController)
 			s.dbClient.(*dbmock.MockClient).EXPECT().RunInTransactionV2(
 				gomock.Any(), gomock.Any(),
 			).DoAndReturn(func(ctx context.Context, fn func(ctx context.Context) error) error {
