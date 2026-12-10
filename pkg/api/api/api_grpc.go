@@ -32,7 +32,6 @@ import (
 
 	evaluation "github.com/bucketeer-io/bucketeer/v2/evaluation/go"
 	accountclient "github.com/bucketeer-io/bucketeer/v2/pkg/account/client"
-	accountdomain "github.com/bucketeer-io/bucketeer/v2/pkg/account/domain"
 	accstorage "github.com/bucketeer-io/bucketeer/v2/pkg/account/storage/v2"
 	auditlogclient "github.com/bucketeer-io/bucketeer/v2/pkg/auditlog/client"
 	authclient "github.com/bucketeer-io/bucketeer/v2/pkg/auth/client"
@@ -49,7 +48,6 @@ import (
 	"github.com/bucketeer-io/bucketeer/v2/pkg/metrics"
 	"github.com/bucketeer-io/bucketeer/v2/pkg/pubsub/publisher"
 	pushclient "github.com/bucketeer-io/bucketeer/v2/pkg/push/client"
-	"github.com/bucketeer-io/bucketeer/v2/pkg/role"
 	"github.com/bucketeer-io/bucketeer/v2/pkg/rpc"
 	subscriptionclient "github.com/bucketeer-io/bucketeer/v2/pkg/subscription/client"
 	tagclient "github.com/bucketeer-io/bucketeer/v2/pkg/tag/client"
@@ -2009,17 +2007,6 @@ func maskNotFound(err error) error {
 		return ErrNotFound
 	}
 	return err
-}
-
-// publicAPIEditorMetadata identifies the API key to the services, which record
-// it as the editor. It is sent only while the delegated token exchange fails.
-// The key itself is never relayed: only its obfuscated form may reach the audit log.
-func publicAPIEditorMetadata(envAPIKey *accountproto.EnvironmentAPIKey) gmetadata.MD {
-	return gmetadata.New(map[string]string{
-		role.APIKeyTokenMDKey:      accountdomain.ObfuscateAPIKey(envAPIKey.ApiKey.ApiKey),
-		role.APIKeyMaintainerMDKey: envAPIKey.ApiKey.Maintainer,
-		role.APIKeyNameMDKey:       envAPIKey.ApiKey.Name,
-	})
 }
 
 func (s *grpcGatewayService) checkRequest(

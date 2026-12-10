@@ -140,7 +140,10 @@ func (s *grpcGatewayService) CreateCodeReference(
 		envAPIKey.Environment.OrganizationId, envAPIKey.ProjectId, envAPIKey.ProjectUrlCode,
 		envAPIKey.Environment.Id, envAPIKey.Environment.UrlCode, methodCreateCodeReference, "").Inc()
 
-	ctx = s.relayContext(ctx, envAPIKey)
+	ctx, err = s.relayContext(ctx, envAPIKey)
+	if err != nil {
+		return nil, err
+	}
 
 	resp, err := s.codeRefClient.CreateCodeReference(ctx, &coderefproto.CreateCodeReferenceRequest{
 		FeatureId:        req.FeatureId,
@@ -191,7 +194,10 @@ func (s *grpcGatewayService) UpdateCodeReference(
 		envAPIKey.Environment.OrganizationId, envAPIKey.ProjectId, envAPIKey.ProjectUrlCode,
 		envAPIKey.Environment.Id, envAPIKey.Environment.UrlCode, methodUpdateCodeReference, "").Inc()
 
-	ctx = s.relayContext(ctx, envAPIKey)
+	ctx, err = s.relayContext(ctx, envAPIKey)
+	if err != nil {
+		return nil, err
+	}
 
 	resp, err := s.codeRefClient.UpdateCodeReference(ctx, &coderefproto.UpdateCodeReferenceRequest{
 		Id:               req.Id,
@@ -248,7 +254,10 @@ func (s *grpcGatewayService) DeleteCodeReference(
 		envAPIKey.Environment.OrganizationId, envAPIKey.ProjectId, envAPIKey.ProjectUrlCode,
 		envAPIKey.Environment.Id, envAPIKey.Environment.UrlCode, methodDeleteCodeReference, "").Inc()
 
-	ctx = s.relayContext(ctx, envAPIKey)
+	ctx, err = s.relayContext(ctx, envAPIKey)
+	if err != nil {
+		return nil, err
+	}
 
 	_, err = s.codeRefClient.DeleteCodeReference(ctx, &coderefproto.DeleteCodeReferenceRequest{
 		Id:            req.Id,

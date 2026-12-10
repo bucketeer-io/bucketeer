@@ -53,7 +53,10 @@ func (s *grpcGatewayService) CreateTeam(
 	if req.OrganizationId != "" && req.OrganizationId != envAPIKey.Environment.OrganizationId {
 		return nil, ErrNotFound
 	}
-	ctx = s.relayContext(ctx, envAPIKey)
+	ctx, err = s.relayContext(ctx, envAPIKey)
+	if err != nil {
+		return nil, err
+	}
 	res, err := s.teamClient.CreateTeam(
 		ctx,
 		&teamproto.CreateTeamRequest{
@@ -112,7 +115,10 @@ func (s *grpcGatewayService) DeleteTeam(
 	if req.OrganizationId != "" && req.OrganizationId != envAPIKey.Environment.OrganizationId {
 		return nil, ErrNotFound
 	}
-	ctx = s.relayContext(ctx, envAPIKey)
+	ctx, err = s.relayContext(ctx, envAPIKey)
+	if err != nil {
+		return nil, err
+	}
 	_, err = s.teamClient.DeleteTeam(
 		ctx,
 		&teamproto.DeleteTeamRequest{
@@ -162,7 +168,10 @@ func (s *grpcGatewayService) ListTeams(
 	}
 	// Act as the key's maintainer so the backend applies its membership check
 	// instead of the gateway's service token access.
-	ctx = s.relayContext(ctx, envAPIKey)
+	ctx, err = s.relayContext(ctx, envAPIKey)
+	if err != nil {
+		return nil, err
+	}
 	res, err := s.teamClient.ListTeams(
 		ctx,
 		&teamproto.ListTeamsRequest{

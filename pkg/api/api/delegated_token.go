@@ -36,24 +36,25 @@ const (
 )
 
 // relayContext returns ctx with the delegated token of the API key, which the
-// web services judge as the key's maintainer (RFC 0050 step 9). While the
-// exchange fails, the relay metadata is sent with the service token, as before.
-// Either way, metadata set on ctx by the caller is dropped.
+// web services judge as the key's maintainer (RFC 0050 step 9). The request
+// fails when the exchange does: the services no longer read the relay
+// metadata, and the service token alone would act as the api service.
+// Metadata set on ctx by the caller is dropped.
 func (s *grpcGatewayService) relayContext(
 	ctx context.Context,
 	envAPIKey *accountproto.EnvironmentAPIKey,
-) context.Context {
+) (context.Context, error) {
 	raw, err := s.delegatedToken(ctx, envAPIKey.ApiKey)
 	if err != nil {
-		s.logger.Warn("Failed to exchange the API key for a delegated token, relaying with the metadata",
+		s.logger.Error("Failed to exchange the API key for a delegated token",
 			log.FieldsFromIncomingContext(ctx).AddFields(
 				zap.Error(err),
 				zap.String("apiKeyId", envAPIKey.ApiKey.Id),
 			)...,
 		)
-		return gmetadata.NewOutgoingContext(ctx, publicAPIEditorMetadata(envAPIKey))
+		return nil, ErrInternal
 	}
-	return client.WithToken(gmetadata.NewOutgoingContext(ctx, gmetadata.MD{}), raw)
+	return client.WithToken(gmetadata.NewOutgoingContext(ctx, gmetadata.MD{}), raw), nil
 }
 
 // delegatedToken returns the cached delegated token of the API key, or

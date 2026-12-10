@@ -145,7 +145,10 @@ func (s *grpcGatewayService) CreateGoal(
 		envAPIKey.Environment.OrganizationId, envAPIKey.ProjectId, envAPIKey.ProjectUrlCode,
 		envAPIKey.Environment.Id, envAPIKey.Environment.UrlCode, methodCreateGoal, "").Inc()
 
-	ctx = s.relayContext(ctx, envAPIKey)
+	ctx, err = s.relayContext(ctx, envAPIKey)
+	if err != nil {
+		return nil, err
+	}
 	resp, err := s.experimentClient.CreateGoal(ctx, &experimentproto.CreateGoalRequest{
 		EnvironmentId:  envAPIKey.Environment.Id,
 		Id:             req.Id,
@@ -192,7 +195,10 @@ func (s *grpcGatewayService) DeleteGoal(
 		envAPIKey.Environment.OrganizationId, envAPIKey.ProjectId, envAPIKey.ProjectUrlCode,
 		envAPIKey.Environment.Id, envAPIKey.Environment.UrlCode, methodDeleteGoal, "").Inc()
 
-	ctx = s.relayContext(ctx, envAPIKey)
+	ctx, err = s.relayContext(ctx, envAPIKey)
+	if err != nil {
+		return nil, err
+	}
 	_, err = s.experimentClient.DeleteGoal(ctx, &experimentproto.DeleteGoalRequest{
 		EnvironmentId: envAPIKey.Environment.Id,
 		Id:            req.Id,
@@ -228,7 +234,10 @@ func (s *grpcGatewayService) UpdateGoal(
 		envAPIKey.Environment.OrganizationId, envAPIKey.ProjectId, envAPIKey.ProjectUrlCode,
 		envAPIKey.Environment.Id, envAPIKey.Environment.UrlCode, methodUpdateGoal, "").Inc()
 
-	ctx = s.relayContext(ctx, envAPIKey)
+	ctx, err = s.relayContext(ctx, envAPIKey)
+	if err != nil {
+		return nil, err
+	}
 	_, err = s.experimentClient.UpdateGoal(ctx, &experimentproto.UpdateGoalRequest{
 		EnvironmentId: envAPIKey.Environment.Id,
 		Id:            req.Id,

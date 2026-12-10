@@ -29,7 +29,6 @@ import (
 	"go.uber.org/zap/zaptest/observer"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
-	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
 
@@ -58,23 +57,26 @@ func canceledCtx(ctx context.Context) context.Context {
 	return ctx
 }
 
-// serviceCtx is a context after the auth interceptor verified a service
-// token, with the metadata the public API gateway relays when maintainer is
-// set.
-func serviceCtx(maintainer string) context.Context {
-	ctx := context.WithValue(context.Background(), rpc.AccessTokenKey, &token.AccessToken{
+// serviceCtx is a context after the auth interceptor verified a service token.
+func serviceCtx() context.Context {
+	return context.WithValue(context.Background(), rpc.AccessTokenKey, &token.AccessToken{
 		Email:          "service@example.com",
 		IsServiceToken: true,
 		IsSystemAdmin:  true,
 	})
-	if maintainer == "" {
-		return ctx
-	}
-	return metadata.NewIncomingContext(ctx, metadata.Pairs(
-		APIKeyTokenMDKey, rawAPIKey,
-		APIKeyMaintainerMDKey, maintainer,
-		APIKeyNameMDKey, "key",
-	))
+}
+
+// delegatedCtx is a context after the auth interceptor verified the delegated
+// token of a write key maintained by maintainer.
+func delegatedCtx(maintainer string) context.Context {
+	return context.WithValue(context.Background(), rpc.AccessTokenKey, &token.DelegatedToken{
+		Claims:         token.Claims{Email: maintainer, TokenUse: token.TokenUseDelegated},
+		APIKeyName:     "key",
+		APIKeyToken:    "0123....cdef",
+		APIKeyRole:     "PUBLIC_API_WRITE",
+		EnvironmentID:  "env-1",
+		OrganizationID: "org-1",
+	})
 }
 
 type loggedEntry struct {
@@ -175,12 +177,12 @@ func TestUnaryInterceptor(t *testing.T) {
 			expectedCode: codes.Unauthenticated,
 		},
 		{
-			desc: "enforce: service", mode: Enforce, method: getFeature, ctx: serviceCtx(""), req: req,
+			desc: "enforce: service", mode: Enforce, method: getFeature, ctx: serviceCtx(), req: req,
 			expectedHandled: true, expectedEditor: &eventproto.Editor{Email: "service@example.com", IsAdmin: true},
 		},
 		{
-			desc: "enforce: relayed as the maintainer", mode: Enforce, method: getFeature,
-			ctx: serviceCtx("member@example.com"), req: req, expectedCode: codes.PermissionDenied,
+			desc: "enforce: delegated token is judged as the maintainer", mode: Enforce, method: getFeature,
+			ctx: delegatedCtx("member@example.com"), req: req, expectedCode: codes.PermissionDenied,
 		},
 		{
 			desc: "enforce: not a proto message", mode: Enforce, method: getFeature, ctx: userCtx("viewer@example.com"),
@@ -304,7 +306,7 @@ func TestInterceptorRecoversFromPanic(t *testing.T) {
 				handled = true
 				return "response", nil
 			}
-			_, err := interceptor.Unary()(serviceCtx(""), req, &grpc.UnaryServerInfo{FullMethod: updateAccount}, handler)
+			_, err := interceptor.Unary()(serviceCtx(), req, &grpc.UnaryServerInfo{FullMethod: updateAccount}, handler)
 			interceptor.pending.Wait()
 			assert.Equal(t, p.expectedCode, status.Code(err))
 			assert.Equal(t, p.expectedHandled, handled)
@@ -519,7 +521,7 @@ func TestCallerFromContext(t *testing.T) {
 	}{
 		{desc: "no token", ctx: context.Background()},
 		{desc: "user", ctx: userCtx("viewer@example.com"), expected: user("viewer@example.com")},
-		{desc: "service", ctx: serviceCtx(""), expected: Caller{Email: "service@example.com", Service: LegacyService}},
+		{desc: "service", ctx: serviceCtx(), expected: Caller{Email: "service@example.com", Service: LegacyService}},
 		{
 			desc: "service token in its own form is named by its subject",
 			ctx: context.WithValue(context.Background(), rpc.AccessTokenKey, &token.AccessToken{
@@ -539,7 +541,6 @@ func TestCallerFromContext(t *testing.T) {
 			}),
 			expected: user("service@example.com"),
 		},
-		{desc: "relayed", ctx: serviceCtx("viewer@example.com"), expected: relayed("viewer@example.com")},
 		{
 			desc: "delegated token names the maintainer and the key",
 			ctx: context.WithValue(context.Background(), rpc.AccessTokenKey, &token.DelegatedToken{

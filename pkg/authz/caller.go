@@ -15,21 +15,9 @@
 package authz
 
 import (
-	"context"
-
-	"google.golang.org/grpc/metadata"
-
-	accdomain "github.com/bucketeer-io/bucketeer/v2/pkg/account/domain"
 	"github.com/bucketeer-io/bucketeer/v2/pkg/token"
 	accountproto "github.com/bucketeer-io/bucketeer/v2/proto/account"
 	eventproto "github.com/bucketeer-io/bucketeer/v2/proto/event/domain"
-)
-
-// Metadata keys the public API gateway sets on the requests it relays.
-const (
-	APIKeyTokenMDKey      = "apikey-token"
-	APIKeyMaintainerMDKey = "apikey-maintainer"
-	APIKeyNameMDKey       = "apikey-name"
 )
 
 // Service names a token may carry.
@@ -67,23 +55,9 @@ func (c Caller) keyed() bool {
 	return c.PublicAPI != nil || c.Key != nil
 }
 
-// Relayed returns the API key's maintainer as the caller when the public API
-// gateway relayed the request. Only the gateway relays, so the metadata is
-// read from the api service and from the legacy token that has no name.
-func (c Caller) Relayed(ctx context.Context) Caller {
-	if c.Service != APIService && c.Service != LegacyService {
-		return c
-	}
-	publicAPI := apiKeyEditorFromContext(ctx)
-	if publicAPI == nil {
-		return c
-	}
-	return Caller{Email: publicAPI.Maintainer, PublicAPI: publicAPI}
-}
-
 // DelegatedCaller is the maintainer a delegated token names, with the API key
-// attached. The relay metadata is not read: the token carries the key and its
-// scope, signed (RFC 0050 step 8). An unknown role passes no row.
+// attached. The token carries the key and its scope, signed (RFC 0050 step 8).
+// An unknown role passes no row.
 func DelegatedCaller(t *token.DelegatedToken) Caller {
 	role, _ := KeyRoleOf(accountproto.APIKey_Role(accountproto.APIKey_Role_value[t.APIKeyRole]))
 	return Caller{
@@ -99,26 +73,4 @@ func DelegatedCaller(t *token.DelegatedToken) Caller {
 			OrganizationID: t.OrganizationID,
 		},
 	}
-}
-
-func apiKeyEditorFromContext(ctx context.Context) *eventproto.Editor_PublicAPIEditor {
-	md, ok := metadata.FromIncomingContext(ctx)
-	if !ok {
-		return nil
-	}
-	apiKeyToken := md.Get(APIKeyTokenMDKey)
-	if len(apiKeyToken) == 0 {
-		return nil
-	}
-	editor := &eventproto.Editor_PublicAPIEditor{
-		// Only the obfuscated key may reach the domain events and the audit log.
-		Token: accdomain.ObfuscateAPIKey(apiKeyToken[0]),
-	}
-	if v := md.Get(APIKeyMaintainerMDKey); len(v) > 0 {
-		editor.Maintainer = v[0]
-	}
-	if v := md.Get(APIKeyNameMDKey); len(v) > 0 {
-		editor.Name = v[0]
-	}
-	return editor
 }
