@@ -28,6 +28,7 @@ import (
 	v2as "github.com/bucketeer-io/bucketeer/v2/pkg/account/storage/v2"
 	"github.com/bucketeer-io/bucketeer/v2/pkg/api/api"
 	domainauditlog "github.com/bucketeer-io/bucketeer/v2/pkg/auditlog/domain"
+	"github.com/bucketeer-io/bucketeer/v2/pkg/authz"
 	domainevent "github.com/bucketeer-io/bucketeer/v2/pkg/domainevent/domain"
 	"github.com/bucketeer-io/bucketeer/v2/pkg/log"
 	"github.com/bucketeer-io/bucketeer/v2/pkg/storage"
@@ -43,15 +44,8 @@ func (s *AccountService) CreateAccountV2(
 	ctx context.Context,
 	req *accountproto.CreateAccountV2Request,
 ) (*accountproto.CreateAccountV2Response, error) {
-	editor, err := s.checkOrganizationRole(
-		ctx,
-		accountproto.AccountV2_Role_Organization_ADMIN,
-		req.OrganizationId,
-	)
-	if err != nil {
-		return nil, err
-	}
-	err = validateCreateAccountV2Request(req)
+	editor := authz.EditorFrom(ctx)
+	err := validateCreateAccountV2Request(req)
 	if err != nil {
 		s.logger.Error(
 			"Failed to create account",
@@ -243,34 +237,8 @@ func (s *AccountService) UpdateAccountV2(
 	ctx context.Context,
 	req *accountproto.UpdateAccountV2Request,
 ) (*accountproto.UpdateAccountV2Response, error) {
-	editor, err := s.checkOrganizationRole(
-		ctx,
-		accountproto.AccountV2_Role_Organization_ADMIN,
-		req.OrganizationId,
-	)
-	// selfServiceUpdate is true when the caller is not an organization admin and is
-	// only permitted to edit their own account. Such callers may change profile
-	// fields but must never change privilege fields (organization role, environment
-	// roles, disabled state); otherwise any member could promote themselves to
-	// owner.
-	selfServiceUpdate := false
-	if err != nil {
-		// If not admin, check if user is updating their own account
-		editor, err = s.checkOrganizationRole(
-			ctx,
-			accountproto.AccountV2_Role_Organization_MEMBER,
-			req.OrganizationId,
-		)
-		if err != nil {
-			return nil, err
-		}
-		if editor.Email != req.Email {
-			return nil, statusPermissionDenied.Err()
-		}
-		selfServiceUpdate = true
-	}
-
-	err = validateUpdateAccountV2Request(req)
+	editor := authz.EditorFrom(ctx)
+	err := validateUpdateAccountV2Request(req)
 	if err != nil {
 		return nil, err
 	}
@@ -279,6 +247,13 @@ func (s *AccountService) UpdateAccountV2(
 	if err != nil {
 		return nil, err
 	}
+	// selfServiceUpdate is true when the caller is not an organization admin and is
+	// only permitted to edit their own account. Such callers may change profile
+	// fields but must never change privilege fields (organization role, environment
+	// roles, disabled state); otherwise any member could promote themselves to
+	// owner. A system admin updating their own account has the authority of that
+	// account, as the request is admitted as a self-update.
+	selfServiceUpdate := !canReadAllAccounts(editor) || systemAdminSelfUpdate(editor, existing)
 	organizationRole := req.OrganizationRole
 	environmentRoles := req.EnvironmentRoles
 	disabled := req.Disabled
@@ -407,14 +382,7 @@ func (s *AccountService) EnableAccountV2(
 	ctx context.Context,
 	req *accountproto.EnableAccountV2Request,
 ) (*accountproto.EnableAccountV2Response, error) {
-	editor, err := s.checkOrganizationRole(
-		ctx,
-		accountproto.AccountV2_Role_Organization_ADMIN,
-		req.OrganizationId,
-	)
-	if err != nil {
-		return nil, err
-	}
+	editor := authz.EditorFrom(ctx)
 	if err := validateEnableAccountV2Request(req); err != nil {
 		s.logger.Error(
 			"Failed to enable account",
@@ -466,14 +434,7 @@ func (s *AccountService) DisableAccountV2(
 	ctx context.Context,
 	req *accountproto.DisableAccountV2Request,
 ) (*accountproto.DisableAccountV2Response, error) {
-	editor, err := s.checkOrganizationRole(
-		ctx,
-		accountproto.AccountV2_Role_Organization_ADMIN,
-		req.OrganizationId,
-	)
-	if err != nil {
-		return nil, err
-	}
+	editor := authz.EditorFrom(ctx)
 	if err := validateDisableAccountV2Request(req); err != nil {
 		s.logger.Error(
 			"Failed to disable account",
@@ -670,14 +631,7 @@ func (s *AccountService) DeleteAccountV2(
 	ctx context.Context,
 	req *accountproto.DeleteAccountV2Request,
 ) (*accountproto.DeleteAccountV2Response, error) {
-	editor, err := s.checkOrganizationRole(
-		ctx,
-		accountproto.AccountV2_Role_Organization_ADMIN,
-		req.OrganizationId,
-	)
-	if err != nil {
-		return nil, err
-	}
+	editor := authz.EditorFrom(ctx)
 	if err := validateDeleteAccountV2Request(req); err != nil {
 		s.logger.Error(
 			"Failed to delete account",
@@ -761,14 +715,7 @@ func (s *AccountService) GetAccountV2(
 	ctx context.Context,
 	req *accountproto.GetAccountV2Request,
 ) (*accountproto.GetAccountV2Response, error) {
-	editor, err := s.checkOrganizationRole(
-		ctx,
-		accountproto.AccountV2_Role_Organization_MEMBER,
-		req.OrganizationId,
-	)
-	if err != nil {
-		return nil, err
-	}
+	editor := authz.EditorFrom(ctx)
 	if err := validateGetAccountV2Request(req); err != nil {
 		s.logger.Error(
 			"Failed to get account",
@@ -819,14 +766,7 @@ func (s *AccountService) GetAccountV2ByEnvironmentID(
 	ctx context.Context,
 	req *accountproto.GetAccountV2ByEnvironmentIDRequest,
 ) (*accountproto.GetAccountV2ByEnvironmentIDResponse, error) {
-	editor, err := s.checkOrganizationRoleByEnvironmentID(
-		ctx,
-		accountproto.AccountV2_Role_Organization_MEMBER,
-		req.EnvironmentId,
-	)
-	if err != nil {
-		return nil, err
-	}
+	editor := authz.EditorFrom(ctx)
 	if err := validateGetAccountV2ByEnvironmentIDRequest(req); err != nil {
 		s.logger.Error(
 			"Failed to get account by environment id",
@@ -974,18 +914,12 @@ func (s *AccountService) ListAccountsV2(
 	ctx context.Context,
 	req *accountproto.ListAccountsV2Request,
 ) (*accountproto.ListAccountsV2Response, error) {
-	editor, err := s.checkOrganizationRole(
-		ctx,
-		accountproto.AccountV2_Role_Organization_MEMBER,
-		req.OrganizationId,
-	)
-	if err != nil {
-		return nil, err
-	}
+	editor := authz.EditorFrom(ctx)
 
 	// Users with member role can only view accounts in the environments they have access to
 	requestEnvironmentRoles := make([]*accountproto.AccountV2_EnvironmentRole, 0)
 	if editor.OrganizationRole == accountproto.AccountV2_Role_Organization_MEMBER {
+		var err error
 		requestEnvironmentRoles, err = s.constructEnvironmentRoles(req, editor)
 		if err != nil {
 			return nil, err
@@ -1200,6 +1134,12 @@ func (s *AccountService) checkNotOrganizationOwner(
 		)...,
 	)
 	return statusPermissionDenied.Err()
+}
+
+func systemAdminSelfUpdate(editor *eventproto.Editor, existing *domain.AccountV2) bool {
+	return editor.IsAdmin &&
+		strings.EqualFold(editor.Email, existing.Email) &&
+		(existing.Disabled || existing.OrganizationRole < accountproto.AccountV2_Role_Organization_ADMIN)
 }
 
 func selfServicePrivilegeChangeAttempted(

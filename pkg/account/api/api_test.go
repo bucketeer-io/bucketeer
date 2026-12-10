@@ -26,6 +26,7 @@ import (
 
 	storagemock "github.com/bucketeer-io/bucketeer/v2/pkg/account/storage/v2/mock"
 	auditlogstoragemock "github.com/bucketeer-io/bucketeer/v2/pkg/auditlog/storage/v2/mock"
+	"github.com/bucketeer-io/bucketeer/v2/pkg/authz"
 	ecmock "github.com/bucketeer-io/bucketeer/v2/pkg/environment/client/mock"
 	"github.com/bucketeer-io/bucketeer/v2/pkg/log"
 	publishermock "github.com/bucketeer-io/bucketeer/v2/pkg/pubsub/publisher/mock"
@@ -34,6 +35,8 @@ import (
 	dbmock "github.com/bucketeer-io/bucketeer/v2/pkg/storage/v2/database/mock"
 	teamstoragemock "github.com/bucketeer-io/bucketeer/v2/pkg/team/storage/mock"
 	"github.com/bucketeer-io/bucketeer/v2/pkg/token"
+	accountproto "github.com/bucketeer-io/bucketeer/v2/proto/account"
+	eventproto "github.com/bucketeer-io/bucketeer/v2/proto/event/domain"
 )
 
 func TestWithLogger(t *testing.T) {
@@ -64,6 +67,23 @@ func createAccountService(t *testing.T, mockController *gomock.Controller, db st
 		publisher:         publishermock.NewMockPublisher(mockController),
 		logger:            logger.Named("api"),
 	}
+}
+
+// createContextWithEditor is a context after the authz interceptor allowed the request.
+func createContextWithEditor(t *testing.T, editor *eventproto.Editor) context.Context {
+	t.Helper()
+	return authz.WithEditor(context.TODO(), editor)
+}
+
+// createContextWithDefaultEditor is the context of an organization admin,
+// or of a system admin who is one, as the authz interceptor leaves it.
+func createContextWithDefaultEditor(t *testing.T, isSystemAdmin bool) context.Context {
+	t.Helper()
+	return createContextWithEditor(t, &eventproto.Editor{
+		Email:            "bucketeer@example.com",
+		IsAdmin:          isSystemAdmin,
+		OrganizationRole: accountproto.AccountV2_Role_Organization_ADMIN,
+	})
 }
 
 func createContextWithDefaultToken(t *testing.T, isSystemAdmin bool) context.Context {

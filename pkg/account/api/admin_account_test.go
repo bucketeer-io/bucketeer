@@ -1041,7 +1041,7 @@ func TestGetMyOrganizationsByEmailMySQL(t *testing.T) {
 	mockController := gomock.NewController(t)
 	defer mockController.Finish()
 
-	ctx := createContextWithDefaultToken(t, true)
+	ctx := createContextWithDefaultEditor(t, true)
 	ctx = metadata.NewIncomingContext(ctx, metadata.MD{
 		"accept-language": []string{"ja"},
 	})
