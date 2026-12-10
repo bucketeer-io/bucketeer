@@ -38,8 +38,10 @@ import (
 	accstorage "github.com/bucketeer-io/bucketeer/v2/pkg/account/storage/v2"
 	accountstoragemock "github.com/bucketeer-io/bucketeer/v2/pkg/account/storage/v2/mock"
 	auditlogclientmock "github.com/bucketeer-io/bucketeer/v2/pkg/auditlog/client/mock"
+	authclientmock "github.com/bucketeer-io/bucketeer/v2/pkg/auth/client/mock"
 	autoopsclientmock "github.com/bucketeer-io/bucketeer/v2/pkg/autoops/client/mock"
 	"github.com/bucketeer-io/bucketeer/v2/pkg/cache"
+	cachev3 "github.com/bucketeer-io/bucketeer/v2/pkg/cache/v3"
 	cachev3mock "github.com/bucketeer-io/bucketeer/v2/pkg/cache/v3/mock"
 	coderefclientmock "github.com/bucketeer-io/bucketeer/v2/pkg/coderef/client/mock"
 	environmentclientmock "github.com/bucketeer-io/bucketeer/v2/pkg/environment/client/mock"
@@ -56,6 +58,7 @@ import (
 	teamclientmock "github.com/bucketeer-io/bucketeer/v2/pkg/team/client/mock"
 	"github.com/bucketeer-io/bucketeer/v2/pkg/uuid"
 	accountproto "github.com/bucketeer-io/bucketeer/v2/proto/account"
+	authproto "github.com/bucketeer-io/bucketeer/v2/proto/auth"
 	environmentproto "github.com/bucketeer-io/bucketeer/v2/proto/environment"
 	eventproto "github.com/bucketeer-io/bucketeer/v2/proto/event/client"
 	"github.com/bucketeer-io/bucketeer/v2/proto/feature"
@@ -107,7 +110,7 @@ func TestWithLogger(t *testing.T) {
 
 func TestNewGrpcGatewayService(t *testing.T) {
 	t.Parallel()
-	g := NewGrpcGatewayService(context.Background(), nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil)
+	g := NewGrpcGatewayService(context.Background(), nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil)
 	assert.IsType(t, &grpcGatewayService{}, g)
 }
 
@@ -4549,6 +4552,11 @@ func newGrpcGatewayServiceWithMock(t *testing.T, mockController *gomock.Controll
 	redisFeaturesCache.EXPECT().Get(gomock.Any()).Return(nil, cache.ErrNotFound).AnyTimes()
 	redisSegmentUsersCache := cachev3mock.NewMockSegmentUsersCache(mockController)
 	redisSegmentUsersCache.EXPECT().Get(gomock.Any(), gomock.Any()).Return(nil, cache.ErrNotFound).AnyTimes()
+	authClient := authclientmock.NewMockClient(mockController)
+	authClient.EXPECT().ExchangeAPIKey(gomock.Any(), gomock.Any()).Return(&authproto.ExchangeAPIKeyResponse{
+		DelegatedToken: "delegated-token",
+		ExpiresAt:      time.Now().Add(5 * time.Minute).Unix(),
+	}, nil).AnyTimes()
 	return &grpcGatewayService{
 		featureClient:               featureclientmock.NewMockClient(mockController),
 		accountClient:               accountclientmock.NewMockClient(mockController),
@@ -4564,6 +4572,7 @@ func newGrpcGatewayServiceWithMock(t *testing.T, mockController *gomock.Controll
 		experimentClient:            experimentclientmock.NewMockClient(mockController),
 		eventCounterClient:          eventcounterclientmock.NewMockClient(mockController),
 		environmentClient:           environmentclientmock.NewMockClient(mockController),
+		authClient:                  authClient,
 		evaluationPublisher:         publishermock.NewMockPublisher(mockController),
 		featuresCache:               cachev3mock.NewMockFeaturesCache(mockController),
 		featuresRedisCache:          redisFeaturesCache,
@@ -4571,6 +4580,7 @@ func newGrpcGatewayServiceWithMock(t *testing.T, mockController *gomock.Controll
 		segmentUsersRedisCache:      redisSegmentUsersCache,
 		environmentAPIKeyCache:      cachev3mock.NewMockEnvironmentAPIKeyCache(mockController),
 		environmentAPIKeyRedisCache: redisAPIKeyCache,
+		delegatedTokenCache:         cachev3.NewInMemoryCache(),
 		apiKeyLastUsedInfoCacher:    sync.Map{},
 		opts:                        &defaultOptions,
 		logger:                      logger,

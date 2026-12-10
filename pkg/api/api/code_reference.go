@@ -19,7 +19,6 @@ import (
 
 	"go.uber.org/zap"
 	"google.golang.org/grpc/codes"
-	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 
 	"github.com/bucketeer-io/bucketeer/v2/pkg/log"
@@ -141,8 +140,7 @@ func (s *grpcGatewayService) CreateCodeReference(
 		envAPIKey.Environment.OrganizationId, envAPIKey.ProjectId, envAPIKey.ProjectUrlCode,
 		envAPIKey.Environment.Id, envAPIKey.Environment.UrlCode, methodCreateCodeReference, "").Inc()
 
-	headerMetaData := publicAPIEditorMetadata(envAPIKey)
-	ctx = metadata.NewOutgoingContext(ctx, headerMetaData)
+	ctx = s.relayContext(ctx, envAPIKey)
 
 	resp, err := s.codeRefClient.CreateCodeReference(ctx, &coderefproto.CreateCodeReferenceRequest{
 		FeatureId:        req.FeatureId,
@@ -193,8 +191,7 @@ func (s *grpcGatewayService) UpdateCodeReference(
 		envAPIKey.Environment.OrganizationId, envAPIKey.ProjectId, envAPIKey.ProjectUrlCode,
 		envAPIKey.Environment.Id, envAPIKey.Environment.UrlCode, methodUpdateCodeReference, "").Inc()
 
-	headerMetaData := publicAPIEditorMetadata(envAPIKey)
-	ctx = metadata.NewOutgoingContext(ctx, headerMetaData)
+	ctx = s.relayContext(ctx, envAPIKey)
 
 	resp, err := s.codeRefClient.UpdateCodeReference(ctx, &coderefproto.UpdateCodeReferenceRequest{
 		Id:               req.Id,
@@ -251,8 +248,7 @@ func (s *grpcGatewayService) DeleteCodeReference(
 		envAPIKey.Environment.OrganizationId, envAPIKey.ProjectId, envAPIKey.ProjectUrlCode,
 		envAPIKey.Environment.Id, envAPIKey.Environment.UrlCode, methodDeleteCodeReference, "").Inc()
 
-	headerMetaData := publicAPIEditorMetadata(envAPIKey)
-	ctx = metadata.NewOutgoingContext(ctx, headerMetaData)
+	ctx = s.relayContext(ctx, envAPIKey)
 
 	_, err = s.codeRefClient.DeleteCodeReference(ctx, &coderefproto.DeleteCodeReferenceRequest{
 		Id:            req.Id,

@@ -18,7 +18,6 @@ import (
 	"context"
 
 	"go.uber.org/zap"
-	"google.golang.org/grpc/metadata"
 
 	"github.com/bucketeer-io/bucketeer/v2/pkg/log"
 	accountproto "github.com/bucketeer-io/bucketeer/v2/proto/account"
@@ -48,8 +47,7 @@ func (s *grpcGatewayService) CreateProgressiveRollout(
 		envAPIKey.Environment.OrganizationId, envAPIKey.ProjectId, envAPIKey.ProjectUrlCode,
 		envAPIKey.Environment.Id, envAPIKey.Environment.UrlCode, methodCreateProgressiveRollout, "").Inc()
 
-	headerMetaData := publicAPIEditorMetadata(envAPIKey)
-	ctx = metadata.NewOutgoingContext(ctx, headerMetaData)
+	ctx = s.relayContext(ctx, envAPIKey)
 	resp, err := s.autoOpsClient.CreateProgressiveRollout(
 		ctx,
 		&autoops.CreateProgressiveRolloutRequest{
@@ -155,8 +153,7 @@ func (s *grpcGatewayService) StopProgressiveRollout(
 		envAPIKey.Environment.OrganizationId, envAPIKey.ProjectId, envAPIKey.ProjectUrlCode,
 		envAPIKey.Environment.Id, envAPIKey.Environment.UrlCode, methodStopProgressiveRollout, "").Inc()
 
-	headerMetaData := publicAPIEditorMetadata(envAPIKey)
-	ctx = metadata.NewOutgoingContext(ctx, headerMetaData)
+	ctx = s.relayContext(ctx, envAPIKey)
 	_, err = s.autoOpsClient.StopProgressiveRollout(
 		ctx,
 		&autoops.StopProgressiveRolloutRequest{
@@ -199,8 +196,7 @@ func (s *grpcGatewayService) DeleteProgressiveRollout(
 		envAPIKey.Environment.OrganizationId, envAPIKey.ProjectId, envAPIKey.ProjectUrlCode,
 		envAPIKey.Environment.Id, envAPIKey.Environment.UrlCode, methodDeleteProgressiveRollout, "").Inc()
 
-	headerMetaData := publicAPIEditorMetadata(envAPIKey)
-	ctx = metadata.NewOutgoingContext(ctx, headerMetaData)
+	ctx = s.relayContext(ctx, envAPIKey)
 	_, err = s.autoOpsClient.DeleteProgressiveRollout(
 		ctx,
 		&autoops.DeleteProgressiveRolloutRequest{
@@ -296,8 +292,7 @@ func (s *grpcGatewayService) ExecuteProgressiveRollout(
 		envAPIKey.Environment.OrganizationId, envAPIKey.ProjectId, envAPIKey.ProjectUrlCode,
 		envAPIKey.Environment.Id, envAPIKey.Environment.UrlCode, methodExecuteProgressiveRollout, "").Inc()
 
-	headerMetaData := publicAPIEditorMetadata(envAPIKey)
-	ctx = metadata.NewOutgoingContext(ctx, headerMetaData)
+	ctx = s.relayContext(ctx, envAPIKey)
 	resp, err := s.autoOpsClient.ExecuteProgressiveRollout(
 		ctx,
 		&autoops.ExecuteProgressiveRolloutRequest{

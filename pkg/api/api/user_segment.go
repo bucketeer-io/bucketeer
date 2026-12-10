@@ -18,7 +18,6 @@ import (
 	"context"
 
 	"go.uber.org/zap"
-	"google.golang.org/grpc/metadata"
 
 	"github.com/bucketeer-io/bucketeer/v2/pkg/log"
 	accountproto "github.com/bucketeer-io/bucketeer/v2/proto/account"
@@ -48,8 +47,7 @@ func (s *grpcGatewayService) CreateSegment(
 		envAPIKey.Environment.OrganizationId, envAPIKey.ProjectId, envAPIKey.ProjectUrlCode,
 		envAPIKey.Environment.Id, envAPIKey.Environment.UrlCode, methodCreateSegment, "").Inc()
 
-	headerMetaData := publicAPIEditorMetadata(envAPIKey)
-	ctx = metadata.NewOutgoingContext(ctx, headerMetaData)
+	ctx = s.relayContext(ctx, envAPIKey)
 	res, err := s.featureClient.CreateSegment(ctx, &featureproto.CreateSegmentRequest{
 		EnvironmentId: envAPIKey.Environment.Id,
 		Name:          req.Name,
@@ -194,8 +192,7 @@ func (s *grpcGatewayService) DeleteSegment(
 		envAPIKey.Environment.OrganizationId, envAPIKey.ProjectId, envAPIKey.ProjectUrlCode,
 		envAPIKey.Environment.Id, envAPIKey.Environment.UrlCode, methodDeleteSegment, "").Inc()
 
-	headerMetaData := publicAPIEditorMetadata(envAPIKey)
-	ctx = metadata.NewOutgoingContext(ctx, headerMetaData)
+	ctx = s.relayContext(ctx, envAPIKey)
 	_, err = s.featureClient.DeleteSegment(
 		ctx,
 		&featureproto.DeleteSegmentRequest{
@@ -231,8 +228,7 @@ func (s *grpcGatewayService) UpdateSegment(
 		envAPIKey.Environment.OrganizationId, envAPIKey.ProjectId, envAPIKey.ProjectUrlCode,
 		envAPIKey.Environment.Id, envAPIKey.Environment.UrlCode, methodUpdateSegment, "").Inc()
 
-	headerMetaData := publicAPIEditorMetadata(envAPIKey)
-	ctx = metadata.NewOutgoingContext(ctx, headerMetaData)
+	ctx = s.relayContext(ctx, envAPIKey)
 	res, err := s.featureClient.UpdateSegment(
 		ctx,
 		&featureproto.UpdateSegmentRequest{
@@ -280,8 +276,7 @@ func (s *grpcGatewayService) BulkUploadSegmentUsers(
 		envAPIKey.Environment.OrganizationId, envAPIKey.ProjectId, envAPIKey.ProjectUrlCode,
 		envAPIKey.Environment.Id, envAPIKey.Environment.UrlCode, methodBulkUploadSegmentUsers, "").Inc()
 
-	headerMetaData := publicAPIEditorMetadata(envAPIKey)
-	ctx = metadata.NewOutgoingContext(ctx, headerMetaData)
+	ctx = s.relayContext(ctx, envAPIKey)
 	_, err = s.featureClient.BulkUploadSegmentUsers(
 		ctx,
 		&featureproto.BulkUploadSegmentUsersRequest{

@@ -16,6 +16,7 @@ import (
 	cachev3mock "github.com/bucketeer-io/bucketeer/v2/pkg/cache/v3/mock"
 	environmentclientmock "github.com/bucketeer-io/bucketeer/v2/pkg/environment/client/mock"
 	"github.com/bucketeer-io/bucketeer/v2/pkg/role"
+	"github.com/bucketeer-io/bucketeer/v2/pkg/rpc/client"
 	accountproto "github.com/bucketeer-io/bucketeer/v2/proto/account"
 	environmentproto "github.com/bucketeer-io/bucketeer/v2/proto/environment"
 	gwproto "github.com/bucketeer-io/bucketeer/v2/proto/gateway"
@@ -710,7 +711,7 @@ func TestGrpcGetMeOrganizationScope(t *testing.T) {
 			account := &accountproto.ConsoleAccount{Email: "member@example.com", Name: "member"}
 			if tc.wantErr == nil {
 				gs.accountClient.(*accountclientmock.MockClient).EXPECT().GetMe(
-					accountReadMetadataMatcher(), &accountproto.GetMeRequest{OrganizationId: "org-a"},
+					delegatedTokenMatcher(), &accountproto.GetMeRequest{OrganizationId: "org-a"},
 				).Return(&accountproto.GetMeResponse{Account: account}, nil)
 			}
 			res, err := gs.GetMe(ctx, &gwproto.GetMeRequest{OrganizationId: tc.organizationID})
@@ -876,7 +877,7 @@ func TestGrpcAccountReadsOrganizationScope(t *testing.T) {
 				client := gs.accountClient.(*accountclientmock.MockClient)
 				if method == "get" {
 					if tc.wantErr == nil {
-						client.EXPECT().GetAccountV2(accountReadMetadataMatcher(), &accountproto.GetAccountV2Request{
+						client.EXPECT().GetAccountV2(delegatedTokenMatcher(), &accountproto.GetAccountV2Request{
 							Email: account.Email, OrganizationId: "org-a",
 						}).Return(&accountproto.GetAccountV2Response{Account: account}, nil)
 					}
@@ -891,7 +892,7 @@ func TestGrpcAccountReadsOrganizationScope(t *testing.T) {
 					require.Equal(t, account, res.Account)
 				} else {
 					if tc.wantErr == nil {
-						client.EXPECT().ListAccountsV2(accountReadMetadataMatcher(), &accountproto.ListAccountsV2Request{
+						client.EXPECT().ListAccountsV2(delegatedTokenMatcher(), &accountproto.ListAccountsV2Request{
 							OrganizationId: "org-a", PageSize: 10,
 						}).Return(&accountproto.ListAccountsV2Response{
 							Accounts: []*accountproto.AccountV2{account}, Cursor: "1", TotalCount: 1,
@@ -963,7 +964,7 @@ func TestGrpcGetAccountV2ByEnvironmentIDOrganizationScope(t *testing.T) {
 			account := &accountproto.AccountV2{Email: "member@example.com", OrganizationId: "org-a"}
 			if tc.wantErr == nil {
 				gs.accountClient.(*accountclientmock.MockClient).EXPECT().GetAccountV2ByEnvironmentID(
-					accountReadMetadataMatcher(), &accountproto.GetAccountV2ByEnvironmentIDRequest{
+					delegatedTokenMatcher(), &accountproto.GetAccountV2ByEnvironmentIDRequest{
 						Email: account.Email, EnvironmentId: tc.environmentID,
 					},
 				).Return(&accountproto.GetAccountV2ByEnvironmentIDResponse{Account: account}, nil)
@@ -1004,7 +1005,7 @@ func TestGrpcAccountWritesOrganizationScope(t *testing.T) {
 				switch method {
 				case "create":
 					if tc.wantErr == nil {
-						client.EXPECT().CreateAccountV2(accountAdminMetadataMatcher(), &accountproto.CreateAccountV2Request{
+						client.EXPECT().CreateAccountV2(delegatedTokenMatcher(), &accountproto.CreateAccountV2Request{
 							Email: account.Email, OrganizationId: "org-a",
 							OrganizationRole: accountproto.AccountV2_Role_Organization_MEMBER,
 						}).Return(&accountproto.CreateAccountV2Response{Account: account}, nil)
@@ -1021,7 +1022,7 @@ func TestGrpcAccountWritesOrganizationScope(t *testing.T) {
 					require.Equal(t, account, res.Account)
 				case "update":
 					if tc.wantErr == nil {
-						client.EXPECT().UpdateAccountV2(accountAdminMetadataMatcher(), &accountproto.UpdateAccountV2Request{
+						client.EXPECT().UpdateAccountV2(delegatedTokenMatcher(), &accountproto.UpdateAccountV2Request{
 							Email: account.Email, OrganizationId: "org-a", Name: wrapperspb.String("renamed"),
 						}).Return(&accountproto.UpdateAccountV2Response{Account: account}, nil)
 					}
@@ -1036,7 +1037,7 @@ func TestGrpcAccountWritesOrganizationScope(t *testing.T) {
 					require.Equal(t, account, res.Account)
 				case "delete":
 					if tc.wantErr == nil {
-						client.EXPECT().DeleteAccountV2(accountAdminMetadataMatcher(), &accountproto.DeleteAccountV2Request{
+						client.EXPECT().DeleteAccountV2(delegatedTokenMatcher(), &accountproto.DeleteAccountV2Request{
 							Email: account.Email, OrganizationId: "org-a",
 						}).Return(&accountproto.DeleteAccountV2Response{}, nil)
 					}
@@ -1090,10 +1091,13 @@ func newAccountGateway(
 	return gs, ctx
 }
 
-// noEditorMetadataMatcher matches a context that carries no API key editor
-// metadata, i.e. a call made with the gateway's own access.
+// noEditorMetadataMatcher matches a context that carries neither a delegated
+// token nor API key editor metadata, i.e. a call made with the gateway's own access.
 func noEditorMetadataMatcher() gomock.Matcher {
 	return gomock.Cond(func(ctx context.Context) bool {
+		if _, ok := client.TokenFromContext(ctx); ok {
+			return false
+		}
 		md, ok := metadata.FromOutgoingContext(ctx)
 		return !ok || (len(md.Get(role.APIKeyTokenMDKey)) == 0 &&
 			len(md.Get(role.APIKeyMaintainerMDKey)) == 0 &&
@@ -1101,22 +1105,16 @@ func noEditorMetadataMatcher() gomock.Matcher {
 	})
 }
 
-func accountReadMetadataMatcher() gomock.Matcher {
-	return accountMetadataMatcher("read-only-key")
-}
-
-func accountAdminMetadataMatcher() gomock.Matcher {
-	return accountMetadataMatcher("admin-key")
-}
-
-// accountMetadataMatcher matches a context carrying the verified key's editor
-// metadata for the key with the given name.
-func accountMetadataMatcher(keyName string) gomock.Matcher {
+// delegatedTokenMatcher matches a context carrying the delegated token of the
+// verified key, as newGrpcGatewayServiceWithMock issues it, and no editor
+// metadata from the caller.
+func delegatedTokenMatcher() gomock.Matcher {
 	return gomock.Cond(func(ctx context.Context) bool {
+		raw, ok := client.TokenFromContext(ctx)
+		if !ok || raw != "delegated-token" {
+			return false
+		}
 		md, ok := metadata.FromOutgoingContext(ctx)
-		return ok &&
-			len(md.Get(role.APIKeyTokenMDKey)) == 1 && md.Get(role.APIKeyTokenMDKey)[0] == "0123....cdef" &&
-			len(md.Get(role.APIKeyMaintainerMDKey)) == 1 && md.Get(role.APIKeyMaintainerMDKey)[0] == "maintainer@example.com" &&
-			len(md.Get(role.APIKeyNameMDKey)) == 1 && md.Get(role.APIKeyNameMDKey)[0] == keyName
+		return !ok || len(md.Get(role.APIKeyMaintainerMDKey)) == 0
 	})
 }

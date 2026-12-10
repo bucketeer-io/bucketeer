@@ -18,7 +18,6 @@ import (
 	"context"
 
 	"go.uber.org/zap"
-	"google.golang.org/grpc/metadata"
 
 	"github.com/bucketeer-io/bucketeer/v2/pkg/log"
 	accountproto "github.com/bucketeer-io/bucketeer/v2/proto/account"
@@ -48,8 +47,7 @@ func (s *grpcGatewayService) CreateTag(
 		envAPIKey.Environment.OrganizationId, envAPIKey.ProjectId, envAPIKey.ProjectUrlCode,
 		envAPIKey.Environment.Id, envAPIKey.Environment.UrlCode, methodCreateTag, "").Inc()
 
-	headerMetaData := publicAPIEditorMetadata(envAPIKey)
-	ctx = metadata.NewOutgoingContext(ctx, headerMetaData)
+	ctx = s.relayContext(ctx, envAPIKey)
 	res, err := s.tagClient.CreateTag(
 		ctx,
 		&tagproto.CreateTagRequest{
@@ -102,8 +100,7 @@ func (s *grpcGatewayService) DeleteTag(
 		envAPIKey.Environment.OrganizationId, envAPIKey.ProjectId, envAPIKey.ProjectUrlCode,
 		envAPIKey.Environment.Id, envAPIKey.Environment.UrlCode, methodDeleteTag, "").Inc()
 
-	headerMetaData := publicAPIEditorMetadata(envAPIKey)
-	ctx = metadata.NewOutgoingContext(ctx, headerMetaData)
+	ctx = s.relayContext(ctx, envAPIKey)
 	_, err = s.tagClient.DeleteTag(
 		ctx,
 		&tagproto.DeleteTagRequest{
@@ -152,7 +149,7 @@ func (s *grpcGatewayService) ListTags(
 	}
 	// Act as the key's maintainer so the backend applies its role checks
 	// instead of the gateway's service token access.
-	ctx = metadata.NewOutgoingContext(ctx, publicAPIEditorMetadata(envAPIKey))
+	ctx = s.relayContext(ctx, envAPIKey)
 	res, err := s.tagClient.ListTags(
 		ctx,
 		&tagproto.ListTagsRequest{

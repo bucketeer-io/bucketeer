@@ -56,8 +56,7 @@ func (s *grpcGatewayService) CreateAccountV2(
 	if request.OrganizationId != "" && request.OrganizationId != envAPIKey.Environment.OrganizationId {
 		return nil, ErrNotFound
 	}
-	headerMetaData := publicAPIEditorMetadata(envAPIKey)
-	ctx = metadata.NewOutgoingContext(ctx, headerMetaData)
+	ctx = s.relayContext(ctx, envAPIKey)
 	res, err := s.accountClient.CreateAccountV2(
 		ctx,
 		&accountproto.CreateAccountV2Request{
@@ -120,8 +119,7 @@ func (s *grpcGatewayService) UpdateAccountV2(
 	if request.OrganizationId != "" && request.OrganizationId != envAPIKey.Environment.OrganizationId {
 		return nil, ErrNotFound
 	}
-	headerMetaData := publicAPIEditorMetadata(envAPIKey)
-	ctx = metadata.NewOutgoingContext(ctx, headerMetaData)
+	ctx = s.relayContext(ctx, envAPIKey)
 
 	// delete account
 	if request.Deleted != nil && request.Deleted.Value {
@@ -205,7 +203,7 @@ func (s *grpcGatewayService) GetAccountV2(
 	if request.OrganizationId != "" && request.OrganizationId != envAPIKey.Environment.OrganizationId {
 		return nil, ErrNotFound
 	}
-	ctx = metadata.NewOutgoingContext(ctx, publicAPIEditorMetadata(envAPIKey))
+	ctx = s.relayContext(ctx, envAPIKey)
 	res, err := s.accountClient.GetAccountV2(
 		ctx,
 		&accountproto.GetAccountV2Request{
@@ -279,7 +277,7 @@ func (s *grpcGatewayService) GetAccountV2ByEnvironmentID(
 			return nil, ErrNotFound
 		}
 	}
-	ctx = metadata.NewOutgoingContext(ctx, publicAPIEditorMetadata(envAPIKey))
+	ctx = s.relayContext(ctx, envAPIKey)
 	res, err := s.accountClient.GetAccountV2ByEnvironmentID(
 		ctx,
 		&accountproto.GetAccountV2ByEnvironmentIDRequest{
@@ -335,7 +333,7 @@ func (s *grpcGatewayService) GetMe(
 	if request.OrganizationId != "" && request.OrganizationId != envAPIKey.Environment.OrganizationId {
 		return nil, ErrNotFound
 	}
-	ctx = metadata.NewOutgoingContext(ctx, publicAPIEditorMetadata(envAPIKey))
+	ctx = s.relayContext(ctx, envAPIKey)
 	res, err := s.accountClient.GetMe(
 		ctx,
 		&accountproto.GetMeRequest{
@@ -387,7 +385,7 @@ func (s *grpcGatewayService) ListAccountsV2(
 	if request.OrganizationId != "" && request.OrganizationId != envAPIKey.Environment.OrganizationId {
 		return nil, ErrNotFound
 	}
-	ctx = metadata.NewOutgoingContext(ctx, publicAPIEditorMetadata(envAPIKey))
+	ctx = s.relayContext(ctx, envAPIKey)
 	res, err := s.accountClient.ListAccountsV2(
 		ctx,
 		&accountproto.ListAccountsV2Request{

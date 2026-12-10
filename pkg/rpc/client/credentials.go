@@ -27,6 +27,20 @@ type perRPCCredentials struct {
 	token string
 }
 
+type tokenKey struct{}
+
+// WithToken sends raw as the bearer token of the calls made with ctx, in
+// place of the service token given to NewPerRPCCredentials.
+func WithToken(ctx context.Context, raw string) context.Context {
+	return context.WithValue(ctx, tokenKey{}, raw)
+}
+
+// TokenFromContext returns the token given with WithToken, if any.
+func TokenFromContext(ctx context.Context) (string, bool) {
+	raw, ok := ctx.Value(tokenKey{}).(string)
+	return raw, ok && raw != ""
+}
+
 func NewPerRPCCredentials(tokenPath string) (credentials.PerRPCCredentials, error) {
 	data, err := os.ReadFile(tokenPath)
 	if err != nil {
@@ -38,8 +52,12 @@ func NewPerRPCCredentials(tokenPath string) (credentials.PerRPCCredentials, erro
 }
 
 func (c perRPCCredentials) GetRequestMetadata(ctx context.Context, uri ...string) (map[string]string, error) {
+	token := c.token
+	if raw, ok := TokenFromContext(ctx); ok {
+		token = raw
+	}
 	return map[string]string{
-		"authorization": fmt.Sprintf("bearer %s", c.token),
+		"authorization": fmt.Sprintf("bearer %s", token),
 	}, nil
 }
 
