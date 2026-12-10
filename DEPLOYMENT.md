@@ -168,6 +168,7 @@ make -C tools/dev generate-oauth
 make generate-service-token \
   ISSUER=https://your-domain.com \
   EMAIL=service@your-domain.com \
+  SERVICE=operator \
   OAUTH_KEY_PATH=tools/dev/cert/oauth-private.pem \
   SERVICE_TOKEN_PATH=tools/dev/cert/service-token
 ```

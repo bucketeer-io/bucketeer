@@ -34,13 +34,12 @@ type Verifier interface {
 }
 
 type verifier struct {
-	issuer                      string
-	audience                    string
-	algorithm                   jose.SignatureAlgorithm
-	pubKey                      *rsa.PublicKey
-	serviceTokenKeys            []*rsa.PublicKey
-	serviceTokenNotBefore       map[string]time.Time
-	legacyServiceTokenNotBefore time.Time
+	issuer                string
+	audience              string
+	algorithm             jose.SignatureAlgorithm
+	pubKey                *rsa.PublicKey
+	serviceTokenKeys      []*rsa.PublicKey
+	serviceTokenNotBefore map[string]time.Time
 }
 
 type VerifierOption func(*verifier) error
@@ -66,14 +65,6 @@ func WithServiceTokenPublicKey(keyPath string) VerifierOption {
 func WithServiceTokenNotBefore(notBefore map[string]time.Time) VerifierOption {
 	return func(v *verifier) error {
 		v.serviceTokenNotBefore = notBefore
-		return nil
-	}
-}
-
-// WithLegacyServiceTokenNotBefore rejects service tokens without a service name issued before the time.
-func WithLegacyServiceTokenNotBefore(notBefore time.Time) VerifierOption {
-	return func(v *verifier) error {
-		v.legacyServiceTokenNotBefore = notBefore
 		return nil
 	}
 }
@@ -105,7 +96,6 @@ func NewVerifier(keyPath, issuer, audience string, opts ...VerifierOption) (Veri
 func ServiceTokenVerifierOptions(
 	publicKeyPath string,
 	notBefore map[string]string,
-	legacyNotBefore string,
 ) ([]VerifierOption, error) {
 	var opts []VerifierOption
 	if publicKeyPath != "" {
@@ -121,13 +111,6 @@ func ServiceTokenVerifierOptions(
 			parsed[service] = t
 		}
 		opts = append(opts, WithServiceTokenNotBefore(parsed))
-	}
-	if legacyNotBefore != "" {
-		t, err := time.Parse(time.RFC3339, legacyNotBefore)
-		if err != nil {
-			return nil, fmt.Errorf("legacy service token not before: %w", err)
-		}
-		opts = append(opts, WithLegacyServiceTokenNotBefore(t))
 	}
 	return opts, nil
 }
@@ -145,12 +128,15 @@ func (v *verifier) VerifyAccessToken(rawAccessToken string) (*AccessToken, error
 	if err := json.Unmarshal(payload, t); err != nil {
 		return nil, fmt.Errorf("failed to unmarshal claims: %w", err)
 	}
-	// Empty token_use is a token issued before the claim existed, including
-	// the service token. It still verifies here so the process can roll
-	// forward or back without a new token. Refresh and demo verifiers do
-	// not accept that token as their own kind.
+	// Empty token_use is a token issued before the claim existed. It still
+	// verifies here so the process can roll forward or back without a new
+	// token. Refresh and demo verifiers do not accept that token as their
+	// own kind.
 	if t.TokenUse != "" && t.TokenUse != TokenUseAccess {
 		return nil, fmt.Errorf("unexpected token_use %q, expected %q", t.TokenUse, TokenUseAccess)
+	}
+	if t.IsServiceToken {
+		return nil, fmt.Errorf("legacy service token is no longer accepted")
 	}
 	if t.Issuer != v.issuer {
 		return nil, fmt.Errorf("id token issued by a different provider, expected %q got %q", v.issuer, t.Issuer)
@@ -163,9 +149,6 @@ func (v *verifier) VerifyAccessToken(rawAccessToken string) (*AccessToken, error
 	}
 	if t.Email == "" {
 		return nil, fmt.Errorf("email must be not empty")
-	}
-	if t.IsSystemAdmin && t.IsServiceToken && t.IssuedAt.Before(v.legacyServiceTokenNotBefore) {
-		return nil, fmt.Errorf("service token issued before %v", v.legacyServiceTokenNotBefore)
 	}
 	return t, nil
 }

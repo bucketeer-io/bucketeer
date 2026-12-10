@@ -64,9 +64,9 @@ func TestAuthService_SwitchOrganization_ServiceToken(t *testing.T) {
 		expectedErr error
 	}{
 		{
-			desc:        "err: legacy service token is refused",
+			desc:        "err: legacy service token does not verify as an access token",
 			accessToken: legacyServiceToken,
-			expectedErr: statusAccessDenied.Err(),
+			expectedErr: statusUnauthenticated.Err(),
 		},
 		{
 			desc:        "err: service token does not verify as an access token",
