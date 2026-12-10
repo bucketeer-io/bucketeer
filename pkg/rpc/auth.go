@@ -118,10 +118,10 @@ func FromPublicListener(marks []string) bool {
 }
 
 // ReportServiceTokenOnPublicListener logs and counts a service token that
-// arrived through the public listener, which will stop accepting it.
+// arrived through the public listener, which does not accept it.
 func ReportServiceTokenOnPublicListener(logger *zap.Logger, service, method, subject string) {
 	publicListenerServiceTokenCounter.WithLabelValues(service, method).Inc()
-	logger.Warn("Service token arrived through the public listener",
+	logger.Warn("Service token refused through the public listener",
 		zap.String("service", service),
 		zap.String("method", method),
 		zap.String("subject", subject),
@@ -170,6 +170,7 @@ func AuthUnaryServerInterceptor(verifier token.Verifier, logger *zap.Logger) grp
 			accessToken.IsServiceToken && FromPublicListener(md.Get(ListenerHeader)) {
 			service, method := splitFullMethodName(info.FullMethod)
 			ReportServiceTokenOnPublicListener(logger, service, method, accessToken.Email)
+			return nil, status.Error(codes.Unauthenticated, "service token is not accepted through the public listener")
 		}
 		ctx = context.WithValue(ctx, authConfig.key, caller)
 		return handler(ctx, req)
