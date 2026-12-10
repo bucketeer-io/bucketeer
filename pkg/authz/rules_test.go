@@ -22,6 +22,10 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.uber.org/zap"
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/reflect/protoreflect"
 	"google.golang.org/protobuf/reflect/protoregistry"
 
@@ -35,7 +39,7 @@ import (
 	_ "github.com/bucketeer-io/bucketeer/v2/proto/eventcounter"
 	_ "github.com/bucketeer-io/bucketeer/v2/proto/experiment"
 	_ "github.com/bucketeer-io/bucketeer/v2/proto/feature"
-	_ "github.com/bucketeer-io/bucketeer/v2/proto/insights"
+	insightsproto "github.com/bucketeer-io/bucketeer/v2/proto/insights"
 	_ "github.com/bucketeer-io/bucketeer/v2/proto/notification"
 	_ "github.com/bucketeer-io/bucketeer/v2/proto/push"
 	_ "github.com/bucketeer-io/bucketeer/v2/proto/subscription"
@@ -113,6 +117,73 @@ func TestWebRulesSpotChecks(t *testing.T) {
 			for i, n := range rule.needs {
 				assert.Equal(t, []ScopeKind{p.scopes[i]}, n.scope.Kinds())
 			}
+		})
+	}
+}
+
+// TestEnforcedWebRules runs the production WebRules through the interceptor
+// for the services in EnforcedWebServices: a caller without the role is
+// rejected before the handler, and one with it reaches the handler.
+func TestEnforcedWebRules(t *testing.T) {
+	t.Parallel()
+	patterns := []struct {
+		desc         string
+		method       string
+		ctx          context.Context
+		req          interface{}
+		expectedCode codes.Code
+	}{
+		{
+			desc: "insights: no token", method: "/bucketeer.insights.InsightsService/GetInsightsMonthlySummary",
+			ctx: context.Background(), req: &insightsproto.GetInsightsMonthlySummaryRequest{EnvironmentIds: []string{"env-1"}},
+			expectedCode: codes.Unauthenticated,
+		},
+		{
+			desc: "insights: a viewer reads the monthly summary", method: "/bucketeer.insights.InsightsService/GetInsightsMonthlySummary",
+			ctx: userCtx("viewer@example.com"), req: &insightsproto.GetInsightsMonthlySummaryRequest{EnvironmentIds: []string{"env-1"}},
+		},
+		{
+			desc: "insights: a caller without a role in the environment reads the monthly summary", method: "/bucketeer.insights.InsightsService/GetInsightsMonthlySummary",
+			ctx: userCtx("member@example.com"), req: &insightsproto.GetInsightsMonthlySummaryRequest{EnvironmentIds: []string{"env-1"}},
+			expectedCode: codes.PermissionDenied,
+		},
+		{
+			desc: "insights: an editor reads the latency of both environments", method: "/bucketeer.insights.InsightsService/GetInsightsLatency",
+			ctx: userCtx("editor@example.com"), req: &insightsproto.GetInsightsTimeSeriesRequest{EnvironmentIds: []string{"env-1", "env-2"}},
+		},
+		{
+			desc: "insights: a viewer reads the requests of an environment it cannot see", method: "/bucketeer.insights.InsightsService/GetInsightsRequests",
+			ctx: userCtx("viewer@example.com"), req: &insightsproto.GetInsightsTimeSeriesRequest{EnvironmentIds: []string{"env-1", "env-2"}},
+			expectedCode: codes.PermissionDenied,
+		},
+		{
+			desc: "insights: a viewer reads the evaluations", method: "/bucketeer.insights.InsightsService/GetInsightsEvaluations",
+			ctx: userCtx("viewer@example.com"), req: &insightsproto.GetInsightsTimeSeriesRequest{EnvironmentIds: []string{"env-1"}},
+		},
+		{
+			desc: "insights: a viewer reads the error rates", method: "/bucketeer.insights.InsightsService/GetInsightsErrorRates",
+			ctx: userCtx("viewer@example.com"), req: &insightsproto.GetInsightsTimeSeriesRequest{EnvironmentIds: []string{"env-1"}},
+		},
+		{
+			desc: "insights: a request without environments", method: "/bucketeer.insights.InsightsService/GetInsightsErrorRates",
+			ctx: userCtx("viewer@example.com"), req: &insightsproto.GetInsightsTimeSeriesRequest{},
+			expectedCode: codes.InvalidArgument,
+		},
+	}
+	for _, p := range patterns {
+		t.Run(p.desc, func(t *testing.T) {
+			accounts := &fakeAccounts{accounts: testAccounts(), systemAdmins: map[string]bool{"root@example.com": true}}
+			authorizer := New(WebRules, accounts, WithLookups(fakeLookups{"proj-1": "org-1"}))
+			interceptor := NewInterceptor(authorizer, EnforcedWebServices, zap.NewNop())
+			handled := false
+			handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+				handled = true
+				assert.Equal(t, CallerFromContext(ctx).Email, EditorFrom(ctx).GetEmail())
+				return nil, nil
+			}
+			_, err := interceptor.Unary()(p.ctx, p.req, &grpc.UnaryServerInfo{FullMethod: p.method}, handler)
+			assert.Equal(t, p.expectedCode, status.Code(err))
+			assert.Equal(t, p.expectedCode == codes.OK, handled)
 		})
 	}
 }
