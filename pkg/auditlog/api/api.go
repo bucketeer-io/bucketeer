@@ -40,7 +40,8 @@ import (
 const (
 	// Maximum page size for audit logs. Also used as default when page_size is not set or exceeds this value.
 	maxAuditLogPageSize = 200
-	// Caps the avatar bytes in one ListAuditLogs response; rows share the gateways' 4 MiB gRPC limit.
+	// Caps the avatar bytes in one ListAuditLogs response. Row payloads are not capped and share
+	// the 4 MiB gRPC receive limit of the gateway and the public API client.
 	maxListAvatarBytes = 1024 * 1024
 )
 
@@ -206,7 +207,7 @@ func (s *auditlogService) ListAuditLogs(
 		}
 	}
 	if skipped := attachEditorAvatars(auditlogs, accounts, maxListAvatarBytes); skipped > 0 {
-		s.logger.Debug("Omitted editor avatars from audit log list to stay within the size budget",
+		s.logger.Info("Omitted editor avatars from audit log list to stay within the size budget",
 			log.FieldsFromIncomingContext(ctx).AddFields(
 				zap.String("environmentId", req.EnvironmentId),
 				zap.Int("skippedAvatars", skipped),

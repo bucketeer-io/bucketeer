@@ -50,11 +50,12 @@ func TestListAuditLogsThroughGateway(t *testing.T) {
 		avatarBytes = 150 * 1024
 	)
 	patterns := []struct {
-		desc    string
-		editors int // rows are spread over this many editors in turn
+		desc                string
+		editors             int // rows are spread over this many editors in turn
+		expectedWithAvatars int // rows that carry an avatar
 	}{
-		{desc: "one editor made every change", editors: 1},
-		{desc: "every change has its own editor", editors: rows},
+		{desc: "one editor made every change", editors: 1, expectedWithAvatars: 1},
+		{desc: "every change has its own editor", editors: rows, expectedWithAvatars: maxListAvatarBytes / avatarBytes},
 	}
 	for _, p := range patterns {
 		t.Run(p.desc, func(t *testing.T) {
@@ -97,13 +98,17 @@ func TestListAuditLogsThroughGateway(t *testing.T) {
 			require.NoError(t, protojson.UnmarshalOptions{DiscardUnknown: true}.Unmarshal(body, &res))
 			require.Len(t, res.AuditLogs, rows)
 			assert.Len(t, res.AuditLogs[0].Editor.AvatarImage, avatarBytes, "the first row carries its editor's avatar")
-			total := 0
+			total, withAvatars := 0, 0
 			for i, al := range res.AuditLogs {
+				if len(al.Editor.AvatarImage) > 0 {
+					withAvatars++
+				}
 				total += len(al.Editor.AvatarImage)
 				if i >= p.editors {
 					assert.Empty(t, al.Editor.AvatarImage, "row %d repeats an editor of an earlier row", i)
 				}
 			}
+			assert.Equal(t, p.expectedWithAvatars, withAvatars)
 			assert.LessOrEqual(t, total, maxListAvatarBytes)
 		})
 	}
