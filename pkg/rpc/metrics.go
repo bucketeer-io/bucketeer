@@ -62,7 +62,7 @@ var (
 			Namespace: "bucketeer",
 			Subsystem: "grpc",
 			Name:      "public_listener_service_token_total",
-			Help:      "Total number of requests that presented a service token through the public listener.",
+			Help:      "Total number of requests refused for presenting a service token through the public listener.",
 		}, []string{"service", "method"})
 )
 

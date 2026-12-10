@@ -191,7 +191,7 @@ func TestAuthUnaryServerInterceptor(t *testing.T) {
 	}
 }
 
-func TestAuthUnaryServerInterceptorReportsPublicListener(t *testing.T) {
+func TestAuthUnaryServerInterceptorRefusesPublicListener(t *testing.T) {
 	t.Parallel()
 	const (
 		issuer   = "test-issuer"
@@ -235,39 +235,39 @@ func TestAuthUnaryServerInterceptorReportsPublicListener(t *testing.T) {
 
 	// Each case calls its own method so the counter is read per case.
 	patterns := []struct {
-		desc             string
-		authorization    string
-		listener         string
-		fullMethod       string
-		expectedReported bool
+		desc            string
+		authorization   string
+		listener        string
+		fullMethod      string
+		expectedRefused bool
 	}{
 		{
-			desc:             "reported: service token through the public listener",
-			authorization:    "bearer " + serviceToken,
-			listener:         PublicListener,
-			fullMethod:       "/bucketeer.feature.FeatureService/ReportServiceToken",
-			expectedReported: true,
+			desc:            "refused: service token through the public listener",
+			authorization:   "bearer " + serviceToken,
+			listener:        PublicListener,
+			fullMethod:      "/bucketeer.feature.FeatureService/RefuseServiceToken",
+			expectedRefused: true,
 		},
 		{
-			desc:             "reported: legacy service token through the public listener",
-			authorization:    "bearer " + legacyServiceToken,
-			listener:         PublicListener,
-			fullMethod:       "/bucketeer.feature.FeatureService/ReportLegacyServiceToken",
-			expectedReported: true,
+			desc:            "refused: legacy service token through the public listener",
+			authorization:   "bearer " + legacyServiceToken,
+			listener:        PublicListener,
+			fullMethod:      "/bucketeer.feature.FeatureService/RefuseLegacyServiceToken",
+			expectedRefused: true,
 		},
 		{
-			desc:          "not reported: service token without the mark",
+			desc:          "accepted: service token without the mark",
 			authorization: "bearer " + serviceToken,
 			fullMethod:    "/bucketeer.feature.FeatureService/NoMark",
 		},
 		{
-			desc:          "not reported: service token through another listener",
+			desc:          "accepted: service token through another listener",
 			authorization: "bearer " + serviceToken,
 			listener:      "internal",
 			fullMethod:    "/bucketeer.feature.FeatureService/OtherListener",
 		},
 		{
-			desc:          "not reported: access token through the public listener",
+			desc:          "accepted: access token through the public listener",
 			authorization: "bearer " + accessToken,
 			listener:      PublicListener,
 			fullMethod:    "/bucketeer.feature.FeatureService/AccessToken",
@@ -281,24 +281,30 @@ func TestAuthUnaryServerInterceptorReportsPublicListener(t *testing.T) {
 				pairs = append(pairs, ListenerHeader, p.listener)
 			}
 			ctx := metadata.NewIncomingContext(context.Background(), metadata.Pairs(pairs...))
+			called := false
 			handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+				called = true
 				return nil, nil
 			}
 			info := &grpc.UnaryServerInfo{FullMethod: p.fullMethod}
 			core, logs := observer.New(zapcore.WarnLevel)
 			_, err := AuthUnaryServerInterceptor(verifier, zap.New(core))(ctx, nil, info, handler)
-			require.NoError(t, err)
 			service, method := splitFullMethodName(p.fullMethod)
 			count := testutil.ToFloat64(publicListenerServiceTokenCounter.WithLabelValues(service, method))
-			if !p.expectedReported {
+			if !p.expectedRefused {
+				require.NoError(t, err)
+				assert.True(t, called)
 				assert.Equal(t, float64(0), count)
 				assert.Equal(t, 0, logs.Len())
 				return
 			}
+			require.Error(t, err)
+			assert.Equal(t, codes.Unauthenticated, status.Code(err))
+			assert.False(t, called)
 			assert.Equal(t, float64(1), count)
 			require.Equal(t, 1, logs.Len())
 			entry := logs.All()[0]
-			assert.Equal(t, "Service token arrived through the public listener", entry.Message)
+			assert.Equal(t, "Service token refused through the public listener", entry.Message)
 			fields := entry.ContextMap()
 			assert.Equal(t, service, fields["service"])
 			assert.Equal(t, method, fields["method"])

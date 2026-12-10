@@ -297,26 +297,26 @@ func TestChatHTTPServiceAuthorization(t *testing.T) {
 	}
 }
 
-func TestChatHTTPServiceReportsServiceTokenOnPublicListener(t *testing.T) {
+func TestChatHTTPServiceRefusesServiceTokenOnPublicListener(t *testing.T) {
 	t.Parallel()
 	patterns := []struct {
-		desc             string
-		serviceToken     bool
-		listener         string
-		expectedReported bool
+		desc            string
+		serviceToken    bool
+		listener        string
+		expectedRefused bool
 	}{
 		{
-			desc:             "reported: service token through the public listener",
-			serviceToken:     true,
-			listener:         rpc.PublicListener,
-			expectedReported: true,
+			desc:            "refused: service token through the public listener",
+			serviceToken:    true,
+			listener:        rpc.PublicListener,
+			expectedRefused: true,
 		},
 		{
-			desc:         "not reported: service token without the mark",
+			desc:         "accepted: service token without the mark",
 			serviceToken: true,
 		},
 		{
-			desc:     "not reported: access token through the public listener",
+			desc:     "accepted: access token through the public listener",
 			listener: rpc.PublicListener,
 		},
 	}
@@ -343,13 +343,15 @@ func TestChatHTTPServiceReportsServiceTokenOnPublicListener(t *testing.T) {
 
 			handler.ServeHTTP(rec, req)
 
-			reported := logs.FilterMessage("Service token arrived through the public listener")
-			if !p.expectedReported {
-				assert.Equal(t, 0, reported.Len())
+			refused := logs.FilterMessage("Service token refused through the public listener")
+			if !p.expectedRefused {
+				assert.NotEqual(t, http.StatusUnauthorized, rec.Code)
+				assert.Equal(t, 0, refused.Len())
 				return
 			}
-			require.Equal(t, 1, reported.Len())
-			fields := reported.All()[0].ContextMap()
+			assert.Equal(t, http.StatusUnauthorized, rec.Code)
+			require.Equal(t, 1, refused.Len())
+			fields := refused.All()[0].ContextMap()
 			assert.Equal(t, chatHTTPServiceName, fields["service"])
 			assert.Equal(t, chatHTTPMethodName, fields["method"])
 			assert.Equal(t, "batch", fields["subject"])

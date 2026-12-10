@@ -183,6 +183,8 @@ func (h *chatHTTPService) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if accessToken.IsServiceToken && rpc.FromPublicListener(r.Header.Values(rpc.ListenerHeader)) {
 		rpc.ReportServiceTokenOnPublicListener(h.logger, chatHTTPServiceName, chatHTTPMethodName, accessToken.Email)
+		writeJSONError(w, "Unauthorized", http.StatusUnauthorized)
+		return
 	}
 
 	// Rate limit check (per email)
