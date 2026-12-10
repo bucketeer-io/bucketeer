@@ -331,7 +331,7 @@ func (s *authService) RefreshToken(
 		}
 		return nil, statusUnauthenticated.Err()
 	}
-	if err := s.checkSignInAge(ctx, refreshToken.SignedInAt(), refreshToken.Email); err != nil {
+	if err := s.checkSignInAge(ctx, refreshToken.AuthTime, refreshToken.Email); err != nil {
 		return nil, err
 	}
 	organizations, err := s.getOrganizationsByEmail(ctx, refreshToken.Email)
@@ -355,7 +355,7 @@ func (s *authService) RefreshToken(
 	}
 	isSystemAdmin := s.hasSystemAdminOrganization(organizations)
 
-	newToken, err := s.generateToken(ctx, refreshToken.Email, isSystemAdmin, refreshToken.SignedInAt())
+	newToken, err := s.generateToken(ctx, refreshToken.Email, isSystemAdmin, refreshToken.AuthTime)
 	if err != nil {
 		s.logger.Error(
 			"Failed to generate token",
@@ -384,7 +384,7 @@ func (s *authService) SwitchOrganization(
 		)
 		return nil, statusUnauthenticated.Err()
 	}
-	if err := s.checkSignInAge(ctx, accessToken.SignedInAt(), accessToken.Email); err != nil {
+	if err := s.checkSignInAge(ctx, accessToken.AuthTime, accessToken.Email); err != nil {
 		return nil, err
 	}
 
@@ -408,7 +408,7 @@ func (s *authService) SwitchOrganization(
 				zap.String("organizationID", newOrganizationID),
 			)
 		}
-		token, err := s.generateToken(ctx, accessToken.Email, isSystemAdmin, accessToken.SignedInAt())
+		token, err := s.generateToken(ctx, accessToken.Email, isSystemAdmin, accessToken.AuthTime)
 		if err != nil {
 			return nil, err
 		}
@@ -438,7 +438,7 @@ func (s *authService) SwitchOrganization(
 		return nil, statusUnauthenticated.Err()
 	}
 
-	newToken, err := s.generateToken(ctx, accessToken.Email, isSystemAdmin, accessToken.SignedInAt())
+	newToken, err := s.generateToken(ctx, accessToken.Email, isSystemAdmin, accessToken.AuthTime)
 	if err != nil {
 		return nil, err
 	}
@@ -687,14 +687,20 @@ func (s *authService) generateToken(
 	}, nil
 }
 
-func (s *authService) checkSignInAge(ctx context.Context, signedInAt time.Time, email string) error {
-	if time.Since(signedInAt) <= s.opts.maxSignInAge {
+func (s *authService) checkSignInAge(ctx context.Context, authTime time.Time, email string) error {
+	if authTime.IsZero() {
+		s.logger.Info("Token has no auth_time",
+			log.FieldsFromIncomingContext(ctx).AddFields(zap.String("email", email))...,
+		)
+		return statusUnauthenticated.Err()
+	}
+	if time.Since(authTime) <= s.opts.maxSignInAge {
 		return nil
 	}
 	s.logger.Info("Sign-in is older than the maximum sign-in age",
 		log.FieldsFromIncomingContext(ctx).AddFields(
 			zap.String("email", email),
-			zap.Time("signedInAt", signedInAt),
+			zap.Time("authTime", authTime),
 		)...,
 	)
 	return statusUnauthenticated.Err()

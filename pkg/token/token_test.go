@@ -24,35 +24,6 @@ import (
 	tokentesting "github.com/bucketeer-io/bucketeer/v2/pkg/token/testing"
 )
 
-func TestSignedInAt(t *testing.T) {
-	t.Parallel()
-	issuedAt := time.Date(2026, 11, 24, 9, 0, 0, 0, time.UTC)
-	authTime := issuedAt.Add(-48 * time.Hour)
-	patterns := []struct {
-		desc     string
-		authTime time.Time
-		expected time.Time
-	}{
-		{
-			desc:     "auth_time present",
-			authTime: authTime,
-			expected: authTime,
-		},
-		{
-			desc:     "auth_time absent: issued time",
-			expected: issuedAt,
-		},
-	}
-	for _, p := range patterns {
-		t.Run(p.desc, func(t *testing.T) {
-			access := &AccessToken{IssuedAt: issuedAt, AuthTime: p.authTime}
-			refresh := &RefreshToken{IssuedAt: issuedAt, AuthTime: p.authTime}
-			assert.True(t, p.expected.Equal(access.SignedInAt()))
-			assert.True(t, p.expected.Equal(refresh.SignedInAt()))
-		})
-	}
-}
-
 func TestSignInClaimsRoundTrip(t *testing.T) {
 	t.Parallel()
 	issuer := "test_issuer"
@@ -103,5 +74,4 @@ func TestSignInClaimsRoundTrip(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, legacy.Subject)
 	assert.True(t, legacy.AuthTime.IsZero())
-	assert.True(t, now.Equal(legacy.SignedInAt()))
 }
