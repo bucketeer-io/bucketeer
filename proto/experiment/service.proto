@@ -239,6 +239,39 @@ message DeleteExperimentRequest {
 
 message DeleteExperimentResponse {}
 
+message StartExperimentIterationRequest {
+  string id = 1 [(google.api.field_behavior) = REQUIRED];
+  string environment_id = 2 [(google.api.field_behavior) = REQUIRED];
+  // Resets the sampling seed of the flag, so users are assigned again.
+  bool reset_sampling_seed = 3;
+  // 0 takes the stop time of the experiment.
+  int64 stop_at = 4;
+  // Unset counts every user of the flag version.
+  EnrollmentTarget enrollment_target = 5;
+}
+
+message StartExperimentIterationResponse {
+  ExperimentIteration iteration = 1;
+}
+
+message StopExperimentIterationRequest {
+  string id = 1 [(google.api.field_behavior) = REQUIRED];
+  string environment_id = 2 [(google.api.field_behavior) = REQUIRED];
+}
+
+message StopExperimentIterationResponse {
+  ExperimentIteration iteration = 1;
+}
+
+message ListExperimentIterationsRequest {
+  string id = 1 [(google.api.field_behavior) = REQUIRED];
+  string environment_id = 2 [(google.api.field_behavior) = REQUIRED];
+}
+
+message ListExperimentIterationsResponse {
+  repeated ExperimentIteration iterations = 1;
+}
+
 service ExperimentService {
   rpc GetGoal(GetGoalRequest) returns (GetGoalResponse) {
     option (google.api.http) = {
@@ -555,6 +588,143 @@ service ExperimentService {
       description: "Delete an experiment."
       tags: "experiment"
       operation_id: "web.v1.experiment.delete"
+      responses: {
+        key: "400"
+        value: {
+          description: "Returned for bad requests that may have failed validation."
+          schema: { json_schema: { ref: ".google.rpc.Status" } }
+          examples: {
+            key: "application/json"
+            value: '{ "code": 3, "message": "invalid arguments error", "details": [] }'
+          }
+        }
+      }
+      responses: {
+        key: "401"
+        value: {
+          description: "Request could not be authenticated (authentication required)."
+          schema: { json_schema: { ref: ".google.rpc.Status" } }
+          examples: {
+            key: "application/json"
+            value: '{ "code": 16, "message": "not authenticated", "details": [] }'
+          }
+        }
+      }
+      responses: {
+        key: "404"
+        value: {
+          description: "Returned when the experiment is not found."
+          schema: { json_schema: { ref: ".google.rpc.Status" } }
+          examples: {
+            key: "application/json"
+            value: '{ "code": 5, "message": "not found", "details": [] }'
+          }
+        }
+      }
+    };
+  }
+  rpc StartExperimentIteration(StartExperimentIterationRequest)
+      returns (StartExperimentIterationResponse) {
+    option (google.api.http) = {
+      post: "/v1/experiment/iteration/start"
+      body: "*"
+    };
+    option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
+      summary: "Start Iteration"
+      description: "Start the next iteration of a paused experiment."
+      tags: "experiment"
+      operation_id: "web.v1.experiment.iteration.start"
+      responses: {
+        key: "400"
+        value: {
+          description: "Returned for bad requests that may have failed validation."
+          schema: { json_schema: { ref: ".google.rpc.Status" } }
+          examples: {
+            key: "application/json"
+            value: '{ "code": 3, "message": "invalid arguments error", "details": [] }'
+          }
+        }
+      }
+      responses: {
+        key: "401"
+        value: {
+          description: "Request could not be authenticated (authentication required)."
+          schema: { json_schema: { ref: ".google.rpc.Status" } }
+          examples: {
+            key: "application/json"
+            value: '{ "code": 16, "message": "not authenticated", "details": [] }'
+          }
+        }
+      }
+      responses: {
+        key: "404"
+        value: {
+          description: "Returned when the experiment is not found."
+          schema: { json_schema: { ref: ".google.rpc.Status" } }
+          examples: {
+            key: "application/json"
+            value: '{ "code": 5, "message": "not found", "details": [] }'
+          }
+        }
+      }
+    };
+  }
+  rpc StopExperimentIteration(StopExperimentIterationRequest)
+      returns (StopExperimentIterationResponse) {
+    option (google.api.http) = {
+      post: "/v1/experiment/iteration/stop"
+      body: "*"
+    };
+    option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
+      summary: "Stop Iteration"
+      description: "Stop the running iteration of an experiment. The experiment stays running."
+      tags: "experiment"
+      operation_id: "web.v1.experiment.iteration.stop"
+      responses: {
+        key: "400"
+        value: {
+          description: "Returned for bad requests that may have failed validation."
+          schema: { json_schema: { ref: ".google.rpc.Status" } }
+          examples: {
+            key: "application/json"
+            value: '{ "code": 3, "message": "invalid arguments error", "details": [] }'
+          }
+        }
+      }
+      responses: {
+        key: "401"
+        value: {
+          description: "Request could not be authenticated (authentication required)."
+          schema: { json_schema: { ref: ".google.rpc.Status" } }
+          examples: {
+            key: "application/json"
+            value: '{ "code": 16, "message": "not authenticated", "details": [] }'
+          }
+        }
+      }
+      responses: {
+        key: "404"
+        value: {
+          description: "Returned when the experiment is not found."
+          schema: { json_schema: { ref: ".google.rpc.Status" } }
+          examples: {
+            key: "application/json"
+            value: '{ "code": 5, "message": "not found", "details": [] }'
+          }
+        }
+      }
+    };
+  }
+  rpc ListExperimentIterations(ListExperimentIterationsRequest)
+      returns (ListExperimentIterationsResponse) {
+    option (google.api.http) = {
+      get: "/v1/experiment/iterations"
+    };
+    option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
+      summary: "List Iterations"
+      description: "List the iterations of an experiment, ordered by sequence."
+      tags: "experiment"
+      operation_id: "web.v1.experiment.iteration.list"
       responses: {
         key: "400"
         value: {

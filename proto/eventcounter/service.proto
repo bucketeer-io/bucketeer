@@ -68,6 +68,8 @@ message GetExperimentResultRequest {
   reserved 1;
   string experiment_id = 2 [(google.api.field_behavior) = REQUIRED];
   string environment_id = 3 [(google.api.field_behavior) = REQUIRED];
+  // Empty returns the result of the latest iteration.
+  string iteration_id = 4;
 }
 
 message GetExperimentResultResponse {

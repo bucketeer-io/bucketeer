@@ -17,6 +17,7 @@ syntax = "proto3";
 package bucketeer.experiment;
 option go_package = "github.com/bucketeer-io/bucketeer/v2/proto/experiment";
 
+import "proto/feature/rule.proto";
 import "proto/feature/strategy.proto";
 import "proto/feature/variation.proto";
 
@@ -67,6 +68,8 @@ message Experiment {
   // enrolled. Unset for an experiment that counts every evaluation of the
   // flag version.
   Enrollment enrollment = 23;
+  // The runs of the experiment, ordered by sequence.
+  repeated ExperimentIteration iterations = 24;
 }
 
 // Enrollment binds an experiment to one strategy of its flag. The rollout is
@@ -81,6 +84,38 @@ message Enrollment {
   string sampling_seed = 2;
   // The audience and the split the experiment runs with.
   bucketeer.feature.RolloutStrategy rollout_strategy = 3;
+}
+
+// ExperimentIteration is one run of an experiment on one flag version.
+message ExperimentIteration {
+  string id = 1;
+  string experiment_id = 2;
+  // 1 for the first iteration, then one more for each next one.
+  int32 sequence = 3;
+  // The flag version when the iteration started.
+  int32 feature_version = 4;
+  // Unset for iterations of experiments created before iterations existed.
+  FeatureSnapshot feature_snapshot = 5;
+  // Unset when the iteration counts every user of the flag version.
+  Enrollment enrollment = 6;
+  bool reset_sampling_seed = 7;
+  Experiment.Status status = 8;
+  int64 start_at = 9;
+  // When the iteration stops on its own. Not later than the experiment's.
+  int64 stop_at = 10;
+  // 0 until the iteration stops.
+  int64 stopped_at = 11 [jstype = JS_STRING];
+  string created_by = 12;
+  int64 created_at = 13;
+  int64 updated_at = 14;
+}
+
+// FeatureSnapshot is what the flag served when an iteration started.
+message FeatureSnapshot {
+  repeated bucketeer.feature.Variation variations = 1;
+  repeated bucketeer.feature.Rule rules = 2;
+  bucketeer.feature.Strategy default_strategy = 3;
+  string sampling_seed = 4;
 }
 
 message Experiments {

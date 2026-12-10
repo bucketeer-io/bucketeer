@@ -7790,6 +7790,57 @@ definitions:
           Set when the experiment counts only the users one strategy of the flag
           enrolled. Unset for an experiment that counts every evaluation of the
           flag version.
+      iterations:
+        type: array
+        items:
+          type: object
+          $ref: '#/definitions/experimentExperimentIteration'
+        description: The runs of the experiment, ordered by sequence.
+  experimentExperimentIteration:
+    type: object
+    properties:
+      id:
+        type: string
+      experimentId:
+        type: string
+      sequence:
+        type: integer
+        format: int32
+        description: 1 for the first iteration, then one more for each next one.
+      featureVersion:
+        type: integer
+        format: int32
+        description: The flag version when the iteration started.
+      featureSnapshot:
+        $ref: '#/definitions/experimentFeatureSnapshot'
+        description: Unset for iterations of experiments created before iterations existed.
+      enrollment:
+        $ref: '#/definitions/experimentEnrollment'
+        description: Unset when the iteration counts every user of the flag version.
+      resetSamplingSeed:
+        type: boolean
+      status:
+        $ref: '#/definitions/experimentExperimentStatus'
+      startAt:
+        type: string
+        format: int64
+      stopAt:
+        type: string
+        format: int64
+        description: When the iteration stops on its own. Not later than the experiment's.
+      stoppedAt:
+        type: string
+        format: int64
+        description: 0 until the iteration stops.
+      createdBy:
+        type: string
+      createdAt:
+        type: string
+        format: int64
+      updatedAt:
+        type: string
+        format: int64
+    description: ExperimentIteration is one run of an experiment on one flag version.
   experimentExperimentStatus:
     type: string
     enum:
@@ -7798,6 +7849,24 @@ definitions:
       - STOPPED
       - FORCE_STOPPED
     default: WAITING
+  experimentFeatureSnapshot:
+    type: object
+    properties:
+      variations:
+        type: array
+        items:
+          type: object
+          $ref: '#/definitions/bucketeerfeatureVariation'
+      rules:
+        type: array
+        items:
+          type: object
+          $ref: '#/definitions/featureRule'
+      defaultStrategy:
+        $ref: '#/definitions/featureStrategy'
+      samplingSeed:
+        type: string
+    description: FeatureSnapshot is what the flag served when an iteration started.
   experimentGoal:
     type: object
     properties:

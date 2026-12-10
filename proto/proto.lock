@@ -24588,6 +24588,11 @@
                     "value": "REQUIRED"
                   }
                 ]
+              },
+              {
+                "id": 4,
+                "name": "iteration_id",
+                "type": "string"
               }
             ],
             "reserved_ids": [
@@ -26930,6 +26935,12 @@
                 "id": 23,
                 "name": "enrollment",
                 "type": "Enrollment"
+              },
+              {
+                "id": 24,
+                "name": "iterations",
+                "type": "ExperimentIteration",
+                "is_repeated": true
               }
             ],
             "reserved_ids": [
@@ -26974,6 +26985,114 @@
             ]
           },
           {
+            "name": "ExperimentIteration",
+            "fields": [
+              {
+                "id": 1,
+                "name": "id",
+                "type": "string"
+              },
+              {
+                "id": 2,
+                "name": "experiment_id",
+                "type": "string"
+              },
+              {
+                "id": 3,
+                "name": "sequence",
+                "type": "int32"
+              },
+              {
+                "id": 4,
+                "name": "feature_version",
+                "type": "int32"
+              },
+              {
+                "id": 5,
+                "name": "feature_snapshot",
+                "type": "FeatureSnapshot"
+              },
+              {
+                "id": 6,
+                "name": "enrollment",
+                "type": "Enrollment"
+              },
+              {
+                "id": 7,
+                "name": "reset_sampling_seed",
+                "type": "bool"
+              },
+              {
+                "id": 8,
+                "name": "status",
+                "type": "Experiment.Status"
+              },
+              {
+                "id": 9,
+                "name": "start_at",
+                "type": "int64"
+              },
+              {
+                "id": 10,
+                "name": "stop_at",
+                "type": "int64"
+              },
+              {
+                "id": 11,
+                "name": "stopped_at",
+                "type": "int64",
+                "options": [
+                  {
+                    "name": "jstype",
+                    "value": "JS_STRING"
+                  }
+                ]
+              },
+              {
+                "id": 12,
+                "name": "created_by",
+                "type": "string"
+              },
+              {
+                "id": 13,
+                "name": "created_at",
+                "type": "int64"
+              },
+              {
+                "id": 14,
+                "name": "updated_at",
+                "type": "int64"
+              }
+            ]
+          },
+          {
+            "name": "FeatureSnapshot",
+            "fields": [
+              {
+                "id": 1,
+                "name": "variations",
+                "type": "bucketeer.feature.Variation",
+                "is_repeated": true
+              },
+              {
+                "id": 2,
+                "name": "rules",
+                "type": "bucketeer.feature.Rule",
+                "is_repeated": true
+              },
+              {
+                "id": 3,
+                "name": "default_strategy",
+                "type": "bucketeer.feature.Strategy"
+              },
+              {
+                "id": 4,
+                "name": "sampling_seed",
+                "type": "string"
+              }
+            ]
+          },
+          {
             "name": "Experiments",
             "fields": [
               {
@@ -26986,6 +27105,9 @@
           }
         ],
         "imports": [
+          {
+            "path": "proto/feature/rule.proto"
+          },
           {
             "path": "proto/feature/strategy.proto"
           },
@@ -27958,6 +28080,133 @@
           },
           {
             "name": "DeleteExperimentResponse"
+          },
+          {
+            "name": "StartExperimentIterationRequest",
+            "fields": [
+              {
+                "id": 1,
+                "name": "id",
+                "type": "string",
+                "options": [
+                  {
+                    "name": "(google.api.field_behavior)",
+                    "value": "REQUIRED"
+                  }
+                ]
+              },
+              {
+                "id": 2,
+                "name": "environment_id",
+                "type": "string",
+                "options": [
+                  {
+                    "name": "(google.api.field_behavior)",
+                    "value": "REQUIRED"
+                  }
+                ]
+              },
+              {
+                "id": 3,
+                "name": "reset_sampling_seed",
+                "type": "bool"
+              },
+              {
+                "id": 4,
+                "name": "stop_at",
+                "type": "int64"
+              },
+              {
+                "id": 5,
+                "name": "enrollment_target",
+                "type": "EnrollmentTarget"
+              }
+            ]
+          },
+          {
+            "name": "StartExperimentIterationResponse",
+            "fields": [
+              {
+                "id": 1,
+                "name": "iteration",
+                "type": "ExperimentIteration"
+              }
+            ]
+          },
+          {
+            "name": "StopExperimentIterationRequest",
+            "fields": [
+              {
+                "id": 1,
+                "name": "id",
+                "type": "string",
+                "options": [
+                  {
+                    "name": "(google.api.field_behavior)",
+                    "value": "REQUIRED"
+                  }
+                ]
+              },
+              {
+                "id": 2,
+                "name": "environment_id",
+                "type": "string",
+                "options": [
+                  {
+                    "name": "(google.api.field_behavior)",
+                    "value": "REQUIRED"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "name": "StopExperimentIterationResponse",
+            "fields": [
+              {
+                "id": 1,
+                "name": "iteration",
+                "type": "ExperimentIteration"
+              }
+            ]
+          },
+          {
+            "name": "ListExperimentIterationsRequest",
+            "fields": [
+              {
+                "id": 1,
+                "name": "id",
+                "type": "string",
+                "options": [
+                  {
+                    "name": "(google.api.field_behavior)",
+                    "value": "REQUIRED"
+                  }
+                ]
+              },
+              {
+                "id": 2,
+                "name": "environment_id",
+                "type": "string",
+                "options": [
+                  {
+                    "name": "(google.api.field_behavior)",
+                    "value": "REQUIRED"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "name": "ListExperimentIterationsResponse",
+            "fields": [
+              {
+                "id": 1,
+                "name": "iterations",
+                "type": "ExperimentIteration",
+                "is_repeated": true
+              }
+            ]
           }
         ],
         "services": [
@@ -29155,6 +29404,530 @@
                       {
                         "name": "operation_id",
                         "value": "web.v1.experiment.delete"
+                      },
+                      {
+                        "name": "responses",
+                        "aggregated": [
+                          {
+                            "name": "key",
+                            "value": "400"
+                          },
+                          {
+                            "name": "value",
+                            "aggregated": [
+                              {
+                                "name": "description",
+                                "value": "Returned for bad requests that may have failed validation."
+                              },
+                              {
+                                "name": "schema",
+                                "aggregated": [
+                                  {
+                                    "name": "json_schema",
+                                    "aggregated": [
+                                      {
+                                        "name": "ref",
+                                        "value": ".google.rpc.Status"
+                                      }
+                                    ]
+                                  }
+                                ]
+                              },
+                              {
+                                "name": "examples",
+                                "aggregated": [
+                                  {
+                                    "name": "key",
+                                    "value": "application/json"
+                                  },
+                                  {
+                                    "name": "value",
+                                    "value": "{\"code\":3,\"message\":\"invalid arguments error\",\"details\":[]}"
+                                  }
+                                ]
+                              }
+                            ]
+                          }
+                        ]
+                      },
+                      {
+                        "name": "responses",
+                        "aggregated": [
+                          {
+                            "name": "key",
+                            "value": "401"
+                          },
+                          {
+                            "name": "value",
+                            "aggregated": [
+                              {
+                                "name": "description",
+                                "value": "Request could not be authenticated (authentication required)."
+                              },
+                              {
+                                "name": "schema",
+                                "aggregated": [
+                                  {
+                                    "name": "json_schema",
+                                    "aggregated": [
+                                      {
+                                        "name": "ref",
+                                        "value": ".google.rpc.Status"
+                                      }
+                                    ]
+                                  }
+                                ]
+                              },
+                              {
+                                "name": "examples",
+                                "aggregated": [
+                                  {
+                                    "name": "key",
+                                    "value": "application/json"
+                                  },
+                                  {
+                                    "name": "value",
+                                    "value": "{\"code\":16,\"message\":\"not authenticated\",\"details\":[]}"
+                                  }
+                                ]
+                              }
+                            ]
+                          }
+                        ]
+                      },
+                      {
+                        "name": "responses",
+                        "aggregated": [
+                          {
+                            "name": "key",
+                            "value": "404"
+                          },
+                          {
+                            "name": "value",
+                            "aggregated": [
+                              {
+                                "name": "description",
+                                "value": "Returned when the experiment is not found."
+                              },
+                              {
+                                "name": "schema",
+                                "aggregated": [
+                                  {
+                                    "name": "json_schema",
+                                    "aggregated": [
+                                      {
+                                        "name": "ref",
+                                        "value": ".google.rpc.Status"
+                                      }
+                                    ]
+                                  }
+                                ]
+                              },
+                              {
+                                "name": "examples",
+                                "aggregated": [
+                                  {
+                                    "name": "key",
+                                    "value": "application/json"
+                                  },
+                                  {
+                                    "name": "value",
+                                    "value": "{\"code\":5,\"message\":\"not found\",\"details\":[]}"
+                                  }
+                                ]
+                              }
+                            ]
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "name": "StartExperimentIteration",
+                "in_type": "StartExperimentIterationRequest",
+                "out_type": "StartExperimentIterationResponse",
+                "options": [
+                  {
+                    "name": "(google.api.http)",
+                    "aggregated": [
+                      {
+                        "name": "post",
+                        "value": "/v1/experiment/iteration/start"
+                      },
+                      {
+                        "name": "body",
+                        "value": "*"
+                      }
+                    ]
+                  },
+                  {
+                    "name": "(grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation)",
+                    "aggregated": [
+                      {
+                        "name": "summary",
+                        "value": "Start Iteration"
+                      },
+                      {
+                        "name": "description",
+                        "value": "Start the next iteration of a paused experiment."
+                      },
+                      {
+                        "name": "tags",
+                        "value": "experiment"
+                      },
+                      {
+                        "name": "operation_id",
+                        "value": "web.v1.experiment.iteration.start"
+                      },
+                      {
+                        "name": "responses",
+                        "aggregated": [
+                          {
+                            "name": "key",
+                            "value": "400"
+                          },
+                          {
+                            "name": "value",
+                            "aggregated": [
+                              {
+                                "name": "description",
+                                "value": "Returned for bad requests that may have failed validation."
+                              },
+                              {
+                                "name": "schema",
+                                "aggregated": [
+                                  {
+                                    "name": "json_schema",
+                                    "aggregated": [
+                                      {
+                                        "name": "ref",
+                                        "value": ".google.rpc.Status"
+                                      }
+                                    ]
+                                  }
+                                ]
+                              },
+                              {
+                                "name": "examples",
+                                "aggregated": [
+                                  {
+                                    "name": "key",
+                                    "value": "application/json"
+                                  },
+                                  {
+                                    "name": "value",
+                                    "value": "{\"code\":3,\"message\":\"invalid arguments error\",\"details\":[]}"
+                                  }
+                                ]
+                              }
+                            ]
+                          }
+                        ]
+                      },
+                      {
+                        "name": "responses",
+                        "aggregated": [
+                          {
+                            "name": "key",
+                            "value": "401"
+                          },
+                          {
+                            "name": "value",
+                            "aggregated": [
+                              {
+                                "name": "description",
+                                "value": "Request could not be authenticated (authentication required)."
+                              },
+                              {
+                                "name": "schema",
+                                "aggregated": [
+                                  {
+                                    "name": "json_schema",
+                                    "aggregated": [
+                                      {
+                                        "name": "ref",
+                                        "value": ".google.rpc.Status"
+                                      }
+                                    ]
+                                  }
+                                ]
+                              },
+                              {
+                                "name": "examples",
+                                "aggregated": [
+                                  {
+                                    "name": "key",
+                                    "value": "application/json"
+                                  },
+                                  {
+                                    "name": "value",
+                                    "value": "{\"code\":16,\"message\":\"not authenticated\",\"details\":[]}"
+                                  }
+                                ]
+                              }
+                            ]
+                          }
+                        ]
+                      },
+                      {
+                        "name": "responses",
+                        "aggregated": [
+                          {
+                            "name": "key",
+                            "value": "404"
+                          },
+                          {
+                            "name": "value",
+                            "aggregated": [
+                              {
+                                "name": "description",
+                                "value": "Returned when the experiment is not found."
+                              },
+                              {
+                                "name": "schema",
+                                "aggregated": [
+                                  {
+                                    "name": "json_schema",
+                                    "aggregated": [
+                                      {
+                                        "name": "ref",
+                                        "value": ".google.rpc.Status"
+                                      }
+                                    ]
+                                  }
+                                ]
+                              },
+                              {
+                                "name": "examples",
+                                "aggregated": [
+                                  {
+                                    "name": "key",
+                                    "value": "application/json"
+                                  },
+                                  {
+                                    "name": "value",
+                                    "value": "{\"code\":5,\"message\":\"not found\",\"details\":[]}"
+                                  }
+                                ]
+                              }
+                            ]
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "name": "StopExperimentIteration",
+                "in_type": "StopExperimentIterationRequest",
+                "out_type": "StopExperimentIterationResponse",
+                "options": [
+                  {
+                    "name": "(google.api.http)",
+                    "aggregated": [
+                      {
+                        "name": "post",
+                        "value": "/v1/experiment/iteration/stop"
+                      },
+                      {
+                        "name": "body",
+                        "value": "*"
+                      }
+                    ]
+                  },
+                  {
+                    "name": "(grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation)",
+                    "aggregated": [
+                      {
+                        "name": "summary",
+                        "value": "Stop Iteration"
+                      },
+                      {
+                        "name": "description",
+                        "value": "Stop the running iteration of an experiment. The experiment stays running."
+                      },
+                      {
+                        "name": "tags",
+                        "value": "experiment"
+                      },
+                      {
+                        "name": "operation_id",
+                        "value": "web.v1.experiment.iteration.stop"
+                      },
+                      {
+                        "name": "responses",
+                        "aggregated": [
+                          {
+                            "name": "key",
+                            "value": "400"
+                          },
+                          {
+                            "name": "value",
+                            "aggregated": [
+                              {
+                                "name": "description",
+                                "value": "Returned for bad requests that may have failed validation."
+                              },
+                              {
+                                "name": "schema",
+                                "aggregated": [
+                                  {
+                                    "name": "json_schema",
+                                    "aggregated": [
+                                      {
+                                        "name": "ref",
+                                        "value": ".google.rpc.Status"
+                                      }
+                                    ]
+                                  }
+                                ]
+                              },
+                              {
+                                "name": "examples",
+                                "aggregated": [
+                                  {
+                                    "name": "key",
+                                    "value": "application/json"
+                                  },
+                                  {
+                                    "name": "value",
+                                    "value": "{\"code\":3,\"message\":\"invalid arguments error\",\"details\":[]}"
+                                  }
+                                ]
+                              }
+                            ]
+                          }
+                        ]
+                      },
+                      {
+                        "name": "responses",
+                        "aggregated": [
+                          {
+                            "name": "key",
+                            "value": "401"
+                          },
+                          {
+                            "name": "value",
+                            "aggregated": [
+                              {
+                                "name": "description",
+                                "value": "Request could not be authenticated (authentication required)."
+                              },
+                              {
+                                "name": "schema",
+                                "aggregated": [
+                                  {
+                                    "name": "json_schema",
+                                    "aggregated": [
+                                      {
+                                        "name": "ref",
+                                        "value": ".google.rpc.Status"
+                                      }
+                                    ]
+                                  }
+                                ]
+                              },
+                              {
+                                "name": "examples",
+                                "aggregated": [
+                                  {
+                                    "name": "key",
+                                    "value": "application/json"
+                                  },
+                                  {
+                                    "name": "value",
+                                    "value": "{\"code\":16,\"message\":\"not authenticated\",\"details\":[]}"
+                                  }
+                                ]
+                              }
+                            ]
+                          }
+                        ]
+                      },
+                      {
+                        "name": "responses",
+                        "aggregated": [
+                          {
+                            "name": "key",
+                            "value": "404"
+                          },
+                          {
+                            "name": "value",
+                            "aggregated": [
+                              {
+                                "name": "description",
+                                "value": "Returned when the experiment is not found."
+                              },
+                              {
+                                "name": "schema",
+                                "aggregated": [
+                                  {
+                                    "name": "json_schema",
+                                    "aggregated": [
+                                      {
+                                        "name": "ref",
+                                        "value": ".google.rpc.Status"
+                                      }
+                                    ]
+                                  }
+                                ]
+                              },
+                              {
+                                "name": "examples",
+                                "aggregated": [
+                                  {
+                                    "name": "key",
+                                    "value": "application/json"
+                                  },
+                                  {
+                                    "name": "value",
+                                    "value": "{\"code\":5,\"message\":\"not found\",\"details\":[]}"
+                                  }
+                                ]
+                              }
+                            ]
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "name": "ListExperimentIterations",
+                "in_type": "ListExperimentIterationsRequest",
+                "out_type": "ListExperimentIterationsResponse",
+                "options": [
+                  {
+                    "name": "(google.api.http)",
+                    "aggregated": [
+                      {
+                        "name": "get",
+                        "value": "/v1/experiment/iterations"
+                      }
+                    ]
+                  },
+                  {
+                    "name": "(grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation)",
+                    "aggregated": [
+                      {
+                        "name": "summary",
+                        "value": "List Iterations"
+                      },
+                      {
+                        "name": "description",
+                        "value": "List the iterations of an experiment, ordered by sequence."
+                      },
+                      {
+                        "name": "tags",
+                        "value": "experiment"
+                      },
+                      {
+                        "name": "operation_id",
+                        "value": "web.v1.experiment.iteration.list"
                       },
                       {
                         "name": "responses",
