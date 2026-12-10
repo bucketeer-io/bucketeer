@@ -74,6 +74,7 @@ import IconFlagYaml from './customized-icons/yaml.svg?react';
 import IconBuilding from './sidebar-icons/building.svg?react';
 import IconDebugger from './sidebar-icons/debugger.svg?react';
 import IconFolder from './sidebar-icons/folder.svg?react';
+import IconHoldout from './sidebar-icons/holdout.svg?react';
 import IconIntegration from './sidebar-icons/integration.svg?react';
 import IconKey from './sidebar-icons/key.svg?react';
 import IconLogout from './sidebar-icons/logout.svg?react';
@@ -126,6 +127,7 @@ export {
   IconSetting,
   IconLogout,
   IconBuilding,
+  IconHoldout,
   // Customized icons
   IconAlert,
   IconExpandSquar,
