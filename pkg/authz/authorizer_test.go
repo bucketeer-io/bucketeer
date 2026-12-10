@@ -82,9 +82,11 @@ func testRules(guard Guard) Rules {
 	}
 }
 
-// fakeAccounts answers by email; every environment belongs to org-1.
+// fakeAccounts answers by email; an environment belongs to org-1 unless
+// environments names its organization.
 type fakeAccounts struct {
 	accounts     map[string]*accountproto.AccountV2
+	environments map[string]string
 	systemAdmins map[string]bool
 	err          error
 	calls        int
@@ -98,6 +100,9 @@ func (f *fakeAccounts) Account(_ context.Context, email string, scope ScopeID) (
 	organizationID := scope.ID
 	if scope.Kind == EnvironmentScope {
 		organizationID = "org-1"
+		if org, ok := f.environments[scope.ID]; ok {
+			organizationID = org
+		}
 	}
 	account, ok := f.accounts[email]
 	if !ok || account.OrganizationId != organizationID {
