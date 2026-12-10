@@ -113,10 +113,12 @@ const ReadOnlyFlag = ({
 
 const PeriodField = ({
   name,
-  label
+  label,
+  isDisabled
 }: {
   name: 'startAt' | 'stopAt';
   label: string;
+  isDisabled?: boolean;
 }) => {
   const { t } = useTranslation(['form']);
   const editable = hasEditable(useAuth().consoleAccount!);
@@ -135,7 +137,7 @@ const PeriodField = ({
               <Form.Label required>{item.label}</Form.Label>
               <Form.Control>
                 <ReactDatePicker
-                  disabled={!editable}
+                  disabled={!editable || isDisabled}
                   dateFormat={item.dateFormat}
                   showTimeSelect={item.timeOnly}
                   showTimeSelectOnly={item.timeOnly}
@@ -365,8 +367,16 @@ const WaitingSettings = ({
                     </Form.Item>
                   )}
                 />
-                <PeriodField name="startAt" label={t('start-at')} />
-                <PeriodField name="stopAt" label={t('end-at')} />
+                <PeriodField
+                  name="startAt"
+                  label={t('start-at')}
+                  isDisabled={mutationState.isPending}
+                />
+                <PeriodField
+                  name="stopAt"
+                  label={t('end-at')}
+                  isDisabled={mutationState.isPending}
+                />
               </div>
               <ReadOnlyFlag
                 experiment={experiment}

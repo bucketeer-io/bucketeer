@@ -34,6 +34,7 @@ export const ReactDatePicker = memo<ReactDatetimePickerProps>(
   }) => {
     const { t } = useTranslation(['form']);
     const ref = useRef<DatePicker>(null);
+    const opensOnIconClick = toggleCalendarOnIconClick && !disabled;
 
     return (
       <DatePicker
@@ -44,11 +45,9 @@ export const ReactDatePicker = memo<ReactDatetimePickerProps>(
         showIcon={showIcon}
         icon={
           <div
-            onClick={() =>
-              toggleCalendarOnIconClick && ref.current?.setOpen(true)
-            }
+            onClick={() => opensOnIconClick && ref.current?.setOpen(true)}
             className={cn('flex-center', {
-              'cursor-pointer': toggleCalendarOnIconClick && !disabled
+              'cursor-pointer': opensOnIconClick
             })}
           >
             {icon}
@@ -69,7 +68,7 @@ export const ReactDatePicker = memo<ReactDatetimePickerProps>(
         wrapperClassName={cn('flex items-center w-full', wrapperClassName)}
         disabled={disabled}
         popperPlacement={popperPlacement}
-        toggleCalendarOnIconClick={toggleCalendarOnIconClick}
+        toggleCalendarOnIconClick={opensOnIconClick}
         renderCustomHeader={props => <CustomizeHeader {...props} />}
         {...props}
       />
