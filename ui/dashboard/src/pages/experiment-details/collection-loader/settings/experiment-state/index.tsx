@@ -47,11 +47,16 @@ const ExperimentState = ({
     isWaiting = experiment.status === 'WAITING',
     isStopped = ['STOPPED', 'FORCE_STOPPED'].includes(experiment.status);
   // The refetch at the start time can return the same experiment, which does
-  // not render again, so the clock moves on its own at that time.
+  // not render again, so the clock moves on its own at that time. A refetch
+  // can also bring a time that has already passed, which the clock catches.
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
     const delay = statusChangeDelay(experiment, Date.now());
-    if (delay === undefined || delay === 0) return;
+    if (delay === undefined) return;
+    if (delay === 0) {
+      if ((statusChangeDelay(experiment, now) ?? 0) > 0) setNow(Date.now());
+      return;
+    }
     const timer = setTimeout(
       () => setNow(Date.now()),
       Math.min(delay, MAX_TIMEOUT_MS)
