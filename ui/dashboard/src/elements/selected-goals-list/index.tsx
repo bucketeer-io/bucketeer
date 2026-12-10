@@ -15,13 +15,15 @@ const SelectedGoalsList = ({
   getGoalName,
   getGoalPath,
   editable = false,
-  onRemove
+  onRemove,
+  onSetPrimary
 }: {
   goalIds: string[];
   getGoalName: (id: string) => string;
   getGoalPath?: (id: string) => string;
   editable?: boolean;
   onRemove?: (id: string) => void;
+  onSetPrimary?: (id: string) => void;
 }) => {
   const { t } = useTranslation(['form', 'common']);
   if (!goalIds?.length) return null;
@@ -64,6 +66,15 @@ const SelectedGoalsList = ({
                 }
                 className="max-w-[300px]"
               />
+            )}
+            {index > 0 && editable && onSetPrimary && (
+              <button
+                type="button"
+                onClick={() => onSetPrimary(id)}
+                className="typo-para-small text-primary-500 hover:underline whitespace-nowrap"
+              >
+                {t('form:experiments.set-primary-goal')}
+              </button>
             )}
             {editable && onRemove && (
               <button

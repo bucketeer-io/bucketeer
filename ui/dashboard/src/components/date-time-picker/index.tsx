@@ -8,7 +8,9 @@ import Icon from 'components/icon';
 import './custom-datepicker.css';
 import CustomizeHeader from './customize-header';
 
-type ReactDatetimePickerProps = DatePickerProps;
+type ReactDatetimePickerProps = DatePickerProps & {
+  iconPosition?: 'left' | 'right';
+};
 
 export const ReactDatePicker = memo<ReactDatetimePickerProps>(
   ({
@@ -27,6 +29,7 @@ export const ReactDatePicker = memo<ReactDatetimePickerProps>(
     popperPlacement = 'bottom-start',
     toggleCalendarOnIconClick = true,
     className,
+    iconPosition = 'right',
     ...props
   }) => {
     const { t } = useTranslation(['form']);
@@ -52,11 +55,13 @@ export const ReactDatePicker = memo<ReactDatetimePickerProps>(
           </div>
         }
         calendarIconClassName={cn(
-          'flex-center top-1/2 -translate-y-1/2 right-1',
+          'flex-center top-1/2 -translate-y-1/2',
+          iconPosition === 'left' ? 'left-1' : 'right-1',
           calendarIconClassName
         )}
         className={cn(
-          '!py-[11px] !pl-4 !pr-10 w-full disabled:border-gray-400 disabled:bg-gray-100',
+          '!py-[11px] w-full disabled:border-gray-400 disabled:bg-gray-100',
+          iconPosition === 'left' ? '!pl-10 !pr-4' : '!pl-4 !pr-10',
           className
         )}
         timeIntervals={timeIntervals}

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 import { useFormContext } from 'react-hook-form';
 import { Trans } from 'react-i18next';
 import useOptions from 'hooks/use-options';
@@ -30,10 +30,45 @@ interface Props {
   isRequired?: boolean;
   isDisabled?: boolean;
   showServe?: boolean;
+  // Smaller text for the labels, to sit inside a form card.
+  compact?: boolean;
+  variationAllocationLabel?: string;
+  // An experiment picks its baseline among the served variations here.
+  baseline?: {
+    value: string;
+    onChange: (variationId: string) => void;
+    getName: (variationId: string) => string;
+    tooltip?: string;
+  };
   handleSelectStrategy: (item: VariationOption) => void;
 }
 
 type SplitOptionType = 'equally' | 'percentage';
+
+const ROWS_CLASS = 'flex flex-col gap-y-3 px-2';
+
+// The rows are a radio group only when they also pick the baseline.
+const RowGroup = ({
+  baseline,
+  isDisabled,
+  children
+}: {
+  baseline: Props['baseline'];
+  isDisabled?: boolean;
+  children: ReactNode;
+}) =>
+  baseline ? (
+    <RadioGroup
+      value={baseline.value}
+      onValueChange={baseline.onChange}
+      disabled={isDisabled}
+      className={ROWS_CLASS}
+    >
+      {children}
+    </RadioGroup>
+  ) : (
+    <div className={ROWS_CLASS}>{children}</div>
+  );
 type StrategyVariation = StrategySchema['rolloutStrategy']['variations'];
 
 const Strategy = ({
@@ -45,6 +80,9 @@ const Strategy = ({
   isRequired = true,
   isDisabled,
   showServe = true,
+  compact = false,
+  variationAllocationLabel,
+  baseline,
   handleSelectStrategy
 }: Props) => {
   const { t } = useTranslation(['table', 'common', 'form', 'message']);
@@ -71,6 +109,11 @@ const Strategy = ({
     );
     return found < 0 ? rowIndex : found;
   };
+
+  const subtitleClass = compact
+    ? 'typo-para-small text-gray-600'
+    : 'typo-para-medium text-gray-700';
+  const bodyText = compact ? 'typo-para-small' : 'typo-para-medium';
 
   const [isCustomExperiment, setIsCustomExperiment] = useState(false);
   const [splitOptionType, setSplitOptionType] = useState<SplitOptionType>();
@@ -246,7 +289,7 @@ const Strategy = ({
       {isShowPercentage && (
         <>
           <div className="flex items-center gap-x-1">
-            <div className="typo-para-medium text-gray-700 my-5">
+            <div className={cn(subtitleClass, 'my-5')}>
               {t('form:experiments.define-audience.audience-traffic')}
             </div>
             <Tooltip
@@ -277,6 +320,7 @@ const Strategy = ({
                             <AudienceSelect
                               key={index}
                               disabled={isDisabled}
+                              compact={compact}
                               label={item.label}
                               value={item.value}
                               isActive={
@@ -296,7 +340,10 @@ const Strategy = ({
                               addon={'%'}
                               addonSlot="right"
                               className="w-32 overflow-hidden"
-                              addonClassName="top-[1px] bottom-[1px] right-[1px] translate-x-0 translate-y-0 !flex-center rounded-r-lg bg-gray-200 w-[29px] typo-para-medium text-gray-700"
+                              addonClassName={cn(
+                                'top-[1px] bottom-[1px] right-[1px] translate-x-0 translate-y-0 !flex-center rounded-r-lg bg-gray-200 w-[29px] text-gray-700',
+                                bodyText
+                              )}
                             >
                               <Input
                                 {...field}
@@ -309,7 +356,8 @@ const Strategy = ({
                                 onWheel={e => e.currentTarget.blur()}
                                 onChange={value => field.onChange(value)}
                                 type="number"
-                                className="text-right pl-[5px]"
+                                size={compact ? 'sm' : 'md'}
+                                className={cn('text-right pl-[5px]', bodyText)}
                               />
                             </InputGroup>
                           </div>
@@ -346,7 +394,12 @@ const Strategy = ({
           </div>
 
           {experimentPercentage > 0 && Number(experimentPercentage) !== 100 && (
-            <div className="flex items-center w-full gap-x-2 mt-4 typo-para-medium leading-5 text-gray-600 whitespace-nowrap">
+            <div
+              className={cn(
+                'flex items-center w-full gap-x-2 mt-4 leading-5 text-gray-600 whitespace-nowrap',
+                bodyText
+              )}
+            >
               <Trans
                 i18nKey={
                   'form:experiments.define-audience.not-included-allocation'
@@ -356,7 +409,13 @@ const Strategy = ({
                 }}
                 components={{
                   highlight: (
-                    <div className="flex-center size-fit p-3 rounded-lg typo-para-medium leading-5 text-gray-700 bg-gray-additional-2" />
+                    <div
+                      className={cn(
+                        'flex-center size-fit rounded-lg leading-5 text-gray-700 bg-gray-additional-2',
+                        compact ? 'p-2' : 'p-3',
+                        bodyText
+                      )}
+                    />
                   ),
                   select: (
                     <Form.Field
@@ -385,8 +444,9 @@ const Strategy = ({
           )}
           <Divider className="my-5 border-gray-300" />
           <div className="flex items-center gap-x-1">
-            <div className="typo-para-medium text-gray-700">
-              {t('form:experiments.define-audience.variation-allocation')}
+            <div className={subtitleClass}>
+              {variationAllocationLabel ??
+                t('form:experiments.define-audience.variation-allocation')}
             </div>
             <Tooltip
               align="start"
@@ -418,7 +478,8 @@ const Strategy = ({
                 <label
                   htmlFor={`${value}-${rootName}`}
                   className={cn(
-                    'typo-para-medium leading-4 text-gray-600',
+                    'leading-4 text-gray-600',
+                    bodyText,
                     isDisabled
                       ? 'cursor-not-allowed pointer-events-none'
                       : 'cursor-pointer'
@@ -465,30 +526,84 @@ const Strategy = ({
                         <div className="typo-para-small text-gray-500 uppercase flex-1">
                           {t(`common:percentage`)}
                         </div>
-                      </div>
-                      <div className="flex flex-col gap-y-3 px-2">
-                        {field.value?.map(
-                          (rollout: RuleStrategyVariation, index: number) => (
-                            <PercentageInput
-                              key={index}
-                              isDisabled={isDisabled || !splitOptionType}
-                              variationOptions={variationOptions}
-                              name={`${rootName}.${strategyName}.variations.${index}.weight`}
-                              variationId={rollout.variation}
-                              handleChangeRolloutWeight={value => {
-                                const updated = field.value.map(
-                                  (v: RuleStrategyVariation, i: number) =>
-                                    i === index ? { ...v, weight: +value } : v
-                                );
-                                field.onChange(updated, {
-                                  shouldValidate: true
-                                });
-                                handleCheckError(updated);
-                              }}
-                            />
-                          )
+                        {baseline && (
+                          <div className="flex items-center justify-end gap-x-1 w-24 typo-para-small text-gray-500 uppercase">
+                            {t('form:experiments.baseline')}
+                            {baseline.tooltip && (
+                              <Tooltip
+                                align="end"
+                                content={baseline.tooltip}
+                                trigger={
+                                  <div className="flex-center">
+                                    <Icon
+                                      icon={IconInfo}
+                                      size="xxs"
+                                      color="gray-500"
+                                    />
+                                  </div>
+                                }
+                                className="max-w-[300px] normal-case"
+                              />
+                            )}
+                          </div>
                         )}
                       </div>
+                      <RowGroup baseline={baseline} isDisabled={isDisabled}>
+                        {field.value?.map(
+                          (rollout: RuleStrategyVariation, index: number) => (
+                            <div
+                              key={index}
+                              className="flex items-start w-full"
+                            >
+                              <div className="flex-1 min-w-0">
+                                <PercentageInput
+                                  isDisabled={isDisabled || !splitOptionType}
+                                  compact={compact}
+                                  variationOptions={variationOptions}
+                                  name={`${rootName}.${strategyName}.variations.${index}.weight`}
+                                  variationId={rollout.variation}
+                                  handleChangeRolloutWeight={value => {
+                                    const updated = field.value.map(
+                                      (v: RuleStrategyVariation, i: number) =>
+                                        i === index
+                                          ? { ...v, weight: +value }
+                                          : v
+                                    );
+                                    field.onChange(updated, {
+                                      shouldValidate: true
+                                    });
+                                    handleCheckError(updated);
+                                  }}
+                                />
+                              </div>
+                              {baseline && (
+                                <div
+                                  className={cn(
+                                    'flex items-center justify-end w-24',
+                                    compact ? 'h-9' : 'h-10'
+                                  )}
+                                >
+                                  <RadioGroupItem
+                                    value={rollout.variation}
+                                    disabled={
+                                      isDisabled ||
+                                      !(Number(rollout.weight) > 0)
+                                    }
+                                    aria-label={t(
+                                      'form:experiments.baseline-of',
+                                      {
+                                        variation: baseline.getName(
+                                          rollout.variation
+                                        )
+                                      }
+                                    )}
+                                  />
+                                </div>
+                              )}
+                            </div>
+                          )
+                        )}
+                      </RowGroup>
                     </div>
                   </Form.Control>
                   {splitOptionType && <Form.Message />}

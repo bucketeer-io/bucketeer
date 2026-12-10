@@ -11,6 +11,7 @@ import {
 import {
   audienceLeavesUsersOut,
   clauseSentenceKey,
+  earliestScheduleBeforeStop,
   enrollmentExperimentForRule,
   enrollmentRolloutIssue,
   evenSplit,
@@ -432,6 +433,9 @@ describe('flag operations', () => {
     expect(scheduleRunsBeforeStop([once, recurring], 100)).toBe(true);
     expect(scheduleRunsBeforeStop([once], 100)).toBe(false);
     expect(scheduleRunsBeforeStop([done], 100)).toBe(false);
+    expect(earliestScheduleBeforeStop([once, recurring], 300)).toBe(80);
+    expect(earliestScheduleBeforeStop([once], 300)).toBe(200);
+    expect(earliestScheduleBeforeStop([once], 100)).toBe(0);
   });
 });
 

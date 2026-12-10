@@ -16,6 +16,7 @@ import { useQueryRollouts } from '@queries/rollouts';
 import { getCurrentEnvironment, hasEditable, useAuth } from 'auth';
 import {
   PAGE_PATH_EXPERIMENTS,
+  PAGE_PATH_FEATURE_AUTOOPS,
   PAGE_PATH_FEATURE_TARGETING,
   PAGE_PATH_FEATURES
 } from 'constants/routing';
@@ -26,17 +27,17 @@ import { useUnsavedLeavePage } from 'hooks/use-unsaved-leave-page';
 import { useTranslation } from 'i18n';
 import {
   audienceLeavesUsersOut,
+  earliestScheduleBeforeStop,
   hasWaitingOrRunningRollout,
   listEnrollmentRules,
   reconcileEnrollmentRollout,
-  scheduleRunsBeforeStop,
   servedVariations,
   toRolloutStrategy,
   variationIndex,
   variationLabel
 } from 'utils/experiment-enrollment';
 import { cn } from 'utils/style';
-import { IconInfo } from '@icons';
+import { IconClock, IconInfo } from '@icons';
 import EnrollmentRolloutEditor, {
   initialEditorValue
 } from 'pages/experiments/enrollment-rollout-editor';
@@ -48,8 +49,6 @@ import CreateFlagForm from 'pages/feature-flags/flags-modal/add-flag-modal/creat
 import Button from 'components/button';
 import { ButtonBar } from 'components/button-bar';
 import { ReactDatePicker } from 'components/date-time-picker';
-import Divider from 'components/divider';
-import Dropdown from 'components/dropdown';
 import Form from 'components/form';
 import Icon from 'components/icon';
 import InfoMessage from 'components/info-message';
@@ -63,8 +62,10 @@ import DisabledButtonTooltip from 'elements/disabled-button-tooltip';
 import DropdownMenuWithSearch from 'elements/dropdown-with-search';
 import FeatureFlagStatus from 'elements/feature-flag-status';
 import SelectedGoalsList from 'elements/selected-goals-list';
-import VariationLabel from 'elements/variation-label';
-import EnrollmentPreview, { formatPeriod } from './enrollment-preview';
+import EnrollmentPreview, {
+  formatPeriod,
+  formatTimestamp
+} from './enrollment-preview';
 import TargetingRuleField from './targeting-rule-field';
 
 type StartType = 'manual' | 'schedule';
@@ -82,9 +83,28 @@ interface ExperimentCreateForm {
   enrollment?: EnrollmentEditorValue;
 }
 
-const Notice = ({ children }: { children: string }) => (
-  <div className="rounded-lg border-l-4 border-accent-orange-500 bg-accent-orange-50 p-3 typo-para-small text-gray-700">
-    {children}
+const CARD = 'flex flex-col w-full p-5 shadow-card rounded-lg bg-white';
+
+const Notice = ({
+  children,
+  link
+}: {
+  children: string;
+  link?: { to: string; label: string };
+}) => (
+  <div className="flex items-start justify-between gap-x-3 rounded-lg border-l-4 border-accent-orange-500 bg-accent-orange-50 p-3 typo-para-small text-gray-700">
+    <span>{children}</span>
+    {link && (
+      <Link
+        to={link.to}
+        target="_blank"
+        rel="noopener noreferrer"
+        className="flex items-center gap-x-1 shrink-0 font-medium text-gray-800 underline"
+      >
+        {link.label}
+        <Icon icon={IconLaunchOutlined} size="xs" />
+      </Link>
+    )}
   </div>
 );
 
@@ -207,10 +227,11 @@ const ExperimentForm = () => {
   const rolloutBlocks = hasWaitingOrRunningRollout(
     rolloutCollection?.progressiveRollouts
   );
-  const scheduleBlocks = scheduleRunsBeforeStop(
+  const scheduleAt = earliestScheduleBeforeStop(
     operationCollection?.autoOpsRules,
     Number(stopAt)
   );
+  const scheduleBlocks = scheduleAt > 0;
 
   const {
     allAvailableFlags,
@@ -314,25 +335,6 @@ const ExperimentForm = () => {
     if (form.getValues('baseVariationId')) form.trigger('baseVariationId');
   }, [rollout, form]);
 
-  const variationOptions = useMemo(
-    () =>
-      served.map(item => {
-        const index = feature?.variations.findIndex(
-          variation => variation.id === item.variation
-        );
-        return {
-          label: (
-            <VariationLabel
-              label={variationLabel(feature?.variations, item.variation)}
-              index={index ?? 0}
-            />
-          ),
-          value: item.variation
-        };
-      }),
-    [served, feature]
-  );
-
   const splits = served.map(item => ({
     id: item.variation,
     name: variationLabel(feature?.variations, item.variation),
@@ -346,6 +348,7 @@ const ExperimentForm = () => {
   );
 
   const targetingPath = `/${currentEnvironment.urlCode}${PAGE_PATH_FEATURES}/${featureId}${PAGE_PATH_FEATURE_TARGETING}`;
+  const operationsPath = `/${currentEnvironment.urlCode}${PAGE_PATH_FEATURES}/${featureId}${PAGE_PATH_FEATURE_AUTOOPS}`;
 
   const resetRule = (nextFeatureId: string) => {
     setFlagUpdate(null);
@@ -453,63 +456,22 @@ const ExperimentForm = () => {
         className="flex flex-col gap-y-6"
       >
         <div className="grid grid-cols-1 items-start gap-8 xl:grid-cols-[minmax(0,1fr)_380px]">
-          <div className="flex flex-col">
-            <p className="typo-head-bold-small text-gray-800">
-              {t('general-info')}
-            </p>
-            <Form.Field
-              control={form.control}
-              name="name"
-              render={({ field }) => (
-                <Form.Item>
-                  <Form.Label required>{t('common:name')}</Form.Label>
-                  <Form.Control>
-                    <Input
-                      placeholder={t('placeholder-name')}
-                      {...field}
-                      name="experiment-name"
-                    />
-                  </Form.Control>
-                  <Form.Message />
-                </Form.Item>
-              )}
-            />
-            <Form.Field
-              control={form.control}
-              name="description"
-              render={({ field }) => (
-                <Form.Item>
-                  <Form.Label optional>{t('description')}</Form.Label>
-                  <Form.Control>
-                    <TextArea
-                      placeholder={t('placeholder-desc')}
-                      rows={3}
-                      {...field}
-                    />
-                  </Form.Control>
-                  <Form.Message />
-                </Form.Item>
-              )}
-            />
-            <div className="flex w-full items-center gap-x-4">
+          <div className="flex flex-col gap-y-6 min-w-0">
+            <div className={CARD}>
+              <p className="typo-head-bold-small text-gray-800">
+                {t('general-info')}
+              </p>
               <Form.Field
                 control={form.control}
-                name="startAt"
+                name="name"
                 render={({ field }) => (
-                  <Form.Item className="flex h-full flex-1 flex-col self-stretch">
-                    <Form.Label required>{t('start-at')}</Form.Label>
+                  <Form.Item>
+                    <Form.Label required>{t('common:name')}</Form.Label>
                     <Form.Control>
-                      <ReactDatePicker
-                        dateFormat="yyyy/MM/dd"
-                        showTimeSelect={false}
-                        selected={
-                          field.value ? new Date(+field.value * 1000) : null
-                        }
-                        onChange={date => {
-                          if (!date) return;
-                          field.onChange(new Date(date).getTime() / 1000);
-                          form.trigger('startAt');
-                        }}
+                      <Input
+                        placeholder={t('placeholder-name')}
+                        {...field}
+                        name="experiment-name"
                       />
                     </Form.Control>
                     <Form.Message />
@@ -518,325 +480,398 @@ const ExperimentForm = () => {
               />
               <Form.Field
                 control={form.control}
-                name="startAt"
+                name="description"
                 render={({ field }) => (
-                  <Form.Item className="flex h-full flex-1 flex-col self-stretch">
-                    <Form.Label required>{t('experiments.time')}</Form.Label>
+                  <Form.Item>
+                    <Form.Label optional>{t('description')}</Form.Label>
                     <Form.Control>
-                      <ReactDatePicker
-                        dateFormat="HH:mm"
-                        showTimeSelect
-                        showTimeSelectOnly
-                        selected={
-                          field.value ? new Date(+field.value * 1000) : null
-                        }
-                        onChange={date => {
-                          if (!date) return;
-                          field.onChange(new Date(date).getTime() / 1000);
-                          form.trigger('startAt');
-                        }}
+                      <TextArea
+                        placeholder={t('placeholder-desc')}
+                        rows={3}
+                        {...field}
                       />
                     </Form.Control>
                     <Form.Message />
                   </Form.Item>
                 )}
               />
-            </div>
-            <div className="flex w-full items-center gap-x-4">
-              <Form.Field
-                control={form.control}
-                name="stopAt"
-                render={({ field }) => (
-                  <Form.Item className="flex h-full flex-1 flex-col self-stretch">
-                    <Form.Label required>{t('end-at')}</Form.Label>
-                    <Form.Control>
-                      <ReactDatePicker
-                        dateFormat="yyyy/MM/dd"
-                        showTimeSelect={false}
-                        selected={
-                          field.value ? new Date(+field.value * 1000) : null
-                        }
-                        onChange={date => {
-                          if (!date) return;
-                          field.onChange(new Date(date).getTime() / 1000);
-                          form.trigger('stopAt');
-                        }}
-                      />
-                    </Form.Control>
-                    <Form.Message />
-                  </Form.Item>
-                )}
-              />
-              <Form.Field
-                control={form.control}
-                name="stopAt"
-                render={({ field }) => (
-                  <Form.Item className="flex h-full flex-1 flex-col self-stretch">
-                    <Form.Label required>{t('experiments.time')}</Form.Label>
-                    <Form.Control>
-                      <ReactDatePicker
-                        dateFormat="HH:mm"
-                        showTimeSelect
-                        showTimeSelectOnly
-                        selected={
-                          field.value ? new Date(+field.value * 1000) : null
-                        }
-                        onChange={date => {
-                          if (!date) return;
-                          field.onChange(new Date(date).getTime() / 1000);
-                          form.trigger('stopAt');
-                        }}
-                      />
-                    </Form.Control>
-                    <Form.Message />
-                  </Form.Item>
-                )}
-              />
-            </div>
-
-            <Divider className="mt-3 mb-4 border-gray-additional-2" />
-            <p className="typo-head-bold-small text-gray-800 mb-1">
-              {t('common:flag')}
-            </p>
-            <p className="typo-para-small text-gray-500">
-              {t('experiments.flag-off')}
-            </p>
-            <Form.Field
-              control={form.control}
-              name="featureId"
-              render={({ field }) => (
-                <Form.Item>
-                  <Form.Label required>{t('common:flag')}</Form.Label>
-                  <div className="flex items-center gap-x-3">
-                    <div className="flex-1 min-w-0">
+              <div className="flex w-full items-center gap-x-4">
+                <Form.Field
+                  control={form.control}
+                  name="startAt"
+                  render={({ field }) => (
+                    <Form.Item className="flex h-full flex-1 flex-col self-stretch">
+                      <Form.Label required>{t('start-at')}</Form.Label>
                       <Form.Control>
-                        <DropdownMenuWithSearch
-                          hidden={isOpenCreateFlagModal}
-                          isLoading={isLoadingFeature}
-                          isLoadingMore={isLoadingMore}
-                          isSearching={isSearchingFeature}
-                          isHasMore={hasMore || isLoadingMore}
-                          onSearchChange={onSearchChange}
-                          onHasMoreOptions={loadMore}
-                          placeholder={t('experiments.select-flag')}
-                          label={
-                            featureFlagOptions.find(
-                              item => item.value === field.value
-                            )?.label || ''
+                        <ReactDatePicker
+                          dateFormat="yyyy/MM/dd"
+                          showTimeSelect={false}
+                          iconPosition="left"
+                          selected={
+                            field.value ? new Date(+field.value * 1000) : null
                           }
-                          options={remainingFlagOptions.map(option => ({
-                            ...option,
-                            disabled:
-                              featureFlagOptions.find(
-                                item => item.value === option.value
-                              )?.disabled ?? option.disabled
-                          }))}
-                          selectedOptions={[field.value]}
-                          additionalElement={item => (
-                            <FeatureFlagStatus
-                              status={t(
-                                item.enabled
-                                  ? 'experiments.on'
-                                  : 'experiments.off'
-                              )}
-                              enabled={item.enabled as boolean}
-                            />
-                          )}
-                          createNewOption={
-                            <CreateNewOptionButton
-                              text={t('common:create-a-new-flag')}
-                              onClick={onOpenCreateFlagModal}
-                            />
-                          }
-                          onSelectOption={value => {
-                            const id = String(value);
-                            const chosen = allAvailableFlags.find(
-                              item => item.id === id
-                            );
-                            if (!chosen?.enabled) return;
-                            resetRule(id);
+                          onChange={date => {
+                            if (!date) return;
+                            field.onChange(new Date(date).getTime() / 1000);
+                            form.trigger('startAt');
                           }}
                         />
                       </Form.Control>
-                    </div>
-                    {feature && <EditLink to={targetingPath} />}
-                  </div>
-                  <Form.Message />
-                </Form.Item>
-              )}
-            />
-
-            {hasNotices && (
-              <div className="flex flex-col gap-y-3">
-                {flagUpdate && (
-                  <InfoMessage
-                    isToggleable={false}
-                    title={t('experiments.flag-updated')}
-                    description={t(
-                      flagUpdate.ruleRemoved
-                        ? 'experiments.flag-updated-rule-removed'
-                        : 'experiments.flag-updated-desc'
-                    )}
-                  />
-                )}
-                {flagOff && <Notice>{t('experiments.flag-turned-off')}</Notice>}
-                {feature && rolloutBlocks && (
-                  <Notice>{t('experiments.progressive-rollout-block')}</Notice>
-                )}
-                {feature && scheduleBlocks && (
-                  <Notice>{t('experiments.schedule-block')}</Notice>
-                )}
-              </div>
-            )}
-
-            {feature && (
-              <>
-                <Form.Field
-                  control={form.control}
-                  name="ruleId"
-                  render={() => (
-                    <Form.Item>
-                      <Form.Label required>
-                        {t('experiments.targeting-rule')}
-                      </Form.Label>
-                      <p className="mb-2 typo-para-small text-gray-500">
-                        {t('experiments.targeting-rule-hint')}
-                      </p>
-                      <TargetingRuleField
-                        feature={feature}
-                        choices={choices}
-                        ruleId={ruleId}
-                        targetingPath={targetingPath}
-                        onSelect={selectRule}
-                      />
                       <Form.Message />
                     </Form.Item>
                   )}
                 />
-                {selected && rollout && (
-                  <>
-                    <div className="my-3 flex flex-col gap-y-3 rounded-lg bg-gray-100 p-4">
-                      <p className="typo-para-medium text-gray-800">
-                        {t('experiments.rollout-of-experiment')}
-                      </p>
-                      <p className="typo-para-small text-gray-600">
-                        {t('experiments.serves-from-start', {
-                          rule: ruleTitle
-                        })}
-                      </p>
-                      <EnrollmentRolloutEditor
-                        variations={feature.variations}
-                        isDisabled={!editable}
-                      />
+                <Form.Field
+                  control={form.control}
+                  name="startAt"
+                  render={({ field }) => (
+                    <Form.Item className="flex h-full flex-1 flex-col self-stretch">
+                      <Form.Label required>{t('experiments.time')}</Form.Label>
+                      <Form.Control>
+                        <ReactDatePicker
+                          dateFormat="HH:mm"
+                          showTimeSelect
+                          showTimeSelectOnly
+                          iconPosition="left"
+                          placeholderText={t('select-time')}
+                          icon={
+                            <Icon
+                              icon={IconClock}
+                              color="gray-600"
+                              className="flex-center"
+                            />
+                          }
+                          selected={
+                            field.value ? new Date(+field.value * 1000) : null
+                          }
+                          onChange={date => {
+                            if (!date) return;
+                            field.onChange(new Date(date).getTime() / 1000);
+                            form.trigger('startAt');
+                          }}
+                        />
+                      </Form.Control>
+                      <Form.Message />
+                    </Form.Item>
+                  )}
+                />
+              </div>
+              <div className="flex w-full items-center gap-x-4">
+                <Form.Field
+                  control={form.control}
+                  name="stopAt"
+                  render={({ field }) => (
+                    <Form.Item className="flex h-full flex-1 flex-col self-stretch">
+                      <Form.Label required>{t('end-at')}</Form.Label>
+                      <Form.Control>
+                        <ReactDatePicker
+                          dateFormat="yyyy/MM/dd"
+                          showTimeSelect={false}
+                          iconPosition="left"
+                          selected={
+                            field.value ? new Date(+field.value * 1000) : null
+                          }
+                          onChange={date => {
+                            if (!date) return;
+                            field.onChange(new Date(date).getTime() / 1000);
+                            form.trigger('stopAt');
+                          }}
+                        />
+                      </Form.Control>
+                      <Form.Message />
+                    </Form.Item>
+                  )}
+                />
+                <Form.Field
+                  control={form.control}
+                  name="stopAt"
+                  render={({ field }) => (
+                    <Form.Item className="flex h-full flex-1 flex-col self-stretch">
+                      <Form.Label required>{t('experiments.time')}</Form.Label>
+                      <Form.Control>
+                        <ReactDatePicker
+                          dateFormat="HH:mm"
+                          showTimeSelect
+                          showTimeSelectOnly
+                          iconPosition="left"
+                          placeholderText={t('select-time')}
+                          icon={
+                            <Icon
+                              icon={IconClock}
+                              color="gray-600"
+                              className="flex-center"
+                            />
+                          }
+                          selected={
+                            field.value ? new Date(+field.value * 1000) : null
+                          }
+                          onChange={date => {
+                            if (!date) return;
+                            field.onChange(new Date(date).getTime() / 1000);
+                            form.trigger('stopAt');
+                          }}
+                        />
+                      </Form.Control>
+                      <Form.Message />
+                    </Form.Item>
+                  )}
+                />
+              </div>
+            </div>
+            <div className={CARD}>
+              <p className="typo-head-bold-small text-gray-800 mb-1">
+                {t('experiments.flag-and-targeting')}
+              </p>
+              <p className="typo-para-small text-gray-500">
+                {t('experiments.flag-off')}
+              </p>
+              <Form.Field
+                control={form.control}
+                name="featureId"
+                render={({ field }) => (
+                  <Form.Item>
+                    <Form.Label required>{t('common:flag')}</Form.Label>
+                    <div className="flex items-center gap-x-3">
+                      <div className="flex-1 min-w-0">
+                        <Form.Control>
+                          <DropdownMenuWithSearch
+                            hidden={isOpenCreateFlagModal}
+                            isLoading={isLoadingFeature}
+                            isLoadingMore={isLoadingMore}
+                            isSearching={isSearchingFeature}
+                            isHasMore={hasMore || isLoadingMore}
+                            onSearchChange={onSearchChange}
+                            onHasMoreOptions={loadMore}
+                            placeholder={t('experiments.select-flag')}
+                            label={
+                              featureFlagOptions.find(
+                                item => item.value === field.value
+                              )?.label || ''
+                            }
+                            options={remainingFlagOptions.map(option => ({
+                              ...option,
+                              disabled:
+                                featureFlagOptions.find(
+                                  item => item.value === option.value
+                                )?.disabled ?? option.disabled
+                            }))}
+                            selectedOptions={[field.value]}
+                            additionalElement={item => (
+                              <FeatureFlagStatus
+                                status={t(
+                                  item.enabled
+                                    ? 'experiments.on'
+                                    : 'experiments.off'
+                                )}
+                                enabled={item.enabled as boolean}
+                              />
+                            )}
+                            createNewOption={
+                              <CreateNewOptionButton
+                                text={t('common:create-a-new-flag')}
+                                onClick={onOpenCreateFlagModal}
+                              />
+                            }
+                            onSelectOption={value => {
+                              const id = String(value);
+                              const chosen = allAvailableFlags.find(
+                                item => item.id === id
+                              );
+                              if (!chosen?.enabled) return;
+                              resetRule(id);
+                            }}
+                          />
+                        </Form.Control>
+                      </div>
+                      {feature && <EditLink to={targetingPath} />}
                     </div>
-                    <Form.Field
-                      control={form.control}
-                      name="baseVariationId"
-                      render={({ field }) => (
-                        <Form.Item>
-                          <Form.Label required className="relative w-fit">
-                            {t('experiments.base-variation')}
-                            <Tooltip
-                              align="start"
-                              content={t(
-                                'experiments.baseline-variation-tooltip'
-                              )}
-                              trigger={
-                                <div className="flex-center absolute top-0 -right-6">
-                                  <Icon
-                                    icon={IconInfo}
-                                    size="xs"
-                                    color="gray-500"
-                                  />
-                                </div>
-                              }
-                              className="max-w-[300px]"
-                            />
-                          </Form.Label>
-                          <Form.Control>
-                            <Dropdown
-                              placeholder={t('experiments.select-variation')}
-                              options={variationOptions}
-                              value={field.value}
-                              onChange={field.onChange}
-                            />
-                          </Form.Control>
-                          <Form.Message />
-                        </Form.Item>
+                    <Form.Message />
+                  </Form.Item>
+                )}
+              />
+
+              {hasNotices && (
+                <div className="flex flex-col gap-y-3">
+                  {flagUpdate && (
+                    <InfoMessage
+                      isToggleable={false}
+                      title={t('experiments.flag-updated')}
+                      description={t(
+                        flagUpdate.ruleRemoved
+                          ? 'experiments.flag-updated-rule-removed'
+                          : 'experiments.flag-updated-desc'
                       )}
                     />
-                  </>
+                  )}
+                  {flagOff && (
+                    <Notice>{t('experiments.flag-turned-off')}</Notice>
+                  )}
+                  {feature && rolloutBlocks && (
+                    <Notice
+                      link={{
+                        to: operationsPath,
+                        label: t('experiments.view-operations')
+                      }}
+                    >
+                      {t('experiments.progressive-rollout-block')}
+                    </Notice>
+                  )}
+                  {feature && scheduleBlocks && (
+                    <Notice
+                      link={{
+                        to: operationsPath,
+                        label: t('experiments.view-operations')
+                      }}
+                    >
+                      {t('experiments.schedule-block', {
+                        time: formatTimestamp(String(scheduleAt))
+                      })}
+                    </Notice>
+                  )}
+                </div>
+              )}
+
+              {feature && (
+                <>
+                  <Form.Field
+                    control={form.control}
+                    name="ruleId"
+                    render={() => (
+                      <Form.Item>
+                        <div className="flex items-center justify-between gap-x-3">
+                          <Form.Label required>
+                            {t('experiments.targeting-rule')}
+                          </Form.Label>
+                          <Link
+                            to={targetingPath}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="flex items-center gap-x-1 shrink-0 typo-para-small text-primary-500 hover:underline"
+                          >
+                            {t('experiments.edit-rules')}
+                            <Icon icon={IconLaunchOutlined} size="xs" />
+                          </Link>
+                        </div>
+                        <p className="mb-2 typo-para-small text-gray-500">
+                          {t('experiments.targeting-rule-hint')}
+                        </p>
+                        <TargetingRuleField
+                          feature={feature}
+                          choices={choices}
+                          ruleId={ruleId}
+                          targetingPath={targetingPath}
+                          onSelect={selectRule}
+                        />
+                        <Form.Message />
+                      </Form.Item>
+                    )}
+                  />
+                </>
+              )}
+            </div>
+
+            {feature && selected && rollout && (
+              <div className={CARD}>
+                <p className="typo-head-bold-small text-gray-800 mb-1">
+                  {t('experiments.rollout-variation-split')}
+                </p>
+                <p className="mb-4 typo-para-small text-gray-500">
+                  {t('experiments.serves-from-start', { rule: ruleTitle })}
+                </p>
+                <EnrollmentRolloutEditor
+                  variations={feature.variations}
+                  isDisabled={!editable}
+                  baseline={{
+                    value: baseVariationId,
+                    onChange: id =>
+                      form.setValue('baseVariationId', id, {
+                        shouldDirty: true,
+                        shouldValidate: true
+                      })
+                  }}
+                />
+                {form.formState.errors.baseVariationId?.message && (
+                  <p className="mt-2 typo-para-small text-accent-red-500">
+                    {form.formState.errors.baseVariationId.message}
+                  </p>
                 )}
-              </>
+              </div>
             )}
 
-            <Divider className="mt-3 mb-4 border-gray-additional-2" />
-            <p className="typo-head-bold-small text-gray-800">
-              {t('common:goals')}
-            </p>
-            <Form.Field
-              control={form.control}
-              name="goalIds"
-              render={({ field }) => (
-                <Form.Item>
-                  <Form.Label required className="relative w-fit">
-                    {t('common:goals')}
-                    <Tooltip
-                      align="start"
-                      alignOffset={-52}
-                      content={t('experiments.goals-tooltip')}
-                      trigger={
-                        <div className="flex-center absolute top-0 -right-6">
-                          <Icon icon={IconInfo} size="xs" color="gray-500" />
-                        </div>
+            <div className={CARD}>
+              <p className="typo-head-bold-small text-gray-800">
+                {t('common:goals')}
+              </p>
+              <Form.Field
+                control={form.control}
+                name="goalIds"
+                render={({ field }) => (
+                  <Form.Item>
+                    <Form.Label required className="relative w-fit">
+                      {t('common:goals')}
+                      <Tooltip
+                        align="start"
+                        alignOffset={-52}
+                        content={t('experiments.goals-tooltip')}
+                        trigger={
+                          <div className="flex-center absolute top-0 -right-6">
+                            <Icon icon={IconInfo} size="xs" color="gray-500" />
+                          </div>
+                        }
+                        className="max-w-[300px]"
+                      />
+                    </Form.Label>
+                    <Form.Control>
+                      <DropdownMenuWithSearch
+                        isMultiselect
+                        hidden={isOpenCreateGoalModal}
+                        isLoading={isLoadingGoals}
+                        placeholder={t('experiments.select-goal')}
+                        label={
+                          field.value?.length
+                            ? t('experiments.goals-selected', {
+                                count: field.value.length
+                              })
+                            : ''
+                        }
+                        options={goalOptions}
+                        selectedOptions={field.value}
+                        createNewOption={
+                          <CreateNewOptionButton
+                            text={t('common:create-a-new-goal')}
+                            onClick={onOpenCreateGoalModal}
+                          />
+                        }
+                        onSelectOption={value => {
+                          const id = String(value);
+                          const exists = field.value?.includes(id);
+                          field.onChange(
+                            exists
+                              ? field.value.filter(item => item !== id)
+                              : [...field.value, id]
+                          );
+                        }}
+                      />
+                    </Form.Control>
+                    <SelectedGoalsList
+                      goalIds={field.value}
+                      getGoalName={getGoalName}
+                      editable
+                      onRemove={id =>
+                        field.onChange(field.value.filter(item => item !== id))
                       }
-                      className="max-w-[300px]"
+                      onSetPrimary={id =>
+                        field.onChange([
+                          id,
+                          ...field.value.filter(item => item !== id)
+                        ])
+                      }
                     />
-                  </Form.Label>
-                  <Form.Control>
-                    <DropdownMenuWithSearch
-                      isMultiselect
-                      hidden={isOpenCreateGoalModal}
-                      isLoading={isLoadingGoals}
-                      placeholder={t('experiments.select-goal')}
-                      label={
-                        field.value?.length
-                          ? t('experiments.goals-selected', {
-                              count: field.value.length
-                            })
-                          : ''
-                      }
-                      options={goalOptions}
-                      selectedOptions={field.value}
-                      createNewOption={
-                        <CreateNewOptionButton
-                          text={t('common:create-a-new-goal')}
-                          onClick={onOpenCreateGoalModal}
-                        />
-                      }
-                      onSelectOption={value => {
-                        const id = String(value);
-                        const exists = field.value?.includes(id);
-                        field.onChange(
-                          exists
-                            ? field.value.filter(item => item !== id)
-                            : [...field.value, id]
-                        );
-                      }}
-                    />
-                  </Form.Control>
-                  <SelectedGoalsList
-                    goalIds={field.value}
-                    getGoalName={getGoalName}
-                    editable
-                    onRemove={id =>
-                      field.onChange(field.value.filter(item => item !== id))
-                    }
-                  />
-                  <Form.Message />
-                </Form.Item>
-              )}
-            />
+                    <Form.Message />
+                  </Form.Item>
+                )}
+              />
+            </div>
           </div>
 
           <div className={cn('xl:sticky xl:top-6')}>
@@ -879,7 +914,7 @@ const ExperimentForm = () => {
               hidden={editable}
               trigger={
                 <Button type="submit" disabled={blocked} loading={isSubmitting}>
-                  {t('common:submit')}
+                  {t('experiments.create-experiment')}
                 </Button>
               }
             />

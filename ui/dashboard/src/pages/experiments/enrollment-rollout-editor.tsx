@@ -10,7 +10,8 @@ import {
 import {
   EnrollmentRolloutForm,
   initialEnrollmentRollout,
-  rolloutToForm
+  rolloutToForm,
+  variationLabel
 } from 'utils/experiment-enrollment';
 import { IconPercentage } from '@icons';
 import Strategy from 'pages/feature-flag-details/targeting/segment-rule/strategy';
@@ -54,10 +55,12 @@ export const experimentEditorValue = (
 // variation and a split.
 const EnrollmentRolloutEditor = ({
   variations,
-  isDisabled
+  isDisabled,
+  baseline
 }: {
   variations: FeatureVariation[];
   isDisabled?: boolean;
+  baseline?: { value: string; onChange: (variationId: string) => void };
 }) => {
   const { t } = useTranslation(['form']);
   const { control } = useFormContext();
@@ -69,7 +72,13 @@ const EnrollmentRolloutEditor = ({
   const variationOptions: VariationOption[] = useMemo(
     () => [
       ...variations.map((item, index) => ({
-        label: <VariationLabel label={item.name || item.value} index={index} />,
+        label: (
+          <VariationLabel
+            label={item.name || item.value}
+            index={index}
+            labelClassName="!text-[15px]"
+          />
+        ),
         value: item.id,
         type: StrategyType.FIXED,
         variationValue: item.value
@@ -96,6 +105,17 @@ const EnrollmentRolloutEditor = ({
         percentageValueCount={percentageValueCount}
         isDisabled={isDisabled}
         showServe={false}
+        compact
+        variationAllocationLabel={
+          baseline && t('experiments.variation-allocation-baseline')
+        }
+        baseline={
+          baseline && {
+            ...baseline,
+            getName: id => variationLabel(variations, id),
+            tooltip: t('experiments.baseline-variation-tooltip')
+          }
+        }
         handleSelectStrategy={() => {}}
       />
     </div>

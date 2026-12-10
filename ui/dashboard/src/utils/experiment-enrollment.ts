@@ -317,19 +317,32 @@ export function nextScheduleExecution(rule: AutoOpsRule): number {
   return earliest === Number.POSITIVE_INFINITY ? 0 : earliest;
 }
 
+// The earliest pending schedule run up to the stop time, in seconds. Zero
+// when no schedule runs before the stop.
+export function earliestScheduleBeforeStop(
+  rules: AutoOpsRule[] | undefined,
+  stopAt: number
+): number {
+  if (!stopAt) return 0;
+  let earliest = 0;
+  for (const rule of rules ?? []) {
+    if (rule.deleted || rule.opsType !== 'SCHEDULE') continue;
+    if (rule.autoOpsStatus !== 'WAITING' && rule.autoOpsStatus !== 'RUNNING') {
+      continue;
+    }
+    const next = nextScheduleExecution(rule);
+    if (next > 0 && next <= stopAt && (earliest === 0 || next < earliest)) {
+      earliest = next;
+    }
+  }
+  return earliest;
+}
+
 export function scheduleRunsBeforeStop(
   rules: AutoOpsRule[] | undefined,
   stopAt: number
 ): boolean {
-  if (!stopAt) return false;
-  return (rules ?? []).some(rule => {
-    if (rule.deleted || rule.opsType !== 'SCHEDULE') return false;
-    if (rule.autoOpsStatus !== 'WAITING' && rule.autoOpsStatus !== 'RUNNING') {
-      return false;
-    }
-    const next = nextScheduleExecution(rule);
-    return next > 0 && next <= stopAt;
-  });
+  return earliestScheduleBeforeStop(rules, stopAt) > 0;
 }
 
 export function experimentsInStatus(

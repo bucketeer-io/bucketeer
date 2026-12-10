@@ -1,8 +1,12 @@
 import { ReactNode } from 'react';
-import { IconLaunchOutlined } from 'react-icons-material-design';
+import {
+  IconCallSplitOutlined,
+  IconLaunchOutlined
+} from 'react-icons-material-design';
 import { Link } from 'react-router';
 import { format } from 'date-fns';
 import { useTranslation } from 'i18n';
+import { IconCalendar, IconMember, IconNote } from '@icons';
 import { EnrollmentSplitItem } from 'pages/experiments/enrollment-summary';
 import {
   EvaluationFlow,
@@ -21,7 +25,7 @@ export type PreviewAudience = {
   leavesUsersOut: boolean;
 };
 
-const formatTimestamp = (value: string) => {
+export const formatTimestamp = (value: string) => {
   const ms = Number(value) * 1000;
   if (!ms) return '';
   return format(new Date(ms), 'yyyy/MM/dd HH:mm');
@@ -95,11 +99,11 @@ const EnrollmentPreview = ({
           </FlowStep>
         )}
         {audience && (
-          <FlowStep kind="rule" align="center">
+          <FlowStep kind="rule" align="center" icon={IconMember}>
             <AudienceCard audience={audience} />
           </FlowStep>
         )}
-        <FlowStep kind="rule" align="center">
+        <FlowStep kind="rule" align="center" icon={IconCallSplitOutlined}>
           <div className="flex flex-col gap-y-2 rounded-lg border border-gray-300 bg-white p-3">
             <p className="typo-para-small text-gray-500">
               {t('experiments.split')}
@@ -129,23 +133,29 @@ const EnrollmentPreview = ({
             )}
           </div>
         </FlowStep>
-        <FlowStep kind="individual" align="center">
+        <FlowStep kind="rule" align="center" icon={IconNote}>
           <div className="flex flex-col gap-y-1 rounded-lg border border-gray-300 bg-white p-3">
             <p className="typo-para-small text-gray-500">{t('common:goals')}</p>
             {goals.length ? (
-              goals.map(goal => (
-                <PreviewValue
+              goals.map((goal, index) => (
+                <div
                   key={goal.id}
-                  value={goal.name}
-                  path={goal.path}
-                />
+                  className="flex items-center justify-between gap-x-2"
+                >
+                  <PreviewValue value={goal.name} path={goal.path} />
+                  {index === 0 && (
+                    <span className="shrink-0 typo-para-small text-primary-500">
+                      {t('experiments.primary-goal')}
+                    </span>
+                  )}
+                </div>
               ))
             ) : (
               <p className="typo-para-medium text-gray-800">—</p>
             )}
           </div>
         </FlowStep>
-        <FlowStep kind="default" align="center">
+        <FlowStep kind="rule" align="center" icon={IconCalendar}>
           <PreviewCard label={t('experiments.period')} value={period || '—'} />
         </FlowStep>
       </EvaluationFlow>
