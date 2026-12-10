@@ -22,6 +22,10 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.uber.org/zap"
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/reflect/protoreflect"
 	"google.golang.org/protobuf/reflect/protoregistry"
 
@@ -36,7 +40,7 @@ import (
 	_ "github.com/bucketeer-io/bucketeer/v2/proto/experiment"
 	_ "github.com/bucketeer-io/bucketeer/v2/proto/feature"
 	_ "github.com/bucketeer-io/bucketeer/v2/proto/insights"
-	_ "github.com/bucketeer-io/bucketeer/v2/proto/notification"
+	notificationproto "github.com/bucketeer-io/bucketeer/v2/proto/notification"
 	_ "github.com/bucketeer-io/bucketeer/v2/proto/push"
 	_ "github.com/bucketeer-io/bucketeer/v2/proto/subscription"
 	_ "github.com/bucketeer-io/bucketeer/v2/proto/tag"
@@ -113,6 +117,152 @@ func TestWebRulesSpotChecks(t *testing.T) {
 			for i, n := range rule.needs {
 				assert.Equal(t, []ScopeKind{p.scopes[i]}, n.scope.Kinds())
 			}
+		})
+	}
+}
+
+// TestEnforcedWebRules runs the production WebRules through the interceptor
+// for the services in EnforcedWebServices: a caller without the role is
+// rejected before the handler, and one with it reaches the handler.
+func TestEnforcedWebRules(t *testing.T) {
+	t.Parallel()
+	patterns := []struct {
+		desc         string
+		method       string
+		ctx          context.Context
+		req          interface{}
+		expectedCode codes.Code
+	}{
+		{
+			desc: "notification: ListNotifications without a token", method: "/bucketeer.notification.NotificationService/ListNotifications",
+			ctx: context.Background(), req: &notificationproto.ListNotificationsRequest{},
+			expectedCode: codes.Unauthenticated,
+		},
+		{
+			desc: "notification: GetNotification without a token", method: "/bucketeer.notification.NotificationService/GetNotification",
+			ctx: context.Background(), req: &notificationproto.GetNotificationRequest{},
+			expectedCode: codes.Unauthenticated,
+		},
+		{
+			desc: "notification: GetNotificationUnreadCount without a token", method: "/bucketeer.notification.NotificationService/GetNotificationUnreadCount",
+			ctx: context.Background(), req: &notificationproto.GetNotificationUnreadCountRequest{},
+			expectedCode: codes.Unauthenticated,
+		},
+		{
+			desc: "notification: MarkNotificationsAsRead without a token", method: "/bucketeer.notification.NotificationService/MarkNotificationsAsRead",
+			ctx: context.Background(), req: &notificationproto.MarkNotificationsAsReadRequest{},
+			expectedCode: codes.Unauthenticated,
+		},
+		{
+			desc: "notification: MarkAllNotificationsAsRead without a token", method: "/bucketeer.notification.NotificationService/MarkAllNotificationsAsRead",
+			ctx: context.Background(), req: &notificationproto.MarkAllNotificationsAsReadRequest{},
+			expectedCode: codes.Unauthenticated,
+		},
+		{
+			desc: "notification: ListDraftAdminNotifications without a token", method: "/bucketeer.notification.NotificationService/ListDraftAdminNotifications",
+			ctx: context.Background(), req: &notificationproto.ListDraftAdminNotificationsRequest{},
+			expectedCode: codes.Unauthenticated,
+		},
+		{
+			desc: "notification: CreateAdminNotification without a token", method: "/bucketeer.notification.NotificationService/CreateAdminNotification",
+			ctx: context.Background(), req: &notificationproto.CreateAdminNotificationRequest{},
+			expectedCode: codes.Unauthenticated,
+		},
+		{
+			desc: "notification: UpdateAdminNotification without a token", method: "/bucketeer.notification.NotificationService/UpdateAdminNotification",
+			ctx: context.Background(), req: &notificationproto.UpdateAdminNotificationRequest{},
+			expectedCode: codes.Unauthenticated,
+		},
+		{
+			desc: "notification: PublishAdminNotification without a token", method: "/bucketeer.notification.NotificationService/PublishAdminNotification",
+			ctx: context.Background(), req: &notificationproto.PublishAdminNotificationRequest{},
+			expectedCode: codes.Unauthenticated,
+		},
+		{
+			desc: "notification: DeleteAdminNotification without a token", method: "/bucketeer.notification.NotificationService/DeleteAdminNotification",
+			ctx: context.Background(), req: &notificationproto.DeleteAdminNotificationRequest{},
+			expectedCode: codes.Unauthenticated,
+		},
+		{
+			desc: "notification: a member calls ListNotifications", method: "/bucketeer.notification.NotificationService/ListNotifications",
+			ctx: userCtx("member@example.com"), req: &notificationproto.ListNotificationsRequest{},
+		},
+		{
+			desc: "notification: a member calls GetNotification", method: "/bucketeer.notification.NotificationService/GetNotification",
+			ctx: userCtx("member@example.com"), req: &notificationproto.GetNotificationRequest{},
+		},
+		{
+			desc: "notification: a member calls GetNotificationUnreadCount", method: "/bucketeer.notification.NotificationService/GetNotificationUnreadCount",
+			ctx: userCtx("member@example.com"), req: &notificationproto.GetNotificationUnreadCountRequest{},
+		},
+		{
+			desc: "notification: a member calls MarkNotificationsAsRead", method: "/bucketeer.notification.NotificationService/MarkNotificationsAsRead",
+			ctx: userCtx("member@example.com"), req: &notificationproto.MarkNotificationsAsReadRequest{},
+		},
+		{
+			desc: "notification: a member calls MarkAllNotificationsAsRead", method: "/bucketeer.notification.NotificationService/MarkAllNotificationsAsRead",
+			ctx: userCtx("member@example.com"), req: &notificationproto.MarkAllNotificationsAsReadRequest{},
+		},
+		{
+			desc: "notification: an admin calls ListDraftAdminNotifications", method: "/bucketeer.notification.NotificationService/ListDraftAdminNotifications",
+			ctx: userCtx("admin@example.com"), req: &notificationproto.ListDraftAdminNotificationsRequest{},
+			expectedCode: codes.PermissionDenied,
+		},
+		{
+			desc: "notification: a system admin calls ListDraftAdminNotifications", method: "/bucketeer.notification.NotificationService/ListDraftAdminNotifications",
+			ctx: userCtx("root@example.com"), req: &notificationproto.ListDraftAdminNotificationsRequest{},
+		},
+		{
+			desc: "notification: an admin calls CreateAdminNotification", method: "/bucketeer.notification.NotificationService/CreateAdminNotification",
+			ctx: userCtx("admin@example.com"), req: &notificationproto.CreateAdminNotificationRequest{},
+			expectedCode: codes.PermissionDenied,
+		},
+		{
+			desc: "notification: a system admin calls CreateAdminNotification", method: "/bucketeer.notification.NotificationService/CreateAdminNotification",
+			ctx: userCtx("root@example.com"), req: &notificationproto.CreateAdminNotificationRequest{},
+		},
+		{
+			desc: "notification: an admin calls UpdateAdminNotification", method: "/bucketeer.notification.NotificationService/UpdateAdminNotification",
+			ctx: userCtx("admin@example.com"), req: &notificationproto.UpdateAdminNotificationRequest{},
+			expectedCode: codes.PermissionDenied,
+		},
+		{
+			desc: "notification: a system admin calls UpdateAdminNotification", method: "/bucketeer.notification.NotificationService/UpdateAdminNotification",
+			ctx: userCtx("root@example.com"), req: &notificationproto.UpdateAdminNotificationRequest{},
+		},
+		{
+			desc: "notification: an admin calls PublishAdminNotification", method: "/bucketeer.notification.NotificationService/PublishAdminNotification",
+			ctx: userCtx("admin@example.com"), req: &notificationproto.PublishAdminNotificationRequest{},
+			expectedCode: codes.PermissionDenied,
+		},
+		{
+			desc: "notification: a system admin calls PublishAdminNotification", method: "/bucketeer.notification.NotificationService/PublishAdminNotification",
+			ctx: userCtx("root@example.com"), req: &notificationproto.PublishAdminNotificationRequest{},
+		},
+		{
+			desc: "notification: an admin calls DeleteAdminNotification", method: "/bucketeer.notification.NotificationService/DeleteAdminNotification",
+			ctx: userCtx("admin@example.com"), req: &notificationproto.DeleteAdminNotificationRequest{},
+			expectedCode: codes.PermissionDenied,
+		},
+		{
+			desc: "notification: a system admin calls DeleteAdminNotification", method: "/bucketeer.notification.NotificationService/DeleteAdminNotification",
+			ctx: userCtx("root@example.com"), req: &notificationproto.DeleteAdminNotificationRequest{},
+		},
+	}
+	for _, p := range patterns {
+		t.Run(p.desc, func(t *testing.T) {
+			accounts := &fakeAccounts{accounts: testAccounts(), systemAdmins: map[string]bool{"root@example.com": true}}
+			authorizer := New(WebRules, accounts, WithLookups(fakeLookups{"proj-1": "org-1"}))
+			interceptor := NewInterceptor(authorizer, EnforcedWebServices, zap.NewNop())
+			handled := false
+			handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+				handled = true
+				assert.Equal(t, CallerFromContext(ctx).Email, EditorFrom(ctx).GetEmail())
+				return nil, nil
+			}
+			_, err := interceptor.Unary()(p.ctx, p.req, &grpc.UnaryServerInfo{FullMethod: p.method}, handler)
+			assert.Equal(t, p.expectedCode, status.Code(err))
+			assert.Equal(t, p.expectedCode == codes.OK, handled)
 		})
 	}
 }
