@@ -1,5 +1,10 @@
 import { PAGE_PATH_HOLDOUTS } from 'constants/routing';
-import { AuditLog, DomainEventEntityType, DomainEventType } from '@types';
+import {
+  AuditLog,
+  AuditLogEditor,
+  DomainEventEntityType,
+  DomainEventType
+} from '@types';
 
 export const getActionText = (
   type: DomainEventType,
@@ -182,4 +187,27 @@ export const getPathName = (
     default:
       return null;
   }
+};
+
+type EditorAvatar = Pick<AuditLogEditor, 'avatarImage' | 'avatarFileType'>;
+
+// The list API sends each editor's avatar on their first row only, so copy it to their other rows.
+export const fillEditorAvatars = (auditLogs: AuditLog[]): AuditLog[] => {
+  const avatars = new Map<string, EditorAvatar>();
+  auditLogs.forEach(({ editor }) => {
+    if (editor?.avatarImage && !avatars.has(editor.email)) {
+      avatars.set(editor.email, {
+        avatarImage: editor.avatarImage,
+        avatarFileType: editor.avatarFileType
+      });
+    }
+  });
+  if (!avatars.size) return auditLogs;
+  return auditLogs.map(item => {
+    const avatar =
+      item.editor && !item.editor.avatarImage
+        ? avatars.get(item.editor.email)
+        : undefined;
+    return avatar ? { ...item, editor: { ...item.editor, ...avatar } } : item;
+  });
 };

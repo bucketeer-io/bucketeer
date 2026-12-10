@@ -868,3 +868,86 @@ func TestSanitizeEvents(t *testing.T) {
 	assert.Nil(t, logs[1].Event)
 	assert.Nil(t, logs[2].Event)
 }
+
+func TestAttachEditorAvatars(t *testing.T) {
+	t.Parallel()
+	avatar := func(n int) []byte { return make([]byte, n) }
+	accounts := map[string]*accountproto.AccountV2{
+		"a@example.com":     {Email: "a@example.com", AvatarImage: avatar(10), AvatarFileType: "image/png"},
+		"b@example.com":     {Email: "b@example.com", AvatarImage: avatar(20), AvatarFileType: "image/jpeg"},
+		"c@example.com":     {Email: "c@example.com", AvatarImage: avatar(5), AvatarFileType: "image/png"},
+		"empty@example.com": {Email: "empty@example.com"},
+	}
+	editor := func(email string) *domaineventproto.Editor {
+		return &domaineventproto.Editor{Email: email}
+	}
+	patterns := []struct {
+		desc            string
+		editors         []*domaineventproto.Editor
+		maxBytes        int
+		expectedSizes   []int // avatar size per row; 0 means no avatar
+		expectedSkipped int
+	}{
+		{
+			desc:          "one editor: only the first row carries the avatar",
+			editors:       []*domaineventproto.Editor{editor("a@example.com"), editor("a@example.com"), editor("a@example.com")},
+			maxBytes:      100,
+			expectedSizes: []int{10, 0, 0},
+		},
+		{
+			desc:          "several editors: the first row of each carries their avatar",
+			editors:       []*domaineventproto.Editor{editor("a@example.com"), editor("b@example.com"), editor("a@example.com"), editor("b@example.com")},
+			maxBytes:      100,
+			expectedSizes: []int{10, 20, 0, 0},
+		},
+		{
+			desc:          "editors without an account or an avatar are skipped without counting",
+			editors:       []*domaineventproto.Editor{editor("unknown@example.com"), editor("empty@example.com"), editor("a@example.com")},
+			maxBytes:      100,
+			expectedSizes: []int{0, 0, 10},
+		},
+		{
+			desc:            "an avatar that would go over the budget is left out, smaller ones still fit",
+			editors:         []*domaineventproto.Editor{editor("a@example.com"), editor("b@example.com"), editor("c@example.com")},
+			maxBytes:        15,
+			expectedSizes:   []int{10, 0, 5},
+			expectedSkipped: 1,
+		},
+		{
+			desc:            "an avatar larger than the budget is left out on every row",
+			editors:         []*domaineventproto.Editor{editor("b@example.com"), editor("b@example.com")},
+			maxBytes:        15,
+			expectedSizes:   []int{0, 0},
+			expectedSkipped: 1,
+		},
+		{
+			desc: "API key edits: the avatar is not copied into public_api_editor",
+			editors: []*domaineventproto.Editor{{
+				Email:           "a@example.com",
+				PublicApiEditor: &domaineventproto.Editor_PublicAPIEditor{Maintainer: "a@example.com"},
+			}},
+			maxBytes:      100,
+			expectedSizes: []int{10},
+		},
+	}
+	for _, p := range patterns {
+		t.Run(p.desc, func(t *testing.T) {
+			t.Parallel()
+			auditlogs := make([]*proto.AuditLog, 0, len(p.editors))
+			for _, e := range p.editors {
+				auditlogs = append(auditlogs, &proto.AuditLog{Editor: e})
+			}
+			skipped := attachEditorAvatars(auditlogs, accounts, p.maxBytes)
+			assert.Equal(t, p.expectedSkipped, skipped)
+			for i, al := range auditlogs {
+				assert.Len(t, al.Editor.AvatarImage, p.expectedSizes[i], "row %d", i)
+				if p.expectedSizes[i] > 0 {
+					assert.Equal(t, accounts[al.Editor.Email].AvatarFileType, al.Editor.AvatarFileType, "row %d", i)
+				} else {
+					assert.Empty(t, al.Editor.AvatarFileType, "row %d", i)
+				}
+				assert.Empty(t, al.Editor.GetPublicApiEditor().GetAvatarImage(), "row %d", i)
+			}
+		})
+	}
+}
