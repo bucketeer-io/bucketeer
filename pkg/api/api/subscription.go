@@ -18,7 +18,6 @@ import (
 	"context"
 
 	"go.uber.org/zap"
-	"google.golang.org/grpc/metadata"
 
 	"github.com/bucketeer-io/bucketeer/v2/pkg/log"
 	accountproto "github.com/bucketeer-io/bucketeer/v2/proto/account"
@@ -107,7 +106,7 @@ func (s *grpcGatewayService) ListSubscriptions(
 	}
 	// Act as the key's maintainer so the backend applies its membership and
 	// environment role checks instead of the gateway's service token access.
-	ctx = metadata.NewOutgoingContext(ctx, publicAPIEditorMetadata(envAPIKey))
+	ctx = s.relayContext(ctx, envAPIKey)
 	res, err := s.subscriptionClient.ListSubscriptions(ctx, &subscription.ListSubscriptionsRequest{
 		PageSize:       req.PageSize,
 		Cursor:         req.Cursor,
@@ -163,8 +162,7 @@ func (s *grpcGatewayService) CreateSubscription(
 		envAPIKey.Environment.OrganizationId, envAPIKey.ProjectId, envAPIKey.ProjectUrlCode,
 		envAPIKey.Environment.Id, envAPIKey.Environment.UrlCode, methodCreateSubscription, "").Inc()
 
-	headerMetaData := publicAPIEditorMetadata(envAPIKey)
-	ctx = metadata.NewOutgoingContext(ctx, headerMetaData)
+	ctx = s.relayContext(ctx, envAPIKey)
 	res, err := s.subscriptionClient.CreateSubscription(ctx, &subscription.CreateSubscriptionRequest{
 		EnvironmentId:   envAPIKey.Environment.Id,
 		Name:            req.Name,
@@ -216,8 +214,7 @@ func (s *grpcGatewayService) DeleteSubscription(
 		envAPIKey.Environment.OrganizationId, envAPIKey.ProjectId, envAPIKey.ProjectUrlCode,
 		envAPIKey.Environment.Id, envAPIKey.Environment.UrlCode, methodDeleteSubscription, "").Inc()
 
-	headerMetaData := publicAPIEditorMetadata(envAPIKey)
-	ctx = metadata.NewOutgoingContext(ctx, headerMetaData)
+	ctx = s.relayContext(ctx, envAPIKey)
 	_, err = s.subscriptionClient.DeleteSubscription(ctx, &subscription.DeleteSubscriptionRequest{
 		EnvironmentId: envAPIKey.Environment.Id,
 		Id:            req.Id,
@@ -256,8 +253,7 @@ func (s *grpcGatewayService) UpdateSubscription(
 		envAPIKey.Environment.OrganizationId, envAPIKey.ProjectId, envAPIKey.ProjectUrlCode,
 		envAPIKey.Environment.Id, envAPIKey.Environment.UrlCode, methodUpdateSubscription, "").Inc()
 
-	headerMetaData := publicAPIEditorMetadata(envAPIKey)
-	ctx = metadata.NewOutgoingContext(ctx, headerMetaData)
+	ctx = s.relayContext(ctx, envAPIKey)
 	_, err = s.subscriptionClient.UpdateSubscription(ctx, &subscription.UpdateSubscriptionRequest{
 		EnvironmentId:   envAPIKey.Environment.Id,
 		Id:              req.Id,

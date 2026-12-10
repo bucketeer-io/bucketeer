@@ -36,6 +36,7 @@ import (
 	"github.com/bucketeer-io/bucketeer/v2/pkg/api/api"
 	"github.com/bucketeer-io/bucketeer/v2/pkg/api/stream"
 	auditlogclient "github.com/bucketeer-io/bucketeer/v2/pkg/auditlog/client"
+	authclient "github.com/bucketeer-io/bucketeer/v2/pkg/auth/client"
 	autoopsclient "github.com/bucketeer-io/bucketeer/v2/pkg/autoops/client"
 	cachev3 "github.com/bucketeer-io/bucketeer/v2/pkg/cache/v3"
 	"github.com/bucketeer-io/bucketeer/v2/pkg/cli"
@@ -135,6 +136,7 @@ type server struct {
 	subscriptionService               *string
 	experimentService                 *string
 	environmentService                *string
+	authService                       *string
 	eventCounterService               *string
 	redisServerName                   *string
 	redisAddr                         *string
@@ -307,6 +309,10 @@ func RegisterCommand(r cli.CommandRegistry, p cli.ParentCommand) cli.Command {
 			"event-counter-service",
 			"bucketeer-event-counter-service address.",
 		).Default("event-counter:9090").String(),
+		authService: cmd.Flag(
+			"auth-service",
+			"bucketeer-auth-service address.",
+		).Default("auth:9090").String(),
 		redisServerName: cmd.Flag("redis-server-name", "Name of the redis.").Required().String(),
 		redisAddr:       cmd.Flag("redis-addr", "Address of the redis.").Required().String(),
 		redisMode: cmd.Flag("redis-mode",
@@ -689,6 +695,17 @@ func (s *server) Run(ctx context.Context, metrics metrics.Metrics, logger *zap.L
 		return err
 	}
 
+	authClient, err := authclient.NewClient(*s.authService, *s.certPath,
+		client.WithPerRPCCredentials(creds),
+		client.WithDialTimeout(30*time.Second),
+		client.WithBlock(),
+		client.WithMetrics(registerer),
+		client.WithLogger(logger),
+	)
+	if err != nil {
+		return err
+	}
+
 	redisV3Client, err := redisv3.NewClient(
 		*s.redisAddr,
 		redisv3.WithPoolSize(*s.redisPoolMaxActive),
@@ -832,6 +849,7 @@ func (s *server) Run(ctx context.Context, metrics metrics.Metrics, logger *zap.L
 		experimentClient,
 		eventCounterClient,
 		environmentClient,
+		authClient,
 		accountStorage,
 		goalPublisher,
 		evaluationPublisher,
@@ -1032,6 +1050,7 @@ func (s *server) Run(ctx context.Context, metrics metrics.Metrics, logger *zap.L
 		go experimentClient.Close()
 		go eventCounterClient.Close()
 		go environmentClient.Close()
+		go authClient.Close()
 		go redisV3Client.Close()
 		if mysqlClient != nil {
 			go mysqlClient.Close()

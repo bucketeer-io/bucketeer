@@ -18,7 +18,6 @@ import (
 	"context"
 
 	"go.uber.org/zap"
-	"google.golang.org/grpc/metadata"
 
 	"github.com/bucketeer-io/bucketeer/v2/pkg/log"
 	accountproto "github.com/bucketeer-io/bucketeer/v2/proto/account"
@@ -54,8 +53,7 @@ func (s *grpcGatewayService) CreateTeam(
 	if req.OrganizationId != "" && req.OrganizationId != envAPIKey.Environment.OrganizationId {
 		return nil, ErrNotFound
 	}
-	headerMetaData := publicAPIEditorMetadata(envAPIKey)
-	ctx = metadata.NewOutgoingContext(ctx, headerMetaData)
+	ctx = s.relayContext(ctx, envAPIKey)
 	res, err := s.teamClient.CreateTeam(
 		ctx,
 		&teamproto.CreateTeamRequest{
@@ -114,8 +112,7 @@ func (s *grpcGatewayService) DeleteTeam(
 	if req.OrganizationId != "" && req.OrganizationId != envAPIKey.Environment.OrganizationId {
 		return nil, ErrNotFound
 	}
-	headerMetaData := publicAPIEditorMetadata(envAPIKey)
-	ctx = metadata.NewOutgoingContext(ctx, headerMetaData)
+	ctx = s.relayContext(ctx, envAPIKey)
 	_, err = s.teamClient.DeleteTeam(
 		ctx,
 		&teamproto.DeleteTeamRequest{
@@ -165,7 +162,7 @@ func (s *grpcGatewayService) ListTeams(
 	}
 	// Act as the key's maintainer so the backend applies its membership check
 	// instead of the gateway's service token access.
-	ctx = metadata.NewOutgoingContext(ctx, publicAPIEditorMetadata(envAPIKey))
+	ctx = s.relayContext(ctx, envAPIKey)
 	res, err := s.teamClient.ListTeams(
 		ctx,
 		&teamproto.ListTeamsRequest{

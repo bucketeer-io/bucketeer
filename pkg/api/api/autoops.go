@@ -18,7 +18,6 @@ import (
 	"context"
 
 	"go.uber.org/zap"
-	"google.golang.org/grpc/metadata"
 
 	"github.com/bucketeer-io/bucketeer/v2/pkg/log"
 	accountproto "github.com/bucketeer-io/bucketeer/v2/proto/account"
@@ -101,8 +100,7 @@ func (s *grpcGatewayService) CreateAutoOpsRule(
 		envAPIKey.Environment.OrganizationId, envAPIKey.ProjectId, envAPIKey.ProjectUrlCode,
 		envAPIKey.Environment.Id, envAPIKey.Environment.UrlCode, methodCreateAutoOpsRule, "").Inc()
 
-	headerMetaData := publicAPIEditorMetadata(envAPIKey)
-	ctx = metadata.NewOutgoingContext(ctx, headerMetaData)
+	ctx = s.relayContext(ctx, envAPIKey)
 	res, err := s.autoOpsClient.CreateAutoOpsRule(
 		ctx,
 		&autoopsproto.CreateAutoOpsRuleRequest{
@@ -215,8 +213,7 @@ func (s *grpcGatewayService) StopAutoOpsRule(
 		envAPIKey.Environment.OrganizationId, envAPIKey.ProjectId, envAPIKey.ProjectUrlCode,
 		envAPIKey.Environment.Id, envAPIKey.Environment.UrlCode, methodStopAutoOpsRule, "").Inc()
 
-	headerMetaData := publicAPIEditorMetadata(envAPIKey)
-	ctx = metadata.NewOutgoingContext(ctx, headerMetaData)
+	ctx = s.relayContext(ctx, envAPIKey)
 	_, err = s.autoOpsClient.StopAutoOpsRule(
 		ctx,
 		&autoopsproto.StopAutoOpsRuleRequest{
@@ -258,8 +255,7 @@ func (s *grpcGatewayService) DeleteAutoOpsRule(
 		envAPIKey.Environment.OrganizationId, envAPIKey.ProjectId, envAPIKey.ProjectUrlCode,
 		envAPIKey.Environment.Id, envAPIKey.Environment.UrlCode, methodDeleteAutoOpsRule, "").Inc()
 
-	headerMetaData := publicAPIEditorMetadata(envAPIKey)
-	ctx = metadata.NewOutgoingContext(ctx, headerMetaData)
+	ctx = s.relayContext(ctx, envAPIKey)
 	_, err = s.autoOpsClient.DeleteAutoOpsRule(
 		ctx,
 		&autoopsproto.DeleteAutoOpsRuleRequest{
@@ -301,8 +297,7 @@ func (s *grpcGatewayService) UpdateAutoOpsRule(
 		envAPIKey.Environment.OrganizationId, envAPIKey.ProjectId, envAPIKey.ProjectUrlCode,
 		envAPIKey.Environment.Id, envAPIKey.Environment.UrlCode, methodUpdateAutoOpsRule, "").Inc()
 
-	headerMetaData := publicAPIEditorMetadata(envAPIKey)
-	ctx = metadata.NewOutgoingContext(ctx, headerMetaData)
+	ctx = s.relayContext(ctx, envAPIKey)
 	_, err = s.autoOpsClient.UpdateAutoOpsRule(
 		ctx,
 		&autoopsproto.UpdateAutoOpsRuleRequest{
@@ -345,8 +340,7 @@ func (s *grpcGatewayService) ExecuteAutoOps(
 		envAPIKey.Environment.OrganizationId, envAPIKey.ProjectId, envAPIKey.ProjectUrlCode,
 		envAPIKey.Environment.Id, envAPIKey.Environment.UrlCode, methodExecuteAutoOps, "").Inc()
 
-	headerMetaData := publicAPIEditorMetadata(envAPIKey)
-	ctx = metadata.NewOutgoingContext(ctx, headerMetaData)
+	ctx = s.relayContext(ctx, envAPIKey)
 	res, err := s.autoOpsClient.ExecuteAutoOps(
 		ctx,
 		&autoopsproto.ExecuteAutoOpsRequest{

@@ -515,6 +515,19 @@ data:
                                 retry_on: 5xx
                                 num_retries: 3
                                 per_try_timeout: 15s
+                          - match:
+                              headers:
+                                - name: content-type
+                                  string_match:
+                                    exact: application/grpc
+                              prefix: /bucketeer.auth.AuthService
+                            route:
+                              cluster: web
+                              timeout: 60s
+                              retry_policy:
+                                retry_on: 5xx
+                                num_retries: 3
+                                per_try_timeout: 15s
               transport_socket:
                 name: envoy.transport_sockets.tls
                 typed_config:

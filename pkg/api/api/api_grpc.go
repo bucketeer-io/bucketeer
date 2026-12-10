@@ -35,6 +35,7 @@ import (
 	accountdomain "github.com/bucketeer-io/bucketeer/v2/pkg/account/domain"
 	accstorage "github.com/bucketeer-io/bucketeer/v2/pkg/account/storage/v2"
 	auditlogclient "github.com/bucketeer-io/bucketeer/v2/pkg/auditlog/client"
+	authclient "github.com/bucketeer-io/bucketeer/v2/pkg/auth/client"
 	autoopsclient "github.com/bucketeer-io/bucketeer/v2/pkg/autoops/client"
 	"github.com/bucketeer-io/bucketeer/v2/pkg/cache"
 	cachev3 "github.com/bucketeer-io/bucketeer/v2/pkg/cache/v3"
@@ -256,6 +257,7 @@ type grpcGatewayService struct {
 	experimentClient            experimentclient.Client
 	eventCounterClient          eventcounterclient.Client
 	environmentClient           environmentclient.Client
+	authClient                  authclient.Client
 	accountStorage              accstorage.AccountStorage
 	goalPublisher               publisher.Publisher
 	evaluationPublisher         publisher.Publisher
@@ -267,6 +269,7 @@ type grpcGatewayService struct {
 	segmentUsersRedisCache      cachev3.SegmentUsersCache
 	environmentAPIKeyCache      cachev3.EnvironmentAPIKeyCache
 	environmentAPIKeyRedisCache cachev3.EnvironmentAPIKeyCache
+	delegatedTokenCache         cache.Cache
 	apiKeyLastUsedInfoCacher    sync.Map
 	flightgroup                 singleflight.Group
 	metricsJobs                 chan metricsJob
@@ -292,6 +295,7 @@ func NewGrpcGatewayService(
 	experimentClient experimentclient.Client,
 	eventCounterClient eventcounterclient.Client,
 	environmentClient environmentclient.Client,
+	authClient authclient.Client,
 	accountStorage accstorage.AccountStorage,
 	gp publisher.Publisher,
 	ep publisher.Publisher,
@@ -324,6 +328,7 @@ func NewGrpcGatewayService(
 		experimentClient:            experimentClient,
 		eventCounterClient:          eventCounterClient,
 		environmentClient:           environmentClient,
+		authClient:                  authClient,
 		accountStorage:              accountStorage,
 		goalPublisher:               gp,
 		evaluationPublisher:         ep,
@@ -335,6 +340,7 @@ func NewGrpcGatewayService(
 		segmentUsersRedisCache:      cachev3.NewSegmentUsersCache(redisV3Cache, 0),
 		environmentAPIKeyCache:      cachev3.NewEnvironmentAPIKeyCache(inMemoryCache, options.apiKeyMemoryCacheTTL),
 		environmentAPIKeyRedisCache: cachev3.NewEnvironmentAPIKeyCache(redisV3Cache, 0),
+		delegatedTokenCache:         inMemoryCache,
 		apiKeyLastUsedInfoCacher:    sync.Map{},
 		opts:                        &options,
 		logger:                      options.logger.Named("api_grpc"),
@@ -1994,8 +2000,6 @@ func (s *grpcGatewayService) checkTrackRequest(
 	return envAPIKey, nil
 }
 
-// publicAPIEditorMetadata identifies the API key to the services, which record it as the editor.
-// The key itself is never relayed: only its obfuscated form may reach the audit log.
 // maskNotFound replaces a backend not-found error with the gateway's own, so
 // the response for an ID that does not exist is the same as the one for a
 // resource outside the key's organization, which the handlers also report as
@@ -2007,6 +2011,9 @@ func maskNotFound(err error) error {
 	return err
 }
 
+// publicAPIEditorMetadata identifies the API key to the services, which record
+// it as the editor. It is sent only while the delegated token exchange fails.
+// The key itself is never relayed: only its obfuscated form may reach the audit log.
 func publicAPIEditorMetadata(envAPIKey *accountproto.EnvironmentAPIKey) gmetadata.MD {
 	return gmetadata.New(map[string]string{
 		role.APIKeyTokenMDKey:      accountdomain.ObfuscateAPIKey(envAPIKey.ApiKey.ApiKey),

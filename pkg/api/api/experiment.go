@@ -18,7 +18,6 @@ import (
 	"context"
 
 	"go.uber.org/zap"
-	"google.golang.org/grpc/metadata"
 
 	"github.com/bucketeer-io/bucketeer/v2/pkg/log"
 	accountproto "github.com/bucketeer-io/bucketeer/v2/proto/account"
@@ -159,8 +158,7 @@ func (s *grpcGatewayService) CreateExperiment(
 		envAPIKey.Environment.Id, envAPIKey.Environment.UrlCode, methodCreateExperiment, "",
 	).Inc()
 
-	headerMetaData := publicAPIEditorMetadata(envAPIKey)
-	ctx = metadata.NewOutgoingContext(ctx, headerMetaData)
+	ctx = s.relayContext(ctx, envAPIKey)
 	resp, err := s.experimentClient.CreateExperiment(ctx, &experimentproto.CreateExperimentRequest{
 		EnvironmentId:   envAPIKey.Environment.Id,
 		Name:            req.Name,
@@ -213,8 +211,7 @@ func (s *grpcGatewayService) UpdateExperiment(
 		envAPIKey.Environment.Id, envAPIKey.Environment.UrlCode, methodUpdateExperiment, "",
 	).Inc()
 
-	headerMetaData := publicAPIEditorMetadata(envAPIKey)
-	ctx = metadata.NewOutgoingContext(ctx, headerMetaData)
+	ctx = s.relayContext(ctx, envAPIKey)
 	_, err = s.experimentClient.UpdateExperiment(ctx, &experimentproto.UpdateExperimentRequest{
 		EnvironmentId:    envAPIKey.Environment.Id,
 		Id:               req.Id,

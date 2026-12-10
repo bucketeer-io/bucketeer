@@ -322,7 +322,7 @@ func TestGrpcGatewayService_TeamOrganizationScope(t *testing.T) {
 				switch method {
 				case "create":
 					if tc.wantErr == nil {
-						client.EXPECT().CreateTeam(teamMetadataMatcher(), &teamproto.CreateTeamRequest{
+						client.EXPECT().CreateTeam(delegatedTokenMatcher(), &teamproto.CreateTeamRequest{
 							OrganizationId: "org-a", Name: team.Name,
 						}).Return(&teamproto.CreateTeamResponse{Team: team}, nil)
 					}
@@ -337,7 +337,7 @@ func TestGrpcGatewayService_TeamOrganizationScope(t *testing.T) {
 					require.Equal(t, team, res.Team)
 				case "delete":
 					if tc.wantErr == nil {
-						client.EXPECT().DeleteTeam(teamMetadataMatcher(), &teamproto.DeleteTeamRequest{
+						client.EXPECT().DeleteTeam(delegatedTokenMatcher(), &teamproto.DeleteTeamRequest{
 							OrganizationId: "org-a", Id: team.Id,
 						}).Return(&teamproto.DeleteTeamResponse{}, nil)
 					}
@@ -352,7 +352,7 @@ func TestGrpcGatewayService_TeamOrganizationScope(t *testing.T) {
 					require.Equal(t, &gwproto.DeleteTeamResponse{}, res)
 				case "list":
 					if tc.wantErr == nil {
-						client.EXPECT().ListTeams(teamMetadataMatcher(), &teamproto.ListTeamsRequest{
+						client.EXPECT().ListTeams(delegatedTokenMatcher(), &teamproto.ListTeamsRequest{
 							OrganizationId: "org-a", PageSize: 10,
 						}).Return(&teamproto.ListTeamsResponse{
 							Teams: []*teamproto.Team{team}, NextCursor: "1", TotalCount: 1,
@@ -392,15 +392,4 @@ func newTeamWriteGateway(t *testing.T, organizationID string) (*grpcGatewayServi
 	// Caller-supplied editor metadata must not replace the verified key's maintainer.
 	ctx = metadata.NewOutgoingContext(ctx, metadata.Pairs(role.APIKeyMaintainerMDKey, "other-org-admin@example.com"))
 	return gs, ctx
-}
-
-// teamMetadataMatcher matches a context carrying the verified key's editor metadata.
-func teamMetadataMatcher() gomock.Matcher {
-	return gomock.Cond(func(ctx context.Context) bool {
-		md, ok := metadata.FromOutgoingContext(ctx)
-		return ok &&
-			len(md.Get(role.APIKeyTokenMDKey)) == 1 && md.Get(role.APIKeyTokenMDKey)[0] == "0123....cdef" &&
-			len(md.Get(role.APIKeyMaintainerMDKey)) == 1 && md.Get(role.APIKeyMaintainerMDKey)[0] == "maintainer@example.com" &&
-			len(md.Get(role.APIKeyNameMDKey)) == 1 && md.Get(role.APIKeyNameMDKey)[0] == "write-key"
-	})
 }

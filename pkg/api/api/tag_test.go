@@ -319,7 +319,7 @@ func TestGrpcGatewayService_ListTagsOrganizationScope(t *testing.T) {
 				// The environment is always the key's, the organization is the
 				// key's own and the maintainer metadata is attached.
 				gs.tagClient.(*tagclientmock.MockClient).EXPECT().ListTags(
-					accountReadMetadataMatcher(), &tagproto.ListTagsRequest{
+					delegatedTokenMatcher(), &tagproto.ListTagsRequest{
 						EnvironmentId: "env-a", OrganizationId: tc.keyOrganizationID, PageSize: 10,
 					},
 				).Return(&tagproto.ListTagsResponse{Tags: []*tagproto.Tag{tag}, Cursor: "1", TotalCount: 1}, nil)

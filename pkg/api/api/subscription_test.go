@@ -302,7 +302,7 @@ func TestGrpcGatewayService_ListSubscriptionsOrganizationScope(t *testing.T) {
 				// The requested environments are forwarded, the organization is
 				// always the key's own and the maintainer metadata is attached.
 				gs.subscriptionClient.(*mocksubscriptionclient.MockClient).EXPECT().ListSubscriptions(
-					accountReadMetadataMatcher(), &subscription.ListSubscriptionsRequest{
+					delegatedTokenMatcher(), &subscription.ListSubscriptionsRequest{
 						OrganizationId: "org-a", EnvironmentIds: environmentIDs, PageSize: 10,
 					},
 				).Return(&subscription.ListSubscriptionsResponse{
