@@ -152,6 +152,7 @@ type Access struct {
 	HasSystemAdminAccess bool
 
 	accounts *accountCache
+	lookups  Lookups
 }
 
 // Account returns the caller's account in the organization of scope, or

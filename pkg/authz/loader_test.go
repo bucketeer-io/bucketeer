@@ -17,6 +17,7 @@ package authz
 import (
 	"context"
 	"errors"
+	"strconv"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -228,9 +229,78 @@ func TestLookups(t *testing.T) {
 		t.Run(p.desc, func(t *testing.T) {
 			storage := environmentstoragemock.NewMockProjectStorage(gomock.NewController(t))
 			storage.EXPECT().GetProject(gomock.Any(), "proj-1").Return(p.project, p.err)
-			actual, err := NewLookups(storage).OrganizationOfProject(context.Background(), "proj-1")
+			actual, err := NewLookups(storage, nil).OrganizationOfProject(context.Background(), "proj-1")
 			assert.Equal(t, p.expectedCode, status.Code(err))
 			assert.Equal(t, p.expected, actual)
+		})
+	}
+}
+
+func TestEnvironmentsOfOrganization(t *testing.T) {
+	t.Parallel()
+	unavailable := errors.New("environment storage down")
+	page := func(from, to int) []*environmentproto.EnvironmentV2 {
+		environments := make([]*environmentproto.EnvironmentV2, 0, to-from)
+		for i := from; i < to; i++ {
+			environments = append(environments, &environmentproto.EnvironmentV2{
+				Id: "env-" + strconv.Itoa(i), Archived: i%2 == 0,
+			})
+		}
+		return environments
+	}
+	params := func(cursor string) v2es.ListEnvironmentsV2Params {
+		return v2es.ListEnvironmentsV2Params{
+			OrganizationID: "org-1", PageSize: environmentPageSize, Cursor: cursor,
+		}
+	}
+	patterns := []struct {
+		desc        string
+		setup       func(*environmentstoragemock.MockEnvironmentStorage)
+		expected    int
+		expectedErr error
+	}{
+		{
+			desc: "one page, archived included",
+			setup: func(s *environmentstoragemock.MockEnvironmentStorage) {
+				s.EXPECT().ListEnvironmentsV2(gomock.Any(), params("")).Return(page(0, 3), 3, int64(3), nil)
+			},
+			expected: 3,
+		},
+		{
+			desc: "no environments",
+			setup: func(s *environmentstoragemock.MockEnvironmentStorage) {
+				s.EXPECT().ListEnvironmentsV2(gomock.Any(), params("")).Return(page(0, 0), 0, int64(0), nil)
+			},
+		},
+		{
+			desc: "two pages",
+			setup: func(s *environmentstoragemock.MockEnvironmentStorage) {
+				s.EXPECT().ListEnvironmentsV2(gomock.Any(), params("")).
+					Return(page(0, environmentPageSize), environmentPageSize, int64(environmentPageSize+1), nil)
+				s.EXPECT().ListEnvironmentsV2(gomock.Any(), params("500")).
+					Return(page(environmentPageSize, environmentPageSize+1), environmentPageSize+1,
+						int64(environmentPageSize+1), nil)
+			},
+			expected: environmentPageSize + 1,
+		},
+		{
+			desc: "environment storage fails",
+			setup: func(s *environmentstoragemock.MockEnvironmentStorage) {
+				s.EXPECT().ListEnvironmentsV2(gomock.Any(), gomock.Any()).Return(nil, 0, int64(0), unavailable)
+			},
+			expectedErr: unavailable,
+		},
+	}
+	for _, p := range patterns {
+		t.Run(p.desc, func(t *testing.T) {
+			storage := environmentstoragemock.NewMockEnvironmentStorage(gomock.NewController(t))
+			p.setup(storage)
+			actual, err := NewLookups(nil, storage).EnvironmentsOfOrganization(context.Background(), "org-1")
+			assert.Equal(t, p.expectedErr, err)
+			assert.Len(t, actual, p.expected)
+			for i, id := range actual {
+				assert.Equal(t, "env-"+strconv.Itoa(i), id)
+			}
 		})
 	}
 }

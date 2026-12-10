@@ -17,6 +17,7 @@ package authz
 import (
 	"context"
 	"errors"
+	"strconv"
 
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -80,21 +81,46 @@ func (l *accountStorageLoader) SystemAdmin(ctx context.Context, email string) (*
 	return account, nil
 }
 
-type projectStorageLookups struct {
-	projectStorage v2es.ProjectStorage
+type storageLookups struct {
+	projectStorage     v2es.ProjectStorage
+	environmentStorage v2es.EnvironmentStorage
 }
 
 // NewLookups finds scopes in the environment storage.
-func NewLookups(projectStorage v2es.ProjectStorage) Lookups {
-	return &projectStorageLookups{projectStorage: projectStorage}
+func NewLookups(projectStorage v2es.ProjectStorage, environmentStorage v2es.EnvironmentStorage) Lookups {
+	return &storageLookups{projectStorage: projectStorage, environmentStorage: environmentStorage}
 }
 
-func (l *projectStorageLookups) OrganizationOfProject(ctx context.Context, projectID string) (string, error) {
+func (l *storageLookups) OrganizationOfProject(ctx context.Context, projectID string) (string, error) {
 	project, err := l.projectStorage.GetProject(ctx, projectID)
 	if err != nil {
 		return "", notFoundStatus(err, v2es.ErrProjectNotFound)
 	}
 	return project.OrganizationId, nil
+}
+
+const environmentPageSize = 500
+
+func (l *storageLookups) EnvironmentsOfOrganization(ctx context.Context, organizationID string) ([]string, error) {
+	var ids []string
+	cursor := ""
+	for {
+		environments, nextOffset, _, err := l.environmentStorage.ListEnvironmentsV2(ctx, v2es.ListEnvironmentsV2Params{
+			OrganizationID: organizationID,
+			PageSize:       environmentPageSize,
+			Cursor:         cursor,
+		})
+		if err != nil {
+			return nil, err
+		}
+		for _, environment := range environments {
+			ids = append(ids, environment.Id)
+		}
+		if len(environments) < environmentPageSize {
+			return ids, nil
+		}
+		cursor = strconv.Itoa(nextOffset)
+	}
 }
 
 // notFoundStatus maps the storage's not-found error to a NotFound status and keeps any other error.

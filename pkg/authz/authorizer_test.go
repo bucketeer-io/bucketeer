@@ -809,7 +809,7 @@ func TestAuthorizeWithLookups(t *testing.T) {
 	}{
 		{
 			desc:       "member of the organization of the project",
-			authorizer: New(rules, accounts, WithLookups(fakeLookups{"proj-1": "org-1"})),
+			authorizer: New(rules, accounts, WithLookups(fakeLookups{projects: map[string]string{"proj-1": "org-1"}})),
 		},
 		{
 			desc:         "unknown project",
