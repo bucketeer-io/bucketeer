@@ -317,6 +317,12 @@
                 "id": 14,
                 "name": "last_seen",
                 "type": "int64"
+              },
+              {
+                "id": 15,
+                "name": "organization_permissions",
+                "type": "string",
+                "is_repeated": true
               }
             ],
             "messages": [
@@ -337,6 +343,12 @@
                     "id": 3,
                     "name": "role",
                     "type": "AccountV2.Role.Environment"
+                  },
+                  {
+                    "id": 4,
+                    "name": "permissions",
+                    "type": "string",
+                    "is_repeated": true
                   }
                 ]
               }

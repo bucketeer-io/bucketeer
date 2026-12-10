@@ -18,6 +18,7 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"sort"
 	"strconv"
 	"testing"
 
@@ -226,4 +227,54 @@ func TestReadableBySystemAdmin(t *testing.T) {
 	assert.True(t, readableBySystemAdmin(AccountRead))
 	assert.False(t, readableBySystemAdmin(FeatureWrite))
 	assert.False(t, readableBySystemAdmin(AccountManage))
+}
+
+func TestEffectivePermissions(t *testing.T) {
+	t.Parallel()
+	env := ScopeID{Kind: EnvironmentScope, ID: "env-1"}
+	org := ScopeID{Kind: OrganizationScope, ID: "org-1"}
+	editor := &accountproto.AccountV2{
+		OrganizationRole: accountproto.AccountV2_Role_Organization_MEMBER,
+		EnvironmentRoles: []*accountproto.AccountV2_EnvironmentRole{
+			{EnvironmentId: "env-1", Role: accountproto.AccountV2_Role_Environment_EDITOR},
+		},
+	}
+	patterns := []struct {
+		desc        string
+		account     *accountproto.AccountV2
+		systemAdmin bool
+		scope       ScopeID
+		holds       []Permission
+		lacks       []Permission
+	}{
+		{
+			desc: "editor writes its environment", account: editor, scope: env,
+			holds: []Permission{FeatureRead, FeatureWrite}, lacks: []Permission{AccountManage},
+		},
+		{
+			desc: "member reads the organization", account: editor, scope: org,
+			holds: []Permission{AccountRead}, lacks: []Permission{AccountManage, FeatureWrite},
+		},
+		{
+			desc: "system admin without an account reads", systemAdmin: true, scope: env,
+			holds: []Permission{FeatureRead}, lacks: []Permission{FeatureWrite},
+		},
+		{
+			desc: "system admin with an account also writes", account: editor, systemAdmin: true, scope: env,
+			holds: []Permission{FeatureRead, FeatureWrite}, lacks: []Permission{AccountManage},
+		},
+		{desc: "nobody holds anything", scope: org, lacks: []Permission{AccountRead}},
+	}
+	for _, p := range patterns {
+		t.Run(p.desc, func(t *testing.T) {
+			actual := EffectivePermissions(p.account, p.systemAdmin, p.scope)
+			assert.True(t, sort.StringsAreSorted(actual))
+			for _, permission := range p.holds {
+				assert.Contains(t, actual, string(permission))
+			}
+			for _, permission := range p.lacks {
+				assert.NotContains(t, actual, string(permission))
+			}
+		})
+	}
 }
