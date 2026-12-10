@@ -191,10 +191,6 @@ spec:
             - name: BUCKETEER_BATCH_SERVICE_TOKEN_NOT_BEFORE
               value: {{ join "\n" $notBefore | quote }}
             {{- end }}
-            {{- if .Values.serviceToken.legacyNotBefore }}
-            - name: BUCKETEER_BATCH_LEGACY_SERVICE_TOKEN_NOT_BEFORE
-              value: "{{ .Values.serviceToken.legacyNotBefore }}"
-            {{- end }}
             - name: BUCKETEER_BATCH_CERT
               value: /usr/local/certs/service/tls.crt
             - name: BUCKETEER_BATCH_KEY

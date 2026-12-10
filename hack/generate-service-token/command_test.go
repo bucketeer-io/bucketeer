@@ -47,24 +47,10 @@ func TestCommandSign(t *testing.T) {
 		expectedErr    string
 	}{
 		{
-			desc:        "err: legacy form with a negative ttl",
-			ttl:         -time.Hour,
-			expectedErr: "ttl must not be negative",
-		},
-		{
 			desc:        "err: service token with a negative ttl",
 			service:     "batch",
 			ttl:         -time.Hour,
 			expectedErr: "ttl must not be negative",
-		},
-		{
-			desc:           "legacy form lasts 100 years",
-			expectedExpiry: now.AddDate(100, 0, 0),
-		},
-		{
-			desc:           "legacy form with a ttl",
-			ttl:            time.Hour,
-			expectedExpiry: now.Add(time.Hour),
 		},
 		{
 			desc:           "service token lasts one year",
@@ -98,17 +84,6 @@ func TestCommandSign(t *testing.T) {
 				return
 			}
 			require.NoError(t, err)
-			if p.service == "" {
-				accessToken, err := verifier.VerifyAccessToken(raw)
-				require.NoError(t, err)
-				assert.Equal(t, email, accessToken.Email)
-				assert.True(t, accessToken.IsSystemAdmin)
-				assert.True(t, accessToken.IsServiceToken)
-				assert.True(t, p.expectedExpiry.Equal(accessToken.Expiry))
-				_, err = verifier.VerifyServiceToken(raw)
-				assert.Error(t, err)
-				return
-			}
 			serviceToken, err := verifier.VerifyServiceToken(raw)
 			require.NoError(t, err)
 			assert.Equal(t, p.service, serviceToken.Subject)

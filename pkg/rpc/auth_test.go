@@ -104,16 +104,9 @@ func TestAuthUnaryServerInterceptor(t *testing.T) {
 			},
 		},
 		{
-			desc:          "success: legacy service token",
+			desc:          "err: legacy service token",
 			authorization: "bearer " + legacyServiceToken,
-			expected: &token.AccessToken{
-				Issuer:         issuer,
-				Audience:       audience,
-				Email:          email,
-				IsSystemAdmin:  true,
-				IsServiceToken: true,
-				TokenUse:       token.TokenUseAccess,
-			},
+			expectedCode:  codes.Unauthenticated,
 		},
 		{
 			desc:          "success: service token is presented with the legacy flags",
