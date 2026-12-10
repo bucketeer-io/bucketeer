@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { FormProvider, useFieldArray, useForm } from 'react-hook-form';
 import { Link } from 'react-router';
-import { FeatureResponse, featureUpdater } from '@api/features';
+import { featureUpdater } from '@api/features';
 import { yupResolver } from '@hookform/resolvers/yup';
 import { useQueryExperiments } from '@queries/experiments';
 import {
@@ -58,6 +58,11 @@ import TargetingDebuggerResults from './debugger/results';
 import DefaultRule from './default-rule';
 import { EvaluationFlow, FLOW_LABELS, FlowStep } from './evaluation-flow';
 import FlagOffDescription from './flag-off-description';
+import {
+  fetchedFlagVersion,
+  flagRefreshBlocksSave,
+  FlagRefresh
+} from './flag-refresh';
 import FlagSwitch from './flag-switch';
 import { formSchema, TargetingSchema } from './form-schema';
 import IndividualRule from './individual-rule';
@@ -179,18 +184,29 @@ const TargetingPage = ({
 
   // An experiment can start or stop in another window, which changes what
   // this page lets the user edit and can rewrite the bound rule of the flag.
-  // Save waits until this page shows the flag fetched on focus; when the
-  // fetch fails, it waits for the next focus.
-  const [flagRefresh, setFlagRefresh] = useState<'done' | 'pending' | 'failed'>(
-    'done'
-  );
+  // The experiment list can return first. Save and the confirm dialog stay
+  // closed until the flag refresh has succeeded and the form is on that
+  // version. A failed refresh keeps them closed until the next focus.
+  const [flagRefresh, setFlagRefresh] = useState<FlagRefresh>('done');
   const [refreshedVersion, setRefreshedVersion] = useState<number | null>(null);
+  const flagRefreshRef = useRef<FlagRefresh>('done');
+  const refreshedVersionRef = useRef<number | null>(null);
   const latestRefresh = useRef(0);
+  const rememberFlagRefresh = (
+    refresh: FlagRefresh,
+    version: number | null
+  ) => {
+    flagRefreshRef.current = refresh;
+    refreshedVersionRef.current = version;
+    setFlagRefresh(refresh);
+    setRefreshedVersion(version);
+  };
   useEffect(() => {
     const onFocus = () => {
       refetchExperiments({ cancelRefetch: false });
       const refresh = ++latestRefresh.current;
-      setFlagRefresh('pending');
+      rememberFlagRefresh('pending', refreshedVersionRef.current);
+      onCloseConfirmModal();
       queryClient
         .refetchQueries(
           { queryKey: [FEATURE_QUERY_KEY], type: 'active' },
@@ -198,23 +214,31 @@ const TargetingPage = ({
         )
         .then(() => {
           if (refresh !== latestRefresh.current) return;
-          const fetched = queryClient
-            .getQueriesData<FeatureResponse>({ queryKey: [FEATURE_QUERY_KEY] })
-            .map(([, data]) => data?.feature)
-            .find(item => item?.id === feature.id);
-          setRefreshedVersion(fetched?.version ?? null);
-          setFlagRefresh('done');
+          const version = fetchedFlagVersion(
+            queryClient.getQueriesData({ queryKey: [FEATURE_QUERY_KEY] }),
+            feature.id,
+            currentEnvironment.id
+          );
+          if (version === null) {
+            rememberFlagRefresh('failed', refreshedVersionRef.current);
+            return;
+          }
+          rememberFlagRefresh('done', version);
         })
         .catch(() => {
-          if (refresh === latestRefresh.current) setFlagRefresh('failed');
+          if (refresh !== latestRefresh.current) return;
+          rememberFlagRefresh('failed', refreshedVersionRef.current);
         });
     };
     window.addEventListener('focus', onFocus);
     return () => window.removeEventListener('focus', onFocus);
-  }, [refetchExperiments, queryClient, feature.id]);
-  const flagRefreshing =
-    flagRefresh !== 'done' ||
-    (refreshedVersion !== null && feature.version < refreshedVersion);
+  }, [
+    refetchExperiments,
+    queryClient,
+    feature.id,
+    currentEnvironment.id,
+    onCloseConfirmModal
+  ]);
   const enrollmentExperiments = experimentCollection?.experiments;
   const runningExperiments = experimentsInStatus(
     experimentCollection?.experiments,
@@ -252,6 +276,15 @@ const TargetingPage = ({
   // of the flag would overwrite what changed since.
   const [loadedVersion, setLoadedVersion] = useState(feature.version);
   const flagChanged = feature.version !== loadedVersion;
+  // The form is reconciled when loadedVersion reaches the version the focus
+  // refresh fetched. Until then Save still holds the previous split.
+  const flagRefreshing =
+    flagRefreshBlocksSave(flagRefresh, refreshedVersion, loadedVersion) ||
+    flagRefreshBlocksSave(
+      flagRefreshRef.current,
+      refreshedVersionRef.current,
+      loadedVersion
+    );
   const loadLatestFlag = useCallback(() => {
     reset(handleCreateDefaultValues(feature));
     setTrackedFeature(cloneDeep(feature));
@@ -794,7 +827,12 @@ const TargetingPage = ({
       values: TargetingSchema,
       additionalValues?: ConfirmRequiredValues
     ) => {
-      if (editable && !flagChanged && !flagRefreshing) {
+      const refreshBlocksSave = flagRefreshBlocksSave(
+        flagRefreshRef.current,
+        refreshedVersionRef.current,
+        loadedVersion
+      );
+      if (editable && !flagChanged && !flagRefreshing && !refreshBlocksSave) {
         try {
           const {
             enabled,
@@ -885,6 +923,7 @@ const TargetingPage = ({
       editable,
       flagChanged,
       flagRefreshing,
+      loadedVersion,
       buildSchedulePayload
     ]
   );
