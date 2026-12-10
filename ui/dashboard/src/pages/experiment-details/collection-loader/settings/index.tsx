@@ -379,6 +379,7 @@ const WaitingSettings = ({
                 feature={feature}
                 isError={featureError}
                 isEditing={isEditingRollout}
+                isDisabled={mutationState.isPending}
               />
               <div className={CARD}>
                 <p className="text-gray-800 typo-head-bold-small">

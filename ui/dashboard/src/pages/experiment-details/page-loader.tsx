@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import { useNavigate, useParams } from 'react-router';
 import { useQueryExperimentDetails } from '@queries/experiment-details';
 import { getCurrentEnvironment, useAuth } from 'auth';
@@ -40,13 +40,19 @@ const PageLoader = () => {
   const experiment = experimentCollection?.experiment;
 
   // The status changes in the background when the start or stop time passes.
+  // A timer cannot wait longer than MAX_TIMEOUT_MS, so a distant time is
+  // reached in steps.
+  const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
     if (!experiment) return;
-    const delay = statusChangeDelay(experiment);
-    if (delay === undefined || delay === 0 || delay > MAX_TIMEOUT_MS) return;
-    const timer = setTimeout(() => refetch(), delay);
+    const delay = statusChangeDelay(experiment, Date.now());
+    if (delay === undefined || delay === 0) return;
+    const timer =
+      delay > MAX_TIMEOUT_MS
+        ? setTimeout(() => setNow(Date.now()), MAX_TIMEOUT_MS)
+        : setTimeout(() => refetch(), delay);
     return () => clearTimeout(timer);
-  }, [experiment, refetch]);
+  }, [experiment, refetch, now]);
 
   useEffect(() => {
     const onFocus = () => refetch({ cancelRefetch: false });

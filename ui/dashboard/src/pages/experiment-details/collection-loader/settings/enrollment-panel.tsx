@@ -56,12 +56,14 @@ const EnrollmentPanel = ({
   experiment,
   feature,
   isError,
-  isEditing
+  isEditing,
+  isDisabled
 }: {
   experiment: Experiment;
   feature?: Feature;
   isError?: boolean;
   isEditing: boolean;
+  isDisabled?: boolean;
 }) => {
   const { t } = useTranslation(['form', 'table']);
   const { consoleAccount } = useAuth();
@@ -119,7 +121,10 @@ const EnrollmentPanel = ({
           <p className="typo-para-medium text-gray-800">
             {t('experiments.rollout-of-experiment')}
           </p>
-          <EnrollmentRolloutEditor variations={feature.variations} />
+          <EnrollmentRolloutEditor
+            variations={feature.variations}
+            isDisabled={isDisabled}
+          />
         </div>
       ) : (
         <EnrollmentSummary

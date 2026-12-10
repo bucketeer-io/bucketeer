@@ -51,8 +51,11 @@ const ExperimentState = ({
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
     const delay = statusChangeDelay(experiment, Date.now());
-    if (delay === undefined || delay === 0 || delay > MAX_TIMEOUT_MS) return;
-    const timer = setTimeout(() => setNow(Date.now()), delay);
+    if (delay === undefined || delay === 0) return;
+    const timer = setTimeout(
+      () => setNow(Date.now()),
+      Math.min(delay, MAX_TIMEOUT_MS)
+    );
     return () => clearTimeout(timer);
   }, [experiment, now]);
   const waitsForFlag = startsWhenFlagEnabled(
