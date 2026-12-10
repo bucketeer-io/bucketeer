@@ -1,7 +1,7 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { FormProvider, useFieldArray, useForm } from 'react-hook-form';
 import { Link } from 'react-router';
-import { featureUpdater } from '@api/features';
+import { FeatureResponse, featureUpdater } from '@api/features';
 import { yupResolver } from '@hookform/resolvers/yup';
 import { useQueryExperiments } from '@queries/experiments';
 import {
@@ -179,17 +179,42 @@ const TargetingPage = ({
 
   // An experiment can start or stop in another window, which changes what
   // this page lets the user edit and can rewrite the bound rule of the flag.
+  // Save waits until this page shows the flag fetched on focus; when the
+  // fetch fails, it waits for the next focus.
+  const [flagRefresh, setFlagRefresh] = useState<'done' | 'pending' | 'failed'>(
+    'done'
+  );
+  const [refreshedVersion, setRefreshedVersion] = useState<number | null>(null);
+  const latestRefresh = useRef(0);
   useEffect(() => {
     const onFocus = () => {
       refetchExperiments({ cancelRefetch: false });
-      queryClient.refetchQueries({
-        queryKey: [FEATURE_QUERY_KEY],
-        type: 'active'
-      });
+      const refresh = ++latestRefresh.current;
+      setFlagRefresh('pending');
+      queryClient
+        .refetchQueries(
+          { queryKey: [FEATURE_QUERY_KEY], type: 'active' },
+          { throwOnError: true }
+        )
+        .then(() => {
+          if (refresh !== latestRefresh.current) return;
+          const fetched = queryClient
+            .getQueriesData<FeatureResponse>({ queryKey: [FEATURE_QUERY_KEY] })
+            .map(([, data]) => data?.feature)
+            .find(item => item?.id === feature.id);
+          setRefreshedVersion(fetched?.version ?? null);
+          setFlagRefresh('done');
+        })
+        .catch(() => {
+          if (refresh === latestRefresh.current) setFlagRefresh('failed');
+        });
     };
     window.addEventListener('focus', onFocus);
     return () => window.removeEventListener('focus', onFocus);
-  }, [refetchExperiments, queryClient]);
+  }, [refetchExperiments, queryClient, feature.id]);
+  const flagRefreshing =
+    flagRefresh !== 'done' ||
+    (refreshedVersion !== null && feature.version < refreshedVersion);
   const enrollmentExperiments = experimentCollection?.experiments;
   const runningExperiments = experimentsInStatus(
     experimentCollection?.experiments,
@@ -769,7 +794,7 @@ const TargetingPage = ({
       values: TargetingSchema,
       additionalValues?: ConfirmRequiredValues
     ) => {
-      if (editable && !flagChanged) {
+      if (editable && !flagChanged && !flagRefreshing) {
         try {
           const {
             enabled,
@@ -854,7 +879,14 @@ const TargetingPage = ({
         }
       }
     },
-    [feature, currentEnvironment, editable, flagChanged, buildSchedulePayload]
+    [
+      feature,
+      currentEnvironment,
+      editable,
+      flagChanged,
+      flagRefreshing,
+      buildSchedulePayload
+    ]
   );
 
   return (
@@ -1075,13 +1107,18 @@ const TargetingPage = ({
             secondaryButton={
               <DisabledButtonTooltip
                 hidden={
-                  editable && runningExperiments.length === 0 && !flagChanged
+                  editable &&
+                  runningExperiments.length === 0 &&
+                  !flagChanged &&
+                  !flagRefreshing
                 }
                 {...(editable && runningExperiments.length > 0
                   ? { content: t('form:experiments.targeting-running-desc') }
                   : editable && flagChanged
                     ? { content: t('form:targeting.flag-updated-desc') }
-                    : {})}
+                    : editable && flagRefreshing
+                      ? { content: t('form:targeting.flag-refreshing') }
+                      : {})}
                 trigger={
                   <Button
                     type="button"
@@ -1090,7 +1127,8 @@ const TargetingPage = ({
                       !isValid ||
                       !editable ||
                       runningExperiments.length > 0 ||
-                      flagChanged
+                      flagChanged ||
+                      flagRefreshing
                     }
                     onClick={onOpenConfirmModal}
                   >

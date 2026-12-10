@@ -541,6 +541,7 @@
     "flag-updated": "このフラグは別の画面で更新されました。",
     "flag-updated-desc": "最新のフラグを読み込んでから、変更をやり直してください。",
     "load-latest": "最新のバージョンを読み込む",
+    "flag-refreshing": "フラグの最新バージョンを読み込むと保存できます。読み込み直すには、この画面に戻ってください。",
     "all-audience-traffic": "すべてのオーディエンストラフィック",
     "flag-switch-on": "フラグは<switch></switch>以下のルールに基づいてバリエーションを配信しています",
     "flag-switch-off": "フラグは<switch></switch>オフバリエーションを配信しています",

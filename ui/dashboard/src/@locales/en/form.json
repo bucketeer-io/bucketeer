@@ -542,6 +542,7 @@
     "flag-updated": "This flag was updated in another window.",
     "flag-updated-desc": "Load the latest version of the flag, then make your changes again.",
     "load-latest": "Load the latest version",
+    "flag-refreshing": "Save becomes available once the latest version of the flag loads. Return to this window to load it again.",
     "all-audience-traffic": "All Audience Traffic",
     "flag-switch-on": "Flag is <switch></switch> serving variations based on the rules below",
     "flag-switch-off": "Flag is <switch></switch> serving the off variation",
