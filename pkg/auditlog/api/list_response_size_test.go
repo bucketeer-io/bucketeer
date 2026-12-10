@@ -45,17 +45,21 @@ import (
 // large avatars through the REST gateway, as the web console does.
 func TestListAuditLogsThroughGateway(t *testing.T) {
 	t.Parallel()
+	// Does not use maxListAvatarBytes, so the test also builds against code without the budget.
 	const (
-		rows        = 50 // page size the web console requests
-		avatarBytes = 150 * 1024
+		rows           = 50 // page size the web console requests
+		avatarBytes    = 150 * 1024
+		avatarBudget   = 1024 * 1024 // maxListAvatarBytes
+		grpcLimitBytes = 4 * 1024 * 1024
 	)
+	require.Greater(t, rows*avatarBytes, grpcLimitBytes, "one avatar per row must go over the gRPC limit")
 	patterns := []struct {
 		desc                string
 		editors             int // rows are spread over this many editors in turn
 		expectedWithAvatars int // rows that carry an avatar
 	}{
 		{desc: "one editor made every change", editors: 1, expectedWithAvatars: 1},
-		{desc: "every change has its own editor", editors: rows, expectedWithAvatars: maxListAvatarBytes / avatarBytes},
+		{desc: "every change has its own editor", editors: rows, expectedWithAvatars: avatarBudget / avatarBytes},
 	}
 	for _, p := range patterns {
 		t.Run(p.desc, func(t *testing.T) {
@@ -109,7 +113,7 @@ func TestListAuditLogsThroughGateway(t *testing.T) {
 				}
 			}
 			assert.Equal(t, p.expectedWithAvatars, withAvatars)
-			assert.LessOrEqual(t, total, maxListAvatarBytes)
+			assert.LessOrEqual(t, total, avatarBudget)
 		})
 	}
 }
