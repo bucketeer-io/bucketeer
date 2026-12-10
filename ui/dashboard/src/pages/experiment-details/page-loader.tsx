@@ -21,7 +21,6 @@ const PageLoader = () => {
   const {
     data: experimentCollection,
     isLoading,
-    isError,
     refetch
   } = useQueryExperimentDetails({
     params: {
@@ -59,7 +58,9 @@ const PageLoader = () => {
     window.addEventListener('focus', onFocus);
     return () => window.removeEventListener('focus', onFocus);
   }, [refetch]);
-  const isErrorState = isError || !experiment;
+  // A failed background refetch keeps the cached experiment, so the open
+  // settings and their unsaved edits stay.
+  const isErrorState = !experiment;
 
   if (params?.tab && !['results', 'settings'].includes(params.tab))
     return <NotFoundPage />;
