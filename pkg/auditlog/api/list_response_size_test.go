@@ -85,7 +85,8 @@ func TestListAuditLogsThroughGateway(t *testing.T) {
 			).Return(accounts, nil)
 
 			baseURL := startAuditLogGateway(t, s)
-			resp, err := http.Get(fmt.Sprintf("%s/v1/audit_logs?environmentId=ns0&pageSize=%d", baseURL, rows))
+			client := &http.Client{Timeout: 10 * time.Second}
+			resp, err := client.Get(fmt.Sprintf("%s/v1/audit_logs?environmentId=ns0&pageSize=%d", baseURL, rows))
 			require.NoError(t, err)
 			defer resp.Body.Close()
 			body, err := io.ReadAll(resp.Body)
@@ -95,8 +96,15 @@ func TestListAuditLogsThroughGateway(t *testing.T) {
 			var res proto.ListAuditLogsResponse
 			require.NoError(t, protojson.UnmarshalOptions{DiscardUnknown: true}.Unmarshal(body, &res))
 			require.Len(t, res.AuditLogs, rows)
-			assert.Len(t, res.AuditLogs[0].Editor.AvatarImage, avatarBytes,
-				"the first row of each editor carries the avatar")
+			assert.Len(t, res.AuditLogs[0].Editor.AvatarImage, avatarBytes, "the first row carries its editor's avatar")
+			total := 0
+			for i, al := range res.AuditLogs {
+				total += len(al.Editor.AvatarImage)
+				if i >= p.editors {
+					assert.Empty(t, al.Editor.AvatarImage, "row %d repeats an editor of an earlier row", i)
+				}
+			}
+			assert.LessOrEqual(t, total, maxListAvatarBytes)
 		})
 	}
 }

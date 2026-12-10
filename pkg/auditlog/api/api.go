@@ -40,8 +40,7 @@ import (
 const (
 	// Maximum page size for audit logs. Also used as default when page_size is not set or exceeds this value.
 	maxAuditLogPageSize = 200
-	// Upper bound on the avatar bytes one ListAuditLogs response carries, so the
-	// response stays well under the 4 MiB gRPC message limit of the gateways that relay it.
+	// Caps the avatar bytes in one ListAuditLogs response; rows share the gateways' 4 MiB gRPC limit.
 	maxListAvatarBytes = 1024 * 1024
 )
 
@@ -207,7 +206,7 @@ func (s *auditlogService) ListAuditLogs(
 		}
 	}
 	if skipped := attachEditorAvatars(auditlogs, accounts, maxListAvatarBytes); skipped > 0 {
-		s.logger.Warn("Omitted editor avatars from audit log list to stay within the size budget",
+		s.logger.Debug("Omitted editor avatars from audit log list to stay within the size budget",
 			log.FieldsFromIncomingContext(ctx).AddFields(
 				zap.String("environmentId", req.EnvironmentId),
 				zap.Int("skippedAvatars", skipped),
@@ -228,10 +227,7 @@ func (s *auditlogService) ListAuditLogs(
 	}, nil
 }
 
-// attachEditorAvatars sets each editor's avatar on the first row they edited
-// only, since repeating it on every row made the response grow with the page
-// size. Clients look the avatar up by editor email for the other rows.
-// An avatar that would take the total past maxBytes is left out.
+// attachEditorAvatars sets each editor's avatar on their first row only, within maxBytes in total.
 // It returns how many editors were left without their avatar.
 func attachEditorAvatars(
 	auditlogs []*proto.AuditLog,
@@ -250,13 +246,21 @@ func attachEditorAvatars(
 		if !ok || len(account.AvatarImage) == 0 {
 			continue
 		}
-		if total+len(account.AvatarImage) > maxBytes {
+		size := len(account.AvatarImage)
+		if auditlog.Editor.PublicApiEditor != nil {
+			size *= 2
+		}
+		if total+size > maxBytes {
 			skipped++
 			continue
 		}
-		total += len(account.AvatarImage)
+		total += size
 		auditlog.Editor.AvatarImage = account.AvatarImage
 		auditlog.Editor.AvatarFileType = account.AvatarFileType
+		if auditlog.Editor.PublicApiEditor != nil {
+			auditlog.Editor.PublicApiEditor.AvatarImage = account.AvatarImage
+			auditlog.Editor.PublicApiEditor.AvatarFileType = account.AvatarFileType
+		}
 	}
 	return skipped
 }

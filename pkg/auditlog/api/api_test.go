@@ -881,12 +881,19 @@ func TestAttachEditorAvatars(t *testing.T) {
 	editor := func(email string) *domaineventproto.Editor {
 		return &domaineventproto.Editor{Email: email}
 	}
+	apiKeyEditor := func(email string) *domaineventproto.Editor {
+		return &domaineventproto.Editor{
+			Email:           email,
+			PublicApiEditor: &domaineventproto.Editor_PublicAPIEditor{Maintainer: email},
+		}
+	}
 	patterns := []struct {
-		desc            string
-		editors         []*domaineventproto.Editor
-		maxBytes        int
-		expectedSizes   []int // avatar size per row; 0 means no avatar
-		expectedSkipped int
+		desc                   string
+		editors                []*domaineventproto.Editor
+		maxBytes               int
+		expectedSizes          []int // avatar size per row; 0 means no avatar
+		expectedPublicAPISizes []int // avatar size in public_api_editor per row; nil means none on any row
+		expectedSkipped        int
 	}{
 		{
 			desc:          "one editor: only the first row carries the avatar",
@@ -921,13 +928,24 @@ func TestAttachEditorAvatars(t *testing.T) {
 			expectedSkipped: 1,
 		},
 		{
-			desc: "API key edits: the avatar is not copied into public_api_editor",
-			editors: []*domaineventproto.Editor{{
-				Email:           "a@example.com",
-				PublicApiEditor: &domaineventproto.Editor_PublicAPIEditor{Maintainer: "a@example.com"},
-			}},
-			maxBytes:      100,
+			desc:          "an avatar that exactly fills the budget is kept",
+			editors:       []*domaineventproto.Editor{editor("a@example.com")},
+			maxBytes:      10,
 			expectedSizes: []int{10},
+		},
+		{
+			desc:                   "API key edits: the first row also carries the avatar in public_api_editor",
+			editors:                []*domaineventproto.Editor{apiKeyEditor("a@example.com"), apiKeyEditor("a@example.com")},
+			maxBytes:               100,
+			expectedSizes:          []int{10, 0},
+			expectedPublicAPISizes: []int{10, 0},
+		},
+		{
+			desc:            "API key edits: both copies count towards the budget",
+			editors:         []*domaineventproto.Editor{apiKeyEditor("a@example.com")},
+			maxBytes:        15,
+			expectedSizes:   []int{0},
+			expectedSkipped: 1,
 		},
 	}
 	for _, p := range patterns {
@@ -946,7 +964,11 @@ func TestAttachEditorAvatars(t *testing.T) {
 				} else {
 					assert.Empty(t, al.Editor.AvatarFileType, "row %d", i)
 				}
-				assert.Empty(t, al.Editor.GetPublicApiEditor().GetAvatarImage(), "row %d", i)
+				expectedPublicAPISize := 0
+				if p.expectedPublicAPISizes != nil {
+					expectedPublicAPISize = p.expectedPublicAPISizes[i]
+				}
+				assert.Len(t, al.Editor.GetPublicApiEditor().GetAvatarImage(), expectedPublicAPISize, "row %d", i)
 			}
 		})
 	}
