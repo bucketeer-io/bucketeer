@@ -4,5 +4,5 @@
 	<path d="M7.3334 8H8.00006V10.6667H8.66673" fill="currentColor" />
 	<path d="M7.3334 8H8.00006V10.6667H8.66673" fill="currentColor" />
 	<path d="M7.33594 8.00063H8.0026V10.6673H8.66927" fill="currentColor" />
-	<path d="M8.00254 5.33398H8.00921M7.33594 8.00063H8.0026V10.6673H8.66927" stroke="white" stroke-linecap="round" stroke-linejoin="round" />
+	<path d="M8.00254 5.33398H8.00921M7.33594 8.00063H8.0026V10.6673H8.66927" stroke="white" stroke-width="1.33333" stroke-linecap="round" stroke-linejoin="round" />
 </svg>
