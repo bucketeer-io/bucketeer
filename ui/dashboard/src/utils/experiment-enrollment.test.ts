@@ -27,6 +27,7 @@ import {
   servedVariations,
   storedAudiencePercentage,
   statusChangeDelay,
+  nextStatusChangeDelay,
   startsWhenFlagEnabled,
   toRolloutStrategy,
   variationIndex,
@@ -627,6 +628,44 @@ describe('statusChangeDelay', () => {
   it('returns undefined for a finished experiment', () => {
     expect(
       statusChangeDelay({ status: 'STOPPED', ...period }, now)
+    ).toBeUndefined();
+  });
+});
+
+describe('nextStatusChangeDelay', () => {
+  const now = 1_000_000_000;
+
+  it('takes the earliest start or stop', () => {
+    expect(
+      nextStatusChangeDelay(
+        [
+          { status: 'WAITING', startAt: '1000300', stopAt: '1000400' },
+          { status: 'RUNNING', startAt: '999000', stopAt: '1000050' }
+        ],
+        now
+      )
+    ).toBe(50_000);
+  });
+
+  it('skips finished experiments', () => {
+    expect(
+      nextStatusChangeDelay(
+        [
+          { status: 'STOPPED', startAt: '999000', stopAt: '999500' },
+          { status: 'WAITING', startAt: '1000100', stopAt: '1000200' }
+        ],
+        now
+      )
+    ).toBe(100_000);
+  });
+
+  it('returns undefined when no change is pending', () => {
+    expect(nextStatusChangeDelay([], now)).toBeUndefined();
+    expect(
+      nextStatusChangeDelay(
+        [{ status: 'STOPPED', startAt: '999000', stopAt: '999500' }],
+        now
+      )
     ).toBeUndefined();
   });
 });

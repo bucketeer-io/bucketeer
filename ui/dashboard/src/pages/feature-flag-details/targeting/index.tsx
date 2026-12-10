@@ -15,7 +15,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { getCurrentEnvironment, useAuth } from 'auth';
 import { SCHEDULED_FLAG_CHANGES_ENABLED } from 'configs';
 import { PAGE_PATH_EXPERIMENTS } from 'constants/routing';
-import { useToast, useToggleOpen } from 'hooks';
+import { useRefreshAtStatusChange, useToast, useToggleOpen } from 'hooks';
 import useOptions from 'hooks/use-options';
 import { useUnsavedLeavePage } from 'hooks/use-unsaved-leave-page';
 import { useUserSegmentsLoader } from 'hooks/use-user-segments-loading-more';
@@ -192,53 +192,59 @@ const TargetingPage = ({
   const flagRefreshRef = useRef<FlagRefresh>('done');
   const refreshedVersionRef = useRef<number | null>(null);
   const latestRefresh = useRef(0);
-  const rememberFlagRefresh = (
-    refresh: FlagRefresh,
-    version: number | null
-  ) => {
-    flagRefreshRef.current = refresh;
-    refreshedVersionRef.current = version;
-    setFlagRefresh(refresh);
-    setRefreshedVersion(version);
-  };
-  useEffect(() => {
-    const onFocus = () => {
-      refetchExperiments({ cancelRefetch: false });
-      const refresh = ++latestRefresh.current;
-      rememberFlagRefresh('pending', refreshedVersionRef.current);
-      onCloseConfirmModal();
-      queryClient
-        .refetchQueries(
-          { queryKey: [FEATURE_QUERY_KEY], type: 'active' },
-          { throwOnError: true }
-        )
-        .then(() => {
-          if (refresh !== latestRefresh.current) return;
-          const version = fetchedFlagVersion(
-            queryClient.getQueriesData({ queryKey: [FEATURE_QUERY_KEY] }),
-            feature.id,
-            currentEnvironment.id
-          );
-          if (version === null) {
-            rememberFlagRefresh('failed', refreshedVersionRef.current);
-            return;
-          }
-          rememberFlagRefresh('done', version);
-        })
-        .catch(() => {
-          if (refresh !== latestRefresh.current) return;
+  const rememberFlagRefresh = useCallback(
+    (refresh: FlagRefresh, version: number | null) => {
+      flagRefreshRef.current = refresh;
+      refreshedVersionRef.current = version;
+      setFlagRefresh(refresh);
+      setRefreshedVersion(version);
+    },
+    []
+  );
+  const refreshFromOtherWindows = useCallback(() => {
+    refetchExperiments({ cancelRefetch: false });
+    const refresh = ++latestRefresh.current;
+    rememberFlagRefresh('pending', refreshedVersionRef.current);
+    onCloseConfirmModal();
+    queryClient
+      .refetchQueries(
+        { queryKey: [FEATURE_QUERY_KEY], type: 'active' },
+        { throwOnError: true }
+      )
+      .then(() => {
+        if (refresh !== latestRefresh.current) return;
+        const version = fetchedFlagVersion(
+          queryClient.getQueriesData({ queryKey: [FEATURE_QUERY_KEY] }),
+          feature.id,
+          currentEnvironment.id
+        );
+        if (version === null) {
           rememberFlagRefresh('failed', refreshedVersionRef.current);
-        });
-    };
-    window.addEventListener('focus', onFocus);
-    return () => window.removeEventListener('focus', onFocus);
+          return;
+        }
+        rememberFlagRefresh('done', version);
+      })
+      .catch(() => {
+        if (refresh !== latestRefresh.current) return;
+        rememberFlagRefresh('failed', refreshedVersionRef.current);
+      });
   }, [
     refetchExperiments,
     queryClient,
     feature.id,
     currentEnvironment.id,
-    onCloseConfirmModal
+    onCloseConfirmModal,
+    rememberFlagRefresh
   ]);
+  useEffect(() => {
+    window.addEventListener('focus', refreshFromOtherWindows);
+    return () => window.removeEventListener('focus', refreshFromOtherWindows);
+  }, [refreshFromOtherWindows]);
+  // Starting or stopping also happens on time, with this window in front.
+  useRefreshAtStatusChange(
+    experimentCollection?.experiments,
+    refreshFromOtherWindows
+  );
   const enrollmentExperiments = experimentCollection?.experiments;
   const runningExperiments = experimentsInStatus(
     experimentCollection?.experiments,

@@ -422,6 +422,22 @@ export function statusChangeDelay(
   return Math.max(0, Number(at) * 1000 - now);
 }
 
+// The earliest status change among the experiments, as statusChangeDelay
+// counts it.
+export function nextStatusChangeDelay(
+  experiments: { status: string; startAt: string; stopAt: string }[],
+  now: number = Date.now()
+): number | undefined {
+  let next: number | undefined;
+  for (const experiment of experiments) {
+    const delay = statusChangeDelay(experiment, now);
+    if (delay !== undefined && (next === undefined || delay < next)) {
+      next = delay;
+    }
+  }
+  return next;
+}
+
 // Position of the variation in the flag, which picks its color.
 export function variationIndex(
   variations: { id: string }[] | undefined,

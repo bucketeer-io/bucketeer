@@ -14,7 +14,7 @@ import {
   PAGE_PATH_FEATURE_AUTOOPS,
   PAGE_PATH_FEATURES
 } from 'constants/routing';
-import { useToast, useToggleOpen } from 'hooks';
+import { useRefreshAtStatusChange, useToast, useToggleOpen } from 'hooks';
 import useFormSchema from 'hooks/use-form-schema';
 import { useUnsavedLeavePage } from 'hooks/use-unsaved-leave-page';
 import { useTranslation } from 'i18n';
@@ -86,6 +86,9 @@ const Variation = ({ feature, editable }: VariationProps) => {
     window.addEventListener('focus', onFocus);
     return () => window.removeEventListener('focus', onFocus);
   }, [refetchExperiments]);
+  useRefreshAtStatusChange(experimentCollection?.experiments, () =>
+    refetchExperiments({ cancelRefetch: false })
+  );
 
   const runningExperiments = experimentsInStatus(
     experimentCollection?.experiments,
