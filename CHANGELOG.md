@@ -1,5 +1,66 @@
 # Changelog
 
+## [2.5.0](https://github.com/bucketeer-io/bucketeer/compare/v2.4.0...v2.5.0) (2026-12-11)
+
+
+### Features
+
+* **auth:** bound a session by the time of the original sign-in ([#3036](https://github.com/bucketeer-io/bucketeer/issues/3036)) ([00a4665](https://github.com/bucketeer-io/bucketeer/commit/00a4665b7c1376ca72cefb7c901b64ada5a56dd0))
+* **authz:** add the authorization engine for RFC 0049 ([#3015](https://github.com/bucketeer-io/bucketeer/issues/3015)) ([be1053d](https://github.com/bucketeer-io/bucketeer/commit/be1053d1c822d969e7107c53161305dec3400408))
+* **authz:** authorize the web services in shadow mode ([#3024](https://github.com/bucketeer-io/bucketeer/issues/3024)) ([2aa9411](https://github.com/bucketeer-io/bucketeer/commit/2aa941155edcc92b326810739b908b6d2c121f79))
+* **dashboard:** add the holdout coverage report tab and the last scheduled-transition failure ([#3078](https://github.com/bucketeer-io/bucketeer/issues/3078)) ([93aad20](https://github.com/bucketeer-io/bucketeer/commit/93aad2009c8bb8f975d0d9c817cd9b5795d7e353))
+* **dashboard:** add the holdout groups page ([#3072](https://github.com/bucketeer-io/bucketeer/issues/3072)) ([3453293](https://github.com/bucketeer-io/bucketeer/commit/3453293c3213f487e72684fbc4e24d8954c944e4))
+* **dashboard:** add the holdout indicators outside the holdout groups page ([#3080](https://github.com/bucketeer-io/bucketeer/issues/3080)) ([4cd5e99](https://github.com/bucketeer-io/bucketeer/commit/4cd5e999fabefe27d417bbaea9a0b517496e30d2))
+* **dashboard:** add the results tab of a holdout group ([#3079](https://github.com/bucketeer-io/bucketeer/issues/3079)) ([a16ed2f](https://github.com/bucketeer-io/bucketeer/commit/a16ed2f10e6af40aed611a77ad9b833974c5bef6))
+* **dashboard:** remove the holdout groups console flag ([#3096](https://github.com/bucketeer-io/bucketeer/issues/3096)) ([1899204](https://github.com/bucketeer-io/bucketeer/commit/189920437bca9ce1c2025be3c9fed040df703c93))
+* **dashboard:** renew experiment create page to bind targeting rule with their own rollout ([#3131](https://github.com/bucketeer-io/bucketeer/issues/3131)) ([05852f0](https://github.com/bucketeer-io/bucketeer/commit/05852f0d91f45c650cd87864d0a061d9688d59d0))
+* **dashboard:** show holdout group entries on the audit logs page ([#3098](https://github.com/bucketeer-io/bucketeer/issues/3098)) ([ee0b8ed](https://github.com/bucketeer-io/bucketeer/commit/ee0b8edf176117267b61ebc50ea393b33ea80289))
+* **dashboard:** switch to the same flag in another environment from the flag details page ([#3105](https://github.com/bucketeer-io/bucketeer/issues/3105)) ([3557ddc](https://github.com/bucketeer-io/bucketeer/commit/3557ddcf5d47494fdc62ddfe0e4d7f9931fb8920))
+* **experiment:** add experiment kind for holdout groups ([#3041](https://github.com/bucketeer-io/bucketeer/issues/3041)) ([b49f2eb](https://github.com/bucketeer-io/bucketeer/commit/b49f2ebfa7da46eeb068f4d8eaa6d6a80b90bc77))
+* **experiment:** count only the users one strategy of the flag enrolled ([#3110](https://github.com/bucketeer-io/bucketeer/issues/3110)) ([8cd302e](https://github.com/bucketeer-io/bucketeer/commit/8cd302e1ecff4d026e2ea30e0a3cd2c5f84ff431))
+* **experiment:** guard experiments against auto operations and flag triggers ([#3108](https://github.com/bucketeer-io/bucketeer/issues/3108)) ([2a362d9](https://github.com/bucketeer-io/bucketeer/commit/2a362d9cd5bb160f1b3bd9549812676f1455d34d))
+* **experiment:** write the experiment rollout onto the flag when it starts ([#3123](https://github.com/bucketeer-io/bucketeer/issues/3123)) ([61ae573](https://github.com/bucketeer-io/bucketeer/commit/61ae57331a1a983124c1ab586fb673d4e6bc3cff))
+* **holdout:** add the coverage report of a holdout group ([#3070](https://github.com/bucketeer-io/bucketeer/issues/3070)) ([668f3ed](https://github.com/bucketeer-io/bucketeer/commit/668f3edb391ed6f3ba7b55a290dba8a974c49bb0))
+* **holdout:** create and mirror the internal experiments of a holdout group ([#3042](https://github.com/bucketeer-io/bucketeer/issues/3042)) ([68fc8df](https://github.com/bucketeer-io/bucketeer/commit/68fc8df40008014520d83c746bcd23a7661f4858))
+* **holdout:** delete the segment users of a stopped holdout group ([#3068](https://github.com/bucketeer-io/bucketeer/issues/3068)) ([6560d2b](https://github.com/bucketeer-io/bucketeer/commit/6560d2bb7f7cefc21c740f27a3d3ff1f425ade8d))
+* **holdout:** derive the evaluation rows of the internal experiments of a holdout group ([#3063](https://github.com/bucketeer-io/bucketeer/issues/3063)) ([c1e4eea](https://github.com/bucketeer-io/bucketeer/commit/c1e4eead3bbb457dfe2d3c1e051f325e2210a3db))
+* **holdout:** keep the last scheduled-transition failure on the group ([#3071](https://github.com/bucketeer-io/bucketeer/issues/3071)) ([b2d95da](https://github.com/bucketeer-io/bucketeer/commit/b2d95da2a273ddd63164658f721773b537646655))
+* **holdout:** link goal events to the internal experiments of a holdout group ([#3069](https://github.com/bucketeer-io/bucketeer/issues/3069)) ([2170910](https://github.com/bucketeer-io/bucketeer/commit/2170910d8ca530dca61ca70112380886dd7e8b73))
+* **holdout:** publish the events of measured holdout groups to the dedicated dwh topics ([#3067](https://github.com/bucketeer-io/bucketeer/issues/3067)) ([32fd441](https://github.com/bucketeer-io/bucketeer/commit/32fd44155c342bdac260df90d325c1a90d22e25f))
+
+
+### Bug Fixes
+
+* **account:** ignore disabled accounts when deciding the system admin ([#3030](https://github.com/bucketeer-io/bucketeer/issues/3030)) ([d2354be](https://github.com/bucketeer-io/bucketeer/commit/d2354bee51965835e297f6bb12d18e873ef1dd0e))
+* **api:** do not log caller cancellation on holdout snapshot reads ([#3044](https://github.com/bucketeer-io/bucketeer/issues/3044)) ([3c715f6](https://github.com/bucketeer-io/bucketeer/commit/3c715f6683b29eaaeccc13c970ff1d7586d4aa3d))
+* **authz:** look up the system admin account from the account storage ([#3115](https://github.com/bucketeer-io/bucketeer/issues/3115)) ([a13508a](https://github.com/bucketeer-io/bucketeer/commit/a13508a50a1f8066631d09aeeab958a0a5b07670))
+* **dashboard:** clarify why a flag cannot be opened in another environment ([#3107](https://github.com/bucketeer-io/bucketeer/issues/3107)) ([3dc0ae7](https://github.com/bucketeer-io/bucketeer/commit/3dc0ae7b2d2637ada1d88f45a772f7d244b61f5e))
+* **dashboard:** render the thin-stroke line icons sharp at 1x ([#3136](https://github.com/bucketeer-io/bucketeer/issues/3136)) ([5cb80e6](https://github.com/bucketeer-io/bucketeer/commit/5cb80e6119e4feef51ef4eb191d8a63c8bb4bed7))
+* **devcontainer:** refresh hack tool vendor on rebuild ([#3106](https://github.com/bucketeer-io/bucketeer/issues/3106)) ([bfd9379](https://github.com/bucketeer-io/bucketeer/commit/bfd9379d1c825d8d2a7d8404f4aeb945c160fa26))
+* **evaluation:** hash non-ASCII user IDs as UTF-8 in TypeScript ([#3116](https://github.com/bucketeer-io/bucketeer/issues/3116)) ([5118327](https://github.com/bucketeer-io/bucketeer/commit/5118327bf1fe4397890317915a7159f34a6446bb))
+* **experiment:** check overlapping periods under the flag lock ([#3117](https://github.com/bucketeer-io/bucketeer/issues/3117)) ([5f34079](https://github.com/bucketeer-io/bucketeer/commit/5f340792eb2fb588a466daabe05e45b9564a33b2))
+* **gateway:** accept segment user responses over the default gRPC message size ([#3049](https://github.com/bucketeer-io/bucketeer/issues/3049)) ([dae61b2](https://github.com/bucketeer-io/bucketeer/commit/dae61b2d42fbc6cdf292cdd39eeb12f1032e9f86))
+* **holdout:** cache the users of a segment that only a holdout group references ([#3048](https://github.com/bucketeer-io/bucketeer/issues/3048)) ([2e3e7de](https://github.com/bucketeer-io/bucketeer/commit/2e3e7de9d4897477be78bda3528c0e5952079b2b))
+* return an empty coverage report for a holdout group that never started ([#3088](https://github.com/bucketeer-io/bucketeer/issues/3088)) ([fb862d6](https://github.com/bucketeer-io/bucketeer/commit/fb862d669df79e8d6efc0358af7e42705445c820))
+* stop logging expected cases in the linked event flow ([#3046](https://github.com/bucketeer-io/bucketeer/issues/3046)) ([7c24577](https://github.com/bucketeer-io/bucketeer/commit/7c24577bad3bb94e330b4af6aa99ae2d166981fc))
+* stop requiring mysql when storage-type is postgres ([#3033](https://github.com/bucketeer-io/bucketeer/issues/3033)) ([39c9a9c](https://github.com/bucketeer-io/bucketeer/commit/39c9a9c36c3dc40ea3f91f60fa6eab3f7d98737e))
+
+
+### Miscellaneous
+
+* **dashboard:** replace watch() with getValues/useWatch in form handlers ([#2586](https://github.com/bucketeer-io/bucketeer/issues/2586)) ([f0ca750](https://github.com/bucketeer-io/bucketeer/commit/f0ca750f1672c6f76fa461e0f4a43e80cecc1c70))
+* **evaluation:** update typescript evaluation version to 0.0.10 ([#3026](https://github.com/bucketeer-io/bucketeer/issues/3026)) ([16e3d1b](https://github.com/bucketeer-io/bucketeer/commit/16e3d1b61202ed19288c99b0ed11dd2a98d91483))
+* update envoy to v1.40.2 ([#3113](https://github.com/bucketeer-io/bucketeer/issues/3113)) ([4c64f30](https://github.com/bucketeer-io/bucketeer/commit/4c64f3018b359cdbdd0215fcf540a150955328b2))
+
+
+### Build System
+
+* **deps:** bump js-yaml in /evaluation/typescript ([#3057](https://github.com/bucketeer-io/bucketeer/issues/3057)) ([30983a5](https://github.com/bucketeer-io/bucketeer/commit/30983a540732afcbc41c58cb1c204cb1b43c95c4))
+* **deps:** bump react-router from 7.18.4 to 7.18.5 in /ui/dashboard ([#3099](https://github.com/bucketeer-io/bucketeer/issues/3099)) ([e5aaf6d](https://github.com/bucketeer-io/bucketeer/commit/e5aaf6d0a41613979715dc5c51101fba75aeda91))
+* **deps:** bump the dependencies group across 1 directory with 23 updates ([#3082](https://github.com/bucketeer-io/bucketeer/issues/3082)) ([db2ef38](https://github.com/bucketeer-io/bucketeer/commit/db2ef381ebbd1a2e0887124623ddd2a7676696e8))
+* **deps:** bump the dependencies group across 1 directory with 43 updates ([#3083](https://github.com/bucketeer-io/bucketeer/issues/3083)) ([3d5b0d3](https://github.com/bucketeer-io/bucketeer/commit/3d5b0d3f3fcc847620572cef7c53578b9e0baade))
+* **deps:** bump the dependencies group with 3 updates ([#3081](https://github.com/bucketeer-io/bucketeer/issues/3081)) ([63ecc5d](https://github.com/bucketeer-io/bucketeer/commit/63ecc5d476d90fb467372b0619c59a638d4a0b4e))
+
 ## [2.4.0](https://github.com/bucketeer-io/bucketeer/compare/v2.3.0...v2.4.0) (2026-11-19)
 
 
