@@ -79,6 +79,7 @@ func WithSDKCaches(redis cache.MultiGetDeleteCountCache) Option {
 			experiments:           cachev3.NewExperimentsCache(redis),
 			holdoutGroup:          cachev3.NewHoldoutGroupCache(redis, 0),
 			holdoutMeasuredGroups: cachev3.NewHoldoutMeasuredGroupsCache(redis),
+			autoOpsRules:          cachev3.NewAutoOpsRulesCache(redis, 0),
 		}
 	}
 }

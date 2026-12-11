@@ -470,6 +470,13 @@ func (s *EnvironmentService) DeleteEnvironmentData(
 		if _, ok := organizationIDs[environment.Id]; ok {
 			continue
 		}
+		organization, err := s.orgStorage.GetOrganization(ctx, environment.OrganizationId)
+		if err != nil {
+			return nil, api.NewGRPCStatus(err).Err()
+		}
+		if organization.SystemAdmin {
+			return nil, statusCannotDeleteSystemAdminEnvironment.Err()
+		}
 		organizationIDs[environment.Id] = environment.OrganizationId
 		storedIDs = append(storedIDs, environment.Id)
 	}

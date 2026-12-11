@@ -31,6 +31,7 @@ type sdkCaches struct {
 	experiments           cachev3.ExperimentsCache
 	holdoutGroup          cachev3.HoldoutGroupCache
 	holdoutMeasuredGroups cachev3.HoldoutMeasuredGroupsCache
+	autoOpsRules          cachev3.AutoOpsRulesCache
 }
 
 // sdkCacheEntries are the cached entries of one environment, collected before its rows are deleted.
@@ -104,6 +105,12 @@ func (s *EnvironmentService) evictSDKCaches(entries []sdkCacheEntries) {
 		}
 		if err := s.sdkCaches.holdoutMeasuredGroups.Evict(entry.environmentID); err != nil {
 			s.logger.Error("Failed to evict holdout measured groups cache of deleted environment",
+				zap.Error(err),
+				zap.String("environmentID", entry.environmentID),
+			)
+		}
+		if err := s.sdkCaches.autoOpsRules.Evict(entry.environmentID); err != nil {
+			s.logger.Error("Failed to evict auto ops rules cache of deleted environment",
 				zap.Error(err),
 				zap.String("environmentID", entry.environmentID),
 			)

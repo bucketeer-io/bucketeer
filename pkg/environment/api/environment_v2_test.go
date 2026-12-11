@@ -1079,6 +1079,9 @@ func TestDeleteEnvironmentV2Data(t *testing.T) {
 					Return(&domain.EnvironmentV2{
 						EnvironmentV2: &proto.EnvironmentV2{Id: "env-id", OrganizationId: "org-id"},
 					}, nil)
+				s.orgStorage.(*storagemock.MockOrganizationStorage).EXPECT().
+					GetOrganization(gomock.Any(), "org-id").
+					Return(&domain.Organization{Organization: &proto.Organization{Id: "org-id"}}, nil)
 				for range 11 {
 					s.environmentStorage.(*storagemock.MockEnvironmentStorage).EXPECT().
 						CountTargetEntitiesInEnvironmentV2(gomock.Any(), gomock.Any(), gomock.Any()).
@@ -1115,6 +1118,9 @@ func TestDeleteEnvironmentV2Data(t *testing.T) {
 					Return(&domain.EnvironmentV2{
 						EnvironmentV2: &proto.EnvironmentV2{Id: "env-id", OrganizationId: "org-id"},
 					}, nil)
+				s.orgStorage.(*storagemock.MockOrganizationStorage).EXPECT().
+					GetOrganization(gomock.Any(), "org-id").
+					Return(&domain.Organization{Organization: &proto.Organization{Id: "org-id"}}, nil)
 				for range 11 {
 					s.environmentStorage.(*storagemock.MockEnvironmentStorage).EXPECT().
 						CountTargetEntitiesInEnvironmentV2(gomock.Any(), gomock.Any(), gomock.Any()).
@@ -1158,6 +1164,9 @@ func TestDeleteEnvironmentV2Data(t *testing.T) {
 					Return(&domain.EnvironmentV2{
 						EnvironmentV2: &proto.EnvironmentV2{Id: "env-id", OrganizationId: "org-id"},
 					}, nil)
+				s.orgStorage.(*storagemock.MockOrganizationStorage).EXPECT().
+					GetOrganization(gomock.Any(), "org-id").
+					Return(&domain.Organization{Organization: &proto.Organization{Id: "org-id"}}, nil)
 				for range 11 {
 					s.environmentStorage.(*storagemock.MockEnvironmentStorage).EXPECT().
 						CountTargetEntitiesInEnvironmentV2(gomock.Any(), gomock.Any(), gomock.Any()).
@@ -1216,6 +1225,9 @@ func TestDeleteEnvironmentV2Data(t *testing.T) {
 					Return(&domain.EnvironmentV2{
 						EnvironmentV2: &proto.EnvironmentV2{Id: "env-id", OrganizationId: "org-id"},
 					}, nil)
+				s.orgStorage.(*storagemock.MockOrganizationStorage).EXPECT().
+					GetOrganization(gomock.Any(), "org-id").
+					Return(&domain.Organization{Organization: &proto.Organization{Id: "org-id"}}, nil)
 				for range 11 {
 					s.environmentStorage.(*storagemock.MockEnvironmentStorage).EXPECT().
 						CountTargetEntitiesInEnvironmentV2(gomock.Any(), gomock.Any(), gomock.Any()).
@@ -1247,6 +1259,9 @@ func TestDeleteEnvironmentV2Data(t *testing.T) {
 					Return(&domain.EnvironmentV2{
 						EnvironmentV2: &proto.EnvironmentV2{Id: "env-id", OrganizationId: "org-id"},
 					}, nil)
+				s.orgStorage.(*storagemock.MockOrganizationStorage).EXPECT().
+					GetOrganization(gomock.Any(), "org-id").
+					Return(&domain.Organization{Organization: &proto.Organization{Id: "org-id"}}, nil)
 				for range 11 {
 					s.environmentStorage.(*storagemock.MockEnvironmentStorage).EXPECT().
 						CountTargetEntitiesInEnvironmentV2(gomock.Any(), gomock.Any(), gomock.Any()).
@@ -1311,6 +1326,25 @@ func TestDeleteEnvironmentV2Data(t *testing.T) {
 			},
 		},
 		{
+			desc: "err: environment of the system admin organization",
+			setup: func(s *EnvironmentService) {
+				s.environmentStorage.(*storagemock.MockEnvironmentStorage).EXPECT().
+					GetEnvironmentV2(gomock.Any(), "env-id").
+					Return(&domain.EnvironmentV2{
+						EnvironmentV2: &proto.EnvironmentV2{Id: "env-id", OrganizationId: "admin-org"},
+					}, nil)
+				s.orgStorage.(*storagemock.MockOrganizationStorage).EXPECT().
+					GetOrganization(gomock.Any(), "admin-org").
+					Return(&domain.Organization{Organization: &proto.Organization{Id: "admin-org", SystemAdmin: true}}, nil)
+			},
+			req: &proto.DeleteEnvironmentDataRequest{
+				EnvironmentIds: []string{"env-id"},
+				Force:          true,
+			},
+			expectedErr: statusCannotDeleteSystemAdminEnvironment.Err(),
+			expected:    nil,
+		},
+		{
 			desc:  "empty environment id",
 			setup: func(s *EnvironmentService) {},
 			req: &proto.DeleteEnvironmentDataRequest{
@@ -1327,6 +1361,9 @@ func TestDeleteEnvironmentV2Data(t *testing.T) {
 					Return(&domain.EnvironmentV2{
 						EnvironmentV2: &proto.EnvironmentV2{Id: "env-id", OrganizationId: "org-id"},
 					}, nil)
+				s.orgStorage.(*storagemock.MockOrganizationStorage).EXPECT().
+					GetOrganization(gomock.Any(), "org-id").
+					Return(&domain.Organization{Organization: &proto.Organization{Id: "org-id"}}, nil)
 				for range 11 {
 					s.environmentStorage.(*storagemock.MockEnvironmentStorage).EXPECT().
 						CountTargetEntitiesInEnvironmentV2(gomock.Any(), gomock.Any(), gomock.Any()).
@@ -1373,6 +1410,9 @@ func TestDeleteEnvironmentV2Data(t *testing.T) {
 							EnvironmentV2: &proto.EnvironmentV2{Id: "env-id", OrganizationId: "org-id"},
 						}, nil)
 				}
+				s.orgStorage.(*storagemock.MockOrganizationStorage).EXPECT().
+					GetOrganization(gomock.Any(), "org-id").
+					Return(&domain.Organization{Organization: &proto.Organization{Id: "org-id"}}, nil)
 				for range 11 {
 					s.environmentStorage.(*storagemock.MockEnvironmentStorage).EXPECT().
 						CountTargetEntitiesInEnvironmentV2(gomock.Any(), "env-id", gomock.Any()).
@@ -1421,6 +1461,7 @@ func TestDeleteEnvironmentV2Data(t *testing.T) {
 				experimentsCache := cachev3mock.NewMockExperimentsCache(mockController)
 				holdoutGroupCache := cachev3mock.NewMockHoldoutGroupCache(mockController)
 				holdoutMeasuredGroupsCache := cachev3mock.NewMockHoldoutMeasuredGroupsCache(mockController)
+				autoOpsRulesCache := cachev3mock.NewMockAutoOpsRulesCache(mockController)
 				s.sdkCaches = &sdkCaches{
 					features:              featuresCache,
 					segmentUsers:          segmentUsersCache,
@@ -1428,6 +1469,7 @@ func TestDeleteEnvironmentV2Data(t *testing.T) {
 					experiments:           experimentsCache,
 					holdoutGroup:          holdoutGroupCache,
 					holdoutMeasuredGroups: holdoutMeasuredGroupsCache,
+					autoOpsRules:          autoOpsRulesCache,
 				}
 				s.accountStorage.(*accstoragemock.MockAccountStorage).EXPECT().
 					ListAPIKeys(gomock.Any(), gomock.Any()).
@@ -1438,11 +1480,15 @@ func TestDeleteEnvironmentV2Data(t *testing.T) {
 				experimentsCache.EXPECT().Evict("env-id").Return(nil)
 				holdoutGroupCache.EXPECT().Evict("env-id").Return(nil)
 				holdoutMeasuredGroupsCache.EXPECT().Evict("env-id").Return(nil)
+				autoOpsRulesCache.EXPECT().Evict("env-id").Return(nil)
 				s.environmentStorage.(*storagemock.MockEnvironmentStorage).EXPECT().
 					GetEnvironmentV2(gomock.Any(), "env-id").
 					Return(&domain.EnvironmentV2{
 						EnvironmentV2: &proto.EnvironmentV2{Id: "env-id", OrganizationId: "org-id"},
 					}, nil)
+				s.orgStorage.(*storagemock.MockOrganizationStorage).EXPECT().
+					GetOrganization(gomock.Any(), "org-id").
+					Return(&domain.Organization{Organization: &proto.Organization{Id: "org-id"}}, nil)
 				for range 11 {
 					s.environmentStorage.(*storagemock.MockEnvironmentStorage).EXPECT().
 						CountTargetEntitiesInEnvironmentV2(gomock.Any(), gomock.Any(), gomock.Any()).

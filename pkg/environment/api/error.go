@@ -107,6 +107,10 @@ var (
 		pkgErr.NewErrorFailedPrecondition(
 			pkgErr.EnvironmentPackageName,
 			"cannot delete environment"))
+	statusCannotDeleteSystemAdminEnvironment = api.NewGRPCStatus(
+		pkgErr.NewErrorFailedPrecondition(
+			pkgErr.EnvironmentPackageName,
+			"cannot delete environment of system admin organization"))
 	statusEnvironmentNotFound = api.NewGRPCStatus(
 		pkgErr.NewErrorNotFound(pkgErr.EnvironmentPackageName, "environment not found", "Environment"))
 	statusProjectNotFound = api.NewGRPCStatus(
