@@ -75,7 +75,7 @@ Make data-driven decisions faster with statistically superior experimentation.
 - **Multivariate Testing:** Test multiple variations simultaneously to find optimal solutions
 - **Real-time Results:** Monitor experiment performance with live statistical significance calculations
 - **Experiment Lifecycle Management:** Seamlessly transition from experiment to full rollout
-- **Holdout Groups:** Reserve a fixed share of users across many feature flags for a release period, then measure the cumulative impact of everything you shipped with matched comparison samples and Bayesian analysis on your goals
+- **Holdout Groups:** Hold back a share of users, by percentage or by user segment, across many feature flags for a release period, then measure the cumulative impact of everything you shipped on your goals
 
 ### Intelligent Automation
 
@@ -106,7 +106,7 @@ Stay informed and integrate with your existing tools seamlessly.
 - **Webhook Triggers:** Integrate with monitoring tools, CI/CD pipelines, and custom automation
 - **RESTful API:** Comprehensive HTTP API for programmatic flag management (Read/Write/Admin access levels)
 - **Push Notifications (FCM):** Firebase Cloud Messaging for instant flag updates on Android, iOS, and Flutter
-- **Real-Time Data Streaming (Server-Sent Events):** Push updated flag evaluations to web and JavaScript client SDKs over Server-Sent Events (SSE), typically within about a second when configuration changes, with automatic fallback to polling
+- **Real-Time Data Streaming (Server-Sent Events):** Push updated flag evaluations to the JavaScript, Android, and iOS client SDKs over Server-Sent Events (SSE), typically within about a second when configuration changes, with automatic fallback to polling
 
 ### Observability & Analytics
 
