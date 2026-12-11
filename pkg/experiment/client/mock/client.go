@@ -174,6 +174,26 @@ func (mr *MockClientMockRecorder) GetGoal(ctx, in any, opts ...any) *gomock.Call
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetGoal", reflect.TypeOf((*MockClient)(nil).GetGoal), varargs...)
 }
 
+// ListExperimentIterations mocks base method.
+func (m *MockClient) ListExperimentIterations(ctx context.Context, in *experiment.ListExperimentIterationsRequest, opts ...grpc.CallOption) (*experiment.ListExperimentIterationsResponse, error) {
+	m.ctrl.T.Helper()
+	varargs := []any{ctx, in}
+	for _, a := range opts {
+		varargs = append(varargs, a)
+	}
+	ret := m.ctrl.Call(m, "ListExperimentIterations", varargs...)
+	ret0, _ := ret[0].(*experiment.ListExperimentIterationsResponse)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// ListExperimentIterations indicates an expected call of ListExperimentIterations.
+func (mr *MockClientMockRecorder) ListExperimentIterations(ctx, in any, opts ...any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	varargs := append([]any{ctx, in}, opts...)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ListExperimentIterations", reflect.TypeOf((*MockClient)(nil).ListExperimentIterations), varargs...)
+}
+
 // ListExperiments mocks base method.
 func (m *MockClient) ListExperiments(ctx context.Context, in *experiment.ListExperimentsRequest, opts ...grpc.CallOption) (*experiment.ListExperimentsResponse, error) {
 	m.ctrl.T.Helper()
@@ -212,6 +232,46 @@ func (mr *MockClientMockRecorder) ListGoals(ctx, in any, opts ...any) *gomock.Ca
 	mr.mock.ctrl.T.Helper()
 	varargs := append([]any{ctx, in}, opts...)
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ListGoals", reflect.TypeOf((*MockClient)(nil).ListGoals), varargs...)
+}
+
+// StartExperimentIteration mocks base method.
+func (m *MockClient) StartExperimentIteration(ctx context.Context, in *experiment.StartExperimentIterationRequest, opts ...grpc.CallOption) (*experiment.StartExperimentIterationResponse, error) {
+	m.ctrl.T.Helper()
+	varargs := []any{ctx, in}
+	for _, a := range opts {
+		varargs = append(varargs, a)
+	}
+	ret := m.ctrl.Call(m, "StartExperimentIteration", varargs...)
+	ret0, _ := ret[0].(*experiment.StartExperimentIterationResponse)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// StartExperimentIteration indicates an expected call of StartExperimentIteration.
+func (mr *MockClientMockRecorder) StartExperimentIteration(ctx, in any, opts ...any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	varargs := append([]any{ctx, in}, opts...)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "StartExperimentIteration", reflect.TypeOf((*MockClient)(nil).StartExperimentIteration), varargs...)
+}
+
+// StopExperimentIteration mocks base method.
+func (m *MockClient) StopExperimentIteration(ctx context.Context, in *experiment.StopExperimentIterationRequest, opts ...grpc.CallOption) (*experiment.StopExperimentIterationResponse, error) {
+	m.ctrl.T.Helper()
+	varargs := []any{ctx, in}
+	for _, a := range opts {
+		varargs = append(varargs, a)
+	}
+	ret := m.ctrl.Call(m, "StopExperimentIteration", varargs...)
+	ret0, _ := ret[0].(*experiment.StopExperimentIterationResponse)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// StopExperimentIteration indicates an expected call of StopExperimentIteration.
+func (mr *MockClientMockRecorder) StopExperimentIteration(ctx, in any, opts ...any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	varargs := append([]any{ctx, in}, opts...)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "StopExperimentIteration", reflect.TypeOf((*MockClient)(nil).StopExperimentIteration), varargs...)
 }
 
 // UpdateExperiment mocks base method.
