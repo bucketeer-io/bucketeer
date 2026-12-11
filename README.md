@@ -106,7 +106,7 @@ Stay informed and integrate with your existing tools seamlessly.
 - **Webhook Triggers:** Integrate with monitoring tools, CI/CD pipelines, and custom automation
 - **RESTful API:** Comprehensive HTTP API for programmatic flag management (Read/Write/Admin access levels)
 - **Push Notifications (FCM):** Firebase Cloud Messaging for instant flag updates on Android, iOS, and Flutter
-- **Real-Time Sync (SSE):** Stream updated evaluations to web and JavaScript client SDKs within about a second when flag configuration changes, with automatic fallback to polling
+- **Real-Time Data Streaming (Server-Sent Events):** Push updated flag evaluations to web and JavaScript client SDKs over Server-Sent Events (SSE), typically within about a second when configuration changes, with automatic fallback to polling
 
 ### Observability & Analytics
 
@@ -129,7 +129,7 @@ Built by developers, for developers—with the tools you need for modern develop
 - **Trunk-Based Development:** Merge frequently without fear using feature flags to hide incomplete work
 - **Local & Remote Evaluation:** Server SDKs support both evaluation modes for optimal performance
 - **OpenFeature Compatible:** Use Bucketeer with the vendor-neutral OpenFeature standard
-- **Hot Reload:** Client SDKs pick up flag changes without app restarts via FCM push or SSE streaming
+- **Hot Reload:** Client SDKs pick up flag changes without app restarts via FCM push or real-time data streaming over Server-Sent Events
 - **Type-Safe SDKs:** Well-designed SDKs with comprehensive documentation
 
 ## Supported SDKs
