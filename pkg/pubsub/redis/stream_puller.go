@@ -17,8 +17,8 @@ package redis
 
 import (
 	"context"
+	"errors"
 	"fmt"
-	"strings"
 	"sync"
 	"time"
 
@@ -63,6 +63,9 @@ type StreamPuller struct {
 	logger         *zap.Logger
 	messages       chan *puller.Message
 	handler        func(context.Context, *puller.Message) // Store the handler function
+	// groupPositions holds the last known position of the consumer group on each
+	// stream, used to recreate a lost group. Only the Pull goroutine uses it.
+	groupPositions map[string]string
 }
 
 type StreamPullerOption func(*StreamPuller)
@@ -133,6 +136,7 @@ func NewStreamPuller(
 		logger:         zap.NewNop(),
 		done:           make(chan struct{}),
 		messages:       make(chan *puller.Message),
+		groupPositions: make(map[string]string),
 	}
 
 	for _, opt := range opts {
@@ -156,33 +160,8 @@ func (p *StreamPuller) Pull(ctx context.Context, handler func(context.Context, *
 	p.handler = handler
 	p.mutex.Unlock()
 
-	// Create consumer groups for all partitions
-	for partition := 0; partition < p.partitionCount; partition++ {
-		streamKey := p.getStreamKey(partition)
-
-		// Check if the consumer group exists before attempting to create it
-		groupExists, err := p.consumerGroupExists(ctx, streamKey, p.subscription)
-		if err != nil {
-			p.logger.Debug("Failed to check if consumer group exists",
-				zap.Error(err),
-				zap.String("subscription", p.subscription),
-				zap.String("stream", streamKey),
-			)
-		}
-
-		// Only create the group if it doesn't exist
-		if !groupExists {
-			err := p.redisClient.XGroupCreateMkStream(streamKey, p.subscription, newGroupStartID)
-			if err != nil && !strings.Contains(strings.ToLower(err.Error()), "busygroup") {
-				p.logger.Error("Failed to create consumer group",
-					zap.Error(err),
-					zap.String("subscription", p.subscription),
-					zap.String("stream", streamKey),
-				)
-				// Continue with other partitions even if this one fails
-			}
-		}
-	}
+	// Failures are logged per partition. A read that finds a group missing retries.
+	_, _ = p.createConsumerGroups(ctx)
 
 	// Start a background goroutine to reclaim stale messages
 	go p.recoveryLoop(ctx)
@@ -244,6 +223,29 @@ func (p *StreamPuller) Pull(ctx context.Context, handler func(context.Context, *
 					continue
 				}
 
+				if goredis.HasErrorPrefix(err, "NOGROUP") {
+					// On shutdown the subscription can be deleted while a read is in
+					// flight. Do not recreate a group that was deleted on purpose.
+					if ctx.Err() != nil {
+						return ctx.Err()
+					}
+					if p.isClosed() {
+						return nil
+					}
+					// The group is gone, e.g. Redis restarted without its data or failed
+					// over to a node without the group. Reads cannot succeed until it exists.
+					// If nothing was created the read is failing for another reason, so back off.
+					if created, err := p.createConsumerGroups(ctx); err == nil && created > 0 {
+						p.logger.Warn("Recreated missing consumer group",
+							zap.String("subscription", p.subscription),
+							zap.String("topicBase", p.topicBase),
+							zap.Int("partitions", created),
+						)
+						backoff = defaultBackoff
+						continue
+					}
+				}
+
 				// Exponential backoff on error
 				p.logger.Error("Failed to read from streams",
 					zap.Error(err),
@@ -269,6 +271,9 @@ func (p *StreamPuller) Pull(ctx context.Context, handler func(context.Context, *
 
 			// Process messages from all streams
 			for _, streamResult := range streamResults {
+				if n := len(streamResult.Messages); n > 0 {
+					p.groupPositions[streamResult.Stream] = streamResult.Messages[n-1].ID
+				}
 				for _, msg := range streamResult.Messages {
 					// Create ack and nack functions that will be called by the handler
 					streamKey := streamResult.Stream
@@ -327,37 +332,109 @@ func (p *StreamPuller) Pull(ctx context.Context, handler func(context.Context, *
 	}
 }
 
-// consumerGroupExists checks if a consumer group exists for a stream
-func (p *StreamPuller) consumerGroupExists(ctx context.Context, streamKey, groupName string) (bool, error) {
+// createConsumerGroups creates the consumer group on every partition that lacks
+// it and returns how many it created. It runs when Pull starts and again
+// whenever a read finds the group missing.
+func (p *StreamPuller) createConsumerGroups(ctx context.Context) (int, error) {
+	var errs []error
+	created := 0
+	for partition := 0; partition < p.partitionCount; partition++ {
+		streamKey := p.getStreamKey(partition)
+		ok, err := p.createConsumerGroup(ctx, streamKey)
+		if ok {
+			created++
+		}
+		if err != nil {
+			p.logger.Error("Failed to create consumer group",
+				zap.Error(err),
+				zap.String("subscription", p.subscription),
+				zap.String("stream", streamKey),
+			)
+			// Continue with other partitions even if this one fails
+			errs = append(errs, err)
+		}
+	}
+	return created, errors.Join(errs...)
+}
+
+// createConsumerGroup creates the consumer group on streamKey if it does not
+// exist, and records the group's position if none is known yet. It reports
+// whether it created the group.
+func (p *StreamPuller) createConsumerGroup(ctx context.Context, streamKey string) (bool, error) {
+	group, err := p.consumerGroup(ctx, streamKey)
+	if err != nil {
+		p.logger.Debug("Failed to check if consumer group exists",
+			zap.Error(err),
+			zap.String("subscription", p.subscription),
+			zap.String("stream", streamKey),
+		)
+	}
+	created := false
+	if group == nil {
+		startID := p.groupStartID(streamKey)
+		err := p.redisClient.XGroupCreateMkStream(streamKey, p.subscription, startID)
+		if err != nil && !goredis.HasErrorPrefix(err, "BUSYGROUP") {
+			return false, fmt.Errorf("start ID %s: %w", startID, err)
+		}
+		created = true
+		if _, ok := p.groupPositions[streamKey]; ok {
+			return created, nil
+		}
+		// Read back the position "$" resolved to.
+		if group, err = p.consumerGroup(ctx, streamKey); err != nil {
+			return created, fmt.Errorf("read back position: %w", err)
+		}
+	}
+	if _, ok := p.groupPositions[streamKey]; !ok && group != nil {
+		p.groupPositions[streamKey] = group.LastDeliveredID
+	}
+	return created, nil
+}
+
+// groupStartID returns where a (re)created consumer group starts reading.
+// A lost group is recreated at its last known position: entries published
+// while it was missing are delivered and the retained history is not replayed.
+// Entries that were pending in the lost group are not redelivered.
+// If no position is known, the group starts at the tail.
+func (p *StreamPuller) groupStartID(streamKey string) string {
+	if id, ok := p.groupPositions[streamKey]; ok {
+		return id
+	}
+	return newGroupStartID
+}
+
+// consumerGroup returns the puller's consumer group on streamKey, or nil if
+// the stream or the group does not exist.
+func (p *StreamPuller) consumerGroup(ctx context.Context, streamKey string) (*goredis.XInfoGroup, error) {
 	// Check if the stream exists first
 	exists, err := p.redisClient.Exists(streamKey)
 	if err != nil {
-		return false, fmt.Errorf("failed to check if stream exists: %w", err)
+		return nil, fmt.Errorf("failed to check if stream exists: %w", err)
 	}
 
 	// If stream doesn't exist, the group doesn't exist either
 	if exists == 0 {
-		return false, nil
+		return nil, nil
 	}
 
 	// Stream exists, check if the group exists
 	groups, err := p.redisClient.XInfoGroups(ctx, streamKey)
 	if err != nil {
-		// If we get a "no such key" or "stream doesn't exist" error, return false
+		// If we get a "no such key" or "stream doesn't exist" error, return nil
 		if err.Error() == "ERR no such key" || err.Error() == "ERR stream does not exist" {
-			return false, nil
+			return nil, nil
 		}
-		return false, err
+		return nil, err
 	}
 
 	// Check if the group exists in the returned groups
-	for _, group := range groups {
-		if group.Name == groupName {
-			return true, nil
+	for i := range groups {
+		if groups[i].Name == p.subscription {
+			return &groups[i], nil
 		}
 	}
 
-	return false, nil
+	return nil, nil
 }
 
 // recoveryLoop periodically checks for stale messages and reclaims them
@@ -544,6 +621,13 @@ func (p *StreamPuller) reprocessClaimedMessages(ctx context.Context, claimed []g
 		zap.String("subscription", p.subscription),
 		zap.String("stream", streamKey),
 	)
+}
+
+// isClosed reports whether Close has been called
+func (p *StreamPuller) isClosed() bool {
+	p.mutex.Lock()
+	defer p.mutex.Unlock()
+	return p.closed
 }
 
 // Close closes the puller
