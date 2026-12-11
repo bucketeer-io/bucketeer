@@ -1,5 +1,12 @@
 # Changelog
 
+## [2.6.0](https://github.com/bucketeer-io/bucketeer/compare/v2.5.0...v2.6.0) (2026-12-11)
+
+
+### Features
+
+* **experiment:** add proto definitions for experiment iterations ([#3138](https://github.com/bucketeer-io/bucketeer/issues/3138)) ([30a700e](https://github.com/bucketeer-io/bucketeer/commit/30a700e6db0df924bacc2c3d01552ff1d3316839))
+
 ## [2.5.0](https://github.com/bucketeer-io/bucketeer/compare/v2.4.0...v2.5.0) (2026-12-11)
 
 
