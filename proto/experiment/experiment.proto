@@ -45,8 +45,10 @@ message Experiment {
   string id = 1;
   string goal_id = 2 [deprecated = true];
   string feature_id = 3;
-  int32 feature_version = 4;
-  repeated bucketeer.feature.Variation variations = 5;
+  // Use the latest iteration's feature_version.
+  int32 feature_version = 4 [deprecated = true];
+  // Use the latest iteration's feature_snapshot.
+  repeated bucketeer.feature.Variation variations = 5 [deprecated = true];
   int64 start_at = 6;
   int64 stop_at = 7;
   bool stopped = 8 [deprecated = true];
@@ -66,8 +68,8 @@ message Experiment {
   Kind kind = 22;
   // Set when the experiment counts only the users one strategy of the flag
   // enrolled. Unset for an experiment that counts every evaluation of the
-  // flag version.
-  Enrollment enrollment = 23;
+  // flag version. Use the latest iteration's enrollment.
+  Enrollment enrollment = 23 [deprecated = true];
   // The runs of the experiment, ordered by sequence.
   repeated ExperimentIteration iterations = 24;
 }

@@ -7737,11 +7737,13 @@ definitions:
       featureVersion:
         type: integer
         format: int32
+        description: Use the latest iteration's feature_version.
       variations:
         type: array
         items:
           type: object
           $ref: '#/definitions/bucketeerfeatureVariation'
+        description: Use the latest iteration's feature_snapshot.
       startAt:
         type: string
         format: int64
@@ -7789,7 +7791,7 @@ definitions:
         description: |-
           Set when the experiment counts only the users one strategy of the flag
           enrolled. Unset for an experiment that counts every evaluation of the
-          flag version.
+          flag version. Use the latest iteration's enrollment.
       iterations:
         type: array
         items:

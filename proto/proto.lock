@@ -26829,13 +26829,25 @@
               {
                 "id": 4,
                 "name": "feature_version",
-                "type": "int32"
+                "type": "int32",
+                "options": [
+                  {
+                    "name": "deprecated",
+                    "value": "true"
+                  }
+                ]
               },
               {
                 "id": 5,
                 "name": "variations",
                 "type": "bucketeer.feature.Variation",
-                "is_repeated": true
+                "is_repeated": true,
+                "options": [
+                  {
+                    "name": "deprecated",
+                    "value": "true"
+                  }
+                ]
               },
               {
                 "id": 6,
@@ -26934,7 +26946,13 @@
               {
                 "id": 23,
                 "name": "enrollment",
-                "type": "Enrollment"
+                "type": "Enrollment",
+                "options": [
+                  {
+                    "name": "deprecated",
+                    "value": "true"
+                  }
+                ]
               },
               {
                 "id": 24,
