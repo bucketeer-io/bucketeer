@@ -75,6 +75,7 @@ Make data-driven decisions faster with statistically superior experimentation.
 - **Multivariate Testing:** Test multiple variations simultaneously to find optimal solutions
 - **Real-time Results:** Monitor experiment performance with live statistical significance calculations
 - **Experiment Lifecycle Management:** Seamlessly transition from experiment to full rollout
+- **Holdout Groups:** Reserve a fixed share of users across many feature flags for a release period, then measure the cumulative impact of everything you shipped with matched comparison samples and Bayesian analysis on your goals
 
 ### Intelligent Automation
 
@@ -104,7 +105,8 @@ Stay informed and integrate with your existing tools seamlessly.
 - **Flag Lifecycle Alerts:** Automatic Slack notifications for unused flags (7+ days inactive) to maintain clean codebase and improve latency
 - **Webhook Triggers:** Integrate with monitoring tools, CI/CD pipelines, and custom automation
 - **RESTful API:** Comprehensive HTTP API for programmatic flag management (Read/Write/Admin access levels)
-- **Push Notifications:** Firebase Cloud Messaging support for instant SDK updates
+- **Push Notifications (FCM):** Firebase Cloud Messaging for instant flag updates on Android, iOS, and Flutter
+- **Real-Time Data Streaming (Server-Sent Events):** Push updated flag evaluations to web and JavaScript client SDKs over Server-Sent Events (SSE), typically within about a second when configuration changes, with automatic fallback to polling
 
 ### Observability & Analytics
 
@@ -127,7 +129,7 @@ Built by developers, for developers—with the tools you need for modern develop
 - **Trunk-Based Development:** Merge frequently without fear using feature flags to hide incomplete work
 - **Local & Remote Evaluation:** Server SDKs support both evaluation modes for optimal performance
 - **OpenFeature Compatible:** Use Bucketeer with the vendor-neutral OpenFeature standard
-- **Hot Reload:** SDK updates without application restarts via push notifications
+- **Hot Reload:** Client SDKs pick up flag changes without app restarts via FCM push or real-time data streaming over Server-Sent Events
 - **Type-Safe SDKs:** Well-designed SDKs with comprehensive documentation
 
 ## Supported SDKs
