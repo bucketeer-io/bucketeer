@@ -28,11 +28,13 @@ import (
 	accstoragemock "github.com/bucketeer-io/bucketeer/v2/pkg/account/storage/v2/mock"
 	"github.com/bucketeer-io/bucketeer/v2/pkg/auth"
 	storagemock "github.com/bucketeer-io/bucketeer/v2/pkg/environment/storage/v2/mock"
+	ftstoragemock "github.com/bucketeer-io/bucketeer/v2/pkg/feature/storage/v2/mock"
 	"github.com/bucketeer-io/bucketeer/v2/pkg/log"
 	publishermock "github.com/bucketeer-io/bucketeer/v2/pkg/pubsub/publisher/mock"
 	"github.com/bucketeer-io/bucketeer/v2/pkg/rpc"
 	"github.com/bucketeer-io/bucketeer/v2/pkg/storage"
 	dbmock "github.com/bucketeer-io/bucketeer/v2/pkg/storage/v2/database/mock"
+	teamstoragemock "github.com/bucketeer-io/bucketeer/v2/pkg/team/storage/mock"
 	"github.com/bucketeer-io/bucketeer/v2/pkg/token"
 )
 
@@ -47,10 +49,12 @@ func TestNewEnvironmentService(t *testing.T) {
 	orgStorage := storagemock.NewMockOrganizationStorage(mockController)
 	envStorage := storagemock.NewMockEnvironmentStorage(mockController)
 	accStorage := accstoragemock.NewMockAccountStorage(mockController)
+	teamStorage := teamstoragemock.NewMockTeamStorage(mockController)
+	featureStorage := ftstoragemock.NewMockFeatureStorage(mockController)
 	p := publishermock.NewMockPublisher(mockController)
 	logger := zap.NewNop()
 	s := NewEnvironmentService(
-		ac, db, projectStorage, orgStorage, envStorage, accStorage, p,
+		ac, db, projectStorage, orgStorage, envStorage, accStorage, teamStorage, featureStorage, p,
 		&auth.OAuthConfig{}, "", "", nil, nil, WithLogger(logger))
 	assert.IsType(t, &EnvironmentService{}, s)
 }
@@ -105,6 +109,8 @@ func newEnvironmentService(t *testing.T, mockController *gomock.Controller, s st
 		projectStorage:     storagemock.NewMockProjectStorage(mockController),
 		environmentStorage: storagemock.NewMockEnvironmentStorage(mockController),
 		accountStorage:     accstoragemock.NewMockAccountStorage(mockController),
+		teamStorage:        teamstoragemock.NewMockTeamStorage(mockController),
+		featureStorage:     ftstoragemock.NewMockFeatureStorage(mockController),
 		publisher:          publishermock.NewMockPublisher(mockController),
 		logger:             logger.Named("api"),
 	}
@@ -121,6 +127,8 @@ func newDemoEnvironmentService(t *testing.T, mockController *gomock.Controller, 
 		projectStorage:     storagemock.NewMockProjectStorage(mockController),
 		environmentStorage: storagemock.NewMockEnvironmentStorage(mockController),
 		accountStorage:     accstoragemock.NewMockAccountStorage(mockController),
+		teamStorage:        teamstoragemock.NewMockTeamStorage(mockController),
+		featureStorage:     ftstoragemock.NewMockFeatureStorage(mockController),
 		publisher:          publishermock.NewMockPublisher(mockController),
 		logger:             logger.Named("api"),
 		opts: &options{

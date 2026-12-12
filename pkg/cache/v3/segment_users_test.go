@@ -133,6 +133,14 @@ func TestGetAllSegmentUser(t *testing.T) {
 			expectedErr: cache.ErrInvalidType,
 		},
 		{
+			desc: "success_no_keys",
+			setup: func(sc *segmentUsersCache) {
+				sc.cache.(*cachemock.MockMultiGetCache).EXPECT().ScanKeys(key, segmentUsersMaxSize).Return(
+					[]string{}, nil)
+			},
+			expectedErr: nil,
+		},
+		{
 			desc: "success",
 			setup: func(sc *segmentUsersCache) {
 				sc.cache.(*cachemock.MockMultiGetCache).EXPECT().ScanKeys(key, segmentUsersMaxSize).Return(
@@ -147,7 +155,7 @@ func TestGetAllSegmentUser(t *testing.T) {
 			sc := newSegmentUsersCache(t, mockController)
 			p.setup(sc)
 			allUsers, err := sc.GetAll(environmentId)
-			if err == nil {
+			if err == nil && len(allUsers) > 0 {
 				users := allUsers[0]
 				assert.Equal(t, segmentUsers.SegmentId, users.SegmentId)
 				for i := 0; i < len(segmentUsers.Users); i++ {
@@ -161,6 +169,55 @@ func TestGetAllSegmentUser(t *testing.T) {
 			assert.Equal(t, p.expectedErr, err)
 		})
 	}
+}
+
+func TestEvictAllSegmentUsers(t *testing.T) {
+	t.Parallel()
+	keyPrefix := cache.MakeKeyPrefix(segmentUsersKind, environmentId)
+	pattern := keyPrefix + "*"
+	keys := []string{keyPrefix + "segment-id-1", keyPrefix + "segment-id-2"}
+	deleteErr := errors.New("delete failed")
+
+	t.Run("redis backend removes every segment of the environment only", func(t *testing.T) {
+		t.Parallel()
+		mr, backing := newMiniRedisCache(t)
+		sc := NewSegmentUsersCache(backing, 0)
+		for _, id := range []string{"segment-id-1", "segment-id-2"} {
+			assert.NoError(t, sc.Put(&featureproto.SegmentUsers{SegmentId: id}, environmentId))
+		}
+		assert.NoError(t, sc.Put(&featureproto.SegmentUsers{SegmentId: "segment-id-1"}, "other-environment"))
+		otherKey := cache.MakeKey(segmentUsersKind, "segment-id-1", "other-environment")
+
+		assert.NoError(t, sc.EvictAll(environmentId))
+		for _, key := range keys {
+			assert.False(t, mr.Exists(key))
+		}
+		assert.True(t, mr.Exists(otherKey))
+	})
+	t.Run("scan failure is returned", func(t *testing.T) {
+		t.Parallel()
+		ctrl := gomock.NewController(t)
+		backing := cachemock.NewMockMultiGetDeleteCountCache(ctrl)
+		backing.EXPECT().ScanKeys(pattern, segmentUsersMaxSize).Return(nil, cache.ErrNotFound)
+		sc := NewSegmentUsersCache(backing, 0)
+		assert.Equal(t, cache.ErrNotFound, sc.EvictAll(environmentId))
+	})
+	t.Run("delete failure is returned", func(t *testing.T) {
+		t.Parallel()
+		ctrl := gomock.NewController(t)
+		backing := cachemock.NewMockMultiGetDeleteCountCache(ctrl)
+		backing.EXPECT().ScanKeys(pattern, segmentUsersMaxSize).Return(keys, nil)
+		backing.EXPECT().Delete(keys[0]).Return(deleteErr)
+		sc := NewSegmentUsersCache(backing, 0)
+		assert.Equal(t, deleteErr, sc.EvictAll(environmentId))
+	})
+	t.Run("backend without key scan is refused", func(t *testing.T) {
+		t.Parallel()
+		backing := NewInMemoryCache()
+		defer backing.Destroy()
+		sc := NewSegmentUsersCache(backing, 0)
+		assert.Equal(t, errScanNotSupported, sc.EvictAll(environmentId))
+	})
 }
 
 func TestPutSegmentUser(t *testing.T) {

@@ -40,6 +40,12 @@ var (
 	selectOrganizationsSQL string
 	//go:embed sql/organization/count_organizations.sql
 	countOrganizationsSQL string
+	//go:embed sql/organization/delete_organizations.sql
+	deleteOrganizationsSQL string
+	//go:embed sql/organization/delete_organization_data.sql
+	deleteOrganizationDataSQL string
+	//go:embed sql/organization/count_env_target_entities_in_organization.sql
+	countEnvTargetEntitiesInOrganizationSQL string
 )
 
 type organizationStorage struct {
@@ -287,4 +293,59 @@ func listOrganizationsOptionsFromParams(p v2es.ListOrganizationsParams) (*mysqls
 		SearchQuery: searchQuery,
 		Orders:      []*mysqlstorage.Order{mysqlstorage.NewOrder(column, direction)},
 	}, nil
+}
+
+func (s *organizationStorage) DeleteOrganizations(ctx context.Context, ids []string) error {
+	if len(ids) == 0 {
+		return nil
+	}
+	whereSQL, whereArgs := mysqlstorage.ConstructWhereSQLString([]mysqlstorage.WherePart{
+		mysqlstorage.NewInFilter("id", toInterfaces(ids)),
+	})
+	result, err := s.qe.ExecContext(ctx, fmt.Sprintf(deleteOrganizationsSQL, whereSQL), whereArgs...)
+	if err != nil {
+		return err
+	}
+	rowsAffected, err := result.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if rowsAffected != int64(len(ids)) {
+		return v2es.ErrOrganizationNotFound
+	}
+	return nil
+}
+
+func (s *organizationStorage) DeleteOrganizationData(
+	ctx context.Context,
+	target string,
+	organizationIDs []string,
+) error {
+	if !v2es.TargetTablesInOrganization[target] {
+		return fmt.Errorf("table %s is not allowed to delete from", target)
+	}
+	if len(organizationIDs) == 0 {
+		return nil
+	}
+	whereSQL, whereArgs := mysqlstorage.ConstructWhereSQLString([]mysqlstorage.WherePart{
+		mysqlstorage.NewInFilter("organization_id", toInterfaces(organizationIDs)),
+	})
+	_, err := s.qe.ExecContext(ctx, fmt.Sprintf(deleteOrganizationDataSQL, target, whereSQL), whereArgs...)
+	return err
+}
+
+func (s *organizationStorage) CountEnvTargetEntitiesInOrganization(
+	ctx context.Context,
+	organizationID, target string,
+) (int64, error) {
+	if !v2es.TargetTablesInEnvironment[target] {
+		return 0, fmt.Errorf("table %s is not allowed to count", target)
+	}
+	var count int64
+	err := s.qe.QueryRowContext(
+		ctx,
+		fmt.Sprintf(countEnvTargetEntitiesInOrganizationSQL, target, target),
+		organizationID,
+	).Scan(&count)
+	return count, err
 }

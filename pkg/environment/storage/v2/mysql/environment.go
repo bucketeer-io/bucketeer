@@ -40,6 +40,12 @@ var (
 	countEnvironmentsSQL string
 	//go:embed sql/environment/list_auto_archive_enabled_environments.sql
 	listAutoArchiveEnabledEnvironmentsSQL string
+	//go:embed sql/environment/delete_target_from_environment.sql
+	deleteTargetFromEnvironmentSQL string
+	//go:embed sql/environment/delete_environments.sql
+	deleteEnvironmentsSQL string
+	//go:embed sql/environment/count_target_entities_in_environment.sql
+	countTargetEntitiesInEnvironmentSQL string
 )
 
 type environmentStorage struct {
@@ -303,4 +309,53 @@ func listEnvironmentsOptionsFromParams(p v2es.ListEnvironmentsV2Params) (*mysqls
 		SearchQuery: searchQuery,
 		Orders:      []*mysqlstorage.Order{mysqlstorage.NewOrder(column, direction)},
 	}, nil
+}
+
+func (s *environmentStorage) DeleteTargetFromEnvironmentV2(ctx context.Context, environmentID, target string) error {
+	if !v2es.TargetTablesInEnvironment[target] {
+		return fmt.Errorf("table %s is not allowed to delete from", target)
+	}
+	_, err := s.qe.ExecContext(ctx, fmt.Sprintf(deleteTargetFromEnvironmentSQL, target), environmentID)
+	return err
+}
+
+func (s *environmentStorage) DeleteEnvironmentsV2(ctx context.Context, ids []string) error {
+	if len(ids) == 0 {
+		return nil
+	}
+	whereSQL, whereArgs := mysqlstorage.ConstructWhereSQLString([]mysqlstorage.WherePart{
+		mysqlstorage.NewInFilter("id", toInterfaces(ids)),
+	})
+	result, err := s.qe.ExecContext(ctx, fmt.Sprintf(deleteEnvironmentsSQL, whereSQL), whereArgs...)
+	if err != nil {
+		return err
+	}
+	rowsAffected, err := result.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if rowsAffected != int64(len(ids)) {
+		return v2es.ErrEnvironmentNotFound
+	}
+	return nil
+}
+
+func (s *environmentStorage) CountTargetEntitiesInEnvironmentV2(
+	ctx context.Context,
+	environmentID, target string,
+) (int64, error) {
+	if !v2es.TargetTablesInEnvironment[target] {
+		return 0, fmt.Errorf("table %s is not allowed to count", target)
+	}
+	var count int64
+	err := s.qe.QueryRowContext(ctx, fmt.Sprintf(countTargetEntitiesInEnvironmentSQL, target), environmentID).Scan(&count)
+	return count, err
+}
+
+func toInterfaces(values []string) []interface{} {
+	out := make([]interface{}, 0, len(values))
+	for _, v := range values {
+		out = append(out, v)
+	}
+	return out
 }

@@ -40,6 +40,8 @@ var (
 	selectProjectsSQL string
 	//go:embed sql/project/count_projects.sql
 	countProjectsSQL string
+	//go:embed sql/project/delete_projects.sql
+	deleteProjectsSQL string
 )
 
 type projectStorage struct {
@@ -299,4 +301,15 @@ func listProjectsOptionsFromParams(p v2es.ListProjectsParams) (*pgstorage.ListOp
 		SearchQuery: searchQuery,
 		Orders:      []*pgstorage.Order{pgstorage.NewOrder(column, direction)},
 	}, nil
+}
+
+func (s *projectStorage) DeleteProjects(ctx context.Context, organizationIDs []string) error {
+	if len(organizationIDs) == 0 {
+		return nil
+	}
+	whereSQL, whereArgs := pgstorage.ConstructWhereSQLString([]pgstorage.WherePart{
+		&pgstorage.InFilter{Column: "organization_id", Values: toInterfaces(organizationIDs)},
+	})
+	_, err := s.qe.ExecContext(ctx, fmt.Sprintf(deleteProjectsSQL, whereSQL), whereArgs...)
+	return err
 }

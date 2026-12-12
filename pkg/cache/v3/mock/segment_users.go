@@ -54,6 +54,20 @@ func (mr *MockSegmentUsersCacheMockRecorder) Evict(segmentID, environmentId any)
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Evict", reflect.TypeOf((*MockSegmentUsersCache)(nil).Evict), segmentID, environmentId)
 }
 
+// EvictAll mocks base method.
+func (m *MockSegmentUsersCache) EvictAll(environmentId string) error {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "EvictAll", environmentId)
+	ret0, _ := ret[0].(error)
+	return ret0
+}
+
+// EvictAll indicates an expected call of EvictAll.
+func (mr *MockSegmentUsersCacheMockRecorder) EvictAll(environmentId any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "EvictAll", reflect.TypeOf((*MockSegmentUsersCache)(nil).EvictAll), environmentId)
+}
+
 // Get mocks base method.
 func (m *MockSegmentUsersCache) Get(segmentID, environmentId string) (*feature.SegmentUsers, error) {
 	m.ctrl.T.Helper()

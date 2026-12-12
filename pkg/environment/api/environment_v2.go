@@ -25,6 +25,8 @@ import (
 	"go.uber.org/zap"
 	"google.golang.org/genproto/googleapis/rpc/errdetails"
 
+	accdomain "github.com/bucketeer-io/bucketeer/v2/pkg/account/domain"
+	v2acc "github.com/bucketeer-io/bucketeer/v2/pkg/account/storage/v2"
 	"github.com/bucketeer-io/bucketeer/v2/pkg/api/api"
 	domainevent "github.com/bucketeer-io/bucketeer/v2/pkg/domainevent/domain"
 	"github.com/bucketeer-io/bucketeer/v2/pkg/environment/domain"
@@ -438,6 +440,339 @@ func (s *EnvironmentService) ArchiveEnvironmentV2(
 		return nil, api.NewGRPCStatus(err).Err()
 	}
 	return &environmentproto.ArchiveEnvironmentV2Response{}, nil
+}
+
+func (s *EnvironmentService) DeleteEnvironmentData(
+	ctx context.Context,
+	req *environmentproto.DeleteEnvironmentDataRequest,
+) (*environmentproto.DeleteEnvironmentDataResponse, error) {
+	editor, err := s.checkSystemAdminRole(ctx)
+	if err != nil {
+		return nil, err
+	}
+	environmentIDs, ok := uniqueNonEmptyIDs(req.EnvironmentIds)
+	if !ok {
+		return nil, statusEnvironmentIDRequired.Err()
+	}
+
+	// The organization is needed for the audit log and is gone once the environment row is deleted.
+	// The stored ID replaces the requested one, which the lookup matches regardless of case.
+	organizationIDs := make(map[string]string, len(environmentIDs))
+	storedIDs := make([]string, 0, len(environmentIDs))
+	for _, environmentID := range environmentIDs {
+		environment, err := s.environmentStorage.GetEnvironmentV2(ctx, environmentID)
+		if err != nil {
+			if errors.Is(err, v2es.ErrEnvironmentNotFound) {
+				return nil, statusEnvironmentNotFound.Err()
+			}
+			return nil, api.NewGRPCStatus(err).Err()
+		}
+		if _, ok := organizationIDs[environment.Id]; ok {
+			continue
+		}
+		organization, err := s.orgStorage.GetOrganization(ctx, environment.OrganizationId)
+		if err != nil {
+			return nil, api.NewGRPCStatus(err).Err()
+		}
+		if organization.SystemAdmin {
+			return nil, statusCannotDeleteSystemAdminEnvironment.Err()
+		}
+		organizationIDs[environment.Id] = environment.OrganizationId
+		storedIDs = append(storedIDs, environment.Id)
+	}
+	environmentIDs = storedIDs
+
+	var cacheEntries []sdkCacheEntries
+	if !req.DryRun {
+		cacheEntries, err = s.collectSDKCacheEntries(ctx, environmentIDs)
+		if err != nil {
+			return nil, api.NewGRPCStatus(err).Err()
+		}
+	}
+
+	deletionSummaries := make([]*environmentproto.EnvironmentDeletionSummary, 0, len(environmentIDs))
+	err = s.dbClient.RunInTransactionV2(ctx, func(ctxWithTx context.Context) error {
+		// 1. Count all target entities in the environments
+		for _, environmentID := range environmentIDs {
+			targetInEnv, err := s.countTargetDeletionEntitiesInEnvironment(ctxWithTx, environmentID)
+			if err != nil {
+				s.logger.Error("Failed to count target entities in environment",
+					zap.Error(err),
+					zap.String("environmentID", environmentID),
+				)
+				return err
+			}
+			deletionSummaries = append(deletionSummaries, targetInEnv)
+		}
+		if req.DryRun {
+			return nil
+		}
+
+		// 2. safety checks if features receiving request
+		if !req.Force {
+			isRunning, err := s.checkRunningFeaturesInEnvironments(ctxWithTx, environmentIDs)
+			if err != nil {
+				s.logger.Error("Could not check running features in environments",
+					zap.Error(err),
+					zap.Strings("environmentIDs", environmentIDs),
+				)
+				return err
+			}
+			if isRunning {
+				return statusCannotDeleteEnvironment.Err()
+			}
+		}
+
+		// 3. Delete all target entities in the environments and the environments
+		for _, environmentID := range environmentIDs {
+			for _, target := range targetEntitiesInEnvironment {
+				err := s.environmentStorage.DeleteTargetFromEnvironmentV2(ctxWithTx, environmentID, target)
+				if err != nil {
+					return err
+				}
+			}
+		}
+		if err := s.environmentStorage.DeleteEnvironmentsV2(ctxWithTx, environmentIDs); err != nil {
+			return err
+		}
+		// 4. Remove the roles of the deleted environments from the accounts of their organizations
+		for _, environmentID := range environmentIDs {
+			if err := s.removeEnvironmentRoles(ctxWithTx, organizationIDs[environmentID], environmentID); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		s.logger.Error("Failed to delete data from environment",
+			zap.Error(err),
+			zap.Strings("environmentId", environmentIDs),
+		)
+		if errors.Is(err, v2es.ErrEnvironmentNotFound) {
+			return nil, statusEnvironmentNotFound.Err()
+		}
+		return nil, err
+	}
+	if !req.DryRun {
+		s.evictSDKCaches(cacheEntries)
+		for _, summary := range deletionSummaries {
+			event, err := domainevent.NewAdminEvent(
+				editor,
+				eventproto.Event_ENVIRONMENT,
+				summary.EnvironmentId,
+				eventproto.Event_ENVIRONMENT_V2_DELETED,
+				&eventproto.EnvironmentV2DeletedEvent{
+					Summary: summary,
+					DryRun:  req.DryRun,
+					Force:   req.Force,
+				},
+				organizationIDs[summary.EnvironmentId],
+				summary,
+				nil,
+			)
+			if err != nil {
+				s.logger.Error("Failed to create environment deletion event",
+					zap.Error(err),
+					zap.String("environmentID", summary.EnvironmentId),
+					zap.Any("summary", summary),
+					zap.Bool("dryRun", req.DryRun),
+					zap.Bool("forced", req.Force),
+				)
+				return nil, err
+			}
+			if err := s.publisher.Publish(ctx, event); err != nil {
+				s.logger.Error("Failed to publish environment deletion event",
+					zap.Error(err),
+					zap.String("environmentID", summary.EnvironmentId),
+					zap.Any("event", event),
+					zap.Bool("dryRun", req.DryRun),
+					zap.Bool("forced", req.Force),
+				)
+				return nil, err
+			}
+		}
+	}
+	return &environmentproto.DeleteEnvironmentDataResponse{
+		Summaries: deletionSummaries,
+	}, nil
+}
+
+// uniqueNonEmptyIDs drops duplicates and reports false when any ID is empty,
+// because an empty ID would match rows of every environment or organization.
+func uniqueNonEmptyIDs(ids []string) ([]string, bool) {
+	if len(ids) == 0 {
+		return nil, false
+	}
+	seen := make(map[string]struct{}, len(ids))
+	unique := make([]string, 0, len(ids))
+	for _, id := range ids {
+		if id == "" {
+			return nil, false
+		}
+		if _, ok := seen[id]; ok {
+			continue
+		}
+		seen[id] = struct{}{}
+		unique = append(unique, id)
+	}
+	return unique, true
+}
+
+// removeEnvironmentRoles drops the roles of a deleted environment from the accounts of its organization.
+func (s *EnvironmentService) removeEnvironmentRoles(ctx context.Context, organizationID, environmentID string) error {
+	accounts, _, _, err := s.accountStorage.ListAccountsV2(ctx, v2acc.ListAccountsV2Params{
+		OrganizationID: organizationID,
+		EnvironmentID:  &environmentID,
+	})
+	if err != nil {
+		s.logger.Error("Failed to list accounts with a role in environment",
+			zap.Error(err),
+			zap.String("environmentID", environmentID),
+		)
+		return err
+	}
+	for _, account := range accounts {
+		roles := make([]*accountproto.AccountV2_EnvironmentRole, 0, len(account.EnvironmentRoles))
+		for _, role := range account.EnvironmentRoles {
+			if role.EnvironmentId != environmentID {
+				roles = append(roles, role)
+			}
+		}
+		acc := &accdomain.AccountV2{AccountV2: account}
+		if err := acc.ChangeEnvironmentRole(roles); err != nil {
+			return err
+		}
+		if err := s.accountStorage.UpdateAccountV2(ctx, acc); err != nil {
+			s.logger.Error("Failed to remove environment role from account",
+				zap.Error(err),
+				zap.String("environmentID", environmentID),
+				zap.String("email", account.Email),
+			)
+			return err
+		}
+	}
+	return nil
+}
+
+func (s *EnvironmentService) countTargetDeletionEntitiesInEnvironment(
+	ctx context.Context,
+	environmentID string,
+) (*environmentproto.EnvironmentDeletionSummary, error) {
+	featuresCount, err := s.environmentStorage.CountTargetEntitiesInEnvironmentV2(ctx, environmentID, "feature")
+	if err != nil {
+		s.logger.Error("Failed to count target entities in environment",
+			zap.Error(err),
+			zap.String("environmentID", environmentID),
+		)
+		return nil, err
+	}
+
+	experimentsCount, err := s.environmentStorage.CountTargetEntitiesInEnvironmentV2(ctx, environmentID, "experiment")
+	if err != nil {
+		s.logger.Error("Failed to count target entities in environment",
+			zap.Error(err),
+			zap.String("environmentID", environmentID),
+		)
+		return nil, err
+	}
+
+	subscriptionsCount, err := s.environmentStorage.CountTargetEntitiesInEnvironmentV2(ctx, environmentID, "subscription")
+	if err != nil {
+		s.logger.Error("Failed to count subscriptions in environment",
+			zap.Error(err),
+			zap.String("environmentID", environmentID),
+		)
+		return nil, err
+	}
+
+	pushesCount, err := s.environmentStorage.CountTargetEntitiesInEnvironmentV2(ctx, environmentID, "push")
+	if err != nil {
+		s.logger.Error("Failed to count pushes in environment",
+			zap.Error(err),
+			zap.String("environmentID", environmentID),
+		)
+		return nil, err
+	}
+
+	tagsCount, err := s.environmentStorage.CountTargetEntitiesInEnvironmentV2(ctx, environmentID, "tag")
+	if err != nil {
+		s.logger.Error("Failed to count tags in environment",
+			zap.Error(err),
+			zap.String("environmentID", environmentID),
+		)
+		return nil, err
+	}
+
+	segmentsCount, err := s.environmentStorage.CountTargetEntitiesInEnvironmentV2(ctx, environmentID, "segment")
+	if err != nil {
+		s.logger.Error("Failed to count segments in environment",
+			zap.Error(err),
+			zap.String("environmentID", environmentID),
+		)
+		return nil, err
+	}
+
+	flagTriggersCount, err := s.environmentStorage.CountTargetEntitiesInEnvironmentV2(ctx, environmentID, "flag_trigger")
+	if err != nil {
+		s.logger.Error("Failed to count flag triggers in environment",
+			zap.Error(err),
+			zap.String("environmentID", environmentID),
+		)
+		return nil, err
+	}
+
+	apiKeysCount, err := s.environmentStorage.CountTargetEntitiesInEnvironmentV2(ctx, environmentID, "api_key")
+	if err != nil {
+		s.logger.Error("Failed to count api keys in environment",
+			zap.Error(err),
+			zap.String("environmentID", environmentID),
+		)
+		return nil, err
+	}
+
+	operationsCount, err := s.environmentStorage.CountTargetEntitiesInEnvironmentV2(ctx, environmentID, "auto_ops_rule")
+	if err != nil {
+		s.logger.Error("Failed to count operations in environment",
+			zap.Error(err),
+			zap.String("environmentID", environmentID),
+		)
+		return nil, err
+	}
+
+	featureLastUsedInfosCount, err := s.environmentStorage.CountTargetEntitiesInEnvironmentV2(
+		ctx, environmentID, "feature_last_used_info",
+	)
+	if err != nil {
+		s.logger.Error("Failed to count feature last used infos in environment",
+			zap.Error(err),
+			zap.String("environmentID", environmentID),
+		)
+		return nil, err
+	}
+
+	goalsCount, err := s.environmentStorage.CountTargetEntitiesInEnvironmentV2(ctx, environmentID, "goal")
+	if err != nil {
+		s.logger.Error("Failed to count goals in environment",
+			zap.Error(err),
+			zap.String("environmentID", environmentID),
+		)
+		return nil, err
+	}
+
+	return &environmentproto.EnvironmentDeletionSummary{
+		EnvironmentId:               environmentID,
+		FeaturesDeleted:             featuresCount,
+		ExperimentsDeleted:          experimentsCount,
+		SubscriptionsDeleted:        subscriptionsCount,
+		PushesDeleted:               pushesCount,
+		TagsDeleted:                 tagsCount,
+		SegmentsDeleted:             segmentsCount,
+		FlagTriggersDeleted:         flagTriggersCount,
+		ApiKeysDeleted:              apiKeysCount,
+		OperationsDeleted:           operationsCount,
+		FeatureLastUsedInfosDeleted: featureLastUsedInfosCount,
+		GoalsDeleted:                goalsCount,
+	}, nil
 }
 
 func (s *EnvironmentService) UnarchiveEnvironmentV2(

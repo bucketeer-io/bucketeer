@@ -45,6 +45,9 @@ type OrganizationStorage interface {
 		ctx context.Context,
 		params ListOrganizationsParams,
 	) ([]*proto.Organization, int, int64, error)
+	DeleteOrganizations(ctx context.Context, ids []string) error
+	DeleteOrganizationData(ctx context.Context, target string, organizationIDs []string) error
+	CountEnvTargetEntitiesInOrganization(ctx context.Context, organizationID, target string) (int64, error)
 }
 
 type ListOrganizationsParams struct {

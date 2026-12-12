@@ -32,11 +32,15 @@ import (
 	"github.com/bucketeer-io/bucketeer/v2/pkg/api/api"
 	"github.com/bucketeer-io/bucketeer/v2/pkg/auth"
 	"github.com/bucketeer-io/bucketeer/v2/pkg/auth/google"
+	"github.com/bucketeer-io/bucketeer/v2/pkg/cache"
+	cachev3 "github.com/bucketeer-io/bucketeer/v2/pkg/cache/v3"
 	v2 "github.com/bucketeer-io/bucketeer/v2/pkg/environment/storage/v2"
+	ftstorage "github.com/bucketeer-io/bucketeer/v2/pkg/feature/storage/v2"
 	"github.com/bucketeer-io/bucketeer/v2/pkg/log"
 	"github.com/bucketeer-io/bucketeer/v2/pkg/pubsub/publisher"
 	"github.com/bucketeer-io/bucketeer/v2/pkg/role"
 	"github.com/bucketeer-io/bucketeer/v2/pkg/storage/v2/database"
+	teamstorage "github.com/bucketeer-io/bucketeer/v2/pkg/team/storage"
 	"github.com/bucketeer-io/bucketeer/v2/pkg/token"
 	accproto "github.com/bucketeer-io/bucketeer/v2/proto/account"
 	authproto "github.com/bucketeer-io/bucketeer/v2/proto/auth"
@@ -47,6 +51,7 @@ import (
 type options struct {
 	emailFilter       *regexp.Regexp
 	isDemoSiteEnabled bool
+	sdkCaches         *sdkCaches
 	logger            *zap.Logger
 }
 
@@ -61,6 +66,21 @@ func WithEmailFilter(regexp *regexp.Regexp) Option {
 func WithLogger(logger *zap.Logger) Option {
 	return func(opts *options) {
 		opts.logger = logger
+	}
+}
+
+// WithSDKCaches sets the Redis the API gateway reads, so deleting an environment can evict its caches.
+func WithSDKCaches(redis cache.MultiGetDeleteCountCache) Option {
+	return func(opts *options) {
+		opts.sdkCaches = &sdkCaches{
+			features:              cachev3.NewFeaturesCache(redis, 0),
+			segmentUsers:          cachev3.NewSegmentUsersCache(redis, 0),
+			environmentAPIKey:     cachev3.NewEnvironmentAPIKeyCache(redis, 0),
+			experiments:           cachev3.NewExperimentsCache(redis),
+			holdoutGroup:          cachev3.NewHoldoutGroupCache(redis, 0),
+			holdoutMeasuredGroups: cachev3.NewHoldoutMeasuredGroupsCache(redis),
+			autoOpsRules:          cachev3.NewAutoOpsRulesCache(redis, 0),
+		}
 	}
 }
 
@@ -80,6 +100,9 @@ type EnvironmentService struct {
 	orgStorage          v2.OrganizationStorage
 	environmentStorage  v2.EnvironmentStorage
 	accountStorage      v2acc.AccountStorage
+	teamStorage         teamstorage.TeamStorage
+	featureStorage      ftstorage.FeatureStorage
+	sdkCaches           *sdkCaches
 	publisher           publisher.Publisher
 	googleAuthenticator auth.Authenticator
 	verifier            token.Verifier
@@ -94,6 +117,8 @@ func NewEnvironmentService(
 	orgStorage v2.OrganizationStorage,
 	environmentStorage v2.EnvironmentStorage,
 	accountStorage v2acc.AccountStorage,
+	teamStorage teamstorage.TeamStorage,
+	featureStorage ftstorage.FeatureStorage,
 	publisher publisher.Publisher,
 	config *auth.OAuthConfig,
 	issuer string,
@@ -116,6 +141,9 @@ func NewEnvironmentService(
 		orgStorage:         orgStorage,
 		environmentStorage: environmentStorage,
 		accountStorage:     accountStorage,
+		teamStorage:        teamStorage,
+		sdkCaches:          dopts.sdkCaches,
+		featureStorage:     featureStorage,
 		publisher:          publisher,
 		googleAuthenticator: google.NewAuthenticator(
 			&config.GoogleConfig, logger,

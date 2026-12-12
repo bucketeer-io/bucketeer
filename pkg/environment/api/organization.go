@@ -32,16 +32,51 @@ import (
 	domainevent "github.com/bucketeer-io/bucketeer/v2/pkg/domainevent/domain"
 	"github.com/bucketeer-io/bucketeer/v2/pkg/environment/domain"
 	v2es "github.com/bucketeer-io/bucketeer/v2/pkg/environment/storage/v2"
+	ftstorage "github.com/bucketeer-io/bucketeer/v2/pkg/feature/storage/v2"
 	"github.com/bucketeer-io/bucketeer/v2/pkg/log"
 	"github.com/bucketeer-io/bucketeer/v2/pkg/rpc"
+	teamstorage "github.com/bucketeer-io/bucketeer/v2/pkg/team/storage"
 	accountproto "github.com/bucketeer-io/bucketeer/v2/proto/account"
 	environmentproto "github.com/bucketeer-io/bucketeer/v2/proto/environment"
 	eventproto "github.com/bucketeer-io/bucketeer/v2/proto/event/domain"
+	featureproto "github.com/bucketeer-io/bucketeer/v2/proto/feature"
 )
 
 var (
 	maxOrganizationNameLength = 50
 	organizationUrlCodeRegex  = regexp.MustCompile("^[a-z0-9-]{1,50}$")
+
+	targetEntitiesInEnvironment = []string{
+		"subscription",
+		"experiment_result",
+		"push",
+		"ops_count",
+		"auto_ops_rule",
+		"segment_user",
+		"segment",
+		"goal",
+		"experiment",
+		"tag",
+		"ops_progressive_rollout",
+		"flag_trigger",
+		"code_reference",
+		"scheduled_feature_change",
+		"holdout_group_feature",
+		"holdout_group_segment_user",
+		"holdout_group_coverage_dismissal",
+		"holdout_group_scheduled_transition_failure",
+		"holdout_group",
+		"monthly_summary",
+		"feature",
+		"api_key",
+		"audit_log",
+		"feature_last_used_info",
+	}
+	targetEntitiesInOrganization = []string{
+		"account_v2",
+		"team",
+		"audit_log",
+	}
 )
 
 func (s *EnvironmentService) GetOrganization(
@@ -1153,6 +1188,414 @@ func (s *EnvironmentService) validateConvertTrialOrganizationRequest(
 ) error {
 	if req.Id == "" {
 		return statusOrganizationIDRequired.Err()
+	}
+	return nil
+}
+
+func (s *EnvironmentService) DeleteOrganizationData(
+	ctx context.Context,
+	req *environmentproto.DeleteOrganizationDataRequest,
+) (*environmentproto.DeleteOrganizationDataResponse, error) {
+	editor, err := s.checkSystemAdminRole(ctx)
+	if err != nil {
+		return nil, err
+	}
+	organizationIDs, ok := uniqueNonEmptyIDs(req.OrganizationIds)
+	if !ok {
+		return nil, statusOrganizationIDRequired.Err()
+	}
+	// The stored ID replaces the requested one, which the lookup matches regardless of case.
+	storedIDs := make([]string, 0, len(organizationIDs))
+	seen := make(map[string]struct{}, len(organizationIDs))
+	for _, organizationID := range organizationIDs {
+		organization, err := s.orgStorage.GetOrganization(ctx, organizationID)
+		if err != nil {
+			if errors.Is(err, v2es.ErrOrganizationNotFound) {
+				return nil, statusOrganizationNotFound.Err()
+			}
+			return nil, api.NewGRPCStatus(err).Err()
+		}
+		if organization.SystemAdmin {
+			return nil, statusCannotDeleteSystemAdminOrganization.Err()
+		}
+		if _, ok := seen[organization.Id]; ok {
+			continue
+		}
+		seen[organization.Id] = struct{}{}
+		storedIDs = append(storedIDs, organization.Id)
+	}
+	organizationIDs = storedIDs
+
+	// 1. Get all environments for the organization IDs
+	environmentIDs := make([]string, 0)
+	for _, organizationID := range organizationIDs {
+		environments, _, _, err := s.environmentStorage.ListEnvironmentsV2(ctx, v2es.ListEnvironmentsV2Params{
+			OrganizationID: organizationID,
+		})
+		if err != nil {
+			s.logger.Error("Could not list environments", zap.Error(err))
+			return nil, err
+		}
+		for _, environment := range environments {
+			environmentIDs = append(environmentIDs, environment.Id)
+		}
+	}
+
+	var cacheEntries []sdkCacheEntries
+	if !req.DryRun {
+		cacheEntries, err = s.collectSDKCacheEntries(ctx, environmentIDs)
+		if err != nil {
+			return nil, api.NewGRPCStatus(err).Err()
+		}
+	}
+
+	deletionSummary := make([]*environmentproto.OrganizationDeletionSummary, 0, len(organizationIDs))
+	err = s.dbClient.RunInTransactionV2(ctx, func(ctxWithTx context.Context) error {
+		// 2. Count all target entities in the organizations
+		for _, orgID := range organizationIDs {
+			targetInOrg, err := s.countTargetDeletionEntitiesInOrganizations(ctxWithTx, orgID)
+			if err != nil {
+				s.logger.Error("Could not count target entities in organization",
+					zap.Error(err),
+					zap.String("organizationID", orgID),
+				)
+				return err
+			}
+			deletionSummary = append(deletionSummary, targetInOrg)
+		}
+		if req.DryRun {
+			return nil
+		}
+
+		// 3. safety checks if features receiving request
+		if !req.Force {
+			isRunning, err := s.checkRunningFeaturesInEnvironments(ctxWithTx, environmentIDs)
+			if err != nil {
+				s.logger.Error("Could not check running features in environments",
+					zap.Error(err),
+					zap.Strings("organizationIDs", organizationIDs),
+					zap.Strings("environmentIDs", environmentIDs),
+				)
+				return err
+			}
+			if isRunning {
+				return statusCannotDeleteOrganization.Err()
+			}
+		}
+
+		// 4. Delete all target entities from the environments
+		for _, environmentID := range environmentIDs {
+			for _, target := range targetEntitiesInEnvironment {
+				err := s.environmentStorage.DeleteTargetFromEnvironmentV2(ctxWithTx, environmentID, target)
+				if err != nil {
+					s.logger.Error("Could not delete target from environment",
+						zap.Error(err),
+						zap.String("environmentID", environmentID),
+						zap.String("target", target),
+						zap.Strings("organizationIDs", organizationIDs),
+					)
+					return err
+				}
+			}
+		}
+
+		// 5. Delete all environments from organizations
+		err = s.environmentStorage.DeleteEnvironmentsV2(ctxWithTx, environmentIDs)
+		if err != nil {
+			s.logger.Error("Could not delete environment",
+				zap.Error(err),
+				zap.Strings("organizationIDs", organizationIDs),
+			)
+			return err
+		}
+
+		// 6. Delete all projects from organizations
+		err = s.projectStorage.DeleteProjects(ctxWithTx, organizationIDs)
+		if err != nil {
+			s.logger.Error("Could not delete projects",
+				zap.Error(err),
+				zap.Strings("organizationIDs", organizationIDs),
+			)
+			return err
+		}
+
+		// 7. Delete all organizations with its data
+		err = s.deleteOrganizations(ctxWithTx, organizationIDs)
+		if err != nil {
+			s.logger.Error("Failed to delete organizations",
+				zap.Error(err),
+				zap.Strings("organizationIDs", organizationIDs),
+			)
+			return err
+		}
+		return nil
+	})
+	if err != nil {
+		s.logger.Error("Failed to delete organizations",
+			zap.Error(err),
+			zap.Strings("organizationIDs", organizationIDs),
+		)
+		if errors.Is(err, v2es.ErrOrganizationNotFound) {
+			return nil, statusOrganizationNotFound.Err()
+		}
+		return nil, err
+	}
+	if !req.DryRun {
+		s.evictSDKCaches(cacheEntries)
+		// 8. send audit log event for organization deletion
+		for _, summary := range deletionSummary {
+			event, err := domainevent.NewAdminEvent(
+				editor,
+				eventproto.Event_ORGANIZATION,
+				summary.OrganizationId,
+				eventproto.Event_ORGANIZATION_DELETED,
+				&eventproto.OrganizationDeletedEvent{
+					Summary: summary,
+					DryRun:  req.DryRun,
+					Forced:  req.Force,
+				},
+				summary.OrganizationId,
+				summary,
+				nil,
+			)
+			if err != nil {
+				s.logger.Error("Failed to create organization event",
+					zap.Error(err),
+					zap.Any("summary", summary),
+					zap.Bool("dryRun", req.DryRun),
+					zap.Bool("forced", req.Force),
+				)
+				return nil, api.NewGRPCStatus(err).Err()
+			}
+			if err = s.publisher.Publish(ctx, event); err != nil {
+				s.logger.Error("failed to publish event",
+					zap.Error(err),
+					zap.Any("event", event),
+					zap.Bool("dryRun", req.DryRun),
+					zap.Bool("forced", req.Force),
+				)
+				return nil, api.NewGRPCStatus(err).Err()
+			}
+		}
+	}
+	return &environmentproto.DeleteOrganizationDataResponse{
+		Summaries: deletionSummary,
+	}, nil
+}
+
+func (s *EnvironmentService) checkRunningFeaturesInEnvironments(
+	ctx context.Context,
+	environmentIDs []string,
+) (bool, error) {
+	if len(environmentIDs) == 0 {
+		return false, nil
+	}
+	for _, environmentID := range environmentIDs {
+		features, _, _, err := s.featureStorage.ListFeatures(ctx, ftstorage.ListFeaturesParams{
+			PageSize:      1,
+			EnvironmentID: environmentID,
+			Status:        featureproto.FeatureLastUsedInfo_ACTIVE,
+		})
+		if err != nil {
+			s.logger.Error("Could not list active features",
+				zap.Error(err),
+				zap.String("environmentID", environmentID),
+			)
+			return false, err
+		}
+		if len(features) > 0 {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+func (s *EnvironmentService) countTargetDeletionEntitiesInOrganizations(
+	ctx context.Context,
+	organizationID string,
+) (*environmentproto.OrganizationDeletionSummary, error) {
+	_, _, environmentsCount, err := s.environmentStorage.ListEnvironmentsV2(ctx, v2es.ListEnvironmentsV2Params{
+		OrganizationID: organizationID,
+	})
+	if err != nil {
+		s.logger.Error("Failed to count environments in organization",
+			zap.Error(err),
+			zap.String("organizationID", organizationID),
+		)
+		return nil, err
+	}
+	_, _, projectsCount, err := s.projectStorage.ListProjects(ctx, v2es.ListProjectsParams{
+		OrganizationID: organizationID,
+	})
+	if err != nil {
+		s.logger.Error("Failed to count projects in organization",
+			zap.Error(err),
+			zap.String("organizationID", organizationID),
+		)
+		return nil, err
+	}
+	_, _, accountsCount, err := s.accountStorage.ListAccountsV2(ctx, v2acc.ListAccountsV2Params{
+		OrganizationID: organizationID,
+	})
+	if err != nil {
+		s.logger.Error("Failed to count account_v2 entities in organization",
+			zap.Error(err),
+			zap.String("organizationID", organizationID),
+		)
+		return nil, err
+	}
+
+	_, _, teamsCount, err := s.teamStorage.ListTeams(ctx, teamstorage.ListTeamsParams{
+		OrganizationID: organizationID,
+	})
+	if err != nil {
+		s.logger.Error("Failed to count teams in environment",
+			zap.Error(err),
+			zap.String("organization_id", organizationID),
+		)
+		return nil, err
+	}
+
+	featuresCount, err := s.orgStorage.CountEnvTargetEntitiesInOrganization(ctx, organizationID, "feature")
+	if err != nil {
+		s.logger.Error("Failed to count feature entities in organization",
+			zap.Error(err),
+			zap.String("organizationID", organizationID),
+		)
+		return nil, err
+	}
+
+	experimentsCount, err := s.orgStorage.CountEnvTargetEntitiesInOrganization(ctx, organizationID, "experiment")
+	if err != nil {
+		s.logger.Error("Failed to count experiment entities in organization",
+			zap.Error(err),
+			zap.String("organizationID", organizationID),
+		)
+		return nil, err
+	}
+
+	subscriptionsCount, err := s.orgStorage.CountEnvTargetEntitiesInOrganization(ctx, organizationID, "subscription")
+	if err != nil {
+		s.logger.Error("Failed to count subscriptions in organization",
+			zap.Error(err),
+			zap.String("organizationID", organizationID),
+		)
+		return nil, err
+	}
+
+	pushesCount, err := s.orgStorage.CountEnvTargetEntitiesInOrganization(ctx, organizationID, "push")
+	if err != nil {
+		s.logger.Error("Failed to count pushes in organization",
+			zap.Error(err),
+			zap.String("organizationID", organizationID),
+		)
+		return nil, err
+	}
+
+	tagsCount, err := s.orgStorage.CountEnvTargetEntitiesInOrganization(ctx, organizationID, "tag")
+	if err != nil {
+		s.logger.Error("Failed to count tags in organization",
+			zap.Error(err),
+			zap.String("organizationID", organizationID),
+		)
+		return nil, err
+	}
+
+	segmentsCount, err := s.orgStorage.CountEnvTargetEntitiesInOrganization(ctx, organizationID, "segment")
+	if err != nil {
+		s.logger.Error("Failed to count segments in organization",
+			zap.Error(err),
+			zap.String("organizationID", organizationID),
+		)
+		return nil, err
+	}
+
+	flagTriggersCount, err := s.orgStorage.CountEnvTargetEntitiesInOrganization(ctx, organizationID, "flag_trigger")
+	if err != nil {
+		s.logger.Error("Failed to count flag triggers in organization",
+			zap.Error(err),
+			zap.String("organizationID", organizationID),
+		)
+		return nil, err
+	}
+
+	apiKeysCount, err := s.orgStorage.CountEnvTargetEntitiesInOrganization(ctx, organizationID, "api_key")
+	if err != nil {
+		s.logger.Error("Failed to count api keys in organization",
+			zap.Error(err),
+			zap.String("organizationID", organizationID),
+		)
+		return nil, err
+	}
+
+	operationsCount, err := s.orgStorage.CountEnvTargetEntitiesInOrganization(ctx, organizationID, "auto_ops_rule")
+	if err != nil {
+		s.logger.Error("Failed to count operations in environment",
+			zap.Error(err),
+			zap.String("organizationID", organizationID),
+		)
+		return nil, err
+	}
+
+	featureLastUsedInfosCount, err := s.orgStorage.CountEnvTargetEntitiesInOrganization(
+		ctx, organizationID, "feature_last_used_info",
+	)
+	if err != nil {
+		s.logger.Error("Failed to count feature last used infos in environment",
+			zap.Error(err),
+			zap.String("organizationID", organizationID),
+		)
+		return nil, err
+	}
+
+	goalsCount, err := s.orgStorage.CountEnvTargetEntitiesInOrganization(ctx, organizationID, "goal")
+	if err != nil {
+		s.logger.Error("Failed to count goals in environment",
+			zap.Error(err),
+			zap.String("organizationID", organizationID),
+		)
+		return nil, err
+	}
+
+	return &environmentproto.OrganizationDeletionSummary{
+		OrganizationId:              organizationID,
+		EnvironmentsDeleted:         environmentsCount,
+		ProjectsDeleted:             projectsCount,
+		FeaturesDeleted:             featuresCount,
+		AccountsDeleted:             accountsCount,
+		ExperimentsDeleted:          experimentsCount,
+		SubscriptionsDeleted:        subscriptionsCount,
+		PushesDeleted:               pushesCount,
+		TagsDeleted:                 tagsCount,
+		TeamsDeleted:                teamsCount,
+		SegmentsDeleted:             segmentsCount,
+		FlagTriggersDeleted:         flagTriggersCount,
+		ApiKeysDeleted:              apiKeysCount,
+		OperationsDeleted:           operationsCount,
+		FeatureLastUsedInfosDeleted: featureLastUsedInfosCount,
+		GoalsDeleted:                goalsCount,
+	}, nil
+}
+
+// deleteOrganizations deletes organizations and their related data from various target entities.
+func (s *EnvironmentService) deleteOrganizations(ctx context.Context, organizationIDs []string) error {
+	for _, target := range targetEntitiesInOrganization {
+		err := s.orgStorage.DeleteOrganizationData(ctx, target, organizationIDs)
+		if err != nil {
+			s.logger.Error("Failed to delete data from organization",
+				zap.Error(err),
+				zap.Strings("organizationIDs", organizationIDs),
+			)
+			return err
+		}
+	}
+	err := s.orgStorage.DeleteOrganizations(ctx, organizationIDs)
+	if err != nil {
+		s.logger.Error("Failed to delete organizations",
+			zap.Error(err),
+			zap.Strings("organizationIDs", organizationIDs),
+		)
+		return err
 	}
 	return nil
 }

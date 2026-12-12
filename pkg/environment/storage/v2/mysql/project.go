@@ -39,6 +39,8 @@ var (
 	selectProjectsSQL string
 	//go:embed sql/project/count_projects.sql
 	countProjectsSQL string
+	//go:embed sql/project/delete_projects.sql
+	deleteProjectsSQL string
 )
 
 type projectStorage struct {
@@ -298,4 +300,15 @@ func listProjectsOptionsFromParams(p v2es.ListProjectsParams) (*mysqlstorage.Lis
 		SearchQuery: searchQuery,
 		Orders:      []*mysqlstorage.Order{mysqlstorage.NewOrder(column, direction)},
 	}, nil
+}
+
+func (s *projectStorage) DeleteProjects(ctx context.Context, organizationIDs []string) error {
+	if len(organizationIDs) == 0 {
+		return nil
+	}
+	whereSQL, whereArgs := mysqlstorage.ConstructWhereSQLString([]mysqlstorage.WherePart{
+		mysqlstorage.NewInFilter("organization_id", toInterfaces(organizationIDs)),
+	})
+	_, err := s.qe.ExecContext(ctx, fmt.Sprintf(deleteProjectsSQL, whereSQL), whereArgs...)
+	return err
 }
