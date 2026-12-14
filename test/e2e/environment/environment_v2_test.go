@@ -180,6 +180,12 @@ func TestCreateDeleteEnvironmentV2(t *testing.T) {
 	defer subc.Close()
 	defer opsc.Close()
 	defer accountc.Close()
+	defer adminFtc.Close()
+	defer adminExpc.Close()
+	defer adminPushc.Close()
+	defer adminSubc.Close()
+	defer adminOpsc.Close()
+	defer adminAccountc.Close()
 
 	// 1. create env
 	createEnvResp, err := envc.CreateEnvironmentV2(ctx, &environmentproto.CreateEnvironmentV2Request{
