@@ -17,6 +17,7 @@ package authz
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -82,10 +83,12 @@ func testRules(guard Guard) Rules {
 	}
 }
 
-// fakeAccounts answers by email; every environment belongs to org-1.
+// fakeAccounts answers by email; every environment belongs to org-1. With
+// ignoreCase it matches emails like a case-insensitive store.
 type fakeAccounts struct {
 	accounts     map[string]*accountproto.AccountV2
 	systemAdmins map[string]bool
+	ignoreCase   bool
 	err          error
 	calls        int
 }
@@ -96,10 +99,18 @@ func (f *fakeAccounts) Account(_ context.Context, email string, scope ScopeID) (
 		return nil, f.err
 	}
 	organizationID := scope.ID
-	if scope.Kind == EnvironmentScope {
+	if scope.Kind != OrganizationScope {
 		organizationID = "org-1"
 	}
 	account, ok := f.accounts[email]
+	if !ok && f.ignoreCase {
+		for stored, a := range f.accounts {
+			if strings.EqualFold(stored, email) {
+				account, ok = a, true
+				break
+			}
+		}
+	}
 	if !ok || account.OrganizationId != organizationID {
 		return nil, status.Error(codes.NotFound, "account not found")
 	}
