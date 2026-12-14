@@ -23,6 +23,8 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.uber.org/mock/gomock"
 
+	"github.com/bucketeer-io/bucketeer/v2/pkg/experiment/domain"
+	v2es "github.com/bucketeer-io/bucketeer/v2/pkg/experiment/storage/v2"
 	storagemock "github.com/bucketeer-io/bucketeer/v2/pkg/experiment/storage/v2/mock"
 	featurestoragemock "github.com/bucketeer-io/bucketeer/v2/pkg/feature/storage/v2/mock"
 	publishermock "github.com/bucketeer-io/bucketeer/v2/pkg/pubsub/publisher/mock"
@@ -64,11 +66,18 @@ func TestListExperimentIterations(t *testing.T) {
 		desc     string
 		id       string
 		stored   []*experimentproto.ExperimentIteration
+		getErr   error
 		storeErr error
 		wantErr  error
 		wantLen  int
 	}{
 		{desc: "missing id", wantErr: statusExperimentIDRequired.Err()},
+		{
+			desc:    "experiment not found",
+			id:      "exp-1",
+			getErr:  v2es.ErrExperimentNotFound,
+			wantErr: statusExperimentNotFound.Err(),
+		},
 		{desc: "storage error", id: "exp-1", storeErr: errStorage, wantErr: errStorage},
 		{
 			desc: "success",
@@ -85,7 +94,10 @@ func TestListExperimentIterations(t *testing.T) {
 			t.Parallel()
 			s, es, _, _ := iterationTestService(t)
 			if p.id != "" {
-				es.EXPECT().ListExperimentIterations(gomock.Any(), p.id, "ns0").Return(p.stored, p.storeErr)
+				es.EXPECT().GetExperiment(gomock.Any(), p.id, "ns0").Return(&domain.Experiment{}, p.getErr)
+				if p.getErr == nil {
+					es.EXPECT().ListExperimentIterations(gomock.Any(), p.id, "ns0").Return(p.stored, p.storeErr)
+				}
 			}
 			resp, err := s.ListExperimentIterations(createContextWithToken(), &experimentproto.ListExperimentIterationsRequest{
 				Id:            p.id,

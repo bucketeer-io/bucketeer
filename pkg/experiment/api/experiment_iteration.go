@@ -16,12 +16,14 @@ package api
 
 import (
 	"context"
+	"errors"
 
 	"go.uber.org/zap"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
 	"github.com/bucketeer-io/bucketeer/v2/pkg/api/api"
+	v2es "github.com/bucketeer-io/bucketeer/v2/pkg/experiment/storage/v2"
 	"github.com/bucketeer-io/bucketeer/v2/pkg/log"
 	accountproto "github.com/bucketeer-io/bucketeer/v2/proto/account"
 	proto "github.com/bucketeer-io/bucketeer/v2/proto/experiment"
@@ -55,6 +57,12 @@ func (s *experimentService) ListExperimentIterations(
 	}
 	if req.Id == "" {
 		return nil, statusExperimentIDRequired.Err()
+	}
+	if _, err := s.experimentStorage.GetExperiment(ctx, req.Id, req.EnvironmentId); err != nil {
+		if errors.Is(err, v2es.ErrExperimentNotFound) {
+			return nil, statusExperimentNotFound.Err()
+		}
+		return nil, api.NewGRPCStatus(err).Err()
 	}
 	iterations, err := s.experimentStorage.ListExperimentIterations(ctx, req.Id, req.EnvironmentId)
 	if err != nil {
