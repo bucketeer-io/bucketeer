@@ -1,6 +1,6 @@
 module github.com/bucketeer-io/bucketeer/hack/delete-redis-retry-keys
 
-go 1.26.11
+go 1.26.12
 
 require (
 	github.com/bucketeer-io/bucketeer/v2 v2.0.0-00010101000000-000000000000
@@ -53,8 +53,8 @@ require (
 	go.opentelemetry.io/otel/trace v1.47.0 // indirect
 	go.uber.org/atomic v1.12.0 // indirect
 	go.uber.org/multierr v1.11.0 // indirect
-	golang.org/x/crypto v0.58.0 // indirect
-	golang.org/x/net v0.62.0 // indirect
+	golang.org/x/crypto v0.60.0 // indirect
+	golang.org/x/net v0.64.0 // indirect
 	golang.org/x/oauth2 v0.38.0 // indirect
 	golang.org/x/sync v0.25.0 // indirect
 	golang.org/x/sys v0.50.0 // indirect
