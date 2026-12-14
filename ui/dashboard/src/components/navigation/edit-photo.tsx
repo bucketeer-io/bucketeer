@@ -44,7 +44,6 @@ const EditPhotoProfileModal = ({
     }
   });
   const avatarImage = form.watch('avatarImage');
-  const avatarFileType = form.watch('avatarFileType');
 
   const [progressingStatus, setProcessingStatus] =
     useState<ProcessingStatus>('select');
@@ -89,7 +88,7 @@ const EditPhotoProfileModal = ({
                 onChange={value =>
                   onUpload({
                     avatarImage: value?.split(',')[1] || '',
-                    avatarFileType
+                    avatarFileType: 'image/jpeg'
                   })
                 }
               />

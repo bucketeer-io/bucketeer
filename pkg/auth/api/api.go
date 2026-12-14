@@ -577,6 +577,13 @@ func (s *authService) updateUserInfoForOrganizations(
 				Language:       wrapperspb.String("en"), // Default language
 			}
 
+			if len(avatarBytes) > domain.MaxAvatarImageBytes {
+				s.logger.Warn("Avatar image is too large. Skipping it",
+					zap.String("email", userInfo.Email),
+					zap.Int("avatarBytes", len(avatarBytes)),
+				)
+				avatarBytes = nil
+			}
 			if len(avatarBytes) > 0 {
 				updateReq.Avatar = &acproto.UpdateAccountV2Request_AccountV2Avatar{
 					AvatarImage:    avatarBytes,
@@ -617,9 +624,9 @@ func (s *authService) downloadAvatar(ctx context.Context, url string) ([]byte, e
 		return nil, fmt.Errorf("failed to download avatar: status code %d", resp.StatusCode)
 	}
 
-	// Read response body into byte slice
+	// Read one byte past the limit so the caller can tell an oversized avatar apart.
 	var buf bytes.Buffer
-	if _, err := io.Copy(&buf, resp.Body); err != nil {
+	if _, err := io.Copy(&buf, io.LimitReader(resp.Body, domain.MaxAvatarImageBytes+1)); err != nil {
 		return nil, err
 	}
 

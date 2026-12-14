@@ -26,6 +26,7 @@
         "DestinationEnvironment": "複製先環境",
         "Member": "メンバー",
         "MemberAvatarImageURL": "メンバーのアバターの画像URL",
+        "MemberAvatarImageBytes": "メンバーのアバターの画像サイズ（バイト）",
         "MemberDefaultSearchFilter": "メンバーのデフォルトの検索フィルター",
         "MemberEnvironmentRoles": "メンバーの環境の権限",
         "MemberFirstName": "メンバーのファーストネーム",
