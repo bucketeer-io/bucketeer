@@ -68,7 +68,7 @@ var (
 		pkgErr.NewErrorFailedPrecondition(
 			pkgErr.ExperimentPackageName,
 			"the period overlaps the period of another experiment of the feature flag that is not finished",
-		))
+		).WithMessageKey("ExperimentPeriodOverlap"))
 	statusEnrollmentRolloutRequired = api.NewGRPCStatus(
 		pkgErr.NewErrorInvalidArgEmpty(
 			pkgErr.ExperimentPackageName,
