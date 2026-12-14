@@ -1,3 +1,8 @@
+# Accepted exceptions for the Trivy and govulncheck jobs in
+# .github/workflows/security-scan.yaml. One ID per line, starting in the first
+# column. Keep this file in sync with osv-scanner.toml and with the allow-ghsas
+# list in .github/workflows/pr-dependency-review.yaml.
+
 # github.com/prometheus/prometheus is an indirect dependency pinned at v0.35.0.
 # The fixed versions require upgrading to a newer Prometheus major version,
 # which is planned separately. Bucketeer does not directly import this module.

@@ -1,0 +1,267 @@
+name: security-scan
+
+# Full dependency scan of the default branch with three independent sources:
+#   - Trivy (Aqua vulnerability database)
+#   - OSV-Scanner (OSV.dev), report only
+#   - govulncheck (Go vulnerability database, reports only reachable code)
+#
+# Pull requests are gated by pr-dependency-review instead, which only looks at
+# what the pull request itself changes. This workflow reports everything else:
+# results go to the Security tab, and a failed scan is posted to Slack.
+#
+# Trivy and govulncheck fail on findings. OSV-Scanner only reports, because it
+# cannot tell the development-only packages in a yarn.lock from the ones that
+# ship, so failing on its results would mostly alert on build tooling.
+#
+# Findings are written to SARIF files and never printed, because job logs of
+# a public repository can be read by anyone.
+on:
+  schedule:
+    - cron: "0 1 * * *" # 10:00 JST, every day
+  push:
+    branches:
+      - main
+    # The daily run covers everything else, so a push only triggers a scan
+    # when it can change the result for a reason other than a new advisory.
+    paths:
+      - "**/go.mod"
+      - "**/go.sum"
+      - "**/yarn.lock"
+      - "**/package-lock.json"
+      - ".trivyignore"
+      - "osv-scanner.toml"
+      - ".github/workflows/security-scan.yaml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  OSV_SCANNER_VERSION: v2.7.1
+  GOVULNCHECK_VERSION: v1.10.0
+
+jobs:
+  trivy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      security-events: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      # Same policy as the pull request scan this replaced: fixable CRITICAL
+      # and HIGH vulnerabilities, minus the exceptions in .trivyignore.
+      - name: Scan with Trivy
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          scan-type: fs # scan local filesystem (go.mod etc.), not docker images
+          scanners: vuln # check for known CVEs only (not misconfig or secrets)
+          severity: CRITICAL,HIGH
+          ignore-unfixed: true
+          format: sarif
+          output: trivy.sarif
+          # Without this the action drops the severity filter for SARIF output.
+          limit-severities-for-sarif: true
+          exit-code: 1
+      - name: Upload results to the Security tab
+        if: ${{ !cancelled() && hashFiles('trivy.sarif') != '' }}
+        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        with:
+          sarif_file: trivy.sarif
+          category: trivy
+
+  osv-scanner:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      security-events: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
+        with:
+          go-version-file: "go.mod"
+          cache: false
+      - name: Install OSV-Scanner
+        env:
+          # OSV-Scanner needs a newer Go than go.mod asks for, and setup-go
+          # pins the toolchain to the installed one by default.
+          GOTOOLCHAIN: auto
+        run: go install "github.com/google/osv-scanner/v2/cmd/osv-scanner@${OSV_SCANNER_VERSION}"
+      - name: Scan with OSV-Scanner
+        run: |
+          # --config applies the exceptions to every lockfile; without it
+          #   OSV-Scanner only reads an osv-scanner.toml that sits next to the
+          #   lockfile being scanned.
+          # --no-call-analysis: the govulncheck job covers reachability.
+          # Exit code 1 means vulnerabilities were found, which does not fail
+          # this job. Anything higher is a scanner error, which does.
+          code=0
+          osv-scanner scan source \
+            --recursive \
+            --config osv-scanner.toml \
+            --no-call-analysis=go \
+            --format sarif \
+            --output-file osv-scanner.sarif \
+            --verbosity error \
+            . || code=$?
+          if [ "$code" -gt 1 ]; then
+            echo "::error::OSV-Scanner failed with exit code ${code}."
+            exit "$code"
+          fi
+      - name: Upload results to the Security tab
+        if: ${{ !cancelled() && hashFiles('osv-scanner.sarif') != '' }}
+        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        with:
+          sarif_file: osv-scanner.sarif
+          category: osv-scanner
+      # Report only. Every finding is uploaded above and none fails the job:
+      # yarn.lock does not record which packages are development-only, so
+      # OSV-Scanner cannot leave them out the way Trivy does. The number of
+      # CRITICAL and HIGH findings (CVSS 7.0 and up) is shown as a notice on
+      # the run. To accept one, add it to osv-scanner.toml with a reason.
+      - name: Report high or critical findings
+        run: |
+          count=$(jq '
+            [ .runs[]
+              | ((.tool.driver.rules // [])
+                  | map({(.id): ((.properties["security-severity"] // "0") | tonumber)})
+                  | add // {}) as $severity
+              | (.results // [])[]
+              | select(($severity[.ruleId] // 0) >= 7)
+            ] | length' osv-scanner.sarif)
+          if [ "$count" -gt 0 ]; then
+            echo "::notice::OSV-Scanner reported ${count} high or critical finding(s). See the Security tab (tool: osv-scanner)."
+          fi
+
+  go-modules:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      dirs: ${{ steps.find.outputs.dirs }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      # The root module plus every tool under hack/ that is its own module.
+      - name: Find Go modules
+        id: find
+        run: |
+          dirs=$(git ls-files -- 'go.mod' '*/go.mod' | xargs -n1 dirname | jq -R . | jq -sc .)
+          echo "dirs=${dirs}" >> "$GITHUB_OUTPUT"
+
+  govulncheck:
+    needs: go-modules
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      security-events: write
+    strategy:
+      fail-fast: false
+      matrix:
+        module: ${{ fromJSON(needs.go-modules.outputs.dirs) }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
+        with:
+          go-version-file: "${{ matrix.module }}/go.mod"
+          cache-dependency-path: "${{ matrix.module }}/go.sum"
+      - name: Install govulncheck
+        run: go install "golang.org/x/vuln/cmd/govulncheck@${GOVULNCHECK_VERSION}"
+      - name: Scan with govulncheck
+        id: scan
+        env:
+          MODULE: ${{ matrix.module }}
+        run: |
+          if [ "$MODULE" = "." ]; then
+            name=root
+          else
+            name=$(basename "$MODULE")
+            # The hack modules replace bucketeer/v2 with ../../, and their
+            # go.mod is only brought in line with the parent module when the
+            # image is built (make deps). Tidy first, so the scan covers what
+            # the image ships.
+            (cd "$MODULE" && go mod tidy)
+          fi
+          echo "category=govulncheck-${name}" >> "$GITHUB_OUTPUT"
+
+          # With -format sarif govulncheck exits 0 even when it finds
+          # vulnerabilities; the gate below judges the result.
+          (cd "$MODULE" && govulncheck -format sarif ./...) > "$RUNNER_TEMP/govulncheck.sarif"
+
+          # govulncheck reports paths relative to the module. Make them
+          # relative to the repository so alerts point at the right file.
+          jq --arg dir "$MODULE" '
+            if $dir == "." then . else
+              walk(if type == "object" and .uriBaseId? == "%SRCROOT%" and (.uri | type) == "string"
+                   then .uri = "\($dir)/\(.uri)" else . end)
+            end' "$RUNNER_TEMP/govulncheck.sarif" > govulncheck.sarif
+      - name: Upload results to the Security tab
+        if: ${{ !cancelled() && hashFiles('govulncheck.sarif') != '' }}
+        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        with:
+          sarif_file: govulncheck.sarif
+          category: ${{ steps.scan.outputs.category }}
+      # Every finding is uploaded above. The job only fails for vulnerabilities
+      # whose affected code is actually reachable from this module (SARIF level
+      # "error"). govulncheck has no ignore file of its own, so the accepted
+      # exceptions are taken from .trivyignore: a finding is skipped when its
+      # GO ID or one of its CVE/GHSA aliases is listed there.
+      - name: Fail on reachable vulnerabilities
+        run: |
+          ignored=$(grep -Eo '^[A-Z]+-[A-Za-z0-9-]+' .trivyignore | jq -R . | jq -sc .)
+          count=$(jq --argjson ignored "$ignored" '
+            [ .runs[]
+              | ((.tool.driver.rules // [])
+                  | map({(.id): ([.id] + (.properties.tags // []))})
+                  | add // {}) as $ids
+              | (.results // [])[]
+              | select(.level == "error")
+              | select((($ids[.ruleId] // [.ruleId]) | any(. as $id | $ignored | index($id) != null)) | not)
+            ] | length' govulncheck.sarif)
+          if [ "$count" -gt 0 ]; then
+            echo "::error::govulncheck reported ${count} reachable vulnerability(ies). See the Security tab (tool: govulncheck)."
+            exit 1
+          fi
+
+  notify-failure-to-slack:
+    needs: [trivy, osv-scanner, go-modules, govulncheck]
+    if: ${{ failure() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Slack notification
+        uses: slackapi/slack-github-action@91efab103c0de0a537f72a35f6b8cda0ee76bf0a # v2.1.1
+        with:
+          webhook: ${{ secrets.SLACK_WEBHOOK_URL_DEV_CI }}
+          webhook-type: incoming-webhook
+          payload: |
+            text: ""
+            attachments:
+              - title: "Security Scan Failed"
+                title_link: "${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+                color: "danger"
+                fields:
+                  - title: "Trivy"
+                    value: "${{ needs.trivy.result }}"
+                    short: true
+                  - title: "OSV-Scanner"
+                    value: "${{ needs.osv-scanner.result }}"
+                    short: true
+                  - title: "govulncheck"
+                    value: "${{ needs.govulncheck.result }}"
+                    short: true
+                  - title: "Findings"
+                    value: "${{ github.server_url }}/${{ github.repository }}/security/code-scanning"
