@@ -91,8 +91,11 @@ postgres-cert-secret: ensure-postgres-tls-certificate
 
 service-token-secret:
 	kubectl config use-context minikube
-	kubectl delete secret bucketeer-service-token --namespace $(NAMESPACE) --ignore-not-found
-	kubectl create secret generic bucketeer-service-token --from-file token=${CURDIR}/cert/service-token --namespace $(NAMESPACE)
+	for service in web api batch subscriber; do \
+		kubectl delete secret bucketeer-service-token-$$service --namespace $(NAMESPACE) --ignore-not-found && \
+		kubectl create secret generic bucketeer-service-token-$$service \
+			--from-file token=${CURDIR}/cert/service-token-$$service --namespace $(NAMESPACE) || exit 1; \
+	done
 
 oauth-key-secret:
 	kubectl config use-context minikube

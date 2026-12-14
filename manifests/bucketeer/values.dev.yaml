@@ -199,7 +199,7 @@ web:
     host: web-gateway.bucketeer.test
 
   serviceToken:
-    secret: bucketeer-service-token
+    secret: bucketeer-service-token-web
   oauth:
     key:
       secret: bucketeer-oauth-key
@@ -281,7 +281,7 @@ api:
     service:
       secret: bucketeer-service-cert
   serviceToken:
-    secret: bucketeer-service-token
+    secret: bucketeer-service-token-api
   ingress:
     host: api-gateway.bucketeer.test
 
@@ -353,7 +353,7 @@ batch-server:
       secret: bucketeer-service-cert
 
   serviceToken:
-    secret: bucketeer-service-token
+    secret: bucketeer-service-token-batch
 
   oauth:
     key:
@@ -479,7 +479,7 @@ subscriber:
       secret: bucketeer-service-cert
 
   serviceToken:
-    secret: bucketeer-service-token
+    secret: bucketeer-service-token-subscriber
 
   subscribers:
     # This is the processor's name. It must match the same name defined in the

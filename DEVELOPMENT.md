@@ -122,6 +122,30 @@ kubectl rollout restart deployment web && kubectl rollout status deployment web
 
 **Note:** We use the `values.dev.yaml` file to override the default values in `values.yaml` file.
 
+### Rotate a service token
+
+Each service presents its own service token, issued with `--service=<name>` and valid for one year. From 30 days before the expiry the service logs `Service token is close to expiry, rotate it` once a day, and it always reports the expiry as `bucketeer_service_token_expiry_timestamp_seconds{service="<name>"}`. A service reads its token once at startup, so rotating it means issuing a new token, replacing the Secret and restarting the service (`web`, `api`, `batch-server`, or `subscriber`):
+
+```shell
+rm tools/dev/cert/service-token-web
+make ensure-service-token
+make -C tools/dev service-token-secret
+kubectl rollout restart deployment web && kubectl rollout status deployment web
+```
+
+Both tokens are accepted until the old one is cancelled. Once every pod runs with the new token, set the service's cancellation time to the time the new token was issued in `values.dev.yaml` (`serviceToken.notBefore` of the `web` and `batch-server` charts, which verify service tokens) and upgrade. Tokens of that service issued before the time are rejected, so set it only after the restart above.
+
+```yaml
+web:
+  serviceToken:
+    notBefore:
+      web: "2026-12-14T09:00:00Z"
+```
+
+```shell
+helm upgrade bucketeer manifests/bucketeer/ --values manifests/bucketeer/values.dev.yaml
+```
+
 ## Option 2: Docker Compose Setup
 
 As an alternative to the Minikube setup, you can use Docker Compose to run Bucketeer locally. This approach is simpler and doesn't require Kubernetes knowledge.

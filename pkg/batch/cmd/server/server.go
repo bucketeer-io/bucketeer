@@ -483,7 +483,10 @@ func (s *server) Run(ctx context.Context, metrics metrics.Metrics, logger *zap.L
 		holdoutStorage = holdoutmysql.NewHoldoutStorage(mysqlClient)
 	}
 
-	creds, err := client.NewPerRPCCredentials(*s.serviceTokenPath)
+	creds, err := client.NewPerRPCCredentials(*s.serviceTokenPath,
+		client.WithLogger(logger),
+		client.WithMetrics(registerer),
+	)
 	if err != nil {
 		return err
 	}
