@@ -17,13 +17,17 @@ package api
 import (
 	"context"
 
+	"go.uber.org/zap"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
+	"github.com/bucketeer-io/bucketeer/v2/pkg/api/api"
+	"github.com/bucketeer-io/bucketeer/v2/pkg/log"
+	accountproto "github.com/bucketeer-io/bucketeer/v2/proto/account"
 	proto "github.com/bucketeer-io/bucketeer/v2/proto/experiment"
 )
 
-// Iterations are not served until the backend for them ships.
+// Starting and stopping iterations are not served until their backend ships.
 var statusIterationUnimplemented = status.Error(codes.Unimplemented, "experiment: iterations are not available yet")
 
 func (s *experimentService) StartExperimentIteration(
@@ -44,5 +48,25 @@ func (s *experimentService) ListExperimentIterations(
 	ctx context.Context,
 	req *proto.ListExperimentIterationsRequest,
 ) (*proto.ListExperimentIterationsResponse, error) {
-	return nil, statusIterationUnimplemented
+	if _, err := s.checkEnvironmentRole(
+		ctx, accountproto.AccountV2_Role_Environment_VIEWER, req.EnvironmentId,
+	); err != nil {
+		return nil, err
+	}
+	if req.Id == "" {
+		return nil, statusExperimentIDRequired.Err()
+	}
+	iterations, err := s.experimentStorage.ListExperimentIterations(ctx, req.Id, req.EnvironmentId)
+	if err != nil {
+		s.logger.Error(
+			"Failed to list experiment iterations",
+			log.FieldsFromIncomingContext(ctx).AddFields(
+				zap.Error(err),
+				zap.String("environmentId", req.EnvironmentId),
+				zap.String("experimentId", req.Id),
+			)...,
+		)
+		return nil, api.NewGRPCStatus(err).Err()
+	}
+	return &proto.ListExperimentIterationsResponse{Iterations: iterations}, nil
 }
