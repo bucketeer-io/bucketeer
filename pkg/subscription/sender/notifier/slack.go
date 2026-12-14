@@ -126,9 +126,12 @@ func (n *slackNotifier) Notify(
 	}
 	receivedCounter.WithLabelValues(typeSlack).Inc()
 	if err := n.notify(ctx, notification, recipient.SlackChannelRecipient, language); err != nil {
-		n.logger.Error("Failed to notify",
-			zap.Error(err),
-		)
+		// Invalid recipients are already logged as warnings where they are detected.
+		if !errors.Is(err, ErrInvalidRecipient) {
+			n.logger.Error("Failed to notify",
+				zap.Error(err),
+			)
+		}
 		handledCounter.WithLabelValues(typeSlack, codeFail).Inc()
 		return err
 	}

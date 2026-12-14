@@ -228,6 +228,31 @@ func TestPostWebhook(t *testing.T) {
 	assert.Equal(t, int32(0), atomic.LoadInt32(&redirectTargetHits))
 }
 
+func TestNotifyLogsInvalidRecipientAsWarning(t *testing.T) {
+	t.Parallel()
+
+	core, logs := observer.New(zapcore.DebugLevel)
+	client := newWebhookHTTPClient()
+	client.Transport = roundTripperFunc(func(req *http.Request) (*http.Response, error) {
+		return &http.Response{
+			StatusCode: http.StatusNotFound,
+			Status:     "404 Not Found",
+			Body:       io.NopCloser(strings.NewReader("no_service")),
+			Request:    req,
+		}, nil
+	})
+	notifier := &slackNotifier{
+		webURL:     "https://example.com",
+		httpClient: client,
+		logger:     zap.New(core),
+	}
+	recipient := newSlackRecipient(testSlackWebhookURL)
+	err := notifier.Notify(context.Background(), newMAUCountNotification(), recipient, recipient.Language)
+	assert.ErrorIs(t, err, ErrInvalidRecipient)
+	assert.Zero(t, logs.FilterLevelExact(zapcore.ErrorLevel).Len())
+	assert.Equal(t, 1, logs.FilterLevelExact(zapcore.WarnLevel).Len())
+}
+
 func TestPostWebhookClassifiesInvalidRecipient(t *testing.T) {
 	t.Parallel()
 
