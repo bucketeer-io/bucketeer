@@ -363,20 +363,22 @@ func (p *StreamPuller) createConsumerGroups(ctx context.Context) (int, error) {
 func (p *StreamPuller) createConsumerGroup(ctx context.Context, streamKey string) (bool, error) {
 	group, err := p.consumerGroup(ctx, streamKey)
 	if err != nil {
-		p.logger.Debug("Failed to check if consumer group exists",
-			zap.Error(err),
-			zap.String("subscription", p.subscription),
-			zap.String("stream", streamKey),
-		)
+		// The group may exist, so creating it here could bring back a deleted one.
+		return false, fmt.Errorf("check consumer group: %w", err)
 	}
 	created := false
 	if group == nil {
+		// The subscription can be deleted on shutdown while the lookup runs.
+		if ctx.Err() != nil || p.isClosed() {
+			return false, ctx.Err()
+		}
 		startID := p.groupStartID(streamKey)
 		err := p.redisClient.XGroupCreateMkStream(streamKey, p.subscription, startID)
 		if err != nil && !goredis.HasErrorPrefix(err, "BUSYGROUP") {
 			return false, fmt.Errorf("start ID %s: %w", startID, err)
 		}
-		created = true
+		// BUSYGROUP means another consumer created the group first.
+		created = err == nil
 		if _, ok := p.groupPositions[streamKey]; ok {
 			return created, nil
 		}

@@ -16,6 +16,7 @@ package redis
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"testing"
 	"time"
@@ -427,6 +428,109 @@ func TestStreamPullerDoesNotRecreateGroupAfterCancel(t *testing.T) {
 	)
 	err := p.Pull(ctx, func(context.Context, *puller.Message) {})
 	assert.ErrorIs(t, err, context.Canceled)
+}
+
+// A NOGROUP read must not create the group when the lookup cannot tell whether
+// it exists, when Pull is cancelled during the lookup, or when another consumer
+// created it first. With nothing created, the loop backs off.
+func TestStreamPullerNoGroupWithoutRecreation(t *testing.T) {
+	t.Parallel()
+	key := testStreamKey(pullerTestTopic, 0)
+	group := []goredis.XInfoGroup{{Name: pullerTestGroup, LastDeliveredID: "5-0"}}
+
+	patterns := []struct {
+		desc string
+		// lookup sets the calls that follow the NOGROUP read.
+		lookup      func(client *redismock.MockClient, cancel context.CancelFunc) []any
+		wantBackoff bool
+	}{
+		{
+			desc: "lookup fails",
+			lookup: func(client *redismock.MockClient, _ context.CancelFunc) []any {
+				return []any{
+					client.EXPECT().Exists(key).Return(int64(1), nil),
+					client.EXPECT().XInfoGroups(gomock.Any(), key).Return(nil, errors.New("i/o timeout")),
+				}
+			},
+			wantBackoff: true,
+		},
+		{
+			desc: "cancelled during lookup, lookup fails",
+			lookup: func(client *redismock.MockClient, cancel context.CancelFunc) []any {
+				return []any{
+					client.EXPECT().Exists(key).Return(int64(1), nil),
+					client.EXPECT().XInfoGroups(gomock.Any(), key).
+						DoAndReturn(func(context.Context, string) ([]goredis.XInfoGroup, error) {
+							cancel()
+							return nil, context.Canceled
+						}),
+				}
+			},
+		},
+		{
+			desc: "cancelled during lookup, group is gone",
+			lookup: func(client *redismock.MockClient, cancel context.CancelFunc) []any {
+				return []any{
+					client.EXPECT().Exists(key).Return(int64(1), nil),
+					client.EXPECT().XInfoGroups(gomock.Any(), key).
+						DoAndReturn(func(context.Context, string) ([]goredis.XInfoGroup, error) {
+							cancel()
+							return nil, nil
+						}),
+				}
+			},
+		},
+		{
+			desc: "another consumer created the group first",
+			lookup: func(client *redismock.MockClient, _ context.CancelFunc) []any {
+				return []any{
+					client.EXPECT().Exists(key).Return(int64(0), nil),
+					client.EXPECT().XGroupCreateMkStream(key, pullerTestGroup, "5-0").
+						Return(redisError("BUSYGROUP Consumer Group name already exists")),
+				}
+			},
+			wantBackoff: true,
+		},
+	}
+	for _, pt := range patterns {
+		t.Run(pt.desc, func(t *testing.T) {
+			t.Parallel()
+			ctrl := gomock.NewController(t)
+			client := redismock.NewMockClient(ctrl)
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			var firstRead time.Time
+
+			calls := []any{
+				// Pull start: the group exists.
+				client.EXPECT().Exists(key).Return(int64(1), nil),
+				client.EXPECT().XInfoGroups(gomock.Any(), key).Return(group, nil),
+				client.EXPECT().XReadGroup(
+					gomock.Any(), pullerTestGroup, gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(),
+				).DoAndReturn(func(context.Context, string, string, []string, int64, time.Duration) ([]goredis.XStream, error) {
+					firstRead = time.Now()
+					return nil, noGroupError(key)
+				}),
+			}
+			calls = append(calls, pt.lookup(client, cancel)...)
+			if pt.wantBackoff {
+				calls = append(calls, client.EXPECT().XReadGroup(
+					gomock.Any(), pullerTestGroup, gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(),
+				).DoAndReturn(func(context.Context, string, string, []string, int64, time.Duration) ([]goredis.XStream, error) {
+					assert.GreaterOrEqual(t, time.Since(firstRead), defaultBackoff)
+					return nil, context.Canceled
+				}))
+			}
+			gomock.InOrder(calls...)
+			// No XGroupCreateMkStream is expected unless the pattern sets it.
+
+			p := NewStreamPuller(client, pullerTestGroup, pullerTestTopic,
+				WithStreamPullerPartitionCount(1),
+			)
+			err := p.Pull(ctx, func(context.Context, *puller.Message) {})
+			assert.ErrorIs(t, err, context.Canceled)
+		})
+	}
 }
 
 var _ publisher.Publisher = (*StreamPublisher)(nil)
