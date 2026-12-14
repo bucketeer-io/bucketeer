@@ -15,7 +15,6 @@
 package v2
 
 import (
-	"database/sql/driver"
 	"errors"
 
 	"google.golang.org/protobuf/encoding/protojson"
@@ -23,18 +22,7 @@ import (
 	proto "github.com/bucketeer-io/bucketeer/v2/proto/experiment"
 )
 
-// SnapshotJSON writes the feature_snapshot column: NULL for a nil snapshot.
-type SnapshotJSON struct {
-	Val *proto.FeatureSnapshot
-}
-
-func (o SnapshotJSON) Value() (driver.Value, error) {
-	if o.Val == nil {
-		return nil, nil
-	}
-	return enrollmentJSONMarshaler.Marshal(o.Val)
-}
-
+// SnapshotJSONScanner reads the feature_snapshot column; NULL is no snapshot.
 type SnapshotJSONScanner struct {
 	Val **proto.FeatureSnapshot
 }
