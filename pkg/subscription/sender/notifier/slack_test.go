@@ -252,6 +252,16 @@ func TestPostWebhookClassifiesInvalidRecipient(t *testing.T) {
 			invalidRecipient: true,
 		},
 		{
+			desc:             "err: 400 bad payload is a delivery error",
+			statusCode:       http.StatusBadRequest,
+			invalidRecipient: false,
+		},
+		{
+			desc:             "err: 408 request timeout is transient",
+			statusCode:       http.StatusRequestTimeout,
+			invalidRecipient: false,
+		},
+		{
 			desc:             "err: 429 rate limit is transient",
 			statusCode:       http.StatusTooManyRequests,
 			invalidRecipient: false,

@@ -409,16 +409,21 @@ func (n *slackNotifier) postWebhook(ctx context.Context, msg *slack.WebhookMessa
 	return nil
 }
 
-// isPermanentRecipientError reports whether Slack rejected the webhook itself
-// (e.g. 404 for a deleted webhook, 403 for a revoked one). 429 is rate limiting
-// and is therefore treated as transient.
+// isPermanentRecipientError reports whether Slack rejected the webhook itself:
+// 403 for a revoked webhook, 404 for a deleted one and 410 for an archived channel.
+// Other statuses such as 400 (bad payload), 408 or 429 do not mean the
+// recipient is broken, so they are left to be reported as delivery errors.
 func isPermanentRecipientError(err error) bool {
 	var statusErr slack.StatusCodeError
 	if !errors.As(err, &statusErr) {
 		return false
 	}
-	code := statusErr.HTTPStatusCode()
-	return code >= 400 && code < 500 && code != http.StatusTooManyRequests
+	switch statusErr.HTTPStatusCode() {
+	case http.StatusForbidden, http.StatusNotFound, http.StatusGone:
+		return true
+	default:
+		return false
+	}
 }
 
 // maskWebhookURLInError replaces the webhook URL embedded in err (for example
