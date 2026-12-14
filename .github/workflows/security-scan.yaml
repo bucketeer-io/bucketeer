@@ -2,12 +2,16 @@ name: security-scan
 
 # Full dependency scan of the default branch with three independent sources:
 #   - Trivy (Aqua vulnerability database)
-#   - OSV-Scanner (OSV.dev)
+#   - OSV-Scanner (OSV.dev), report only
 #   - govulncheck (Go vulnerability database, reports only reachable code)
 #
 # Pull requests are gated by pr-dependency-review instead, which only looks at
 # what the pull request itself changes. This workflow reports everything else:
 # results go to the Security tab, and a failed scan is posted to Slack.
+#
+# Trivy and govulncheck fail on findings. OSV-Scanner only reports, because it
+# cannot tell the development-only packages in a yarn.lock from the ones that
+# ship, so failing on its results would mostly alert on build tooling.
 #
 # Findings are written to SARIF files and never printed, because job logs of
 # a public repository can be read by anyone.
@@ -98,8 +102,8 @@ jobs:
           #   OSV-Scanner only reads an osv-scanner.toml that sits next to the
           #   lockfile being scanned.
           # --no-call-analysis: the govulncheck job covers reachability.
-          # Exit code 1 means vulnerabilities were found, which the gate below
-          # judges. Anything higher is a scanner error.
+          # Exit code 1 means vulnerabilities were found, which does not fail
+          # this job. Anything higher is a scanner error, which does.
           code=0
           osv-scanner scan source \
             --recursive \
@@ -119,10 +123,12 @@ jobs:
         with:
           sarif_file: osv-scanner.sarif
           category: osv-scanner
-      # Every finding is uploaded above. The job only fails for CRITICAL and
-      # HIGH ones (CVSS 7.0 and up), in line with Trivy and the pull request
-      # gate. To accept one, add it to osv-scanner.toml with a reason.
-      - name: Fail on high or critical findings
+      # Report only. Every finding is uploaded above and none fails the job:
+      # yarn.lock does not record which packages are development-only, so
+      # OSV-Scanner cannot leave them out the way Trivy does. The number of
+      # CRITICAL and HIGH findings (CVSS 7.0 and up) is shown as a notice on
+      # the run. To accept one, add it to osv-scanner.toml with a reason.
+      - name: Report high or critical findings
         run: |
           count=$(jq '
             [ .runs[]
@@ -133,8 +139,7 @@ jobs:
               | select(($severity[.ruleId] // 0) >= 7)
             ] | length' osv-scanner.sarif)
           if [ "$count" -gt 0 ]; then
-            echo "::error::OSV-Scanner reported ${count} high or critical finding(s). See the Security tab (tool: osv-scanner)."
-            exit 1
+            echo "::notice::OSV-Scanner reported ${count} high or critical finding(s). See the Security tab (tool: osv-scanner)."
           fi
 
   go-modules:
