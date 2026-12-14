@@ -197,7 +197,9 @@ serviceAccount:
 cronjob:
   successfulJobsHistoryLimit: 1
   failedJobsHistoryLimit: 1
-  webGatewayAddress: https://web.default.svc.cluster.local:9003
+  # The CronJobs call the batch server itself, not the web gateway. Empty means
+  # https://<batch service>.<namespace>.svc.cluster.local:<service.externalPort>.
+  batchServerAddress: ""
   jobs:
     - name: experiment-status-updater
       jobId: ExperimentStatusUpdater
