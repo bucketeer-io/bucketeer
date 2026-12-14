@@ -29,6 +29,5 @@ jobs:
           fail-on-severity: high
           # Keep in sync with .trivyignore and osv-scanner.toml, which hold
           # the justification for each exception.
-          #   GHSA-8rm2-7qqf-34qm: prometheus (CVE-2026-42154)
           #   GHSA-qwww-vcr4-c8h2: react-router, RSC mode only
-          allow-ghsas: GHSA-8rm2-7qqf-34qm, GHSA-qwww-vcr4-c8h2
+          allow-ghsas: GHSA-qwww-vcr4-c8h2

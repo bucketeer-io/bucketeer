@@ -6,13 +6,6 @@
 # of the listed ID (CVE, GHSA and GO IDs for the same vulnerability).
 
 [[IgnoredVulns]]
-id = "GHSA-8rm2-7qqf-34qm" # CVE-2026-42154
-reason = """
-github.com/prometheus/prometheus is an indirect dependency pinned at v0.35.0. \
-The fixed versions require upgrading to a newer Prometheus major version, \
-which is planned separately. Bucketeer does not directly import this module."""
-
-[[IgnoredVulns]]
 id = "GHSA-qwww-vcr4-c8h2"
 reason = """
 The react-router advisory only affects RSC (React Server Components) mode. \
