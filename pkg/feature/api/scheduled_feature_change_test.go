@@ -474,7 +474,6 @@ func TestExecuteScheduledFlagChange_ValidationFailureMarksFailedOutsideTransacti
 		},
 	)
 	// No experiment on the flag and no comment required by the environment.
-	expectNoExperiments(service)
 	expectEnvironment(service)
 	// Plain read outside the transaction resolves the flag ID; the locking
 	// read inside it re-checks the schedule after the flag row is locked.
@@ -561,7 +560,6 @@ func TestExecuteScheduledFlagChange_TransientErrorKeepsSchedulePending(t *testin
 		},
 	)
 	// No experiment on the flag and no comment required by the environment.
-	expectNoExperiments(service)
 	expectEnvironment(service)
 	// Plain read outside the transaction resolves the flag ID; the locking
 	// read inside it re-checks the schedule after the flag row is locked.
@@ -1547,7 +1545,6 @@ func TestExecuteScheduledFlagChange_PublishFailureReturnsError(t *testing.T) {
 		})
 	scheduledStorage.EXPECT().GetScheduledFlagChange(gomock.Any(), "sfc-id", "ns0").Return(schedule(), nil)
 	scheduledStorage.EXPECT().GetScheduledFlagChangeForUpdate(gomock.Any(), "sfc-id", "ns0").Return(schedule(), nil)
-	expectNoExperiments(service)
 	service.environmentClient.(*envclientmock.MockClient).EXPECT().GetEnvironmentV2(gomock.Any(), gomock.Any()).
 		Return(&envproto.GetEnvironmentV2Response{Environment: &envproto.EnvironmentV2{Id: "ns0"}}, nil)
 	// Once by the executor, once by updateFeatureWithinTransaction.

@@ -336,20 +336,6 @@ func validateBulkCloneFeatureRequest(req *featureproto.BulkCloneFeatureRequest) 
 	return nil
 }
 
-func (s *FeatureService) validateFeatureStatus(
-	ctx context.Context,
-	id, environmentId string,
-) error {
-	runningExperimentExists, err := s.existsRunningExperiment(ctx, id, environmentId)
-	if err != nil {
-		return api.NewGRPCStatus(err).Err()
-	}
-	if runningExperimentExists {
-		return statusWaitingOrRunningExperimentExists.Err()
-	}
-	return nil
-}
-
 func (s *FeatureService) validateEnvironmentSettings(
 	ctx context.Context,
 	environmentId, updateComment string,

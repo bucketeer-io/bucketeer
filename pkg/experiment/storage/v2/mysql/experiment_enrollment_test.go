@@ -93,11 +93,11 @@ func TestCreateExperimentStoresEnrollment(t *testing.T) {
 	}
 }
 
-// The enrollment is set when the experiment is created and never changes, so
-// an update does not write the column.
-func TestUpdateExperimentDoesNotWriteEnrollment(t *testing.T) {
+// An update writes the enrollment. The start records the sampling seed of
+// the flag and the rollout the experiment runs with.
+func TestUpdateExperimentWritesEnrollment(t *testing.T) {
 	t.Parallel()
-	assert.NotContains(t, updateExperimentSQL, "enrollment")
+	assert.Contains(t, updateExperimentSQL, "enrollment")
 }
 
 func TestGetExperimentReadsEnrollment(t *testing.T) {

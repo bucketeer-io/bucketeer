@@ -6,12 +6,14 @@ const VariationLabel = ({
   label,
   index,
   className,
+  labelClassName,
   asChild = true,
   idPrefix = 'variation-label'
 }: {
   label: string;
   index: number;
   className?: string;
+  labelClassName?: string;
   asChild?: boolean;
   idPrefix?: string;
 }) => {
@@ -37,7 +39,7 @@ const VariationLabel = ({
             id={id}
             name={label}
             maxLines={1}
-            className="-mt-0.5"
+            className={cn('-mt-0.5', labelClassName)}
             haveAction={false}
           />
         }

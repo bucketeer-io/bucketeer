@@ -7,6 +7,12 @@ import {
 } from 'constants/experiment';
 import { FormSchemaProps } from 'hooks/use-form-schema';
 import * as yup from 'yup';
+import { StrategyType } from '@types';
+import {
+  EnrollmentRolloutForm,
+  EnrollmentRolloutIssue,
+  enrollmentRolloutIssue
+} from 'utils/experiment-enrollment';
 
 export const createExperimentFormSchema = ({
   requiredMessage,
@@ -81,11 +87,83 @@ export const createExperimentFormSchema = ({
         count: EXPERIMENT_DESCRIPTION_MAX_LENGTH
       })
     ),
-    audience: yup.mixed(),
     featureId: yup.string().required(requiredMessage),
     goalIds: yup
       .array()
       .min(EXPERIMENT_GOAL_MIN_LENGTH)
       .max(EXPERIMENT_GOAL_MAX_LENGTH)
       .required(requiredMessage)
+  });
+
+// The value the rollout controls of the targeting page edit. `type` stays
+// ROLLOUT: an experiment always serves a split.
+export interface EnrollmentEditorValue {
+  type: StrategyType;
+  currentOption: string;
+  rolloutStrategy: EnrollmentRolloutForm;
+}
+
+const ISSUE_PATHS: Record<
+  Exclude<EnrollmentRolloutIssue, 'baseline-unserved'>,
+  string
+> = {
+  'weight-range': 'rolloutStrategy.variations',
+  'weights-sum': 'rolloutStrategy.variations',
+  'one-variation': 'rolloutStrategy.variations',
+  'audience-range': 'rolloutStrategy.audience.percentage',
+  'outside-variation': 'rolloutStrategy.audience.defaultVariation'
+};
+
+const enrollmentEditorSchema = ({ translation }: FormSchemaProps) =>
+  yup
+    .mixed<EnrollmentEditorValue>()
+    .optional()
+    .test('rollout', function (value) {
+      if (!value) return true;
+      const issue = enrollmentRolloutIssue(value.rolloutStrategy, '');
+      if (!issue || issue === 'baseline-unserved') return true;
+      return this.createError({
+        path: `${this.path}.${ISSUE_PATHS[issue]}`,
+        message: translation(`form:experiments.rollout-issue.${issue}`)
+      });
+    });
+
+const servedBaselineSchema = ({
+  requiredMessage,
+  translation
+}: FormSchemaProps) =>
+  yup
+    .string()
+    .required(requiredMessage)
+    .test(
+      'served',
+      translation('form:experiments.rollout-issue.baseline-unserved'),
+      function (value) {
+        const enrollment = this.parent?.enrollment as
+          EnrollmentEditorValue | undefined;
+        if (!enrollment || !value) return true;
+        return (
+          enrollmentRolloutIssue(enrollment.rolloutStrategy, value) !==
+          'baseline-unserved'
+        );
+      }
+    );
+
+// An empty ruleId is the default strategy, so "not chosen yet" is null.
+export const createExperimentPageSchema = (props: FormSchemaProps) =>
+  createExperimentFormSchema(props).shape({
+    ruleId: yup
+      .string()
+      .defined()
+      .nullable()
+      .test('selected', props.requiredMessage, value => value !== null),
+    baseVariationId: servedBaselineSchema(props),
+    enrollment: enrollmentEditorSchema(props)
+  });
+
+// The rollout is edited only while the experiment is waiting.
+export const experimentSettingsSchema = (props: FormSchemaProps) =>
+  createExperimentFormSchema(props).shape({
+    baseVariationId: servedBaselineSchema(props),
+    enrollment: enrollmentEditorSchema(props)
   });

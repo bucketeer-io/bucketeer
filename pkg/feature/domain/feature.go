@@ -161,6 +161,14 @@ var (
 	)
 	ErrInvalidVariationWeightTotal = pkgErr.NewErrorInvalidArgNotMatchFormat(
 		pkgErr.FeaturePackageName, "feature: variation weights must sum to 100%", "variation")
+	// errInvalidVariationWeight rejects a weight outside 0–100000. A negative
+	// weight can still leave the total at 100000, and the rollout would then
+	// record an arm that receives no traffic, or more than all of it.
+	errInvalidVariationWeight = pkgErr.NewErrorInvalidArgNotMatchFormat(
+		pkgErr.FeaturePackageName, "feature: variation weight must be between 0 and 100%", "variation",
+	).WithMessageKey("InvalidVariationWeight").WithEmbeddedKeyValues(map[string]string{
+		"field_1": "100000",
+	})
 	errMaintainerCannotBeEmpty = pkgErr.NewErrorInvalidArgEmpty(
 		pkgErr.FeaturePackageName, "feature: maintainer cannot be empty", "maintainer")
 	errPrerequisiteRequired = pkgErr.NewErrorInvalidArgNil(
@@ -513,6 +521,14 @@ func validateStrategy(strategy *feature.Strategy, variations []*feature.Variatio
 	}
 }
 
+// ValidateRolloutStrategy reports whether a rollout is one the flag accepts:
+// every variation it lists is a variation of the flag, each weight is between
+// 0 and 100000 inclusive, the weights add up to 100000, and an audience
+// between 1 and 99 names a default variation of the flag.
+func ValidateRolloutStrategy(strategy *feature.RolloutStrategy, variations []*feature.Variation) error {
+	return validateRolloutStrategy(strategy, variations)
+}
+
 func validateRolloutStrategy(strategy *feature.RolloutStrategy, variations []*feature.Variation) error {
 	for _, v := range strategy.Variations {
 		if _, err := findVariation(v.Variation, variations); err != nil {
@@ -538,9 +554,13 @@ func validateRolloutStrategy(strategy *feature.RolloutStrategy, variations []*fe
 		}
 	}
 
-	// Validate variation weights
+	// Validate variation weights. Each weight is checked on its own: a
+	// negative weight and a weight above the total can still add up to it.
 	totalWeight := int32(0)
 	for _, v := range strategy.Variations {
+		if v.Weight < 0 || v.Weight > totalVariationWeight {
+			return errInvalidVariationWeight
+		}
 		totalWeight += v.Weight
 	}
 	if totalWeight != totalVariationWeight {
