@@ -248,7 +248,6 @@ type server struct {
 	oauthPublicKeyPath                      *string
 	serviceTokenPublicKeyPath               *string
 	serviceTokenNotBefore                   *map[string]string
-	legacyServiceTokenNotBefore             *string
 	oauthPrivateKeyPath                     *string
 	webhookBaseURL                          *string
 	webhookKMSResourceName                  *string
@@ -574,10 +573,6 @@ func RegisterCommand(r cli.CommandRegistry, p cli.ParentCommand) cli.Command {
 			"service-token-not-before",
 			"Service name and RFC 3339 time, as name=time; service tokens of that service issued before it are rejected.",
 		).StringMap(),
-		legacyServiceTokenNotBefore: cmd.Flag(
-			"legacy-service-token-not-before",
-			"RFC 3339 time; service tokens without a service name issued before it are rejected.",
-		).String(),
 		accessTokenTTL: cmd.Flag(
 			"access-token-ttl",
 			"TTL for access token.",
@@ -715,7 +710,6 @@ func (s *server) Run(ctx context.Context, metrics metrics.Metrics, logger *zap.L
 	verifierOpts, err := token.ServiceTokenVerifierOptions(
 		*s.serviceTokenPublicKeyPath,
 		*s.serviceTokenNotBefore,
-		*s.legacyServiceTokenNotBefore,
 	)
 	if err != nil {
 		return err

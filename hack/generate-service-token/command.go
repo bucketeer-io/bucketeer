@@ -29,10 +29,7 @@ import (
 	"github.com/bucketeer-io/bucketeer/v2/pkg/uuid"
 )
 
-const (
-	defaultServiceTokenYears = 1
-	defaultLegacyTokenYears  = 100
-)
+const defaultServiceTokenYears = 1
 
 type command struct {
 	*kingpin.CmdClause
@@ -58,12 +55,11 @@ func registerCommand(r cli.CommandRegistry, p cli.ParentCommand) *command {
 		role: cmd.Flag("role", "Role will be set in token.").Default("VIEWER").Enum("VIEWER", "EDITOR", "OWNER"),
 		service: cmd.Flag(
 			"service",
-			"Name of the service the token is issued to (web, api, batch, subscriber, or an operator tool). "+
-				"Without it, the token is issued in the legacy form.",
-		).String(),
+			"Name of the service the token is issued to (web, api, batch, subscriber, or an operator tool).",
+		).Required().String(),
 		ttl: cmd.Flag(
 			"ttl",
-			"How long the token is valid. One year by default with --service, 100 years without.",
+			"How long the token is valid. One year by default.",
 		).Duration(),
 		output: cmd.Flag("output", "Path of file to write service token.").Required().String(),
 	}
@@ -101,17 +97,6 @@ func (c *command) sign(signer token.Signer, now time.Time) (string, error) {
 	if *c.ttl < 0 {
 		return "", fmt.Errorf("ttl must not be negative: %s", *c.ttl)
 	}
-	if *c.service == "" {
-		return signer.SignAccessToken(&token.AccessToken{
-			Issuer:         *c.issuer,
-			Audience:       *c.audience,
-			Expiry:         c.expiry(now, defaultLegacyTokenYears),
-			IssuedAt:       now,
-			Email:          *c.email,
-			IsSystemAdmin:  true,
-			IsServiceToken: true,
-		})
-	}
 	id, err := uuid.NewUUID()
 	if err != nil {
 		return "", err
@@ -120,16 +105,16 @@ func (c *command) sign(signer token.Signer, now time.Time) (string, error) {
 		Issuer:   *c.issuer,
 		Subject:  *c.service,
 		Audience: *c.audience,
-		Expiry:   c.expiry(now, defaultServiceTokenYears),
+		Expiry:   c.expiry(now),
 		IssuedAt: now,
 		Email:    *c.email,
 		ID:       id.String(),
 	})
 }
 
-func (c *command) expiry(now time.Time, defaultYears int) time.Time {
+func (c *command) expiry(now time.Time) time.Time {
 	if *c.ttl > 0 {
 		return now.Add(*c.ttl)
 	}
-	return now.AddDate(defaultYears, 0, 0)
+	return now.AddDate(defaultServiceTokenYears, 0, 0)
 }

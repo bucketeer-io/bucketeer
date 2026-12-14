@@ -387,7 +387,7 @@ endef
 generate-service-token:
 	@$(call go_run,./hack/generate-service-token generate \
 		--issuer=$(ISSUER) --audience=bucketeer --email=$(EMAIL) --role=OWNER \
-		$(if $(SERVICE),--service=$(SERVICE)) \
+		--service=$(SERVICE) \
 		--key=$(OAUTH_KEY_PATH) --output=$(SERVICE_TOKEN_PATH) \
 		--no-profile --no-gcp-trace-enabled)
 
@@ -410,8 +410,8 @@ ensure-oauth-key:
 		echo "Development OAuth key pair already exists"; \
 	fi
 
-# Each service gets its own token (service-token-<name>); service-token, in the
-# legacy form, is for the operator tools such as create-api-key.
+# Each service gets its own token (service-token-<name>); service-token is for
+# the operator tools such as create-api-key.
 SERVICE_TOKEN_SERVICES := web api batch subscriber
 
 .PHONY: ensure-service-token
@@ -421,6 +421,7 @@ ensure-service-token: ensure-oauth-key
 		make generate-service-token \
 			ISSUER=https://localhost \
 			EMAIL=localenv@bucketeer.io \
+			SERVICE=operator \
 			OAUTH_KEY_PATH=$(DEV_OAUTH_CERT_DIR)/oauth-private.pem \
 			SERVICE_TOKEN_PATH=$(DEV_OAUTH_CERT_DIR)/service-token; \
 	else \

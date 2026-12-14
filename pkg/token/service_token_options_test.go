@@ -68,7 +68,6 @@ func TestVerifyServiceTokenNotBefore(t *testing.T) {
 	notBefore := time.Now().Truncate(time.Second)
 	verifier, err := NewVerifier(publicKeyPath, optionsTestIssuer, optionsTestAudience,
 		WithServiceTokenNotBefore(map[string]time.Time{"batch": notBefore}),
-		WithLegacyServiceTokenNotBefore(notBefore),
 	)
 	require.NoError(t, err)
 	patterns := []struct {
@@ -103,23 +102,6 @@ func TestVerifyServiceTokenNotBefore(t *testing.T) {
 			},
 		},
 		{
-			desc: "success: legacy service token issued at the time",
-			raw:  signTestAccessToken(t, signer, notBefore, true),
-			verify: func(raw string) error {
-				_, err := verifier.VerifyAccessToken(raw)
-				return err
-			},
-		},
-		{
-			desc: "err: legacy service token issued before the time",
-			raw:  signTestAccessToken(t, signer, notBefore.Add(-time.Second), true),
-			verify: func(raw string) error {
-				_, err := verifier.VerifyAccessToken(raw)
-				return err
-			},
-			expectedErr: "service token issued before",
-		},
-		{
 			desc: "success: access token of a user issued before the time",
 			raw:  signTestAccessToken(t, signer, notBefore.Add(-time.Second), false),
 			verify: func(raw string) error {
@@ -152,7 +134,7 @@ func TestVerifyServiceTokenWithoutNotBefore(t *testing.T) {
 	old := time.Now().Add(-time.Minute)
 	_, err = verifier.VerifyServiceToken(signTestServiceToken(t, signer, "batch", old))
 	assert.NoError(t, err)
-	_, err = verifier.VerifyAccessToken(signTestAccessToken(t, signer, old, true))
+	_, err = verifier.VerifyAccessToken(signTestAccessToken(t, signer, old, false))
 	assert.NoError(t, err)
 }
 
@@ -216,10 +198,11 @@ func TestVerifyServiceTokenPublicKey(t *testing.T) {
 			expectedErr: "invalid jwt",
 		},
 		{
-			desc:   "success: legacy service token is still verified with the shared key",
-			opts:   []VerifierOption{WithServiceTokenPublicKey(servicePublicKeyPath)},
-			raw:    signTestAccessToken(t, sharedSigner, now, true),
-			verify: TokenUseAccess,
+			desc:        "err: legacy service token signed with the shared key is rejected",
+			opts:        []VerifierOption{WithServiceTokenPublicKey(servicePublicKeyPath)},
+			raw:         signTestAccessToken(t, sharedSigner, now, true),
+			verify:      TokenUseAccess,
+			expectedErr: "legacy service token is no longer accepted",
 		},
 		{
 			desc:   "success: a file with two keys accepts the current key",
@@ -281,38 +264,31 @@ func TestServiceTokenVerifierOptions(t *testing.T) {
 	t.Parallel()
 	_, publicKeyPath := tokentesting.WriteKeyPair(t)
 	patterns := []struct {
-		desc            string
-		publicKeyPath   string
-		notBefore       map[string]string
-		legacyNotBefore string
-		expectedLen     int
-		expectedErr     string
+		desc          string
+		publicKeyPath string
+		notBefore     map[string]string
+		expectedLen   int
+		expectedErr   string
 	}{
 		{
 			desc: "success: nothing set",
 		},
 		{
-			desc:            "success: all set",
-			publicKeyPath:   publicKeyPath,
-			notBefore:       map[string]string{"batch": "2026-12-01T00:00:00Z"},
-			legacyNotBefore: "2026-12-01T00:00:00Z",
-			expectedLen:     3,
+			desc:          "success: all set",
+			publicKeyPath: publicKeyPath,
+			notBefore:     map[string]string{"batch": "2026-12-01T00:00:00Z"},
+			expectedLen:   2,
 		},
 		{
 			desc:        "err: not before is not RFC 3339",
 			notBefore:   map[string]string{"batch": "2026-12-01"},
 			expectedErr: `service token not before for "batch"`,
 		},
-		{
-			desc:            "err: legacy not before is not RFC 3339",
-			legacyNotBefore: "yesterday",
-			expectedErr:     "legacy service token not before",
-		},
 	}
 	for _, p := range patterns {
 		t.Run(p.desc, func(t *testing.T) {
 			t.Parallel()
-			opts, err := ServiceTokenVerifierOptions(p.publicKeyPath, p.notBefore, p.legacyNotBefore)
+			opts, err := ServiceTokenVerifierOptions(p.publicKeyPath, p.notBefore)
 			if p.expectedErr != "" {
 				require.Error(t, err)
 				assert.Contains(t, err.Error(), p.expectedErr)

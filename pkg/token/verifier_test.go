@@ -443,12 +443,6 @@ func TestVerifierAcceptsOnlyMatchingTokenUse(t *testing.T) {
 	assert.Equal(t, "token-1", service.ID)
 	assert.Equal(t, email, service.Email)
 
-	// A service token issued before the kind existed is still an access token.
-	legacyServiceParsed, err := verifier.VerifyAccessToken(legacyService)
-	require.NoError(t, err)
-	assert.True(t, legacyServiceParsed.IsSystemAdmin)
-	assert.True(t, legacyServiceParsed.IsServiceToken)
-
 	verifyAccess := func(raw string) error {
 		_, err := verifier.VerifyAccessToken(raw)
 		return err
@@ -531,6 +525,12 @@ func TestVerifierAcceptsOnlyMatchingTokenUse(t *testing.T) {
 			raw:           accessRaw,
 			verify:        verifyService,
 			wantSubstring: "token_use",
+		},
+		{
+			name:          "legacy service token is rejected as an access token",
+			raw:           legacyService,
+			verify:        verifyAccess,
+			wantSubstring: "legacy service token is no longer accepted",
 		},
 		{
 			name:          "legacy service token is rejected as a service token",
