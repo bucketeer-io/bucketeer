@@ -91,6 +91,7 @@ func (w *featureStaleWatcher) Run(ctx context.Context) (lastErr error) {
 		ne, err := w.createNotificationEvent(env, staleFeatures)
 		if err != nil {
 			lastErr = err
+			continue
 		}
 		if err := w.sender.Send(ctx, ne); err != nil {
 			lastErr = err
