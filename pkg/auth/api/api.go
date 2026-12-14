@@ -577,17 +577,20 @@ func (s *authService) updateUserInfoForOrganizations(
 				Language:       wrapperspb.String("en"), // Default language
 			}
 
-			if len(avatarBytes) > domain.MaxAvatarImageBytes {
-				s.logger.Warn("Avatar image is too large. Skipping it",
-					zap.String("email", userInfo.Email),
-					zap.Int("avatarBytes", len(avatarBytes)),
-				)
-				avatarBytes = nil
-			}
 			if len(avatarBytes) > 0 {
-				updateReq.Avatar = &acproto.UpdateAccountV2Request_AccountV2Avatar{
-					AvatarImage:    avatarBytes,
-					AvatarFileType: "image/png",
+				avatar, fileType, err := domain.DownscaleAvatar(avatarBytes)
+				if err != nil {
+					s.logger.Error(
+						"Failed to downscale avatar image",
+						zap.Error(err),
+						zap.String("avatarUrl", userInfo.Avatar),
+						zap.Int("avatarBytes", len(avatarBytes)),
+					)
+				} else {
+					updateReq.Avatar = &acproto.UpdateAccountV2Request_AccountV2Avatar{
+						AvatarImage:    avatar,
+						AvatarFileType: fileType,
+					}
 				}
 			}
 
@@ -603,6 +606,9 @@ func (s *authService) updateUserInfoForOrganizations(
 		}
 	}
 }
+
+// maxAvatarDownloadBytes caps the profile picture read before it is downscaled.
+const maxAvatarDownloadBytes = 5 * 1024 * 1024
 
 func (s *authService) downloadAvatar(ctx context.Context, url string) ([]byte, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
@@ -624,10 +630,13 @@ func (s *authService) downloadAvatar(ctx context.Context, url string) ([]byte, e
 		return nil, fmt.Errorf("failed to download avatar: status code %d", resp.StatusCode)
 	}
 
-	// Read one byte past the limit so the caller can tell an oversized avatar apart.
+	// Read one byte past the limit to tell an oversized image apart.
 	var buf bytes.Buffer
-	if _, err := io.Copy(&buf, io.LimitReader(resp.Body, domain.MaxAvatarImageBytes+1)); err != nil {
+	if _, err := io.Copy(&buf, io.LimitReader(resp.Body, maxAvatarDownloadBytes+1)); err != nil {
 		return nil, err
+	}
+	if buf.Len() > maxAvatarDownloadBytes {
+		return nil, fmt.Errorf("failed to download avatar: larger than %d bytes", maxAvatarDownloadBytes)
 	}
 
 	return buf.Bytes(), nil
