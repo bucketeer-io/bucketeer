@@ -200,13 +200,18 @@ jobs:
           # vulnerabilities; the gate below judges the result.
           (cd "$MODULE" && govulncheck -format sarif ./...) > "$RUNNER_TEMP/govulncheck.sarif"
 
-          # govulncheck reports paths relative to the module. Make them
-          # relative to the repository so alerts point at the right file.
+          # Two corrections before the upload:
+          # - govulncheck can list the same call stack twice for one finding.
+          #   SARIF requires the stacks of a result to be unique, and code
+          #   scanning rejects the whole file otherwise.
+          # - govulncheck reports paths relative to the module. Make them
+          #   relative to the repository so alerts point at the right file.
           jq --arg dir "$MODULE" '
-            if $dir == "." then . else
-              walk(if type == "object" and .uriBaseId? == "%SRCROOT%" and (.uri | type) == "string"
-                   then .uri = "\($dir)/\(.uri)" else . end)
-            end' "$RUNNER_TEMP/govulncheck.sarif" > govulncheck.sarif
+            (.runs[].results[]? | select(has("stacks")) | .stacks) |= unique
+            | if $dir == "." then . else
+                walk(if type == "object" and .uriBaseId? == "%SRCROOT%" and (.uri | type) == "string"
+                     then .uri = "\($dir)/\(.uri)" else . end)
+              end' "$RUNNER_TEMP/govulncheck.sarif" > govulncheck.sarif
       - name: Upload results to the Security tab
         if: ${{ !cancelled() && hashFiles('govulncheck.sarif') != '' }}
         uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
@@ -218,7 +223,11 @@ jobs:
       # "error"). govulncheck has no ignore file of its own, so the accepted
       # exceptions are taken from .trivyignore: a finding is skipped when its
       # GO ID or one of its CVE/GHSA aliases is listed there.
+      #
+      # This runs even when the upload above fails, so a broken upload cannot
+      # hide the result.
       - name: Fail on reachable vulnerabilities
+        if: ${{ !cancelled() && hashFiles('govulncheck.sarif') != '' }}
         run: |
           ignored=$(grep -Eo '^[A-Z]+-[A-Za-z0-9-]+' .trivyignore | jq -R . | jq -sc .)
           count=$(jq --argjson ignored "$ignored" '
