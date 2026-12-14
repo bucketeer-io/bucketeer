@@ -54,12 +54,13 @@ func DownscaleAvatar(data []byte) ([]byte, string, error) {
 	if cfg.Width <= 0 || cfg.Height <= 0 || cfg.Width*cfg.Height > maxAvatarSourcePixels {
 		return nil, "", ErrAvatarImageInvalid
 	}
-	if cfg.Width <= maxAvatarDimension && cfg.Height <= maxAvatarDimension && len(data) <= MaxAvatarImageBytes {
-		return data, "image/" + format, nil
-	}
+	// The header alone does not prove the pixel data is complete, so decode before keeping the original.
 	src, _, err := image.Decode(bytes.NewReader(data))
 	if err != nil {
 		return nil, "", ErrAvatarImageInvalid
+	}
+	if cfg.Width <= maxAvatarDimension && cfg.Height <= maxAvatarDimension && len(data) <= MaxAvatarImageBytes {
+		return data, "image/" + format, nil
 	}
 	width, height := fitAvatarWithin(src.Bounds().Dx(), src.Bounds().Dy(), maxAvatarDimension)
 	dst := image.NewRGBA(image.Rect(0, 0, width, height))

@@ -81,6 +81,17 @@ func TestDownscaleAvatar(t *testing.T) {
 		assert.ErrorIs(t, err, ErrAvatarImageInvalid)
 	})
 
+	t.Run("refuses a small image whose pixel data is truncated", func(t *testing.T) {
+		t.Parallel()
+		data := encodePNG(t, image.NewRGBA(image.Rect(0, 0, 96, 96)))
+		// The PNG signature and IHDR chunk only: a valid 96x96 header with no image data.
+		truncated := data[:33]
+		_, err := png.DecodeConfig(bytes.NewReader(truncated))
+		require.NoError(t, err, "the header alone must still look valid")
+		_, _, err = DownscaleAvatar(truncated)
+		assert.ErrorIs(t, err, ErrAvatarImageInvalid)
+	})
+
 	t.Run("refuses an image too large to decode safely", func(t *testing.T) {
 		t.Parallel()
 		// A GIF header declaring a 65535x65535 image, with no pixel data.
