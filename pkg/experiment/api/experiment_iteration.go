@@ -27,6 +27,7 @@ import (
 	proto "github.com/bucketeer-io/bucketeer/v2/proto/experiment"
 )
 
+// Iterations are not served until the backend for them ships.
 var statusIterationUnimplemented = status.Error(codes.Unimplemented, "experiment: iterations are not available yet")
 
 func (s *experimentService) StartExperimentIteration(
