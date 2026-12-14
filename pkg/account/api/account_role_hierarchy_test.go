@@ -150,18 +150,6 @@ func TestCreateAccountV2OrganizationRoleHierarchy(t *testing.T) {
 		wantErr          error
 	}{
 		{
-			name:        "admin cannot create an owner",
-			editorEmail: hierarchyAdminEmail,
-			role:        accountproto.AccountV2_Role_Organization_OWNER,
-			wantErr:     statusPermissionDenied.Err(),
-		},
-		{
-			name:             "API key of an owner cannot create an owner",
-			apiKeyMaintainer: hierarchyOwnerEmail,
-			role:             accountproto.AccountV2_Role_Organization_OWNER,
-			wantErr:          statusPermissionDenied.Err(),
-		},
-		{
 			name:             "API key of an owner can create an admin",
 			apiKeyMaintainer: hierarchyOwnerEmail,
 			role:             accountproto.AccountV2_Role_Organization_ADMIN,
@@ -330,40 +318,6 @@ func TestUpdateAccountV2OrganizationRoleHierarchy(t *testing.T) {
 				},
 			},
 			wantRole: accountproto.AccountV2_Role_Organization_OWNER,
-		},
-		{
-			name:        "admin cannot update an owner",
-			editorEmail: hierarchyAdminEmail,
-			req: &accountproto.UpdateAccountV2Request{
-				OrganizationId: hierarchyOrgID,
-				Email:          hierarchyOwnerEmail,
-				FirstName:      wrapperspb.String("Updated"),
-			},
-			wantErr: statusPermissionDenied.Err(),
-		},
-		{
-			name:        "admin cannot promote a member to owner",
-			editorEmail: hierarchyAdminEmail,
-			req: &accountproto.UpdateAccountV2Request{
-				OrganizationId: hierarchyOrgID,
-				Email:          hierarchyMemberEmail,
-				OrganizationRole: &accountproto.UpdateAccountV2Request_OrganizationRoleValue{
-					Role: accountproto.AccountV2_Role_Organization_OWNER,
-				},
-			},
-			wantErr: statusPermissionDenied.Err(),
-		},
-		{
-			name:        "admin cannot promote themselves to owner",
-			editorEmail: hierarchyAdminEmail,
-			req: &accountproto.UpdateAccountV2Request{
-				OrganizationId: hierarchyOrgID,
-				Email:          hierarchyAdminEmail,
-				OrganizationRole: &accountproto.UpdateAccountV2Request_OrganizationRoleValue{
-					Role: accountproto.AccountV2_Role_Organization_OWNER,
-				},
-			},
-			wantErr: statusPermissionDenied.Err(),
 		},
 		{
 			name:        "owner cannot disable the organization owner",
@@ -539,12 +493,6 @@ func TestDisableAccountV2OrganizationRoleHierarchy(t *testing.T) {
 			wantErr:     statusPermissionDenied.Err(),
 		},
 		{
-			name:        "admin cannot disable an owner",
-			editorEmail: hierarchyAdminEmail,
-			targetEmail: hierarchyCoOwnerEmail,
-			wantErr:     statusPermissionDenied.Err(),
-		},
-		{
 			name:        "owner cannot disable the organization owner",
 			editorEmail: hierarchyCoOwnerEmail,
 			targetEmail: hierarchyOwnerEmail,
@@ -664,12 +612,6 @@ func TestDeleteAccountV2OrganizationRoleHierarchy(t *testing.T) {
 			wantErr:     statusPermissionDenied.Err(),
 		},
 		{
-			name:        "admin cannot delete an owner",
-			editorEmail: hierarchyAdminEmail,
-			targetEmail: hierarchyCoOwnerEmail,
-			wantErr:     statusPermissionDenied.Err(),
-		},
-		{
 			name:        "owner cannot delete the organization owner",
 			editorEmail: hierarchyCoOwnerEmail,
 			targetEmail: hierarchyOwnerEmail,
@@ -766,83 +708,6 @@ func TestDeleteAccountV2OrganizationRoleHierarchy(t *testing.T) {
 			require.NoError(t, err)
 			require.NotNil(t, deleted)
 			assert.True(t, strings.EqualFold(tc.targetEmail, deleted.Email))
-		})
-	}
-}
-
-func TestCanManageOrganizationRole(t *testing.T) {
-	t.Parallel()
-
-	cases := []struct {
-		name   string
-		editor *eventproto.Editor
-		role   accountproto.AccountV2_Role_Organization
-		want   bool
-	}{
-		{
-			name:   "admin manages member",
-			editor: &eventproto.Editor{OrganizationRole: accountproto.AccountV2_Role_Organization_ADMIN},
-			role:   accountproto.AccountV2_Role_Organization_MEMBER,
-			want:   true,
-		},
-		{
-			name:   "admin manages admin",
-			editor: &eventproto.Editor{OrganizationRole: accountproto.AccountV2_Role_Organization_ADMIN},
-			role:   accountproto.AccountV2_Role_Organization_ADMIN,
-			want:   true,
-		},
-		{
-			name:   "admin does not manage owner",
-			editor: &eventproto.Editor{OrganizationRole: accountproto.AccountV2_Role_Organization_ADMIN},
-			role:   accountproto.AccountV2_Role_Organization_OWNER,
-			want:   false,
-		},
-		{
-			name:   "owner manages owner",
-			editor: &eventproto.Editor{OrganizationRole: accountproto.AccountV2_Role_Organization_OWNER},
-			role:   accountproto.AccountV2_Role_Organization_OWNER,
-			want:   true,
-		},
-		{
-			name:   "system admin without an organization role manages owner",
-			editor: &eventproto.Editor{IsAdmin: true},
-			role:   accountproto.AccountV2_Role_Organization_OWNER,
-			want:   true,
-		},
-		{
-			name: "public API key of an owner manages admin",
-			editor: &eventproto.Editor{
-				OrganizationRole: accountproto.AccountV2_Role_Organization_OWNER,
-				PublicApiEditor:  &eventproto.Editor_PublicAPIEditor{Token: "0123....cdef"},
-			},
-			role: accountproto.AccountV2_Role_Organization_ADMIN,
-			want: true,
-		},
-		{
-			name: "public API key of an owner does not manage owner",
-			editor: &eventproto.Editor{
-				OrganizationRole: accountproto.AccountV2_Role_Organization_OWNER,
-				PublicApiEditor:  &eventproto.Editor_PublicAPIEditor{Token: "0123....cdef"},
-			},
-			role: accountproto.AccountV2_Role_Organization_OWNER,
-			want: false,
-		},
-		{
-			name: "public API key of a system admin does not manage owner",
-			editor: &eventproto.Editor{
-				IsAdmin:         true,
-				PublicApiEditor: &eventproto.Editor_PublicAPIEditor{Token: "0123....cdef"},
-			},
-			role: accountproto.AccountV2_Role_Organization_OWNER,
-			want: false,
-		},
-	}
-
-	for _, tc := range cases {
-		tc := tc
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			assert.Equal(t, tc.want, canManageOrganizationRole(tc.editor, tc.role))
 		})
 	}
 }

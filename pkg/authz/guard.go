@@ -16,9 +16,14 @@ package authz
 
 import (
 	"context"
+	"fmt"
 
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/reflect/protoreflect"
+
+	accountproto "github.com/bucketeer-io/bucketeer/v2/proto/account"
 )
 
 // Target returns the account of email in the organization of the request's
@@ -46,4 +51,101 @@ func (c *accountCache) target(ctx context.Context, email string, scope ScopeID) 
 		return nil, nil
 	}
 	return &Account{AccountV2: account}, nil
+}
+
+type targetRoleGuard struct {
+	field string
+}
+
+// TargetRoleNotAboveCaller rejects a request that acts on an account whose
+// organization role is above the caller's own. The account is the one named
+// by the email field of the request, in the organization of the request's
+// scope; a request naming no account passes, and the handler answers NotFound.
+func TargetRoleNotAboveCaller(field string) Guard {
+	return targetRoleGuard{field: field}
+}
+
+func (g targetRoleGuard) Check(ctx context.Context, access *Access) error {
+	values, repeated, err := stringField(access.Request, g.field)
+	if err != nil {
+		return err
+	}
+	if repeated {
+		return fmt.Errorf("%w: %s is repeated", ErrRule, g.field)
+	}
+	target, err := access.Target(ctx, values[0])
+	if err != nil || target == nil {
+		return err
+	}
+	return access.manages(ctx, target.OrganizationRole)
+}
+
+type grantedRoleGuard struct {
+	field string
+}
+
+// GrantedRoleNotAboveCaller rejects a request that assigns an organization
+// role above the caller's own. The field is the role, or a message that
+// wraps it in a role field; a request that leaves it unset passes.
+func GrantedRoleNotAboveCaller(field string) Guard {
+	return grantedRoleGuard{field: field}
+}
+
+func (g grantedRoleGuard) Check(ctx context.Context, access *Access) error {
+	role, set, err := organizationRoleField(access.Request, g.field)
+	if err != nil || !set {
+		return err
+	}
+	return access.manages(ctx, role)
+}
+
+// manages rejects a role the caller may not assign or act on. Organization
+// roles are ordered MEMBER < ADMIN < OWNER and a caller manages the roles up
+// to its own; a system admin manages every role. A public API key acts as its
+// maintainer but never touches OWNER, whatever the maintainer's role.
+func (a *Access) manages(ctx context.Context, role accountproto.AccountV2_Role_Organization) error {
+	if a.Caller.PublicAPI != nil && role == accountproto.AccountV2_Role_Organization_OWNER {
+		return ErrPermissionDenied
+	}
+	if a.HasSystemAdminAccess {
+		return nil
+	}
+	if len(a.Scopes) == 0 {
+		return ErrMissingScope
+	}
+	caller, err := a.Account(ctx, a.Scopes[0])
+	if err != nil {
+		return err
+	}
+	if role > caller.OrganizationRole {
+		return ErrPermissionDenied
+	}
+	return nil
+}
+
+var organizationRoleName = accountproto.AccountV2_Role_Organization(0).Descriptor().FullName()
+
+// organizationRoleField reads the organization role of a request field: an
+// enum, or a message whose role field is the enum. set is false when a
+// message field is absent.
+func organizationRoleField(
+	req proto.Message,
+	name string,
+) (role accountproto.AccountV2_Role_Organization, set bool, err error) {
+	m := req.ProtoReflect()
+	wrapper := m.Descriptor().Fields().ByName(protoreflect.Name(name))
+	fd := wrapper
+	if fd != nil && fd.Kind() == protoreflect.MessageKind && !fd.IsList() {
+		fd = fd.Message().Fields().ByName("role")
+	}
+	if fd == nil || fd.Kind() != protoreflect.EnumKind || fd.IsList() || fd.Enum().FullName() != organizationRoleName {
+		return 0, false, fmt.Errorf("%w: %s has no organization role field %q", ErrRule, m.Descriptor().FullName(), name)
+	}
+	if fd != wrapper {
+		if !m.Has(wrapper) {
+			return 0, false, nil
+		}
+		m = m.Get(wrapper).Message()
+	}
+	return accountproto.AccountV2_Role_Organization(m.Get(fd).Enum()), true, nil
 }
