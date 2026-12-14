@@ -202,14 +202,15 @@ func TestEvictAllSegmentUsers(t *testing.T) {
 		sc := NewSegmentUsersCache(backing, 0)
 		assert.Equal(t, cache.ErrNotFound, sc.EvictAll(environmentId))
 	})
-	t.Run("delete failure is returned", func(t *testing.T) {
+	t.Run("delete failure is returned after the other keys are removed", func(t *testing.T) {
 		t.Parallel()
 		ctrl := gomock.NewController(t)
 		backing := cachemock.NewMockMultiGetDeleteCountCache(ctrl)
 		backing.EXPECT().ScanKeys(pattern, segmentUsersMaxSize).Return(keys, nil)
 		backing.EXPECT().Delete(keys[0]).Return(deleteErr)
+		backing.EXPECT().Delete(keys[1]).Return(nil)
 		sc := NewSegmentUsersCache(backing, 0)
-		assert.Equal(t, deleteErr, sc.EvictAll(environmentId))
+		assert.ErrorIs(t, sc.EvictAll(environmentId), deleteErr)
 	})
 	t.Run("backend without key scan is refused", func(t *testing.T) {
 		t.Parallel()

@@ -131,12 +131,13 @@ func (c *segmentUsersCache) EvictAll(environmentId string) error {
 	if err != nil {
 		return err
 	}
+	var errs []error
 	for _, key := range keys {
 		if err := evictKey(c.cache, key); err != nil {
-			return err
+			errs = append(errs, err)
 		}
 	}
-	return nil
+	return errors.Join(errs...)
 }
 
 func (c *segmentUsersCache) key(segmentID, environmentId string) string {

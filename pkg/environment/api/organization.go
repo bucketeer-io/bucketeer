@@ -1234,7 +1234,7 @@ func (s *EnvironmentService) DeleteOrganizationData(
 		})
 		if err != nil {
 			s.logger.Error("Could not list environments", zap.Error(err))
-			return nil, err
+			return nil, api.NewGRPCStatus(err).Err()
 		}
 		for _, environment := range environments {
 			environmentIDs = append(environmentIDs, environment.Id)
@@ -1338,7 +1338,7 @@ func (s *EnvironmentService) DeleteOrganizationData(
 		if errors.Is(err, v2es.ErrOrganizationNotFound) {
 			return nil, statusOrganizationNotFound.Err()
 		}
-		return nil, err
+		return nil, api.NewGRPCStatus(err).Err()
 	}
 	if !req.DryRun {
 		s.evictSDKCaches(cacheEntries)
@@ -1351,8 +1351,7 @@ func (s *EnvironmentService) DeleteOrganizationData(
 				eventproto.Event_ORGANIZATION_DELETED,
 				&eventproto.OrganizationDeletedEvent{
 					Summary: summary,
-					DryRun:  req.DryRun,
-					Forced:  req.Force,
+					Force:   req.Force,
 				},
 				summary.OrganizationId,
 				summary,

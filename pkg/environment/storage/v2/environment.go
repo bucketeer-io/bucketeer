@@ -69,7 +69,6 @@ var TargetTablesInEnvironment = map[string]bool{
 	"feature":                true,
 	"api_key":                true,
 	"audit_log":              true,
-	"account_v2":             true,
 	"feature_last_used_info": true,
 }
 

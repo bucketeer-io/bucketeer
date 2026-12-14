@@ -551,7 +551,7 @@ func (s *EnvironmentService) DeleteEnvironmentData(
 		if errors.Is(err, v2es.ErrEnvironmentNotFound) {
 			return nil, statusEnvironmentNotFound.Err()
 		}
-		return nil, err
+		return nil, api.NewGRPCStatus(err).Err()
 	}
 	if !req.DryRun {
 		s.evictSDKCaches(cacheEntries)
@@ -563,7 +563,6 @@ func (s *EnvironmentService) DeleteEnvironmentData(
 				eventproto.Event_ENVIRONMENT_V2_DELETED,
 				&eventproto.EnvironmentV2DeletedEvent{
 					Summary: summary,
-					DryRun:  req.DryRun,
 					Force:   req.Force,
 				},
 				organizationIDs[summary.EnvironmentId],

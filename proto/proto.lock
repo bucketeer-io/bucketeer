@@ -22301,11 +22301,6 @@
               },
               {
                 "id": 2,
-                "name": "dry_run",
-                "type": "bool"
-              },
-              {
-                "id": 3,
                 "name": "force",
                 "type": "bool"
               }
@@ -23210,12 +23205,7 @@
               },
               {
                 "id": 2,
-                "name": "dry_run",
-                "type": "bool"
-              },
-              {
-                "id": 3,
-                "name": "forced",
+                "name": "force",
                 "type": "bool"
               }
             ]

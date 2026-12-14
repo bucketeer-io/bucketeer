@@ -953,8 +953,7 @@ message EnvironmentV2UpdatedEvent {
 
 message EnvironmentV2DeletedEvent {
   bucketeer.environment.EnvironmentDeletionSummary summary = 1;
-  bool dry_run = 2;
-  bool force = 3;
+  bool force = 2;
 }
 
 message AutoOpsRuleCreatedEvent {
@@ -1250,8 +1249,7 @@ message OrganizationTrialConvertedEvent {
 
 message OrganizationDeletedEvent {
   bucketeer.environment.OrganizationDeletionSummary summary = 1;
-  bool dry_run = 2;
-  bool forced = 3;
+  bool force = 2;
 }
 
 message FlagTriggerCreatedEvent {
