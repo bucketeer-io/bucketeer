@@ -13,11 +13,11 @@ name: security-scan
 # a public repository can be read by anyone.
 on:
   schedule:
-    - cron: "17 18 * * *" # 03:17 JST, every day
+    - cron: "0 1 * * *" # 10:00 JST, every day
   push:
     branches:
       - main
-    # The nightly run covers everything else, so a push only triggers a scan
+    # The daily run covers everything else, so a push only triggers a scan
     # when it can change the result for a reason other than a new advisory.
     paths:
       - "**/go.mod"
