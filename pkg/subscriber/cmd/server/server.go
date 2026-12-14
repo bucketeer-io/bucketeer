@@ -433,7 +433,10 @@ func (s *server) Run(ctx context.Context, metrics metrics.Metrics, logger *zap.L
 	}
 	pushStorage = pushstorage.NewEncryptedPushStorage(pushStorage, fieldEncryptor)
 
-	creds, err := client.NewPerRPCCredentials(*s.serviceTokenPath)
+	creds, err := client.NewPerRPCCredentials(*s.serviceTokenPath,
+		client.WithLogger(logger),
+		client.WithMetrics(registerer),
+	)
 	if err != nil {
 		return err
 	}
