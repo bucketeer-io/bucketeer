@@ -7,6 +7,26 @@ export const createImage = (url: string): Promise<HTMLImageElement> =>
     image.src = url;
   });
 
+// Avatars are shown at 128px or smaller, so 256px keeps them sharp on high-DPI screens.
+export const MAX_OUTPUT_SIZE = 256;
+export const JPEG_QUALITY = 0.9;
+
+/**
+ * Returns the size that fits width x height within maxSize, keeping the aspect ratio.
+ * Images already within maxSize are not enlarged.
+ */
+export function fitWithin(
+  width: number,
+  height: number,
+  maxSize: number
+): { width: number; height: number } {
+  const scale = Math.min(1, maxSize / Math.max(width, height));
+  return {
+    width: Math.max(1, Math.round(width * scale)),
+    height: Math.max(1, Math.round(height * scale))
+  };
+}
+
 export function getRadianAngle(degreeValue: number): number {
   return (degreeValue * Math.PI) / 180;
 }
@@ -87,6 +107,20 @@ export async function getCroppedImg(
   // paste generated rotated image at the top left corner
   ctx.putImageData(data, 0, 0);
 
+  const output = fitWithin(canvas.width, canvas.height, MAX_OUTPUT_SIZE);
+  if (output.width === canvas.width && output.height === canvas.height) {
+    return canvas.toDataURL('image/jpeg', JPEG_QUALITY);
+  }
+  const scaled = document.createElement('canvas');
+  scaled.width = output.width;
+  scaled.height = output.height;
+  const scaledCtx = scaled.getContext('2d');
+  if (!scaledCtx) {
+    return null;
+  }
+  scaledCtx.imageSmoothingQuality = 'high';
+  scaledCtx.drawImage(canvas, 0, 0, output.width, output.height);
+
   // As Base64 string
-  return canvas.toDataURL('image/jpeg');
+  return scaled.toDataURL('image/jpeg', JPEG_QUALITY);
 }

@@ -20,6 +20,7 @@ import (
 	"strings"
 
 	"github.com/bucketeer-io/bucketeer/v2/pkg/account/command"
+	"github.com/bucketeer-io/bucketeer/v2/pkg/account/domain"
 	accountproto "github.com/bucketeer-io/bucketeer/v2/proto/account"
 )
 
@@ -123,6 +124,9 @@ func validateUpdateAccountV2Request(
 		if req.Language.Value == "" {
 			return statusLanguageIsEmpty.Err()
 		}
+	}
+	if req.Avatar != nil && len(req.Avatar.AvatarImage) > domain.MaxAvatarImageBytes {
+		return statusAvatarImageTooLarge.Err()
 	}
 	if req.OrganizationRole != nil && req.OrganizationRole.Role == accountproto.AccountV2_Role_Organization_UNASSIGNED {
 		return statusInvalidOrganizationRole.Err()

@@ -24,6 +24,7 @@
         "DestinationEnvironment": "Destination environment",
         "Member": "Member",
         "MemberAvatarImageURL": "Member avatar image URL",
+        "MemberAvatarImageBytes": "Member avatar image size in bytes",
         "MemberDefaultSearchFilter": "Member default search filter",
         "MemberEnvironmentRoles": "Member environment roles",
         "MemberFirstName": "Member first name",
