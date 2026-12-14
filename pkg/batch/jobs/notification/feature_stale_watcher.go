@@ -90,6 +90,10 @@ func (w *featureStaleWatcher) Run(ctx context.Context) (lastErr error) {
 		}
 		ne, err := w.createNotificationEvent(env, staleFeatures)
 		if err != nil {
+			w.logger.Error("Failed to create notification event",
+				zap.Error(err),
+				zap.String("environmentId", env.Id),
+			)
 			lastErr = err
 			continue
 		}
