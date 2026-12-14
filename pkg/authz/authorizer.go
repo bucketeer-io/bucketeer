@@ -143,6 +143,7 @@ func (a *Authorizer) Authorize(
 		Caller:               caller,
 		HasSystemAdminAccess: hasFullAccess,
 		accounts:             &accountCache{accountLoader: a.accounts},
+		lookups:              a.lookups,
 	}
 	var admin *Account
 	if !hasFullAccess && caller.PublicAPI == nil {

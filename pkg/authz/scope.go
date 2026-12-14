@@ -60,6 +60,8 @@ func (s ScopeID) String() string {
 type Lookups interface {
 	// OrganizationOfProject returns the owner organization of the project, or a NotFound status.
 	OrganizationOfProject(ctx context.Context, projectID string) (string, error)
+	// EnvironmentsOfOrganization returns the IDs of the organization's environments, archived ones included.
+	EnvironmentsOfOrganization(ctx context.Context, organizationID string) ([]string, error)
 }
 
 // Scope resolves the scope IDs of a request. It returns ErrMissingScope when

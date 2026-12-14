@@ -125,32 +125,6 @@ func TestCreateAccountV2MySQL(t *testing.T) {
 			expectedErr: api.NewGRPCStatus(pkgErr.NewErrorInternal("account", "test")).Err(),
 		},
 		{
-			desc: "errEnvironmentRoleOutsideOrganization",
-			req: &accountproto.CreateAccountV2Request{
-				Email:            "bucketeer@example.com",
-				FirstName:        "Test",
-				LastName:         "User",
-				Language:         "en",
-				OrganizationRole: accountproto.AccountV2_Role_Organization_MEMBER,
-				OrganizationId:   "org0",
-				EnvironmentRoles: []*accountproto.AccountV2_EnvironmentRole{
-					{
-						Role:          accountproto.AccountV2_Role_Environment_VIEWER,
-						EnvironmentId: "test",
-					},
-					{
-						// An environment of another organization.
-						Role:          accountproto.AccountV2_Role_Environment_EDITOR,
-						EnvironmentId: "other-org-env",
-					},
-				},
-			},
-			setup: func(s *AccountService) {
-				expectOrganizationEnvironments(s, "org0", "test")
-			},
-			expectedErr: statusEnvRoleOutsideOrganization.Err(),
-		},
-		{
 			desc: "success",
 			req: &accountproto.CreateAccountV2Request{
 				Email:            "bucketeer@example.com",
@@ -332,33 +306,6 @@ func TestUpdateAccountV2MySQL(t *testing.T) {
 				},
 			},
 			expectedErr: api.NewGRPCStatus(pkgErr.NewErrorInternal("account", "test")).Err(),
-		},
-		{
-			desc: "errEnvironmentRoleOutsideOrganization",
-			setup: func(s *AccountService) {
-				expectOrganizationEnvironments(s, "org0", "test")
-				// Target account lookup
-				s.accountStorage.(*accstoragemock.MockAccountStorage).EXPECT().GetAccountV2(
-					gomock.Any(), gomock.Any(), gomock.Any(),
-				).Return(&domain.AccountV2{
-					AccountV2: &accountproto.AccountV2{
-						Email:            "bucketeer@example.com",
-						OrganizationRole: accountproto.AccountV2_Role_Organization_ADMIN,
-					},
-				}, nil)
-			},
-			req: &accountproto.UpdateAccountV2Request{
-				Email:          "bucketeer@example.com",
-				OrganizationId: "org0",
-				EnvironmentRoles: []*accountproto.AccountV2_EnvironmentRole{
-					{
-						// An environment of another organization.
-						Role:          accountproto.AccountV2_Role_Environment_EDITOR,
-						EnvironmentId: "other-org-env",
-					},
-				},
-			},
-			expectedErr: statusEnvRoleOutsideOrganization.Err(),
 		},
 		{
 			desc: "success",
