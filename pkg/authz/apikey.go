@@ -36,15 +36,15 @@ const (
 func (r KeyRole) String() string {
 	switch r {
 	case SDKClientKey:
-		return "SDK_CLIENT"
+		return accountproto.APIKey_SDK_CLIENT.String()
 	case SDKServerKey:
-		return "SDK_SERVER"
+		return accountproto.APIKey_SDK_SERVER.String()
 	case ReadOnlyKey:
-		return "PUBLIC_API_READ_ONLY"
+		return accountproto.APIKey_PUBLIC_API_READ_ONLY.String()
 	case WriteKey:
-		return "PUBLIC_API_WRITE"
+		return accountproto.APIKey_PUBLIC_API_WRITE.String()
 	case AdminKey:
-		return "PUBLIC_API_ADMIN"
+		return accountproto.APIKey_PUBLIC_API_ADMIN.String()
 	default:
 		return fmt.Sprintf("KeyRole(%d)", int(r))
 	}
