@@ -198,10 +198,10 @@ func createLifecycleEnvironment(t *testing.T) string {
 	if err != nil {
 		t.Fatal("Failed to get the shared environment:", err)
 	}
-	name := lifecycleEnvironmentName(t)
+	name, suffix := lifecycleEnvironmentName(t)
 	created, err := c.CreateEnvironmentV2(ctx, &environmentproto.CreateEnvironmentV2Request{
 		Name:        name,
-		UrlCode:     name,
+		UrlCode:     e2eNamePrefix + "-lifecycle-" + suffix,
 		Description: "Environment of the environment e2e tests",
 		ProjectId:   shared.Environment.ProjectId,
 	})
@@ -214,14 +214,15 @@ func createLifecycleEnvironment(t *testing.T) string {
 }
 
 // lifecycleEnvironmentName builds a name of at most maxEnvironmentNameLength
-// bytes: the e2e prefix, the test ID, the kind and a suffix unique to this run.
-func lifecycleEnvironmentName(t *testing.T) string {
+// bytes: the e2e prefix, the test ID, the kind and a suffix unique to this
+// run. The suffix alone is safe for a URL code, the test ID may not be.
+func lifecycleEnvironmentName(t *testing.T) (name, suffix string) {
 	t.Helper()
 	base := e2eNamePrefix + "-" + lifecycleEnvironmentKind
 	if *testID != "" {
 		base = e2eNamePrefix + "-" + *testID + "-" + lifecycleEnvironmentKind
 	}
-	suffix := strconv.FormatInt(time.Now().UnixNano(), 36)
+	suffix = strconv.FormatInt(time.Now().UnixNano(), 36)
 	if room := maxEnvironmentNameLength - len(base); room < len(suffix) {
 		if room < minEnvironmentSuffixLength {
 			t.Fatalf("test ID %q is too long: the environment name %q leaves %d bytes for a suffix, need %d",
@@ -229,7 +230,7 @@ func lifecycleEnvironmentName(t *testing.T) string {
 		}
 		suffix = suffix[len(suffix)-room:]
 	}
-	return base + suffix
+	return base + suffix, suffix
 }
 
 func archiveEnvironmentIfActive(t *testing.T, id string) {
