@@ -272,8 +272,8 @@ func (b bump) body() string {
 		marker = markerPatch
 		follow = "This is a patch, so it is set to auto-merge when CI passes."
 	}
-	return fmt.Sprintf("%s\n\n## Summary\n\nThe daily security scan found %s in `%s` %s, fixed in %s. %s\n\n## Test plan\n\n- [ ] CI passes\n",
-		marker, strings.Join(b.vulnIDs, ", "), b.name, b.current, b.target, follow)
+	return fmt.Sprintf("%s\nAdvisories: %d\n\n## Summary\n\nThe daily security scan found %s in `%s` %s, fixed in %s. %s\n\n## Test plan\n\n- [ ] CI passes\n",
+		marker, len(b.vulnIDs), strings.Join(b.vulnIDs, ", "), b.name, b.current, b.target, follow)
 }
 
 // consolidate picks one target per dependency and directory. Two advisories

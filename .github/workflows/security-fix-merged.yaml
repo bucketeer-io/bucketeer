@@ -1,0 +1,51 @@
+name: security-fix merged
+
+# The daily scan posts findings before this pull request exists, and a patch
+# is merged only after CI. This sends the pull request link once the update
+# is on main. One message per merged pull request.
+on:
+  pull_request:
+    types: [closed]
+
+permissions: {}
+
+jobs:
+  notify-merged-to-slack:
+    if: >-
+      ${{ github.event.pull_request.merged == true &&
+          github.event.pull_request.user.login == 'bucketeer-release-bot[bot]' &&
+          startsWith(github.event.pull_request.body, 'Security-Fix:') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Describe the update
+        id: summary
+        env:
+          BODY: ${{ github.event.pull_request.body }}
+        run: |
+          set -euo pipefail
+          count=$(printf '%s\n' "$BODY" | sed -n 's/^Advisories: \([0-9][0-9]*\)$/\1/p' | head -n 1)
+          case "$count" in
+            ''|*[!0-9]*) count=0 ;;
+          esac
+          if [ "$count" -eq 1 ]; then
+            found="1 issue"
+          else
+            found="${count} issues"
+          fi
+          echo "title=Security scan found ${found} and updated the dependency" >> "$GITHUB_OUTPUT"
+      - name: Slack notification
+        uses: slackapi/slack-github-action@91efab103c0de0a537f72a35f6b8cda0ee76bf0a # v2.1.1
+        with:
+          webhook: ${{ secrets.SLACK_WEBHOOK_URL_DEV_CI }}
+          webhook-type: incoming-webhook
+          payload: |
+            text: ""
+            attachments:
+              - title: "${{ steps.summary.outputs.title }}"
+                title_link: "${{ github.event.pull_request.html_url }}"
+                color: "good"
+                fields:
+                  - title: "Pull request"
+                    value: "${{ github.event.pull_request.html_url }}"

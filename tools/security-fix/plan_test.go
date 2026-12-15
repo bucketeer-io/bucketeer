@@ -64,7 +64,7 @@ func TestGroupBumps(t *testing.T) {
 	if bumps[0].action != "patch" || strings.Join(bumps[0].vulnIDs, ",") != "CVE-1,GO-1" {
 		t.Fatalf("%+v", bumps[0])
 	}
-	if !strings.Contains(bumps[0].body(), markerPatch) {
+	if !strings.Contains(bumps[0].body(), markerPatch) || !strings.Contains(bumps[0].body(), "Advisories: 2") {
 		t.Fatal(bumps[0].body())
 	}
 
