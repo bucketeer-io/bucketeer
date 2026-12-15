@@ -31,3 +31,25 @@ jobs:
         env:
           PR_URL: ${{github.event.pull_request.html_url}}
           GITHUB_TOKEN: ${{secrets.GITHUB_TOKEN}}
+
+  # Pull requests opened by the security-fix workflow. The marker is written
+  # only for a patch; a minor is left for a person to merge.
+  security-fix:
+    runs-on: ubuntu-latest
+    if: "${{ github.actor == 'bucketeer-release-bot[bot]' && contains(github.event.pull_request.body, 'Security-Fix: patch') }}"
+    steps:
+      - name: Wait for other checks to succeed
+        uses: lewagon/wait-on-check-action@369769072fe522a3a8a85c03c96af1e5242a1994 # v1.9.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          running-workflow-name: "security-fix"
+          repo-token: ${{ secrets.GITHUB_TOKEN }}
+          wait-interval: 120
+          allowed-conclusions: success
+      - name: Enable auto-merge
+        run: |
+          gh pr review --approve "$PR_URL"
+          gh pr merge --auto --squash "$PR_URL"
+        env:
+          PR_URL: ${{ github.event.pull_request.html_url }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
