@@ -1,0 +1,513 @@
+package main
+
+import (
+	"bytes"
+	"encoding/json"
+	"flag"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+)
+
+func main() {
+	apply := flag.Bool("apply", false, "open the pull requests")
+	max := flag.Int("max-prs", maxPRs, "maximum pull requests opened in one run")
+	flag.Parse()
+
+	root, err := gitText("", "rev-parse", "--show-toplevel")
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+	root = strings.TrimSpace(root)
+	repo := os.Getenv("GITHUB_REPOSITORY")
+	if repo == "" {
+		repo = "bucketeer-io/bucketeer"
+	}
+	prToken := os.Getenv("GH_TOKEN")
+	alertToken := os.Getenv("ALERT_TOKEN")
+	if alertToken == "" {
+		alertToken = prToken
+	}
+	if *apply && prToken == "" {
+		fmt.Fprintln(os.Stderr, "GH_TOKEN is not set")
+		os.Exit(1)
+	}
+
+	bumps, notes, err := collect(root, repo, alertToken, prToken)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+	for _, note := range notes {
+		fmt.Println(note)
+	}
+	if len(bumps) > *max {
+		for _, item := range bumps[*max:] {
+			fmt.Printf("skip %s %s: the run limit is %d\n", item.name, item.target, *max)
+		}
+		bumps = bumps[:*max]
+	}
+	if len(bumps) == 0 {
+		fmt.Println("nothing to open")
+		return
+	}
+	verb := "would open"
+	if *apply {
+		verb = "open"
+	}
+	for _, item := range bumps {
+		fmt.Printf("%s %s %s\n", verb, item.action, item.title())
+	}
+	if !*apply {
+		return
+	}
+	failures := 0
+	for _, item := range bumps {
+		if err := publish(root, repo, item); err != nil {
+			failures++
+			fmt.Printf("failed %s: %s\n", item.branch(), err)
+			if resetErr := resetWorktree(root); resetErr != nil {
+				fmt.Printf("could not reset the worktree: %s\n", resetErr)
+			}
+		}
+	}
+	if failures > 0 {
+		fmt.Fprintf(os.Stderr, "%d pull request(s) failed\n", failures)
+		os.Exit(1)
+	}
+}
+
+func collect(root, repo, alertToken, prToken string) ([]bump, []string, error) {
+	ignored := map[string]bool{}
+	if text, err := os.ReadFile(filepath.Join(root, ".trivyignore")); err == nil {
+		for _, id := range ignoreID.FindAllString(string(text), -1) {
+			ignored[id] = true
+		}
+	}
+	versions := readGoMods(root)
+	advisories := map[string]osvAdvisory{}
+	var raws []raw
+	var notes []string
+	alerts, err := loadAlerts(repo, alertToken)
+	if err != nil {
+		return nil, nil, err
+	}
+	for _, alert := range alerts {
+		if alert.Rule.Severity != "error" {
+			continue
+		}
+		tool := strings.ToLower(alert.Tool.Name)
+		message := alert.MostRecentInstance.Message.Text
+		path := alert.MostRecentInstance.Location.Path
+		vulnID := alert.Rule.ID
+		var found []raw
+		var note string
+		switch tool {
+		case "trivy":
+			found, note = rawsFromTrivy(message, path, vulnID, versions, root, ignored)
+		case "govulncheck":
+			if !goVulnID.MatchString(vulnID) {
+				label := vulnID
+				if label == "" {
+					label = "govulncheck"
+				}
+				notes = append(notes, "skip "+label+": unexpected advisory id")
+				continue
+			}
+			advisory, ok := advisories[vulnID]
+			if !ok {
+				advisory, err = loadOSV(vulnID)
+				if err != nil {
+					return nil, nil, err
+				}
+				advisories[vulnID] = advisory
+			}
+			found, note = rawsFromGovulncheck(message, vulnID, advisory, versions, ignored)
+		default:
+			continue
+		}
+		raws = append(raws, found...)
+		if note != "" {
+			notes = append(notes, note)
+		}
+	}
+	texts, branches, err := openPRTexts(repo, prToken)
+	if err != nil {
+		return nil, nil, err
+	}
+	bumps, skipped := groupBumps(raws, texts, branches)
+	return bumps, append(notes, skipped...), nil
+}
+
+type codeAlert struct {
+	Rule struct {
+		ID       string `json:"id"`
+		Severity string `json:"severity"`
+	} `json:"rule"`
+	Tool struct {
+		Name string `json:"name"`
+	} `json:"tool"`
+	MostRecentInstance struct {
+		Message struct {
+			Text string `json:"text"`
+		} `json:"message"`
+		Location struct {
+			Path string `json:"path"`
+		} `json:"location"`
+	} `json:"most_recent_instance"`
+}
+
+func loadAlerts(repo, token string) ([]codeAlert, error) {
+	payload, err := ghJSON(token, "api", "--paginate", "--slurp", "repos/"+repo+"/code-scanning/alerts?state=open&ref=refs/heads/main&per_page=100")
+	if err != nil {
+		return nil, err
+	}
+	return flattenAlerts(payload)
+}
+
+func flattenAlerts(payload []byte) ([]codeAlert, error) {
+	payload = bytes.TrimSpace(payload)
+	if bytes.Equal(payload, []byte("[]")) || bytes.Equal(payload, []byte("null")) {
+		return nil, nil
+	}
+	if bytes.HasPrefix(payload, []byte("[[")) {
+		var pages [][]codeAlert
+		if err := json.Unmarshal(payload, &pages); err != nil {
+			return nil, err
+		}
+		var flat []codeAlert
+		for _, page := range pages {
+			flat = append(flat, page...)
+		}
+		return flat, nil
+	}
+	var alerts []codeAlert
+	if err := json.Unmarshal(payload, &alerts); err != nil {
+		return nil, fmt.Errorf("unexpected alert payload: %w", err)
+	}
+	return alerts, nil
+}
+
+func loadOSV(vulnID string) (osvAdvisory, error) {
+	if !goVulnID.MatchString(vulnID) {
+		return osvAdvisory{}, fmt.Errorf("refusing to fetch advisory %s", vulnID)
+	}
+	response, err := http.Get("https://api.osv.dev/v1/vulns/" + vulnID)
+	if err != nil {
+		return osvAdvisory{}, err
+	}
+	defer response.Body.Close()
+	body, err := io.ReadAll(response.Body)
+	if err != nil {
+		return osvAdvisory{}, err
+	}
+	if response.StatusCode != http.StatusOK {
+		return osvAdvisory{}, fmt.Errorf("advisory %s: %s", vulnID, response.Status)
+	}
+	var advisory osvAdvisory
+	if err := json.Unmarshal(body, &advisory); err != nil {
+		return osvAdvisory{}, err
+	}
+	return advisory, nil
+}
+
+type pullRequest struct {
+	Title       string `json:"title"`
+	Body        string `json:"body"`
+	HeadRefName string `json:"headRefName"`
+}
+
+func openPRTexts(repo, token string) ([]string, map[string]bool, error) {
+	payload, err := ghJSON(token, "pr", "list", "--repo", repo, "--state", "open", "--limit", "100", "--json", "title,body,headRefName")
+	if err != nil {
+		return nil, nil, err
+	}
+	var prs []pullRequest
+	if err := json.Unmarshal(payload, &prs); err != nil {
+		return nil, nil, fmt.Errorf("unexpected pull request payload: %w", err)
+	}
+	texts := make([]string, 0, len(prs))
+	branches := map[string]bool{}
+	for _, pr := range prs {
+		texts = append(texts, pr.Title+"\n"+pr.Body)
+		branches[pr.HeadRefName] = true
+	}
+	return texts, branches, nil
+}
+
+func ghJSON(token string, args ...string) ([]byte, error) {
+	cmd := exec.Command("gh", args...)
+	if token == "" {
+		cmd.Env = os.Environ()
+	} else {
+		env := make([]string, 0, len(os.Environ())+1)
+		for _, item := range os.Environ() {
+			if !strings.HasPrefix(item, "GH_TOKEN=") {
+				env = append(env, item)
+			}
+		}
+		cmd.Env = append(env, "GH_TOKEN="+token)
+	}
+	out, err := cmd.Output()
+	if err != nil {
+		if exit, ok := err.(*exec.ExitError); ok {
+			return nil, fmt.Errorf("%s", strings.TrimSpace(string(exit.Stderr)))
+		}
+		return nil, err
+	}
+	return out, nil
+}
+
+func publish(root, repo string, item bump) error {
+	if err := resetWorktree(root); err != nil {
+		return err
+	}
+	if err := applyBump(root, item); err != nil {
+		return err
+	}
+	status, err := gitText(root, "status", "--porcelain")
+	if err != nil {
+		return err
+	}
+	if strings.TrimSpace(status) == "" {
+		fmt.Printf("no file changes for %s %s\n", item.name, item.target)
+		return nil
+	}
+	if err := run(root, nil, "git", "checkout", "-b", item.branch()); err != nil {
+		return err
+	}
+	if err := run(root, nil, "git", "-c", "user.name="+botName, "-c", "user.email="+botEmail, "commit", "-am", item.title()); err != nil {
+		return err
+	}
+	if err := run(root, nil, "git", "push", "--set-upstream", "origin", item.branch()); err != nil {
+		return err
+	}
+	if err := run(root, nil, "gh", "pr", "create", "--repo", repo, "--base", "main", "--head", item.branch(), "--title", item.title(), "--body", item.body()); err != nil {
+		return err
+	}
+	fmt.Println("opened", item.branch())
+	return nil
+}
+
+func applyBump(root string, item bump) error {
+	switch item.ecosystem {
+	case "stdlib":
+		return applyStdlib(root, item)
+	case "go":
+		if !modulePath.MatchString(item.name) {
+			return fmt.Errorf("refusing to run go get for %s", item.name)
+		}
+		return applyModule(root, item)
+	case "yarn":
+		if !npmName.MatchString(item.name) {
+			return fmt.Errorf("refusing to run yarn upgrade for %s", item.name)
+		}
+		return applyYarn(root, item)
+	default:
+		return fmt.Errorf("unknown ecosystem %s", item.ecosystem)
+	}
+}
+
+func applyStdlib(root string, item bump) error {
+	changed := map[string]bool{}
+	err := filepath.WalkDir(root, func(path string, entry os.DirEntry, err error) error {
+		if err != nil || entry.IsDir() || entry.Name() != "go.mod" {
+			return nil
+		}
+		rel, relErr := filepath.Rel(root, path)
+		if relErr != nil || skippedPath(rel) {
+			return nil
+		}
+		text, readErr := os.ReadFile(path)
+		if readErr != nil {
+			return readErr
+		}
+		changedFile, writeErr := writeIfChanged(path, updateGoMod(string(text), item.target))
+		if writeErr != nil {
+			return writeErr
+		}
+		if changedFile {
+			changed[moduleDir(rel)] = true
+		}
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	var dockerfiles []string
+	_ = filepath.WalkDir(root, func(path string, entry os.DirEntry, err error) error {
+		if err != nil || entry.IsDir() || entry.Name() != "Dockerfile" {
+			return nil
+		}
+		rel, relErr := filepath.Rel(root, path)
+		if relErr != nil || skippedPath(rel) {
+			return nil
+		}
+		dockerfiles = append(dockerfiles, path)
+		return nil
+	})
+	devcontainer := filepath.Join(root, ".github", ".devcontainer", "Dockerfile")
+	if _, err := os.Stat(devcontainer); err == nil {
+		dockerfiles = append(dockerfiles, devcontainer)
+	}
+	var changedDocker []string
+	for _, path := range dockerfiles {
+		text, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		changedFile, err := writeIfChanged(path, updateGoImages(string(text), item.target))
+		if err != nil {
+			return err
+		}
+		if changedFile {
+			changedDocker = append(changedDocker, path)
+		}
+	}
+	for _, path := range changedDocker {
+		makefile := filepath.Join(filepath.Dir(path), "Makefile")
+		text, err := os.ReadFile(makefile)
+		if err != nil {
+			continue
+		}
+		if _, err := writeIfChanged(makefile, incrementTag(string(text))); err != nil {
+			return err
+		}
+	}
+	env := append(os.Environ(), "GOTOOLCHAIN=auto")
+	dirs := sortedKeys(changed)
+	for _, directory := range dirs {
+		if err := run(modulePathJoin(root, directory), env, "go", "mod", "tidy"); err != nil {
+			return err
+		}
+	}
+	return buildReadonly(root, dirs)
+}
+
+func applyModule(root string, item bump) error {
+	env := append(os.Environ(), "GOTOOLCHAIN=auto")
+	changed := map[string]bool{}
+	for directory, current := range readGoMods(root)[item.name] {
+		if !current.less(item.target) {
+			continue
+		}
+		cwd := modulePathJoin(root, directory)
+		if err := run(cwd, env, "go", "get", item.name+"@v"+item.target.String()); err != nil {
+			return err
+		}
+		if err := run(cwd, env, "go", "mod", "tidy"); err != nil {
+			return err
+		}
+		changed[directory] = true
+	}
+	return buildReadonly(root, sortedKeys(changed))
+}
+
+func buildReadonly(root string, directories []string) error {
+	env := append(os.Environ(), "GOTOOLCHAIN=auto", "GOFLAGS=-mod=readonly")
+	for _, directory := range directories {
+		if err := run(modulePathJoin(root, directory), env, "go", "build", "./..."); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func applyYarn(root string, item bump) error {
+	for _, directory := range item.directories {
+		cwd := modulePathJoin(root, directory)
+		spec := item.name + "@" + item.target.String()
+		if err := run(cwd, nil, "yarn", "upgrade", spec, "--ignore-engines"); err != nil {
+			return err
+		}
+		if err := run(cwd, nil, "yarn", "install", "--frozen-lockfile", "--ignore-engines"); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func moduleDir(rel string) string {
+	dir := filepath.ToSlash(filepath.Dir(rel))
+	if dir == "." {
+		return "."
+	}
+	return dir
+}
+
+func modulePathJoin(root, directory string) string {
+	if directory == "." {
+		return root
+	}
+	return filepath.Join(root, filepath.FromSlash(directory))
+}
+
+func skippedPath(rel string) bool {
+	for _, part := range strings.Split(rel, string(filepath.Separator)) {
+		if part == "vendor" || part == "node_modules" {
+			return true
+		}
+	}
+	return false
+}
+
+func writeIfChanged(path, updated string) (bool, error) {
+	current, err := os.ReadFile(path)
+	if err != nil {
+		return false, err
+	}
+	if string(current) == updated {
+		return false, nil
+	}
+	if err := os.WriteFile(path, []byte(updated), 0o644); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
+func resetWorktree(root string) error {
+	if err := run(root, nil, "git", "checkout", "--force", "main"); err != nil {
+		return err
+	}
+	if err := run(root, nil, "git", "reset", "--hard", "origin/main"); err != nil {
+		return err
+	}
+	return run(root, nil, "git", "clean", "-fd")
+}
+
+func run(dir string, env []string, name string, args ...string) error {
+	cmd := exec.Command(name, args...)
+	cmd.Dir = dir
+	if env != nil {
+		cmd.Env = env
+	}
+	cmd.Stdout = os.Stdout
+	cmd.Stderr = os.Stderr
+	if err := cmd.Run(); err != nil {
+		return fmt.Errorf("%s %s: %w", name, strings.Join(args, " "), err)
+	}
+	return nil
+}
+
+func gitText(dir string, args ...string) (string, error) {
+	cmd := exec.Command("git", args...)
+	if dir != "" {
+		cmd.Dir = dir
+	}
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+	if err := cmd.Run(); err != nil {
+		msg := strings.TrimSpace(stderr.String())
+		if msg == "" {
+			msg = "git " + strings.Join(args, " ") + " failed"
+		}
+		return "", fmt.Errorf("%s", msg)
+	}
+	return stdout.String(), nil
+}
