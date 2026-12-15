@@ -464,7 +464,7 @@ func applyStdlib(root string, item bump) error {
 	env := append(os.Environ(), "GOTOOLCHAIN=auto")
 	dirs := sortedKeys(changed)
 	for _, directory := range dirs {
-		if err := run(modulePathJoin(root, directory), env, "go", "mod", "tidy"); err != nil {
+		if err := tidyWithoutRaisingGo(modulePathJoin(root, directory), env); err != nil {
 			return err
 		}
 	}
@@ -479,7 +479,7 @@ func applyModule(root string, item bump) error {
 		if err := run(cwd, env, "go", "get", item.name+"@v"+item.target.String()); err != nil {
 			return err
 		}
-		if err := run(cwd, env, "go", "mod", "tidy"); err != nil {
+		if err := tidyWithoutRaisingGo(cwd, env); err != nil {
 			return err
 		}
 		changed[directory] = true
@@ -489,6 +489,28 @@ func applyModule(root string, item bump) error {
 		return err
 	}
 	return buildReadonly(root, dirs)
+}
+
+func tidyWithoutRaisingGo(dir string, env []string) error {
+	modPath := filepath.Join(dir, "go.mod")
+	before, err := os.ReadFile(modPath)
+	if err != nil {
+		return err
+	}
+	if err := run(dir, env, "go", "mod", "tidy"); err != nil {
+		return err
+	}
+	after, err := os.ReadFile(modPath)
+	if err != nil {
+		return err
+	}
+	// GOTOOLCHAIN=auto will fetch the next Go minor when a dependency asks
+	// for it. The Dockerfiles would still build with the previous minor, so
+	// the pull request is not opened.
+	if raisedGoMinor(string(before), string(after)) {
+		return fmt.Errorf("%s: the upgrade raises the Go minor", dir)
+	}
+	return nil
 }
 
 func directoriesToUpgrade(installed map[string]version, planned []string, target version) []string {
@@ -592,7 +614,7 @@ func applyYarn(root string, item bump) error {
 		if err != nil {
 			return err
 		}
-		if err := verifyYarnMoved(string(lock), string(updatedLock), item.name, item.target, moved); err != nil {
+		if err := verifyYarnEdges(string(lock), string(updatedLock), item.name, item.target, moved); err != nil {
 			return err
 		}
 	}

@@ -350,6 +350,52 @@ func TestBroadResolutionDoesNotHideTheFix(t *testing.T) {
 	}
 }
 
+func TestSelectorDoesNotCrossReleaseLines(t *testing.T) {
+	lock := "" +
+		"ansi-regex@^4.0.0:\n  version \"4.1.0\"\n\n" +
+		"ansi-regex@^6.0.0:\n  version \"6.0.1\"\n\n" +
+		"strip-ansi@^5.0.0:\n  version \"5.2.0\"\n  dependencies:\n    ansi-regex \"^4.0.0\"\n\n" +
+		"strip-ansi@^7.0.0:\n  version \"7.0.1\"\n  dependencies:\n    ansi-regex \"^6.0.0\"\n"
+	if selectorIsSafe(lock, "strip-ansi", "ansi-regex", mustVersion(t, "6.0.2"), []version{mustVersion(t, "6.0.1")}) {
+		t.Fatal("one parent name selects both release lines")
+	}
+	_, _, _, err := planYarnUpdate(lock, map[string]any{}, "ansi-regex", mustVersion(t, "6.0.2"), "patch")
+	if err == nil || !strings.Contains(err.Error(), "another release line") {
+		t.Fatal(err)
+	}
+	before := lock
+	after := "" +
+		"ansi-regex@^4.0.0:\n  version \"4.1.0\"\n\n" +
+		"ansi-regex@^6.0.0:\n  version \"6.0.2\"\n\n" +
+		"strip-ansi@^5.0.0:\n  version \"5.2.0\"\n  dependencies:\n    ansi-regex \"^4.0.0\"\n\n" +
+		"strip-ansi@^7.0.0:\n  version \"7.0.1\"\n  dependencies:\n    ansi-regex \"^6.0.0\"\n"
+	// The 4.x edge is unchanged, so the edge check passes even though a shared
+	// selector would have been refused before install.
+	if err := verifyYarnEdges(before, after, "ansi-regex", mustVersion(t, "6.0.2"), []version{mustVersion(t, "6.0.1")}); err != nil {
+		t.Fatal(err)
+	}
+	movedBoth := "" +
+		"ansi-regex@^6.0.0:\n  version \"6.0.2\"\n\n" +
+		"strip-ansi@^5.0.0:\n  version \"5.2.0\"\n  dependencies:\n    ansi-regex \"^6.0.0\"\n\n" +
+		"strip-ansi@^7.0.0:\n  version \"7.0.1\"\n  dependencies:\n    ansi-regex \"^6.0.0\"\n"
+	if err := verifyYarnEdges(before, movedBoth, "ansi-regex", mustVersion(t, "6.0.2"), []version{mustVersion(t, "6.0.1")}); err == nil {
+		t.Fatal("an excluded edge was allowed to move")
+	}
+}
+
+func TestRaisedGoMinorIsRejected(t *testing.T) {
+	before := "module example\n\ngo 1.26.12\n"
+	if raisedGoMinor(before, "module example\n\ngo 1.26.12\n") {
+		t.Fatal("same minor was rejected")
+	}
+	if !raisedGoMinor(before, "module example\n\ngo 1.27.0\n") {
+		t.Fatal("next minor was accepted")
+	}
+	if !raisedGoMinor(before, "module example\n\ngo 1.26.12\n\ntoolchain go1.27.1\n") {
+		t.Fatal("toolchain minor was accepted")
+	}
+}
+
 func TestUncalledGovulncheckIsSkipped(t *testing.T) {
 	message := "Your code imports 1 vulnerable package (golang.org/x/net), but doesn’t appear to call any of the vulnerable symbols."
 	if govulncheckReachable(message) {

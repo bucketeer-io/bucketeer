@@ -446,6 +446,9 @@ func heldModule(name string) bool {
 }
 
 func candidates(ecosystem, name string, versions map[string]version, fixes []version, vulnID string, toolchain bool) []raw {
+	if heldModule(name) {
+		return nil
+	}
 	var out []raw
 	for directory, current := range versions {
 		target, action, ok := chooseTarget(current, fixes, toolchain)

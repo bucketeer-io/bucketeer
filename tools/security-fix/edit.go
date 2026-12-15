@@ -514,7 +514,12 @@ func planYarnUpdate(lockText string, manifest map[string]any, name string, targe
 		}
 		for _, parent := range yarnParents(lockText, name, installed) {
 			// Yarn matches a resolution against the full path from the root,
-			// so a direct parent/name misses clipboardy/execa/name.
+			// so a direct parent/name misses clipboardy/execa/name. The same
+			// parent name can also select another release line. Refuse that
+			// selector instead of moving the line that was excluded.
+			if !selectorIsSafe(lockText, parent, name, target, moving) {
+				return false, nil, nil, fmt.Errorf("%s/%s would also change another release line", parent, name)
+			}
 			resolutions["**/"+parent+"/"+name] = target.String()
 		}
 	}
@@ -593,6 +598,108 @@ func mergeResolutionPins(existing, extra map[string]string, lock, name string, t
 		result[key] = value
 	}
 	return result
+}
+
+type depEdge struct {
+	parentDescriptor string
+	parentName       string
+	resolved         version
+}
+
+func dependencyEdges(lock, name string) []depEdge {
+	stanzas := yarnStanzas(lock)
+	resolved := map[string]version{}
+	for _, stanza := range stanzas {
+		if !stanza.versionOK {
+			continue
+		}
+		for _, descriptor := range stanza.descriptors {
+			pkg, rng, ok := splitDescriptor(descriptor)
+			if ok && pkg == name {
+				resolved[rng] = stanza.version
+			}
+		}
+	}
+	var edges []depEdge
+	for _, stanza := range stanzas {
+		rng, ok := stanza.deps[name]
+		if !ok {
+			continue
+		}
+		got, ok := resolved[rng]
+		if !ok {
+			continue
+		}
+		for _, descriptor := range stanza.descriptors {
+			parent, _, ok := splitDescriptor(descriptor)
+			if !ok {
+				continue
+			}
+			edges = append(edges, depEdge{descriptor, parent, got})
+		}
+	}
+	return edges
+}
+
+func selectorIsSafe(lock, parent, name string, target version, moved []version) bool {
+	for _, edge := range dependencyEdges(lock, name) {
+		if edge.parentName != parent {
+			continue
+		}
+		if edge.resolved == target || versionListed(moved, edge.resolved) {
+			continue
+		}
+		return false
+	}
+	return true
+}
+
+func verifyYarnEdges(before, after, name string, target version, moved []version) error {
+	if err := verifyYarnMoved(before, after, name, target, moved); err != nil {
+		return err
+	}
+	afterEdges := map[string]version{}
+	for _, edge := range dependencyEdges(after, name) {
+		afterEdges[edge.parentDescriptor] = edge.resolved
+	}
+	for _, edge := range dependencyEdges(before, name) {
+		next, ok := afterEdges[edge.parentDescriptor]
+		if versionListed(moved, edge.resolved) {
+			if !ok || next != target {
+				return fmt.Errorf("%s still resolves %s to %s", edge.parentDescriptor, name, next)
+			}
+			continue
+		}
+		if !ok || next != edge.resolved {
+			return fmt.Errorf("%s changed %s from %s to %s", edge.parentDescriptor, name, edge.resolved, next)
+		}
+	}
+	return nil
+}
+
+func raisedGoMinor(before, after string) bool {
+	base, ok := directiveVersion(before, `(?m)^go (\S+)`)
+	if !ok {
+		return false
+	}
+	for _, pattern := range []string{`(?m)^go (\S+)`, `(?m)^toolchain go(\S+)`} {
+		next, ok := directiveVersion(after, pattern)
+		if !ok {
+			continue
+		}
+		if next.major > base.major || (next.major == base.major && next.minor > base.minor) {
+			return true
+		}
+	}
+	return false
+}
+
+func directiveVersion(text, pattern string) (version, bool) {
+	match := regexp.MustCompile(pattern).FindStringSubmatch(text)
+	if match == nil {
+		return version{}, false
+	}
+	return parseVersion(match[1])
 }
 
 func verifyYarnMoved(before, after, name string, target version, moved []version) error {
