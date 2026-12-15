@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -234,15 +235,81 @@ type pullRequest struct {
 }
 
 func openPRTexts(repo, token string) ([]pullRequest, error) {
-	payload, err := ghJSON(token, "pr", "list", "--repo", repo, "--state", "open", "--limit", "100", "--json", "title,body,headRefName")
+	// Paginate every open pull request. A fixed limit of 100 hides an older
+	// pull request, and the branch it uses can then be deleted as an orphan.
+	payload, err := ghJSON(token, "api", "--paginate", "--slurp", "repos/"+repo+"/pulls?state=open&per_page=100")
 	if err != nil {
 		return nil, err
 	}
-	var prs []pullRequest
-	if err := json.Unmarshal(payload, &prs); err != nil {
+	listed, err := decodePages[apiPull](payload)
+	if err != nil {
 		return nil, fmt.Errorf("unexpected pull request payload: %w", err)
 	}
+	prs := make([]pullRequest, 0, len(listed))
+	for _, item := range listed {
+		prs = append(prs, pullRequest{Title: item.Title, Body: jsonString(item.Body), HeadRefName: item.Head.Ref})
+	}
 	return prs, nil
+}
+
+type apiPull struct {
+	Title string          `json:"title"`
+	Body  json.RawMessage `json:"body"`
+	Head  struct {
+		Ref string `json:"ref"`
+	} `json:"head"`
+}
+
+func jsonString(raw json.RawMessage) string {
+	if len(raw) == 0 || string(raw) == "null" {
+		return ""
+	}
+	var text string
+	if err := json.Unmarshal(raw, &text); err != nil {
+		return ""
+	}
+	return text
+}
+
+func decodePages[T any](payload []byte) ([]T, error) {
+	payload = bytes.TrimSpace(payload)
+	if len(payload) == 0 || bytes.Equal(payload, []byte("[]")) || bytes.Equal(payload, []byte("null")) {
+		return nil, nil
+	}
+	if bytes.HasPrefix(payload, []byte("[[")) {
+		var pages [][]T
+		if err := json.Unmarshal(payload, &pages); err != nil {
+			return nil, err
+		}
+		var flat []T
+		for _, page := range pages {
+			flat = append(flat, page...)
+		}
+		return flat, nil
+	}
+	var items []T
+	if err := json.Unmarshal(payload, &items); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+func branchHasOpenPR(repo, branch string) (bool, error) {
+	owner, _, ok := strings.Cut(repo, "/")
+	if !ok {
+		return false, fmt.Errorf("unexpected repository %s", repo)
+	}
+	payload, err := ghJSON("", "api", "repos/"+repo+"/pulls?state=open&per_page=1&head="+url.QueryEscape(owner+":"+branch))
+	if err != nil {
+		return false, err
+	}
+	var pulls []struct {
+		Number int `json:"number"`
+	}
+	if err := json.Unmarshal(payload, &pulls); err != nil {
+		return false, err
+	}
+	return len(pulls) > 0, nil
 }
 
 func ghJSON(token string, args ...string) ([]byte, error) {
@@ -291,15 +358,16 @@ func publish(root, repo string, item bump) error {
 	}
 	// A previous run can leave the branch behind when the push works and the
 	// pull request does not. Replace that branch so this push is a fast-forward
-	// of nothing: the branch is deleted first, then created again.
-	if err := deleteRemoteBranchIfPresent(root, item.branch()); err != nil {
+	// of nothing: the branch is deleted first, then created again. A branch
+	// that still has an open pull request is left alone.
+	if err := deleteOrphanBranch(root, repo, item.branch()); err != nil {
 		return err
 	}
 	if err := run(root, nil, "git", "push", "--set-upstream", "origin", item.branch()); err != nil {
 		return err
 	}
 	if err := run(root, nil, "gh", "pr", "create", "--repo", repo, "--base", "main", "--head", item.branch(), "--title", item.title(), "--body", item.body()); err != nil {
-		if delErr := deleteRemoteBranchIfPresent(root, item.branch()); delErr != nil {
+		if delErr := deleteOrphanBranch(root, repo, item.branch()); delErr != nil {
 			return fmt.Errorf("%w; deleting %s: %v", err, item.branch(), delErr)
 		}
 		return err
@@ -483,7 +551,7 @@ func applyYarn(root string, item bump) error {
 		if err := json.Unmarshal(manifestText, &manifest); err != nil {
 			return err
 		}
-		direct, resolutions, err := planYarnUpdate(string(lock), manifest, item.name, item.target)
+		direct, resolutions, moved, err := planYarnUpdate(string(lock), manifest, item.name, item.target, item.action)
 		if err != nil {
 			return err
 		}
@@ -512,6 +580,13 @@ func applyYarn(root string, item bump) error {
 			}
 		}
 		if err := run(cwd, env, "yarn", "install", "--frozen-lockfile", "--ignore-scripts", "--ignore-engines"); err != nil {
+			return err
+		}
+		updatedLock, err := os.ReadFile(lockPath)
+		if err != nil {
+			return err
+		}
+		if err := verifyYarnMoved(string(lock), string(updatedLock), item.name, item.target, moved); err != nil {
 			return err
 		}
 	}
@@ -567,6 +642,17 @@ func writeIfChanged(path, updated string) (bool, error) {
 		return false, err
 	}
 	return true, nil
+}
+
+func deleteOrphanBranch(root, repo, branch string) error {
+	open, err := branchHasOpenPR(repo, branch)
+	if err != nil {
+		return err
+	}
+	if open {
+		return fmt.Errorf("refusing to delete %s: an open pull request uses it", branch)
+	}
+	return deleteRemoteBranchIfPresent(root, branch)
 }
 
 func deleteRemoteBranchIfPresent(root, branch string) error {

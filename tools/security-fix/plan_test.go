@@ -261,16 +261,67 @@ func TestYarnUsesTheInstalledReleaseLine(t *testing.T) {
 		t.Fatalf("%v %s", raws, note)
 	}
 	manifest := map[string]any{"dependencies": map[string]any{"execa": "5.1.1"}}
-	direct, resolutions, err := planYarnUpdate(lock, manifest, "cross-spawn", mustVersion(t, "7.1.1"))
+	direct, resolutions, moved, err := planYarnUpdate(lock, manifest, "cross-spawn", mustVersion(t, "7.1.1"), "minor")
 	if err != nil || direct {
 		t.Fatalf("direct=%v err=%v", direct, err)
 	}
-	if resolutions["execa/cross-spawn"] != "7.1.1" {
+	if resolutions["**/execa/cross-spawn"] != "7.1.1" {
 		t.Fatalf("%v", resolutions)
 	}
-	moving := versionsToMove(lock, "cross-spawn", mustVersion(t, "7.1.1"))
-	if len(moving) != 1 || moving[0].String() != "7.0.6" {
-		t.Fatalf("%v", moving)
+	if len(moved) != 1 || moved[0].String() != "7.0.6" {
+		t.Fatalf("%v", moved)
+	}
+}
+
+func TestPatchDoesNotMoveAnotherMinor(t *testing.T) {
+	lock := "left@1.1.1:\n  version \"1.1.1\"\n\nleft@1.0.9:\n  version \"1.0.9\"\n"
+	moved := versionsToMove(lock, "left", mustVersion(t, "1.1.2"), "patch")
+	if len(moved) != 1 || moved[0].String() != "1.1.1" {
+		t.Fatalf("%v", moved)
+	}
+}
+
+func TestInstalledCopiesStaySeparate(t *testing.T) {
+	raws := []raw{
+		{"yarn", "cross-spawn", mustVersion(t, "7.0.6"), mustVersion(t, "7.1.1"), "minor", "evaluation/typescript", "A"},
+		{"yarn", "cross-spawn", mustVersion(t, "6.0.6"), mustVersion(t, "6.0.10"), "patch", "evaluation/typescript", "B"},
+	}
+	bumps, _ := groupBumps(consolidate(raws), nil)
+	if len(bumps) != 2 {
+		t.Fatalf("%+v", bumps)
+	}
+	got := map[string]string{}
+	for _, item := range bumps {
+		got[item.current.String()] = item.target.String() + " " + item.action
+	}
+	if got["6.0.6"] != "6.0.10 patch" || got["7.0.6"] != "7.1.1 minor" {
+		t.Fatalf("%v", got)
+	}
+}
+
+func TestHashiCorpModulesAreHeld(t *testing.T) {
+	root := t.TempDir()
+	mod := "module example\n\ngo 1.26.12\n\nrequire github.com/hashicorp/go-retryablehttp v0.7.7\n"
+	if err := os.WriteFile(filepath.Join(root, "go.mod"), []byte(mod), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	message := "Package: github.com/hashicorp/go-retryablehttp\nInstalled Version: v0.7.7\nFixed Version: 0.7.8\n"
+	raws, note := rawsFromTrivy(message, "go.mod", "CVE-1", readGoMods(root), root, nil)
+	if len(raws) != 0 || !strings.Contains(note, "HashiCorp") {
+		t.Fatalf("%v %s", raws, note)
+	}
+}
+
+func TestLockfileUpgradeIsChecked(t *testing.T) {
+	before := "cross-spawn@^7.0.3:\n  version \"7.0.6\"\n\ncross-spawn@^6.0.0:\n  version \"6.0.6\"\n"
+	after := "cross-spawn@^7.0.3:\n  version \"7.1.1\"\n\ncross-spawn@^6.0.0:\n  version \"6.0.6\"\n"
+	moved := []version{mustVersion(t, "7.0.6")}
+	if err := verifyYarnMoved(before, after, "cross-spawn", mustVersion(t, "7.1.1"), moved); err != nil {
+		t.Fatal(err)
+	}
+	unchanged := "cross-spawn@^7.0.3:\n  version \"7.0.6\"\n\ncross-spawn@^6.0.0:\n  version \"6.0.6\"\n"
+	if err := verifyYarnMoved(before, unchanged, "cross-spawn", mustVersion(t, "7.1.1"), moved); err == nil {
+		t.Fatal("an unchanged lockfile was accepted")
 	}
 }
 

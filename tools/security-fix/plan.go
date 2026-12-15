@@ -282,11 +282,15 @@ func (b bump) body() string {
 func consolidate(raws []raw) []raw {
 	type key struct {
 		ecosystem, name, directory string
+		current                    version
 	}
 	grouped := map[key][]raw{}
 	var order []key
 	for _, item := range raws {
-		k := key{item.ecosystem, item.name, item.directory}
+		// The installed version is part of the key. Two copies of one package
+		// can need different targets, and classifying both from the first
+		// copy can mark a minor bump as a patch.
+		k := key{item.ecosystem, item.name, item.directory, item.current}
 		if _, ok := grouped[k]; !ok {
 			order = append(order, k)
 		}
@@ -433,6 +437,12 @@ func moduleForImport(pkg string, modules map[string]bool) string {
 		}
 	}
 	return best
+}
+
+func heldModule(name string) bool {
+	// .github/dependabot.yaml freezes github.com/hashicorp/* until the
+	// signing credentials in HCSEC-2026-64 are rotated.
+	return name == "github.com/hashicorp" || strings.HasPrefix(name, "github.com/hashicorp/")
 }
 
 func candidates(ecosystem, name string, versions map[string]version, fixes []version, vulnID string, toolchain bool) []raw {

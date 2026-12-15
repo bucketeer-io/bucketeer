@@ -198,6 +198,9 @@ func rawsFromTrivy(message, path, vulnID string, versions map[string]map[string]
 		if pkg == "stdlib" || pkg == "std" {
 			name = "stdlib"
 		}
+		if heldModule(name) {
+			return nil, "skip " + name + ": held until HashiCorp signing credentials are rotated"
+		}
 		if name != "stdlib" && !modulePath.MatchString(name) {
 			return nil, "skip " + vulnID + ": unexpected module path " + name
 		}
@@ -318,6 +321,10 @@ func rawsFromGovulncheck(message, vulnID string, advisory osvAdvisory, versions 
 	var raws []raw
 	var notes []string
 	for _, module := range sortedKeys(chosen) {
+		if heldModule(module) {
+			notes = append(notes, "skip "+module+": held until HashiCorp signing credentials are rotated")
+			continue
+		}
 		ecosystem := "go"
 		if module == "stdlib" {
 			ecosystem = "stdlib"
@@ -473,26 +480,31 @@ func directMatches(manifest map[string]any, lockText, name string, installed ver
 	return false
 }
 
-func versionsToMove(lock, name string, target version) []version {
+func versionsToMove(lock, name string, target version, action string) []version {
 	seen := map[version]bool{}
 	var out []version
 	for _, current := range yarnVersions(lock, name) {
 		if seen[current] || !current.less(target) {
 			continue
 		}
-		got, _, ok := chooseTarget(current, []version{target}, false)
-		if ok && got == target {
-			seen[current] = true
-			out = append(out, current)
+		got, gotAction, ok := chooseTarget(current, []version{target}, false)
+		if !ok || got != target {
+			continue
 		}
+		// A patch pull request must not carry another copy across a minor.
+		if action == "patch" && gotAction != "patch" {
+			continue
+		}
+		seen[current] = true
+		out = append(out, current)
 	}
 	return out
 }
 
-func planYarnUpdate(lockText string, manifest map[string]any, name string, target version) (bool, map[string]string, error) {
-	moving := versionsToMove(lockText, name, target)
+func planYarnUpdate(lockText string, manifest map[string]any, name string, target version, action string) (bool, map[string]string, []version, error) {
+	moving := versionsToMove(lockText, name, target, action)
 	if len(moving) == 0 {
-		return false, nil, fmt.Errorf("%s is not behind %s in the lockfile", name, target)
+		return false, nil, nil, fmt.Errorf("%s is not behind %s in the lockfile", name, target)
 	}
 	direct := false
 	resolutions := map[string]string{}
@@ -501,13 +513,37 @@ func planYarnUpdate(lockText string, manifest map[string]any, name string, targe
 			direct = true
 		}
 		for _, parent := range yarnParents(lockText, name, installed) {
-			resolutions[parent+"/"+name] = target.String()
+			// Yarn matches a resolution against the full path from the root,
+			// so a direct parent/name misses clipboardy/execa/name.
+			resolutions["**/"+parent+"/"+name] = target.String()
 		}
 	}
 	if !direct && len(resolutions) == 0 {
-		return false, nil, fmt.Errorf("no dependency selects %s %s", name, target)
+		return false, nil, nil, fmt.Errorf("no dependency selects %s %s", name, target)
 	}
-	return direct, resolutions, nil
+	return direct, resolutions, moving, nil
+}
+
+func verifyYarnMoved(before, after, name string, target version, moved []version) error {
+	if !lockHasVersion(after, name, target) {
+		return fmt.Errorf("%s %s is not in the lockfile after the upgrade", name, target)
+	}
+	moving := map[version]bool{}
+	for _, current := range moved {
+		moving[current] = true
+		if current != target && lockHasVersion(after, name, current) {
+			return fmt.Errorf("%s %s is still in the lockfile", name, current)
+		}
+	}
+	for _, current := range yarnVersions(before, name) {
+		if moving[current] || current == target {
+			continue
+		}
+		if !lockHasVersion(after, name, current) {
+			return fmt.Errorf("%s %s was removed from the lockfile", name, current)
+		}
+	}
+	return nil
 }
 
 func upsertResolutions(text string, extra map[string]string) (string, error) {
