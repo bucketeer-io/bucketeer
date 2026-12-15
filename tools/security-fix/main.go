@@ -48,35 +48,52 @@ func main() {
 	for _, note := range notes {
 		fmt.Println(note)
 	}
-	if len(bumps) > *max {
-		for _, item := range bumps[*max:] {
-			fmt.Printf("skip %s %s: the run limit is %d\n", item.name, item.target, *max)
-		}
-		bumps = bumps[:*max]
-	}
 	if len(bumps) == 0 {
 		fmt.Println("nothing to open")
 		return
 	}
-	verb := "would open"
-	if *apply {
-		verb = "open"
-	}
-	for _, item := range bumps {
-		fmt.Printf("%s %s %s\n", verb, item.action, item.title())
-	}
 	if !*apply {
+		plan, extra := takeImagePlan(bumps, *max)
+		for _, note := range extra {
+			fmt.Println(note)
+		}
+		if len(plan) == 0 {
+			fmt.Println("nothing to open")
+			return
+		}
+		for _, item := range plan {
+			fmt.Printf("would open %s %s\n", item.action, item.title())
+		}
 		return
 	}
+	claimed := map[string]bool{}
+	opened := 0
 	failures := 0
 	for _, item := range bumps {
-		if err := publish(root, repo, item); err != nil {
+		if opened >= *max {
+			fmt.Printf("skip %s %s: the run limit is %d\n", item.name, item.target, *max)
+			continue
+		}
+		// Claimed only after a pull request is opened. A rejected bump leaves
+		// the tag free, and the next bump for that image is tried in this run.
+		if conflict := imageConflict(item, claimed); conflict != "" {
+			fmt.Printf("skip %s %s: the %s image tag already has an open bump\n", item.name, item.target, conflict)
+			continue
+		}
+		didOpen, err := publish(root, repo, item)
+		if err != nil {
 			failures++
 			fmt.Printf("failed %s: %s\n", item.branch(), err)
 			if resetErr := resetWorktree(root); resetErr != nil {
 				fmt.Printf("could not reset the worktree: %s\n", resetErr)
 			}
+			continue
 		}
+		if !didOpen {
+			continue
+		}
+		claimImages(claimed, item.images)
+		opened++
 	}
 	if failures > 0 {
 		fmt.Fprintf(os.Stderr, "%d pull request(s) failed\n", failures)
@@ -336,45 +353,45 @@ func ghJSON(token string, args ...string) ([]byte, error) {
 	return out, nil
 }
 
-func publish(root, repo string, item bump) error {
+func publish(root, repo string, item bump) (bool, error) {
 	if err := resetWorktree(root); err != nil {
-		return err
+		return false, err
 	}
 	if err := applyBump(root, item); err != nil {
-		return err
+		return false, err
 	}
 	status, err := gitText(root, "status", "--porcelain")
 	if err != nil {
-		return err
+		return false, err
 	}
 	if strings.TrimSpace(status) == "" {
 		fmt.Printf("no file changes for %s %s\n", item.name, item.target)
-		return nil
+		return false, nil
 	}
 	if err := run(root, nil, "git", "checkout", "-b", item.branch()); err != nil {
-		return err
+		return false, err
 	}
 	if err := run(root, nil, "git", "-c", "user.name="+botName, "-c", "user.email="+botEmail, "commit", "-am", item.title()); err != nil {
-		return err
+		return false, err
 	}
 	// A previous run can leave the branch behind when the push works and the
 	// pull request does not. Replace that branch so this push is a fast-forward
 	// of nothing: the branch is deleted first, then created again. A branch
 	// that still has an open pull request is left alone.
 	if err := deleteOrphanBranch(root, repo, item.branch()); err != nil {
-		return err
+		return false, err
 	}
 	if err := run(root, nil, "git", "push", "--set-upstream", "origin", item.branch()); err != nil {
-		return err
+		return false, err
 	}
 	if err := run(root, nil, "gh", "pr", "create", "--repo", repo, "--base", "main", "--head", item.branch(), "--title", item.title(), "--body", item.body()); err != nil {
 		if delErr := deleteOrphanBranch(root, repo, item.branch()); delErr != nil {
-			return fmt.Errorf("%w; deleting %s: %v", err, item.branch(), delErr)
+			return false, fmt.Errorf("%w; deleting %s: %v", err, item.branch(), delErr)
 		}
-		return err
+		return false, err
 	}
 	fmt.Println("opened", item.branch())
-	return nil
+	return true, nil
 }
 
 func applyBump(root string, item bump) error {

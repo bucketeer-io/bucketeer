@@ -470,11 +470,25 @@ func TestImageTagBumpsAreSerialized(t *testing.T) {
 		{ecosystem: "go", name: "github.com/c/c", current: mustVersion(t, "1.0.0"), target: mustVersion(t, "1.0.1"), action: "patch", directories: []string{"hack/delete-e2e-data-postgres"}, vulnIDs: []string{"GO-3"}},
 	}
 	ready, notes := releaseImageTags(root, bumps, nil)
-	if len(ready) != 3 || len(notes) != 1 || ready[0].name != "github.com/a/a" || ready[1].name != "js-yaml" || ready[2].name != "github.com/c/c" {
-		t.Fatalf("ready=%v notes=%v", ready, notes)
+	if len(notes) != 0 || len(ready) != 4 {
+		t.Fatalf("held none: ready=%d notes=%v", len(ready), notes)
 	}
-	if !strings.Contains(ready[0].body(), "Image: hack/delete-e2e-data-mysql") || strings.Contains(ready[1].body(), "Image:") {
-		t.Fatal(ready[0].body(), ready[1].body())
+	plan, waiting := takeImagePlan(ready, 5)
+	if len(plan) != 3 || len(waiting) != 1 || plan[0].name != "github.com/a/a" || plan[1].name != "js-yaml" || plan[2].name != "github.com/c/c" {
+		t.Fatalf("plan=%v waiting=%v", plan, waiting)
+	}
+	if !strings.Contains(plan[0].body(), "Image: hack/delete-e2e-data-mysql") || strings.Contains(plan[1].body(), "Image:") {
+		t.Fatal(plan[0].body(), plan[1].body())
+	}
+	// A bump that is rejected never opens a pull request, so it must not keep
+	// the tag. The next bump for that image is still eligible.
+	claimed := map[string]bool{}
+	if imageConflict(ready[1], claimed) != "" {
+		t.Fatal(imageConflict(ready[1], claimed))
+	}
+	claimImages(claimed, plan[0].images)
+	if imageConflict(ready[1], claimed) != "hack/delete-e2e-data-mysql" {
+		t.Fatal(imageConflict(ready[1], claimed))
 	}
 
 	held := []pullRequest{{Body: "Security-Fix: patch\nImage: hack/delete-e2e-data-postgres\n"}}

@@ -75,31 +75,57 @@ func imagesHeld(prs []pullRequest) map[string]bool {
 	return held
 }
 
-// releaseImageTags keeps one open bump per helper image. Every pull request
-// in a run starts from the same main, so two of them would both move
-// v0.0.11 to v0.0.12 and the second image publish would be skipped. The bump
-// that waits is opened on a later run, from main after the first tag exists.
+// releaseImageTags drops a bump whose image tag is already moved by an open
+// pull request, and records the images each remaining bump would move. A tag
+// is claimed for this run only after that pull request exists, so a bump that
+// is rejected does not block the next fix for the same image.
 func releaseImageTags(root string, bumps []bump, prs []pullRequest) ([]bump, []string) {
-	claimed := imagesHeld(prs)
+	held := imagesHeld(prs)
 	var ready []bump
 	var notes []string
 	for _, item := range bumps {
-		images := taggedImages(root, item)
-		conflict := ""
-		for _, image := range images {
-			if claimed[image] {
-				conflict = image
-				break
-			}
-		}
-		if conflict != "" {
+		item.images = taggedImages(root, item)
+		if conflict := imageConflict(item, held); conflict != "" {
 			notes = append(notes, fmt.Sprintf("skip %s %s: the %s image tag already has an open bump", item.name, item.target, conflict))
 			continue
 		}
-		for _, image := range images {
-			claimed[image] = true
+		ready = append(ready, item)
+	}
+	return ready, notes
+}
+
+func imageConflict(item bump, claimed map[string]bool) string {
+	for _, image := range item.images {
+		if claimed[image] {
+			return image
 		}
-		item.images = images
+	}
+	return ""
+}
+
+func claimImages(claimed map[string]bool, images []string) {
+	for _, image := range images {
+		claimed[image] = true
+	}
+}
+
+// takeImagePlan is the dry-run view: it assumes every bump opens, so only the
+// first bump for an image is shown. The apply loop claims a tag only after
+// the pull request exists and then tries the bump that was waiting.
+func takeImagePlan(bumps []bump, max int) ([]bump, []string) {
+	claimed := map[string]bool{}
+	var ready []bump
+	var notes []string
+	for _, item := range bumps {
+		if len(ready) >= max {
+			notes = append(notes, fmt.Sprintf("skip %s %s: the run limit is %d", item.name, item.target, max))
+			continue
+		}
+		if conflict := imageConflict(item, claimed); conflict != "" {
+			notes = append(notes, fmt.Sprintf("skip %s %s: the %s image tag already has an open bump", item.name, item.target, conflict))
+			continue
+		}
+		claimImages(claimed, item.images)
 		ready = append(ready, item)
 	}
 	return ready, notes
