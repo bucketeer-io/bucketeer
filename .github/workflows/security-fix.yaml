@@ -1,0 +1,140 @@
+name: security-fix
+
+# Turns a finding from the daily security-scan into a pull request, using the
+# release app so the pull request starts CI. One pull request per dependency.
+#
+# A patch is auto-merged by auto_merge.yaml. A minor of a 1.x module, and a
+# small 0.x minor bump (how golang.org/x ships a fix), is opened and left for
+# a person. A major, the next Go minor, and a large 0.x jump are not opened.
+# An accepted exception and a direct dev dependency are not opened either.
+# Dependabot's own pull requests are left as they are; this does not open a
+# second one for the same bump.
+#
+# security-fix-merged.yaml posts the pull request link to Slack once the
+# update is on main. The scan itself has already finished by then.
+on:
+  workflow_run:
+    workflows: ["security-scan"]
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Print the pull requests that would be opened, without opening them"
+        type: boolean
+        default: false
+  pull_request:
+    paths:
+      - ".github/workflows/security-fix.yaml"
+      - ".github/workflows/security-fix-merged.yaml"
+      - ".github/workflows/auto_merge.yaml"
+      - "tools/security-fix/**"
+      - ".github/dependabot.yaml"
+
+permissions:
+  contents: read
+
+# Runs that open pull requests share one group so two never push at once.
+# Pull request tests get their own group per branch, so a waiting test is not
+# replaced by a scan run, and a scan run is not replaced by a test.
+concurrency:
+  group: ${{ github.event_name == 'pull_request' && format('security-fix-test-{0}', github.ref) || 'security-fix' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  test:
+    if: ${{ github.event_name == 'pull_request' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
+        with:
+          go-version-file: tools/security-fix/go.mod
+          cache: false
+      - name: Test the planner
+        working-directory: tools/security-fix
+        run: go test ./...
+
+  open-prs:
+    if: >-
+      ${{ github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'workflow_run' &&
+      github.event.workflow_run.head_branch == 'main' &&
+      github.event.workflow_run.conclusion != 'cancelled') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      security-events: read
+    steps:
+      - uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        id: app-token
+        with:
+          client-id: ${{ secrets.RELEASE_BOT_APP_ID }}
+          private-key: ${{ secrets.RELEASE_BOT_PRIVATE_KEY }}
+          permission-contents: write
+          permission-pull-requests: write
+      # Commits are authored as the app that opens the pull request. The name
+      # and the noreply address are public, so they come from the app itself.
+      - name: Resolve the commit author
+        id: author
+        env:
+          GH_TOKEN: ${{ github.token }}
+          APP_SLUG: ${{ steps.app-token.outputs.app-slug }}
+        run: |
+          set -euo pipefail
+          login="${APP_SLUG}[bot]"
+          user_id=$(gh api "users/${login}" --jq .id)
+          echo "name=${login}" >> "$GITHUB_OUTPUT"
+          echo "email=${user_id}+${login}@users.noreply.github.com" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: main
+          token: ${{ steps.app-token.outputs.token }}
+          persist-credentials: true
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: "22.18.0"
+      - name: Install yarn
+        run: npm install -g yarn@1.22.22
+      - name: Open pull requests for findings
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          ALERT_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          BOT_NAME: ${{ steps.author.outputs.name }}
+          BOT_EMAIL: ${{ steps.author.outputs.email }}
+          GOTOOLCHAIN: auto
+          DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run }}
+        run: |
+          if [ "$DRY_RUN" = "true" ]; then
+            go run .
+          else
+            go run . -apply
+          fi
+        working-directory: tools/security-fix
+
+  notify-failure-to-slack:
+    needs: open-prs
+    if: ${{ failure() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Slack notification
+        uses: slackapi/slack-github-action@91efab103c0de0a537f72a35f6b8cda0ee76bf0a # v2.1.1
+        with:
+          webhook: ${{ secrets.SLACK_WEBHOOK_URL_DEV_OPS_CI }}
+          webhook-type: incoming-webhook
+          payload: |
+            text: ""
+            attachments:
+              - title: "Security Fix Bot Could Not Complete"
+                title_link: "${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+                color: "danger"
