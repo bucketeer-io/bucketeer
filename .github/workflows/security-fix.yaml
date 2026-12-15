@@ -73,6 +73,19 @@ jobs:
           private-key: ${{ secrets.RELEASE_BOT_PRIVATE_KEY }}
           permission-contents: write
           permission-pull-requests: write
+      # Commits are authored as the app that opens the pull request. The name
+      # and the noreply address are public, so they come from the app itself.
+      - name: Resolve the commit author
+        id: author
+        env:
+          GH_TOKEN: ${{ github.token }}
+          APP_SLUG: ${{ steps.app-token.outputs.app-slug }}
+        run: |
+          set -euo pipefail
+          login="${APP_SLUG}[bot]"
+          user_id=$(gh api "users/${login}" --jq .id)
+          echo "name=${login}" >> "$GITHUB_OUTPUT"
+          echo "email=${user_id}+${login}@users.noreply.github.com" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           ref: main
@@ -92,6 +105,8 @@ jobs:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
           ALERT_TOKEN: ${{ github.token }}
           GITHUB_REPOSITORY: ${{ github.repository }}
+          BOT_NAME: ${{ steps.author.outputs.name }}
+          BOT_EMAIL: ${{ steps.author.outputs.email }}
           GOTOOLCHAIN: auto
           DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run }}
         run: |

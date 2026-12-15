@@ -19,8 +19,6 @@ const (
 	maxZeroMinorDelta = 10
 	markerPatch       = "Security-Fix: patch"
 	markerMinor       = "Security-Fix: minor"
-	botName           = "bucketeer-release-bot[bot]"
-	botEmail          = "305700469+bucketeer-release-bot[bot]@users.noreply.github.com"
 )
 
 var (

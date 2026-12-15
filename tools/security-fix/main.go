@@ -40,6 +40,13 @@ func main() {
 		fmt.Fprintln(os.Stderr, "GH_TOKEN is not set")
 		os.Exit(1)
 	}
+	// The commit author is passed in so the developer's git config is never
+	// used and the workflow decides which app the commits belong to.
+	author := commitAuthor{name: os.Getenv("BOT_NAME"), email: os.Getenv("BOT_EMAIL")}
+	if *apply && (author.name == "" || author.email == "") {
+		fmt.Fprintln(os.Stderr, "BOT_NAME and BOT_EMAIL are required with -apply")
+		os.Exit(1)
+	}
 
 	bumps, notes, err := collect(root, repo, alertToken, prToken)
 	if err != nil {
@@ -82,7 +89,7 @@ func main() {
 			fmt.Printf("skip %s %s: the %s image tag already has an open bump\n", item.name, item.target, conflict)
 			continue
 		}
-		didOpen, err := publish(root, repo, &item, floors)
+		didOpen, err := publish(root, repo, author, &item, floors)
 		if err != nil {
 			failures++
 			fmt.Printf("failed %s: %s\n", item.branch(), err)
@@ -361,7 +368,11 @@ func ghJSON(token string, args ...string) ([]byte, error) {
 	return out, nil
 }
 
-func publish(root, repo string, item *bump, floors map[string]version) (bool, error) {
+type commitAuthor struct {
+	name, email string
+}
+
+func publish(root, repo string, author commitAuthor, item *bump, floors map[string]version) (bool, error) {
 	if err := resetWorktree(root); err != nil {
 		return false, err
 	}
@@ -379,7 +390,7 @@ func publish(root, repo string, item *bump, floors map[string]version) (bool, er
 	if err := run(root, nil, "git", "checkout", "-b", item.branch()); err != nil {
 		return false, err
 	}
-	if err := run(root, nil, "git", "-c", "user.name="+botName, "-c", "user.email="+botEmail, "commit", "-am", item.title()); err != nil {
+	if err := run(root, nil, "git", "-c", "user.name="+author.name, "-c", "user.email="+author.email, "commit", "-am", item.title()); err != nil {
 		return false, err
 	}
 	// A previous run can leave the branch behind when the push works and the
