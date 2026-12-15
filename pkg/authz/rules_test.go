@@ -160,6 +160,15 @@ func TestEnforcedWebRules(t *testing.T) {
 			ctx: userCtx("editor@example.com"), req: &experimentproto.CreateGoalRequest{EnvironmentId: "env-1"},
 		},
 		{
+			desc: "experiment: a viewer updates a goal", method: "/bucketeer.experiment.ExperimentService/UpdateGoal",
+			ctx: userCtx("viewer@example.com"), req: &experimentproto.UpdateGoalRequest{EnvironmentId: "env-1"},
+			expectedCode: codes.PermissionDenied,
+		},
+		{
+			desc: "experiment: an editor updates a goal", method: "/bucketeer.experiment.ExperimentService/UpdateGoal",
+			ctx: userCtx("editor@example.com"), req: &experimentproto.UpdateGoalRequest{EnvironmentId: "env-1"},
+		},
+		{
 			desc: "experiment: an editor deletes a goal of an environment it only views", method: "/bucketeer.experiment.ExperimentService/DeleteGoal",
 			ctx: userCtx("editor@example.com"), req: &experimentproto.DeleteGoalRequest{EnvironmentId: "env-2"},
 			expectedCode: codes.PermissionDenied,
