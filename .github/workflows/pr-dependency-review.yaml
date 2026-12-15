@@ -1,0 +1,34 @@
+name: pr-dependency-review
+
+# Fails a pull request only when its own dependency changes add a known
+# vulnerability. Vulnerabilities that already exist on main are reported by
+# the scheduled security-scan workflow instead, so they never block an
+# unrelated pull request.
+#
+# This runs on every pull request, with no path filter, so it can be marked
+# as a required check without leaving other pull requests waiting on it.
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  dependency-review:
+    runs-on: ubuntu-latest
+    steps:
+      # No checkout is needed: the action compares the base and head commits
+      # through the dependency graph API.
+      - name: Review dependency changes
+        uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
+        with:
+          fail-on-severity: high
+          # Keep in sync with .trivyignore and osv-scanner.toml, which hold
+          # the justification for each exception.
+          #   GHSA-qwww-vcr4-c8h2: react-router, RSC mode only
+          #   GHSA-hrxw-jjj6-2g2j: dompurify (CVE-2026-144292), SAFE_FOR_TEMPLATES only
+          allow-ghsas: GHSA-qwww-vcr4-c8h2, GHSA-hrxw-jjj6-2g2j

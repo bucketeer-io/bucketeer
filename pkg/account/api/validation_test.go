@@ -19,6 +19,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 
+	"github.com/bucketeer-io/bucketeer/v2/pkg/account/domain"
 	accountproto "github.com/bucketeer-io/bucketeer/v2/proto/account"
 )
 
@@ -182,6 +183,30 @@ func TestValidateUpdateAccountV2Request(t *testing.T) {
 			desc:     "err: missing email",
 			req:      &accountproto.UpdateAccountV2Request{OrganizationId: "org-id"},
 			expected: statusEmailIsEmpty.Err(),
+		},
+		{
+			desc: "err: avatar image too large",
+			req: &accountproto.UpdateAccountV2Request{
+				Email:          "email@example.com",
+				OrganizationId: "org-id",
+				Avatar: &accountproto.UpdateAccountV2Request_AccountV2Avatar{
+					AvatarImage:    make([]byte, domain.MaxAvatarImageBytes+1),
+					AvatarFileType: "image/jpeg",
+				},
+			},
+			expected: statusAvatarImageTooLarge.Err(),
+		},
+		{
+			desc: "success: avatar image at the limit",
+			req: &accountproto.UpdateAccountV2Request{
+				Email:          "email@example.com",
+				OrganizationId: "org-id",
+				Avatar: &accountproto.UpdateAccountV2Request_AccountV2Avatar{
+					AvatarImage:    make([]byte, domain.MaxAvatarImageBytes),
+					AvatarFileType: "image/jpeg",
+				},
+			},
+			expected: nil,
 		},
 		{
 			desc:     "success",

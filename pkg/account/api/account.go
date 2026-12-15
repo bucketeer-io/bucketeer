@@ -108,7 +108,7 @@ func (s *AccountService) CreateAccountV2(
 				UpdatedAt:        account.UpdatedAt,
 			},
 			account.OrganizationId,
-			account,
+			domain.SnapshotWithoutAvatarImage(account.AccountV2),
 			nil,
 		)
 		if err != nil {
@@ -633,8 +633,8 @@ func (s *AccountService) updateAccountV2NoCommandMysql(
 				OrganizationId: updated.OrganizationId,
 			},
 			updated.OrganizationId,
-			updated,
-			account,
+			domain.SnapshotWithoutAvatarImage(updated.AccountV2),
+			domain.SnapshotWithoutAvatarImage(account.AccountV2),
 		)
 		if err != nil {
 			return err
@@ -721,8 +721,8 @@ func (s *AccountService) DeleteAccountV2(
 				OrganizationId: account.OrganizationId,
 			},
 			account.OrganizationId,
-			nil,     // Current state: entity no longer exists
-			account, // Previous state: what was deleted
+			nil, // Current state: entity no longer exists
+			domain.SnapshotWithoutAvatarImage(account.AccountV2), // Previous state: what was deleted
 		)
 		if err != nil {
 			return err

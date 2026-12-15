@@ -45,14 +45,13 @@ const (
 )
 
 // experimentsOfTriggeredFlagRequest is the only list the trigger may make:
-// the waiting and running experiments of the flag in the environment,
+// the running experiments of the flag in the environment,
 // without the ones that belong to a holdout group.
 func experimentsOfTriggeredFlagRequest() *experimentproto.ListExperimentsRequest {
 	return &experimentproto.ListExperimentsRequest{
 		FeatureId:     triggerTestFeatureID,
 		EnvironmentId: triggerTestEnvID,
 		Statuses: []experimentproto.Experiment_Status{
-			experimentproto.Experiment_WAITING,
 			experimentproto.Experiment_RUNNING,
 		},
 		Kinds: []experimentproto.Experiment_Kind{
@@ -301,7 +300,7 @@ func TestFlagTriggerWebhookStopsExperiments(t *testing.T) {
 		{
 			// The stop comes last. It waits for the experiment service, and
 			// it must not delay the flag event or the record of the usage.
-			desc: "turning the flag off stops the waiting and the running experiment, after everything else",
+			desc: "turning the flag off stops the running experiment and leaves the waiting one, after everything else",
 			setup: func(s *FeatureService) {
 				expectTrigger(s, proto.FlagTrigger_Action_OFF, true)
 				commit, publish := expectTriggeredFlagChange(s, true)
@@ -313,7 +312,6 @@ func TestFlagTriggerWebhookStopsExperiments(t *testing.T) {
 						experimentOfTriggeredFlag("waiting", experimentproto.Experiment_WAITING),
 						experimentOfTriggeredFlag("running", experimentproto.Experiment_RUNNING),
 					),
-					expectStopByFlagTrigger(s, "waiting", nil),
 					expectStopByFlagTrigger(s, "running", nil),
 				)
 			},
@@ -389,7 +387,7 @@ func TestFlagTriggerWebhookStopsExperiments(t *testing.T) {
 					experimentOfTriggeredFlag("created-before", experimentproto.Experiment_RUNNING),
 					&experimentproto.Experiment{
 						Id:             "created-after",
-						Status:         experimentproto.Experiment_WAITING,
+						Status:         experimentproto.Experiment_RUNNING,
 						FeatureVersion: triggerTestVersionBefore + 1,
 					},
 				)

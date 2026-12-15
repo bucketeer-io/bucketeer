@@ -137,6 +137,8 @@ func convertErrorReason(errorType pkgErr.ErrorType) string {
 		return "VARIATION_IN_USE_BY_FEATURE_FLAG_RULE"
 	case pkgErr.ErrorTypeVariationInUseByHoldout:
 		return "VARIATION_IN_USE_BY_HOLDOUT"
+	case pkgErr.ErrorTypeVariationInUseByExperiment:
+		return "VARIATION_IN_USE_BY_EXPERIMENT"
 	default:
 		return "UNKNOWN"
 	}
@@ -171,7 +173,8 @@ func convertStatusCode(errorType pkgErr.ErrorType) codes.Code {
 		pkgErr.ErrorTypeVariationInUseByIndividualTarget,
 		pkgErr.ErrorTypeVariationInUseByPrerequisite,
 		pkgErr.ErrorTypeVariationInUseByFeatureFlagRule,
-		pkgErr.ErrorTypeVariationInUseByHoldout:
+		pkgErr.ErrorTypeVariationInUseByHoldout,
+		pkgErr.ErrorTypeVariationInUseByExperiment:
 		return codes.FailedPrecondition
 	case pkgErr.ErrorTypeUnavailable:
 		return codes.Unavailable

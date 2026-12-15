@@ -2,6 +2,7 @@ import { memo, useMemo } from 'react';
 import { AuditLog } from '@types';
 import TableListContent from 'elements/table-list-content';
 import { ExpandOrCollapse } from '../types';
+import { fillEditorAvatars } from '../utils';
 import AuditLogList from './audit-log-list';
 import { EmptyCollection } from './empty-collection';
 
@@ -24,7 +25,7 @@ export const DataCollection = memo(
       const auditLogMap = new Map();
 
       if (auditLogs.length) {
-        auditLogs.forEach(item => {
+        fillEditorAvatars(auditLogs).forEach(item => {
           const { timestamp } = item;
           const date = new Date(+timestamp * 1000);
           const key = `${date.getMonth() + 1}-${date.getDate()}-${date.getFullYear()}`;

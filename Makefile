@@ -451,11 +451,13 @@ ensure-encryption-key:
 ensure-dev-certs:
 	@$(MAKE) -C tools/dev ensure-tls-certificate ensure-postgres-tls-certificate
 
+WEB_GATEWAY_PORT ?= 443
+
 .PHONY: create-api-key
 create-api-key:
 	go run ./hack/create-api-key create \
 		--cert=${WEB_GATEWAY_CERT_PATH} \
-		--web-gateway=${WEB_GATEWAY_URL}:443 \
+		--web-gateway=${WEB_GATEWAY_URL}:${WEB_GATEWAY_PORT} \
 		--service-token=${SERVICE_TOKEN_PATH} \
 		--name=${API_KEY_NAME} \
 		--role=${API_KEY_ROLE} \

@@ -8,12 +8,17 @@ import uniqBy from 'lodash/uniqBy';
 import { v4 as uuid } from 'uuid';
 import {
   AutoOpsRule,
+  Experiment,
   Feature,
   OperationStatus,
   OpsEventRateClause,
   Rollout,
   StrategyType
 } from '@types';
+import {
+  heldVariationIds,
+  variationHoldReason
+} from 'utils/experiment-enrollment';
 import {
   findHoldoutFlagTarget,
   isVariationDeleteBlockedByHoldout
@@ -55,6 +60,7 @@ const Variations = ({
   feature,
   rollouts,
   isRunningExperiment,
+  waitingExperiments,
   eventRateOperations,
   editable,
   features
@@ -62,11 +68,21 @@ const Variations = ({
   feature: Feature;
   rollouts: Rollout[];
   isRunningExperiment?: boolean;
+  waitingExperiments?: Experiment[];
   eventRateOperations: AutoOpsRule[];
   editable: boolean;
   features: Feature[];
 }) => {
   const { t } = useTranslation(['common', 'form', 'table', 'holdout']);
+
+  // The API rejects deleting a variation a waiting experiment holds.
+  const experimentHolding = useCallback(
+    (variationId: string) =>
+      (waitingExperiments ?? []).find(experiment =>
+        heldVariationIds(experiment).includes(variationId)
+      ),
+    [waitingExperiments]
+  );
 
   // The API rejects deleting the variation a waiting or serving holdout
   // group serves to its held-out users.
@@ -203,6 +219,7 @@ const Variations = ({
         isRunningExperiment ||
         fields.length <= 2 ||
         isVariationDeleteBlockedByHoldout(holdoutTarget, variationId) ||
+        Boolean(experimentHolding(variationId)) ||
         [
           ...new Set([
             // variatiions in current feature
@@ -227,6 +244,7 @@ const Variations = ({
       fields,
       isRunningExperiment,
       holdoutTarget,
+      experimentHolding,
       onVariationIds,
       currentFeatureRuleVariationIds,
       offVariation,
@@ -272,6 +290,18 @@ const Variations = ({
           name: holdoutTarget.group.name
         });
       }
+      const holding = experimentHolding(variationId);
+      if (holding) {
+        const reason = variationHoldReason(holding, variationId);
+        return t(
+          reason === 'baseline'
+            ? 'form:experiments.variation-delete-baseline'
+            : reason === 'outside'
+              ? 'form:experiments.variation-delete-outside'
+              : 'form:experiments.variation-delete-held',
+          { name: holding.name }
+        );
+      }
       if (onVariationIds.includes(variationId)) {
         return t('table:feature-flags.default-variation-disabled-delete');
       } else if (offVariation === variationId) {
@@ -294,6 +324,7 @@ const Variations = ({
     },
     [
       holdoutTarget,
+      experimentHolding,
       offVariation,
       onVariationIds,
       currentFeatureRuleVariationIds,

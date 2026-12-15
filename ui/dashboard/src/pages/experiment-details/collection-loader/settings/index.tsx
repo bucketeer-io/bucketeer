@@ -1,37 +1,51 @@
-import { useMemo } from 'react';
+import { useEffect, useMemo } from 'react';
 import {
-  Control,
-  ControllerRenderProps,
   FormProvider,
   SubmitHandler,
   useForm,
+  useFormContext,
   useWatch
 } from 'react-hook-form';
+import { IconLaunchOutlined } from 'react-icons-material-design';
+import { Link } from 'react-router';
 import { experimentUpdater, ExperimentUpdaterParams } from '@api/experiment';
 import { yupResolver } from '@hookform/resolvers/yup';
-import { useQueryFeatures } from '@queries/features';
 import { useQueryGoals } from '@queries/goals';
 import { useMutation } from '@tanstack/react-query';
 import { getCurrentEnvironment, hasEditable, useAuth } from 'auth';
+import {
+  PAGE_PATH_FEATURE_TARGETING,
+  PAGE_PATH_FEATURES,
+  PAGE_PATH_GOALS
+} from 'constants/routing';
 import { useToast } from 'hooks';
 import useFormSchema from 'hooks/use-form-schema';
 import { useUnsavedLeavePage } from 'hooks/use-unsaved-leave-page';
 import { useTranslation } from 'i18n';
-import { Experiment, FeatureVariation } from '@types';
-import { IconInfo } from '@icons';
-import { createExperimentFormSchema } from 'pages/experiments/form-schema';
+import { Experiment, Feature } from '@types';
+import {
+  hasEnrollment,
+  reconcileEnrollmentRollout,
+  toRolloutStrategy,
+  variationIndex,
+  variationLabel
+} from 'utils/experiment-enrollment';
+import { experimentEditorValue } from 'pages/experiments/enrollment-rollout-editor';
+import {
+  EnrollmentEditorValue,
+  experimentSettingsSchema
+} from 'pages/experiments/form-schema';
 import Button from 'components/button';
 import { ReactDatePicker } from 'components/date-time-picker';
-import Dropdown, { DropdownOption } from 'components/dropdown';
 import Form from 'components/form';
 import Icon from 'components/icon';
 import Input from 'components/input';
 import TextArea from 'components/textarea';
-import { Tooltip } from 'components/tooltip';
 import DisabledButtonTooltip from 'elements/disabled-button-tooltip';
-import DropdownMenuWithSearch from 'elements/dropdown-with-search';
 import SelectedGoalsList from 'elements/selected-goals-list';
 import VariationLabel from 'elements/variation-label';
+import EnrollmentPanel from './enrollment-panel';
+import ExperimentPreview from './experiment-preview';
 
 export interface ExperimentSettingsForm {
   id?: string;
@@ -41,178 +55,132 @@ export interface ExperimentSettingsForm {
   startAt: string;
   stopAt: string;
   startType: 'manual' | 'schedule';
-  audience?: {
-    rule: string;
-    inExperiment: number;
-    notInExperiment: number;
-    served: boolean;
-    variationReassignment: boolean;
-  };
   featureId: string;
   goalIds: string[];
+  enrollment?: EnrollmentEditorValue;
 }
 
-export type DefineAudienceField = ControllerRenderProps<
-  ExperimentSettingsForm,
-  'audience'
->;
+const CARD = 'flex flex-col w-full gap-y-4 p-5 shadow-card rounded-lg bg-white';
 
-interface FeatureFlagOption {
-  value: string;
-  label: string;
-  enabled: boolean;
-  variations: FeatureVariation[];
-}
-
-const FeatureVariationFields = ({
-  control,
-  featureFlagOptions
+const ReadOnlyFlag = ({
+  experiment,
+  feature,
+  targetingPath,
+  baselineError
 }: {
-  control: Control<ExperimentSettingsForm>;
-  featureFlagOptions: FeatureFlagOption[];
+  experiment: Experiment;
+  feature?: Feature;
+  targetingPath: string;
+  baselineError?: string;
 }) => {
   const { t } = useTranslation(['form', 'common']);
-  const featureId = useWatch({ control, name: 'featureId' });
-
-  const flagDropdownOptions: DropdownOption[] = useMemo(
-    () =>
-      featureFlagOptions.map(({ value, label }) => ({
-        value,
-        label
-      })),
-    [featureFlagOptions]
-  );
-
-  const variationOptions = useMemo(
-    () =>
-      featureFlagOptions
-        ?.find(item => item.value === featureId)
-        ?.variations.map((variation, index) => ({
-          label: (
-            <VariationLabel
-              label={variation.name || variation.value}
-              index={index}
-            />
-          ),
-          value: variation.id
-        })) || [],
-    [featureFlagOptions, featureId]
-  );
+  const variations = feature?.variations ?? experiment.variations ?? [];
 
   return (
-    <div className="flex flex-col w-full gap-y-5 p-5 shadow-card rounded-lg bg-white">
+    <div className={CARD}>
       <p className="text-gray-800 typo-head-bold-small">{t('common:flag')}</p>
-      <Form.Field
-        control={control}
-        name={`featureId`}
-        render={({ field }) => (
-          <Form.Item className="flex flex-col flex-1 overflow-hidden py-0">
-            <Form.Label required className="relative w-fit">
-              {t('common:flag')}
-            </Form.Label>
-            <Form.Control>
-              <Dropdown
-                disabled
-                placeholder={t(`experiments.select-flag`)}
-                contentClassName="min-w-[502px]"
-                className="w-full"
-                options={flagDropdownOptions}
-                value={field.value}
-                onChange={field.onChange}
-              />
-            </Form.Control>
-            <Form.Message />
-          </Form.Item>
+      <div className="flex flex-col gap-y-1">
+        <p className="typo-para-small text-gray-600">{t('common:flag')}</p>
+        <Link
+          to={targetingPath}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="flex items-center gap-x-1 w-fit typo-para-medium text-primary-500 hover:underline"
+        >
+          <span className="break-all">
+            {feature?.name || experiment.featureId}
+          </span>
+          <Icon icon={IconLaunchOutlined} size="xs" />
+        </Link>
+      </div>
+      <div className="flex flex-col gap-y-1">
+        <p className="typo-para-small text-gray-600">
+          {t('experiments.base-variation')}
+        </p>
+        <VariationLabel
+          label={variationLabel(variations, experiment.baseVariationId)}
+          index={variationIndex(variations, experiment.baseVariationId)}
+        />
+        {baselineError && (
+          <p className="typo-para-small text-accent-red-500 mt-0.5">
+            {baselineError}
+          </p>
         )}
-      />
-      {featureId && (
+      </div>
+    </div>
+  );
+};
+
+const PeriodField = ({
+  name,
+  label,
+  isDisabled
+}: {
+  name: 'startAt' | 'stopAt';
+  label: string;
+  isDisabled?: boolean;
+}) => {
+  const { t } = useTranslation(['form']);
+  const editable = hasEditable(useAuth().consoleAccount!);
+  const { trigger } = useFormContext<ExperimentSettingsForm>();
+  return (
+    <div className="flex items-center w-full gap-x-4">
+      {[
+        { label, dateFormat: 'yyyy/MM/dd', timeOnly: false },
+        { label: t('experiments.time'), dateFormat: 'HH:mm', timeOnly: true }
+      ].map(item => (
         <Form.Field
-          control={control}
-          name={`baseVariationId`}
+          key={item.dateFormat}
+          name={name}
           render={({ field }) => (
-            <Form.Item className="flex flex-col flex-1 overflow-hidden py-0">
-              <Form.Label required>
-                {t('experiments.base-variation')}
-              </Form.Label>
+            <Form.Item className="flex flex-col flex-1 h-full self-stretch py-0">
+              <Form.Label required>{item.label}</Form.Label>
               <Form.Control>
-                <Dropdown
-                  disabled
-                  placeholder={t(`experiments.select-flag`)}
-                  options={variationOptions}
-                  value={field.value}
-                  onChange={field.onChange}
-                  contentClassName="min-w-[502px]"
-                  className="w-full [&>div>p]:truncate [&>div]:max-w-[calc(100%-36px)]"
+                <ReactDatePicker
+                  disabled={!editable || isDisabled}
+                  dateFormat={item.dateFormat}
+                  showTimeSelect={item.timeOnly}
+                  showTimeSelectOnly={item.timeOnly}
+                  selected={field.value ? new Date(+field.value * 1000) : null}
+                  onChange={date => {
+                    if (!date) return;
+                    field.onChange(new Date(date).getTime() / 1000);
+                    trigger(name);
+                  }}
                 />
               </Form.Control>
               <Form.Message />
             </Form.Item>
           )}
         />
-      )}
+      ))}
     </div>
   );
 };
 
-const ExperimentSettings = ({ experiment }: { experiment: Experiment }) => {
-  const { t } = useTranslation(['form', 'common', 'table', 'message']);
+const WaitingSettings = ({
+  experiment,
+  feature,
+  featureError,
+  getGoalName
+}: {
+  experiment: Experiment;
+  feature?: Feature;
+  featureError?: boolean;
+  getGoalName: (id: string) => string;
+}) => {
+  const { t } = useTranslation(['form', 'common', 'message']);
   const { notify, errorNotify } = useToast();
-
   const { consoleAccount } = useAuth();
   const currentEnvironment = getCurrentEnvironment(consoleAccount!);
   const editable = hasEditable(consoleAccount!);
-
-  const isEnabledEdit = useMemo(
-    () => ['WAITING', 'NOT_STARTED'].includes(experiment?.status as string),
-    [experiment]
-  );
-
-  const { data: goalCollection, isLoading: isLoadingGoals } = useQueryGoals({
-    params: {
-      cursor: String(0),
-      environmentId: currentEnvironment.id
-    }
-  });
-
-  const goalOptions = useMemo(() => {
-    return (
-      goalCollection?.goals?.map(item => ({
-        label: item.name,
-        value: item.id
-      })) || []
-    );
-  }, [goalCollection]);
-
-  // Resolve a goal id to its display name, falling back to the experiment's
-  // own goals (covers goals outside the first goals page) and finally the id.
-  const getGoalName = useMemo(
-    () => (id: string) =>
-      goalOptions.find(goal => goal.value === id)?.label ||
-      experiment?.goals?.find(goal => goal.id === id)?.name ||
-      id,
-    [goalOptions, experiment]
-  );
-
-  const { data: featureCollection } = useQueryFeatures({
-    params: {
-      cursor: String(0),
-      environmentId: currentEnvironment.id
-    }
-  });
-
-  const featureFlagOptions = useMemo(
-    () =>
-      (featureCollection?.features || []).map(feature => ({
-        value: feature.id,
-        label: feature.name,
-        enabled: feature.enabled,
-        variations: feature.variations
-      })),
-    [featureCollection]
-  );
+  const enrollment = experiment.enrollment;
+  const isEditingRollout =
+    editable && hasEnrollment(enrollment) && Boolean(feature);
+  const targetingPath = `/${currentEnvironment.urlCode}${PAGE_PATH_FEATURES}/${experiment.featureId}${PAGE_PATH_FEATURE_TARGETING}`;
 
   const form = useForm<ExperimentSettingsForm>({
-    resolver: yupResolver(useFormSchema(createExperimentFormSchema)),
+    resolver: yupResolver(useFormSchema(experimentSettingsSchema)),
     defaultValues: {
       id: experiment.id,
       name: experiment.name,
@@ -221,13 +189,6 @@ const ExperimentSettings = ({ experiment }: { experiment: Experiment }) => {
       startAt: experiment.startAt,
       stopAt: experiment.stopAt,
       startType: 'manual',
-      audience: {
-        rule: '',
-        inExperiment: 5,
-        notInExperiment: 95,
-        served: true,
-        variationReassignment: false
-      },
       featureId: experiment.featureId,
       goalIds: experiment.goalIds
     },
@@ -235,29 +196,71 @@ const ExperimentSettings = ({ experiment }: { experiment: Experiment }) => {
   });
 
   const {
-    formState: { isDirty, isValid, isSubmitting }
+    formState: { isDirty, isValid, isSubmitting, dirtyFields }
   } = form;
   useUnsavedLeavePage({
     isShow: isDirty && !isSubmitting
   });
 
-  const onSubmit: SubmitHandler<ExperimentSettingsForm> = async values => {
-    const { id, name, description, startAt, stopAt } = values;
-    return onUpdateExperiment({
-      id,
-      name,
-      description,
-      startAt,
-      stopAt,
-      environmentId: currentEnvironment.id
+  // Fields the user has not touched follow the experiment after a refetch, so
+  // a save does not send back values changed elsewhere.
+  useEffect(() => {
+    (['name', 'description', 'startAt', 'stopAt'] as const).forEach(key => {
+      if (form.getFieldState(key).isDirty) return;
+      form.resetField(key, { defaultValue: experiment[key] });
     });
-  };
+  }, [experiment, form]);
 
+  // An edited rollout keeps its weights, since mixing them with fetched ones
+  // would break the split, and only follows the variations of the flag.
+  useEffect(() => {
+    if (!isEditingRollout || !feature || !hasEnrollment(enrollment)) return;
+    if (form.getFieldState('enrollment').isDirty) {
+      const current = form.getValues('enrollment');
+      if (!current) return;
+      const next = reconcileEnrollmentRollout(
+        current.rolloutStrategy,
+        feature.variations.map(variation => variation.id)
+      );
+      if (next !== current.rolloutStrategy) {
+        form.setValue(
+          'enrollment',
+          { ...current, rolloutStrategy: next },
+          { shouldDirty: true, shouldValidate: true }
+        );
+      }
+      return;
+    }
+    form.reset(
+      {
+        ...form.formState.defaultValues,
+        enrollment: experimentEditorValue(
+          feature.variations,
+          enrollment.rolloutStrategy
+        )
+      },
+      { keepDirtyValues: true }
+    );
+  }, [isEditingRollout, feature, enrollment, form]);
+
+  const [name, description, startAt, stopAt, editedRollout] = useWatch({
+    control: form.control,
+    name: [
+      'name',
+      'description',
+      'startAt',
+      'stopAt',
+      'enrollment.rolloutStrategy'
+    ]
+  });
+  useEffect(() => {
+    if (editedRollout) form.trigger('baseVariationId');
+  }, [editedRollout, form]);
   const mutationState = useMutation({
     mutationFn: async (params: ExperimentUpdaterParams) => {
       return experimentUpdater(params);
     },
-    onSuccess: data => {
+    onSuccess: () => {
       notify({
         message: t('message:collection-action-success', {
           collection: t('common:source-type.experiment'),
@@ -265,263 +268,213 @@ const ExperimentSettings = ({ experiment }: { experiment: Experiment }) => {
         })
       });
       mutationState.reset();
-
-      form.reset({
-        ...form.getValues(),
-        name: data?.experiment?.name,
-        description: data?.experiment?.description
-      });
+      form.reset(form.getValues());
     },
     onError: error => errorNotify(error)
   });
 
-  const onUpdateExperiment = async (payload: ExperimentUpdaterParams) =>
-    mutationState.mutate(payload);
+  const onSubmit: SubmitHandler<ExperimentSettingsForm> = async values => {
+    const rolloutChanged =
+      isEditingRollout &&
+      hasEnrollment(enrollment) &&
+      values.enrollment &&
+      dirtyFields.enrollment;
+    mutationState.mutate({
+      id: values.id,
+      name: values.name,
+      description: values.description,
+      startAt: values.startAt,
+      stopAt: values.stopAt,
+      environmentId: currentEnvironment.id,
+      ...(rolloutChanged
+        ? {
+            enrollmentTarget: {
+              ruleId: enrollment.ruleId,
+              rolloutStrategy: toRolloutStrategy(
+                values.enrollment!.rolloutStrategy
+              )
+            }
+          }
+        : {})
+    });
+  };
 
   return (
-    <div className="flex flex-col w-full gap-y-6">
-      <FormProvider {...form}>
-        <Form onSubmit={form.handleSubmit(onSubmit)}>
-          <div className="flex flex-col w-full gap-y-6">
-            <div className="flex items-center w-full justify-between">
-              <p className="text-gray-800 typo-head-bold-small">
-                {t('common:settings')}
-              </p>
-              <DisabledButtonTooltip
-                hidden={editable}
-                trigger={
-                  <Button
-                    type="submit"
-                    disabled={!isDirty || !isValid || !editable}
-                    loading={mutationState.isPending}
-                  >
-                    {t('common:save')}
-                  </Button>
-                }
-              />
-            </div>
-
-            <div className="flex flex-col w-full gap-y-5 p-5 shadow-card rounded-lg bg-white">
-              <p className="text-gray-800 typo-head-bold-small">
-                {t('general-info')}
-              </p>
-              <Form.Field
-                control={form.control}
-                name="name"
-                render={({ field }) => (
-                  <Form.Item className="py-0">
-                    <Form.Label required>{t('common:name')}</Form.Label>
-                    <Form.Control>
-                      <Input
-                        placeholder={`${t('placeholder-name')}`}
-                        disabled={!editable}
-                        {...field}
-                        name="experiment-name"
-                      />
-                    </Form.Control>
-                    <Form.Message />
-                  </Form.Item>
-                )}
-              />
-              <Form.Field
-                control={form.control}
-                name="description"
-                render={({ field }) => (
-                  <Form.Item className="py-0">
-                    <Form.Label optional>{t('description')}</Form.Label>
-                    <Form.Control>
-                      <TextArea
-                        placeholder={t('placeholder-desc')}
-                        rows={4}
-                        disabled={!editable}
-                        {...field}
-                      />
-                    </Form.Control>
-                    <Form.Message />
-                  </Form.Item>
-                )}
-              />
-              <div className="flex items-center w-full gap-x-4">
-                <Form.Field
-                  control={form.control}
-                  name="startAt"
-                  render={({ field }) => (
-                    <Form.Item className="flex flex-col flex-1 h-full self-stretch py-0">
-                      <Form.Label required>{t('start-at')}</Form.Label>
-                      <Form.Control>
-                        <ReactDatePicker
-                          disabled={!isEnabledEdit || !editable}
-                          dateFormat={'yyyy/MM/dd'}
-                          showTimeSelect={false}
-                          selected={
-                            field.value ? new Date(+field.value * 1000) : null
-                          }
-                          onChange={date => {
-                            if (date) {
-                              const timestamp = new Date(date)?.getTime();
-                              field.onChange(timestamp / 1000);
-                              form.trigger('startAt');
-                            }
-                          }}
-                        />
-                      </Form.Control>
-                      <Form.Message />
-                    </Form.Item>
-                  )}
-                />
-                <Form.Field
-                  control={form.control}
-                  name="startAt"
-                  render={({ field }) => (
-                    <Form.Item className="flex flex-col flex-1 h-full self-stretch py-0">
-                      <Form.Label required>{t('experiments.time')}</Form.Label>
-                      <Form.Control>
-                        <ReactDatePicker
-                          disabled={!isEnabledEdit || !editable}
-                          dateFormat={'HH:mm'}
-                          showTimeSelect
-                          showTimeSelectOnly={true}
-                          selected={
-                            field.value ? new Date(+field.value * 1000) : null
-                          }
-                          onChange={date => {
-                            if (date) {
-                              const timestamp = new Date(date)?.getTime();
-                              field.onChange(timestamp / 1000);
-                              form.trigger('startAt');
-                            }
-                          }}
-                        />
-                      </Form.Control>
-                      <Form.Message />
-                    </Form.Item>
-                  )}
-                />
-              </div>
-              <div className="flex items-center w-full gap-x-4">
-                <Form.Field
-                  control={form.control}
-                  name="stopAt"
-                  render={({ field }) => (
-                    <Form.Item className="flex flex-col flex-1 h-full self-stretch py-0">
-                      <Form.Label required>{t('end-at')}</Form.Label>
-                      <Form.Control>
-                        <ReactDatePicker
-                          disabled={!isEnabledEdit || !editable}
-                          dateFormat={'yyyy/MM/dd'}
-                          showTimeSelect={false}
-                          selected={
-                            field.value ? new Date(+field.value * 1000) : null
-                          }
-                          onChange={date => {
-                            if (date) {
-                              const timestamp = new Date(date)?.getTime();
-                              field.onChange(timestamp / 1000);
-                              form.trigger('stopAt');
-                            }
-                          }}
-                        />
-                      </Form.Control>
-                      <Form.Message />
-                    </Form.Item>
-                  )}
-                />
-                <Form.Field
-                  control={form.control}
-                  name="stopAt"
-                  render={({ field }) => (
-                    <Form.Item className="flex flex-col flex-1 h-full self-stretch py-0">
-                      <Form.Label required>{t('experiments.time')}</Form.Label>
-                      <Form.Control>
-                        <ReactDatePicker
-                          disabled={!isEnabledEdit || !editable}
-                          dateFormat={'HH:mm'}
-                          showTimeSelect
-                          showTimeSelectOnly={true}
-                          selected={
-                            field.value ? new Date(+field.value * 1000) : null
-                          }
-                          onChange={date => {
-                            if (date) {
-                              const timestamp = new Date(date)?.getTime();
-                              field.onChange(timestamp / 1000);
-                              form.trigger('stopAt');
-                            }
-                          }}
-                        />
-                      </Form.Control>
-                      <Form.Message />
-                    </Form.Item>
-                  )}
-                />
-              </div>
-            </div>
-            <FeatureVariationFields
-              control={form.control}
-              featureFlagOptions={featureFlagOptions}
+    <FormProvider {...form}>
+      <Form onSubmit={form.handleSubmit(onSubmit)}>
+        <div className="flex flex-col w-full gap-y-6">
+          <div className="flex items-center w-full justify-between">
+            <p className="text-gray-800 typo-head-bold-small">
+              {t('common:settings')}
+            </p>
+            <DisabledButtonTooltip
+              hidden={editable}
+              trigger={
+                <Button
+                  type="submit"
+                  disabled={!isDirty || !isValid || !editable}
+                  loading={mutationState.isPending}
+                >
+                  {t('common:save')}
+                </Button>
+              }
             />
-            <div className="flex flex-col w-full gap-y-5 p-5 shadow-card rounded-lg bg-white">
-              <p className="text-gray-800 typo-head-bold-small">
-                {t('common:goals')}
-              </p>
-              <Form.Field
-                control={form.control}
-                name={`goalIds`}
-                render={({ field }) => (
-                  <Form.Item className="py-0">
-                    <Form.Label required className="relative w-fit">
-                      {t('common:goals')}
-                      <Tooltip
-                        align="start"
-                        alignOffset={-50}
-                        content={t('experiments.goals-tooltip')}
-                        trigger={
-                          <div className="flex-center absolute top-0 -right-6">
-                            <Icon icon={IconInfo} size="xs" color="gray-500" />
-                          </div>
-                        }
-                        className="max-w-[300px]"
-                      />
-                    </Form.Label>
-                    <Form.Control>
-                      <DropdownMenuWithSearch
-                        isMultiselect
-                        disabled
-                        isLoading={isLoadingGoals}
-                        placeholder={t(`experiments.select-goal`)}
-                        label={
-                          field.value?.length
-                            ? t('experiments.goals-selected', {
-                                count: field.value.length
-                              })
-                            : ''
-                        }
-                        options={goalOptions}
-                        selectedOptions={field.value as string[]}
-                        onSelectOption={value => {
-                          const isExisted = field.value?.find(
-                            item => item === value
-                          );
-                          field.onChange(
-                            isExisted
-                              ? field.value?.filter(item => item !== value)
-                              : [...field.value, value]
-                          );
-                        }}
-                      />
-                    </Form.Control>
-                    <SelectedGoalsList
-                      goalIds={field.value as string[]}
-                      getGoalName={getGoalName}
-                    />
-                    <Form.Message />
-                  </Form.Item>
-                )}
+          </div>
+          <div className="grid grid-cols-1 items-start gap-6 xl:grid-cols-[minmax(0,1fr)_380px]">
+            {/* Saving marks the current values as saved, so they hold still
+                until the request ends. */}
+            <fieldset
+              disabled={mutationState.isPending}
+              className="flex flex-col w-full min-w-0 gap-y-6"
+            >
+              <div className={CARD}>
+                <p className="text-gray-800 typo-head-bold-small">
+                  {t('general-info')}
+                </p>
+                <Form.Field
+                  control={form.control}
+                  name="name"
+                  render={({ field }) => (
+                    <Form.Item className="py-0">
+                      <Form.Label required>{t('common:name')}</Form.Label>
+                      <Form.Control>
+                        <Input
+                          placeholder={`${t('placeholder-name')}`}
+                          disabled={!editable}
+                          {...field}
+                          name="experiment-name"
+                        />
+                      </Form.Control>
+                      <Form.Message />
+                    </Form.Item>
+                  )}
+                />
+                <Form.Field
+                  control={form.control}
+                  name="description"
+                  render={({ field }) => (
+                    <Form.Item className="py-0">
+                      <Form.Label optional>{t('description')}</Form.Label>
+                      <Form.Control>
+                        <TextArea
+                          placeholder={t('placeholder-desc')}
+                          rows={4}
+                          disabled={!editable}
+                          {...field}
+                        />
+                      </Form.Control>
+                      <Form.Message />
+                    </Form.Item>
+                  )}
+                />
+                <PeriodField
+                  name="startAt"
+                  label={t('start-at')}
+                  isDisabled={mutationState.isPending}
+                />
+                <PeriodField
+                  name="stopAt"
+                  label={t('end-at')}
+                  isDisabled={mutationState.isPending}
+                />
+              </div>
+              <ReadOnlyFlag
+                experiment={experiment}
+                feature={feature}
+                targetingPath={targetingPath}
+                baselineError={form.formState.errors.baseVariationId?.message}
+              />
+              <EnrollmentPanel
+                experiment={experiment}
+                feature={feature}
+                isError={featureError}
+                isEditing={isEditingRollout}
+                isDisabled={mutationState.isPending}
+              />
+              <div className={CARD}>
+                <p className="text-gray-800 typo-head-bold-small">
+                  {t('common:goals')}
+                </p>
+                <SelectedGoalsList
+                  goalIds={experiment.goalIds}
+                  getGoalName={getGoalName}
+                  getGoalPath={id =>
+                    `/${currentEnvironment.urlCode}${PAGE_PATH_GOALS}/${id}`
+                  }
+                />
+              </div>
+            </fieldset>
+            <div className="xl:sticky xl:top-6">
+              <ExperimentPreview
+                experiment={experiment}
+                feature={feature}
+                getGoalName={getGoalName}
+                overrides={{
+                  name,
+                  description,
+                  startAt,
+                  stopAt,
+                  rollout: editedRollout
+                }}
               />
             </div>
           </div>
-        </Form>
-      </FormProvider>
+        </div>
+      </Form>
+    </FormProvider>
+  );
+};
+
+const ExperimentSettings = ({
+  experiment,
+  feature,
+  featureError
+}: {
+  experiment: Experiment;
+  feature?: Feature;
+  featureError?: boolean;
+}) => {
+  const { consoleAccount } = useAuth();
+  const currentEnvironment = getCurrentEnvironment(consoleAccount!);
+
+  const { data: goalCollection } = useQueryGoals({
+    params: {
+      cursor: String(0),
+      environmentId: currentEnvironment.id
+    }
+  });
+
+  // Goals outside the first page of goals fall back to the experiment's own
+  // goals, then to the ID.
+  const getGoalName = useMemo(
+    () => (id: string) =>
+      goalCollection?.goals?.find(goal => goal.id === id)?.name ||
+      experiment.goals?.find(goal => goal.id === id)?.name ||
+      id,
+    [goalCollection, experiment]
+  );
+
+  if (['WAITING', 'NOT_STARTED'].includes(experiment.status)) {
+    // Each experiment gets its own form, so Save never sends one
+    // experiment's values to another.
+    return (
+      <WaitingSettings
+        key={`${currentEnvironment.id}:${experiment.id}`}
+        experiment={experiment}
+        feature={feature}
+        featureError={featureError}
+        getGoalName={getGoalName}
+      />
+    );
+  }
+
+  return (
+    <div className="w-full max-w-[640px] mx-auto p-5 shadow-card rounded-lg bg-white">
+      <ExperimentPreview
+        experiment={experiment}
+        feature={feature}
+        getGoalName={getGoalName}
+      />
     </div>
   );
 };
