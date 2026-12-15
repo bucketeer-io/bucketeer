@@ -54,8 +54,8 @@ func TestChooseTarget(t *testing.T) {
 
 func TestGroupBumps(t *testing.T) {
 	raws := []raw{
-		{"go", "github.com/klauspost/compress", mustVersion(t, "1.20.1"), mustVersion(t, "1.20.2"), "patch", ".", "CVE-1"},
-		{"go", "github.com/klauspost/compress", mustVersion(t, "1.20.1"), mustVersion(t, "1.20.2"), "patch", "hack/create-e2e-accounts", "GO-1"},
+		{"go", "github.com/klauspost/compress", mustVersion(t, "1.20.1"), mustVersion(t, "1.20.2"), "patch", ".", "CVE-1", nil},
+		{"go", "github.com/klauspost/compress", mustVersion(t, "1.20.1"), mustVersion(t, "1.20.2"), "patch", "hack/create-e2e-accounts", "GO-1", nil},
 	}
 	bumps, skipped := groupBumps(raws, nil)
 	if len(skipped) != 0 || len(bumps) != 1 {
@@ -73,8 +73,8 @@ func TestGroupBumps(t *testing.T) {
 		t.Fatalf("existing pr: bumps=%d skipped=%v", len(bumps), skipped)
 	}
 	split := []raw{
-		{"yarn", "js-yaml", mustVersion(t, "4.1.0"), mustVersion(t, "4.1.1"), "patch", "evaluation/typescript", "A"},
-		{"yarn", "js-yaml", mustVersion(t, "4.1.0"), mustVersion(t, "4.1.1"), "patch", "ui/dashboard", "B"},
+		{"yarn", "js-yaml", mustVersion(t, "4.1.0"), mustVersion(t, "4.1.1"), "patch", "evaluation/typescript", "A", nil},
+		{"yarn", "js-yaml", mustVersion(t, "4.1.0"), mustVersion(t, "4.1.1"), "patch", "ui/dashboard", "B", nil},
 	}
 	open := []pullRequest{{Title: "build(deps): bump js-yaml from 4.1.0 to 4.1.1 in /evaluation/typescript"}}
 	bumps, _ = groupBumps(split, open)
@@ -82,7 +82,7 @@ func TestGroupBumps(t *testing.T) {
 		t.Fatalf("%+v", bumps)
 	}
 
-	minor := []raw{{"go", "google.golang.org/grpc", mustVersion(t, "1.85.0"), mustVersion(t, "1.86.0"), "minor", ".", "GO-9"}}
+	minor := []raw{{"go", "google.golang.org/grpc", mustVersion(t, "1.85.0"), mustVersion(t, "1.86.0"), "minor", ".", "GO-9", nil}}
 	bumps, _ = groupBumps(minor, nil)
 	if bumps[0].action != "minor" || !strings.Contains(bumps[0].body(), markerMinor) || strings.Contains(bumps[0].body(), markerPatch) {
 		t.Fatal(bumps[0].body())
@@ -237,6 +237,64 @@ func TestYarnDevDependencyIsSkipped(t *testing.T) {
 	}
 }
 
+func TestConsolidatedTargetFixesEveryAdvisory(t *testing.T) {
+	current := mustVersion(t, "1.20.1")
+	name := "github.com/example/lib"
+	raws := []raw{
+		{"go", name, current, mustVersion(t, "1.20.2"), "patch", ".", "A", []version{mustVersion(t, "1.20.2"), mustVersion(t, "1.21.2")}},
+		{"go", name, current, mustVersion(t, "1.21.1"), "minor", ".", "B", []version{mustVersion(t, "1.21.1")}},
+	}
+	out := consolidate(raws)
+	if len(out) != 2 || out[0].target.String() != "1.21.2" || out[0].action != "minor" {
+		t.Fatalf("1.21.1 is still affected by A: %+v", out)
+	}
+
+	// No allowed target fixes both. The patch is opened for A and B stays an
+	// alert, instead of claiming to fix B.
+	raws = []raw{
+		{"go", name, current, mustVersion(t, "1.20.2"), "patch", ".", "A", []version{mustVersion(t, "1.20.2")}},
+		{"go", name, current, mustVersion(t, "2.0.0"), "minor", ".", "B", []version{mustVersion(t, "2.0.0")}},
+	}
+	out = consolidate(raws)
+	if len(out) != 1 || out[0].vulnID != "A" || out[0].target.String() != "1.20.2" {
+		t.Fatalf("%+v", out)
+	}
+}
+
+func TestOnlyTrustedPullRequestsCount(t *testing.T) {
+	repo := "bucketeer-io/bucketeer"
+	prs := []pullRequest{
+		{Title: "dependabot", Author: "dependabot[bot]", HeadRepo: repo},
+		{Title: "bot", Author: "bucketeer-release-bot[bot]", HeadRepo: repo},
+		{Title: "contributor", Author: "someone", HeadRepo: repo, Body: "Image: hack/delete-e2e-data-mysql\n"},
+		{Title: "fork", Author: "dependabot[bot]", HeadRepo: "someone/bucketeer"},
+	}
+	got := trustedPRs(prs, repo, trustedAuthors("bucketeer-release-bot[bot]"))
+	if len(got) != 2 || got[0].Title != "dependabot" || got[1].Title != "bot" {
+		t.Fatalf("%+v", got)
+	}
+}
+
+func TestPullRequestWithoutDirectoryCoversTheRoot(t *testing.T) {
+	name := "github.com/klauspost/compress"
+	target := mustVersion(t, "1.20.2")
+	root := []pullRequest{{Title: "build(deps): bump github.com/klauspost/compress from 1.20.1 to 1.20.2"}}
+	if !directoryCovered(root, name, target, ".") || directoryCovered(root, name, target, "hack/create-e2e-accounts") {
+		t.Fatal("a pull request with no directory covers the root manifest only")
+	}
+
+	b := bump{ecosystem: "go", name: name, current: mustVersion(t, "1.20.1"), target: target, action: "patch", directories: []string{"hack/create-e2e-accounts"}, vulnIDs: []string{"GO-1"}}
+	own := []pullRequest{{Title: b.title(), Body: b.body()}}
+	if directoryCovered(own, name, target, ".") || !directoryCovered(own, name, target, "hack/create-e2e-accounts") {
+		t.Fatal("the bot's pull request covers the directories it lists")
+	}
+
+	goBump := []pullRequest{{Title: "build: bump Go from 1.26.11 to 1.26.12"}}
+	if !directoryCovered(goBump, "stdlib", mustVersion(t, "1.26.12"), "hack/create-e2e-accounts") {
+		t.Fatal("a Go bump covers every module")
+	}
+}
+
 func TestReleaseNotesDoNotCountAsABump(t *testing.T) {
 	title := "build(deps): bump cross-spawn from 6.0.6 to 6.0.10 in /evaluation/typescript"
 	body := "Bumps [cross-spawn](https://example) from 6.0.6 to 6.0.10.\n<details>\nupgrade 7.x users to 7.1.1\n</details>"
@@ -260,8 +318,8 @@ func TestReleaseNotesDoNotCountAsABump(t *testing.T) {
 
 func TestConsolidateCompatibleFixes(t *testing.T) {
 	raws := []raw{
-		{"go", "github.com/klauspost/compress", mustVersion(t, "1.20.1"), mustVersion(t, "1.20.2"), "patch", ".", "CVE-1"},
-		{"go", "github.com/klauspost/compress", mustVersion(t, "1.20.1"), mustVersion(t, "1.20.3"), "patch", ".", "CVE-2"},
+		{"go", "github.com/klauspost/compress", mustVersion(t, "1.20.1"), mustVersion(t, "1.20.2"), "patch", ".", "CVE-1", nil},
+		{"go", "github.com/klauspost/compress", mustVersion(t, "1.20.1"), mustVersion(t, "1.20.3"), "patch", ".", "CVE-2", nil},
 	}
 	bumps, skipped := groupBumps(consolidate(raws), nil)
 	if len(skipped) != 0 || len(bumps) != 1 || bumps[0].target.String() != "1.20.3" || bumps[0].action != "patch" {
@@ -272,8 +330,8 @@ func TestConsolidateCompatibleFixes(t *testing.T) {
 	}
 
 	mixed := []raw{
-		{"go", "google.golang.org/grpc", mustVersion(t, "1.85.0"), mustVersion(t, "1.85.1"), "patch", ".", "A"},
-		{"go", "google.golang.org/grpc", mustVersion(t, "1.85.0"), mustVersion(t, "1.86.0"), "minor", ".", "B"},
+		{"go", "google.golang.org/grpc", mustVersion(t, "1.85.0"), mustVersion(t, "1.85.1"), "patch", ".", "A", nil},
+		{"go", "google.golang.org/grpc", mustVersion(t, "1.85.0"), mustVersion(t, "1.86.0"), "minor", ".", "B", nil},
 	}
 	bumps, _ = groupBumps(consolidate(mixed), nil)
 	if len(bumps) != 1 || bumps[0].target.String() != "1.86.0" || bumps[0].action != "minor" {
@@ -340,8 +398,8 @@ func TestPatchDoesNotMoveAnotherMinor(t *testing.T) {
 
 func TestInstalledCopiesStaySeparate(t *testing.T) {
 	raws := []raw{
-		{"yarn", "cross-spawn", mustVersion(t, "7.0.6"), mustVersion(t, "7.1.1"), "minor", "evaluation/typescript", "A"},
-		{"yarn", "cross-spawn", mustVersion(t, "6.0.6"), mustVersion(t, "6.0.10"), "patch", "evaluation/typescript", "B"},
+		{"yarn", "cross-spawn", mustVersion(t, "7.0.6"), mustVersion(t, "7.1.1"), "minor", "evaluation/typescript", "A", nil},
+		{"yarn", "cross-spawn", mustVersion(t, "6.0.6"), mustVersion(t, "6.0.10"), "patch", "evaluation/typescript", "B", nil},
 	}
 	bumps, _ := groupBumps(consolidate(raws), nil)
 	if len(bumps) != 2 {

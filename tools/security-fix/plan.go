@@ -235,6 +235,32 @@ type raw struct {
 	action    string
 	directory string
 	vulnID    string
+	// fixes are every fixed release the advisory lists, one per release line.
+	fixes []version
+}
+
+func (r raw) allFixes() []version {
+	if len(r.fixes) == 0 {
+		return []version{r.target}
+	}
+	return r.fixes
+}
+
+// fixedBy reports whether target is past the advisory. An advisory lists one
+// fixed release per release line it affects, so the target is fixed when its
+// own line has a fix at or below it, or when it is past every listed fix.
+// A line with no listed fix, below the highest one, is treated as affected.
+func fixedBy(fixes []version, target version) bool {
+	var highest version
+	for _, fix := range fixes {
+		if fix.major == target.major && fix.minor == target.minor && !target.less(fix) {
+			return true
+		}
+		if highest.less(fix) {
+			highest = fix
+		}
+	}
+	return len(fixes) > 0 && !target.less(highest)
 }
 
 type bump struct {
@@ -276,6 +302,9 @@ func (b bump) body() string {
 	}
 	var text strings.Builder
 	fmt.Fprintf(&text, "%s\nAdvisories: %d\n", marker, len(b.vulnIDs))
+	for _, directory := range b.directories {
+		fmt.Fprintf(&text, "Directory: %s\n", directory)
+	}
 	for _, image := range b.images {
 		if tag, ok := b.imageTags[image]; ok {
 			fmt.Fprintf(&text, "Image: %s v%s\n", image, tag)
@@ -290,7 +319,10 @@ func (b bump) body() string {
 
 // consolidate picks one target per dependency and directory. Two advisories
 // that fix 1.20.1 in 1.20.2 and 1.20.3 become one bump to 1.20.3, and the
-// merge policy is calculated again for that target.
+// merge policy is calculated again for that target. The target has to fix
+// every advisory it lists: the highest single fix can land on a release line
+// another advisory still affects. When no allowed target fixes all of them,
+// the one that fixes the most is used and the rest stay as alerts.
 func consolidate(raws []raw) []raw {
 	type key struct {
 		ecosystem, name, directory string
@@ -311,22 +343,48 @@ func consolidate(raws []raw) []raw {
 	var out []raw
 	for _, k := range order {
 		items := grouped[k]
-		best := items[0].target
-		ids := map[string]bool{}
+		seen := map[version]bool{}
+		var options []version
 		for _, item := range items {
-			if best.less(item.target) {
-				best = item.target
+			for _, fix := range item.allFixes() {
+				if !seen[fix] {
+					seen[fix] = true
+					options = append(options, fix)
+				}
 			}
-			ids[item.vulnID] = true
 		}
-		target, action, ok := chooseTarget(items[0].current, []version{best}, k.ecosystem == "stdlib")
-		if !ok {
+		sort.Slice(options, func(i, j int) bool { return options[i].less(options[j]) })
+		bestCount := 0
+		var target version
+		var action string
+		for _, option := range options {
+			got, gotAction, ok := chooseTarget(k.current, []version{option}, k.ecosystem == "stdlib")
+			if !ok || got != option {
+				continue
+			}
+			count := 0
+			for _, item := range items {
+				if fixedBy(item.allFixes(), option) {
+					count++
+				}
+			}
+			if count > bestCount {
+				bestCount, target, action = count, option, gotAction
+			}
+		}
+		if bestCount == 0 {
 			out = append(out, items...)
 			continue
 		}
+		ids := map[string]bool{}
+		for _, item := range items {
+			if fixedBy(item.allFixes(), target) {
+				ids[item.vulnID] = true
+			}
+		}
 		for _, id := range sortedKeys(ids) {
 			out = append(out, raw{
-				ecosystem: k.ecosystem, name: k.name, current: items[0].current,
+				ecosystem: k.ecosystem, name: k.name, current: k.current,
 				target: target, action: action, directory: k.directory, vulnID: id,
 			})
 		}
@@ -396,7 +454,10 @@ func groupBumps(raws []raw, prs []pullRequest) ([]bump, []string) {
 	return bumps, skipped
 }
 
-var directoryMention = regexp.MustCompile(`(?i)\bin (?:the )?(/[A-Za-z0-9._/-]*)`)
+var (
+	directoryMention = regexp.MustCompile(`(?i)\bin (?:the )?(/[A-Za-z0-9._/-]*)`)
+	directoryLine    = regexp.MustCompile(`(?m)^Directory: ([A-Za-z0-9._/-]+)$`)
+)
 
 func mentionedDirectories(title, body string) []string {
 	text := title + "\n" + body
@@ -411,6 +472,9 @@ func mentionedDirectories(title, body string) []string {
 		}
 		seen[directory] = true
 	}
+	for _, match := range directoryLine.FindAllStringSubmatch(text, -1) {
+		seen[match[1]] = true
+	}
 	return sortedKeys(seen)
 }
 
@@ -421,7 +485,12 @@ func directoryCovered(prs []pullRequest, name string, target version, directory 
 		}
 		mentioned := mentionedDirectories(pr.Title, pr.Body)
 		if len(mentioned) == 0 {
-			return true
+			// Go itself is one version for the whole repository. Any other
+			// pull request without a directory is Dependabot's root manifest.
+			if name == "stdlib" {
+				return true
+			}
+			mentioned = []string{"."}
 		}
 		for _, item := range mentioned {
 			if item == directory {
@@ -498,7 +567,7 @@ func candidates(ecosystem, name string, versions map[string]version, fixes []ver
 		if !ok {
 			continue
 		}
-		out = append(out, raw{ecosystem, name, current, target, action, directory, vulnID})
+		out = append(out, raw{ecosystem, name, current, target, action, directory, vulnID, fixes})
 	}
 	return out
 }

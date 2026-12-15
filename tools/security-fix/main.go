@@ -48,7 +48,28 @@ func main() {
 		os.Exit(1)
 	}
 
-	bumps, notes, err := collect(root, repo, alertToken, prToken)
+	// Open pull requests are read before main is fetched. A pull request that
+	// merges in between is then either still in this list, which reserves its
+	// image tag, or already on the fetched main, whose tag the next bump
+	// starts from. Reading them the other way round can miss both.
+	prs, err := openPRTexts(repo, prToken)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+	prs = trustedPRs(prs, repo, trustedAuthors(author.name))
+	if *apply {
+		if err := run(root, nil, "git", "fetch", "--depth=1", "origin", "+refs/heads/main:refs/remotes/origin/main"); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		if err := resetWorktree(root); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+	}
+
+	bumps, notes, err := collect(root, repo, alertToken, prs)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
@@ -116,7 +137,7 @@ func main() {
 	}
 }
 
-func collect(root, repo, alertToken, prToken string) ([]bump, []string, error) {
+func collect(root, repo, alertToken string, prs []pullRequest) ([]bump, []string, error) {
 	ignored := map[string]bool{}
 	if text, err := os.ReadFile(filepath.Join(root, ".trivyignore")); err == nil {
 		for _, id := range ignoreID.FindAllString(string(text), -1) {
@@ -179,10 +200,6 @@ func collect(root, repo, alertToken, prToken string) ([]bump, []string, error) {
 		if note != "" {
 			notes = append(notes, note)
 		}
-	}
-	prs, err := openPRTexts(repo, prToken)
-	if err != nil {
-		return nil, nil, err
 	}
 	bumps, skipped := groupBumps(consolidate(raws), prs)
 	bumps, waiting := releaseImageTags(root, bumps, prs)
@@ -265,6 +282,30 @@ type pullRequest struct {
 	Title       string `json:"title"`
 	Body        string `json:"body"`
 	HeadRefName string `json:"headRefName"`
+	Author      string `json:"author"`
+	HeadRepo    string `json:"headRepo"`
+}
+
+func trustedAuthors(botName string) map[string]bool {
+	authors := map[string]bool{"dependabot[bot]": true}
+	if botName != "" {
+		authors[botName] = true
+	}
+	return authors
+}
+
+// trustedPRs keeps the pull requests that may stand in for a fix or reserve
+// an image tag. Anyone can open a pull request whose text names a dependency
+// bump or an Image line, so only Dependabot and this bot count, and only from
+// a branch in this repository.
+func trustedPRs(prs []pullRequest, repo string, authors map[string]bool) []pullRequest {
+	var out []pullRequest
+	for _, pr := range prs {
+		if authors[pr.Author] && strings.EqualFold(pr.HeadRepo, repo) {
+			out = append(out, pr)
+		}
+	}
+	return out
 }
 
 func openPRTexts(repo, token string) ([]pullRequest, error) {
@@ -280,7 +321,10 @@ func openPRTexts(repo, token string) ([]pullRequest, error) {
 	}
 	prs := make([]pullRequest, 0, len(listed))
 	for _, item := range listed {
-		prs = append(prs, pullRequest{Title: item.Title, Body: jsonString(item.Body), HeadRefName: item.Head.Ref})
+		prs = append(prs, pullRequest{
+			Title: item.Title, Body: jsonString(item.Body), HeadRefName: item.Head.Ref,
+			Author: item.User.Login, HeadRepo: item.Head.Repo.FullName,
+		})
 	}
 	return prs, nil
 }
@@ -288,8 +332,14 @@ func openPRTexts(repo, token string) ([]pullRequest, error) {
 type apiPull struct {
 	Title string          `json:"title"`
 	Body  json.RawMessage `json:"body"`
-	Head  struct {
-		Ref string `json:"ref"`
+	User  struct {
+		Login string `json:"login"`
+	} `json:"user"`
+	Head struct {
+		Ref  string `json:"ref"`
+		Repo struct {
+			FullName string `json:"full_name"`
+		} `json:"repo"`
 	} `json:"head"`
 }
 
