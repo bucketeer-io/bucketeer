@@ -153,7 +153,8 @@ func collect(root, repo, alertToken, prToken string) ([]bump, []string, error) {
 		return nil, nil, err
 	}
 	bumps, skipped := groupBumps(consolidate(raws), prs)
-	return bumps, append(notes, skipped...), nil
+	bumps, waiting := releaseImageTags(root, bumps, prs)
+	return bumps, append(append(notes, skipped...), waiting...), nil
 }
 
 type codeAlert struct {

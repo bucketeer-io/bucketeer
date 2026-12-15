@@ -61,6 +61,107 @@ func incrementTag(text string) string {
 	})
 }
 
+// imageLine is written on a pull request that increments a helper image TAG.
+// The next run reads it so a second bump does not publish the same tag.
+var imageLine = regexp.MustCompile(`(?m)^Image: ([A-Za-z0-9._/-]+)$`)
+
+func imagesHeld(prs []pullRequest) map[string]bool {
+	held := map[string]bool{}
+	for _, pr := range prs {
+		for _, match := range imageLine.FindAllStringSubmatch(pr.Body, -1) {
+			held[match[1]] = true
+		}
+	}
+	return held
+}
+
+// releaseImageTags keeps one open bump per helper image. Every pull request
+// in a run starts from the same main, so two of them would both move
+// v0.0.11 to v0.0.12 and the second image publish would be skipped. The bump
+// that waits is opened on a later run, from main after the first tag exists.
+func releaseImageTags(root string, bumps []bump, prs []pullRequest) ([]bump, []string) {
+	claimed := imagesHeld(prs)
+	var ready []bump
+	var notes []string
+	for _, item := range bumps {
+		images := taggedImages(root, item)
+		conflict := ""
+		for _, image := range images {
+			if claimed[image] {
+				conflict = image
+				break
+			}
+		}
+		if conflict != "" {
+			notes = append(notes, fmt.Sprintf("skip %s %s: the %s image tag already has an open bump", item.name, item.target, conflict))
+			continue
+		}
+		for _, image := range images {
+			claimed[image] = true
+		}
+		item.images = images
+		ready = append(ready, item)
+	}
+	return ready, notes
+}
+
+func taggedImages(root string, item bump) []string {
+	switch item.ecosystem {
+	case "go":
+		var out []string
+		for _, directory := range item.directories {
+			if makefileHasTag(modulePathJoin(root, directory)) {
+				out = append(out, directory)
+			}
+		}
+		sort.Strings(out)
+		return out
+	case "stdlib":
+		return stdlibTaggedImages(root, item.target)
+	default:
+		return nil
+	}
+}
+
+func makefileHasTag(dir string) bool {
+	text, err := os.ReadFile(filepath.Join(dir, "Makefile"))
+	if err != nil {
+		return false
+	}
+	return tagRE.MatchString(string(text))
+}
+
+func stdlibTaggedImages(root string, target version) []string {
+	seen := map[string]bool{}
+	_ = filepath.WalkDir(root, func(path string, entry os.DirEntry, err error) error {
+		if err != nil || entry.IsDir() || entry.Name() != "Dockerfile" {
+			return nil
+		}
+		rel, relErr := filepath.Rel(root, path)
+		if relErr != nil || skippedPath(rel) {
+			return nil
+		}
+		text, readErr := os.ReadFile(path)
+		if readErr != nil {
+			return nil
+		}
+		if updateGoImages(string(text), target) == string(text) {
+			return nil
+		}
+		if makefileHasTag(filepath.Dir(path)) {
+			seen[moduleDir(rel)] = true
+		}
+		return nil
+	})
+	devcontainer := filepath.Join(root, ".github", ".devcontainer", "Dockerfile")
+	if text, err := os.ReadFile(devcontainer); err == nil && updateGoImages(string(text), target) != string(text) {
+		if makefileHasTag(filepath.Dir(devcontainer)) {
+			seen[".github/.devcontainer"] = true
+		}
+	}
+	return sortedKeys(seen)
+}
+
 func readGoMods(root string) map[string]map[string]version {
 	found := map[string]map[string]version{}
 	_ = filepath.WalkDir(root, func(path string, entry os.DirEntry, err error) error {

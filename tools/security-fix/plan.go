@@ -247,6 +247,9 @@ type bump struct {
 	action      string
 	directories []string
 	vulnIDs     []string
+	// images are helper-image directories whose Makefile TAG this bump
+	// increments. A later bump that needs one of them waits for the next run.
+	images []string
 }
 
 func (b bump) branch() string { return branchName(b.ecosystem, b.name, b.target) }
@@ -272,8 +275,14 @@ func (b bump) body() string {
 		marker = markerPatch
 		follow = "This is a patch, so it is set to auto-merge when CI passes."
 	}
-	return fmt.Sprintf("%s\nAdvisories: %d\n\n## Summary\n\nThe daily security scan found %s in `%s` %s, fixed in %s. %s\n\n## Test plan\n\n- [ ] CI passes\n",
-		marker, len(b.vulnIDs), strings.Join(b.vulnIDs, ", "), b.name, b.current, b.target, follow)
+	var text strings.Builder
+	fmt.Fprintf(&text, "%s\nAdvisories: %d\n", marker, len(b.vulnIDs))
+	for _, image := range b.images {
+		fmt.Fprintf(&text, "Image: %s\n", image)
+	}
+	fmt.Fprintf(&text, "\n## Summary\n\nThe daily security scan found %s in `%s` %s, fixed in %s. %s\n\n## Test plan\n\n- [ ] CI passes\n",
+		strings.Join(b.vulnIDs, ", "), b.name, b.current, b.target, follow)
+	return text.String()
 }
 
 // consolidate picks one target per dependency and directory. Two advisories

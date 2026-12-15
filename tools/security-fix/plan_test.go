@@ -448,6 +448,48 @@ func TestModuleFixBumpsTheImageTag(t *testing.T) {
 	}
 }
 
+func TestImageTagBumpsAreSerialized(t *testing.T) {
+	root := t.TempDir()
+	mysql := filepath.Join(root, "hack", "delete-e2e-data-mysql")
+	postgres := filepath.Join(root, "hack", "delete-e2e-data-postgres")
+	for _, dir := range []string{mysql, postgres} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "Makefile"), []byte("TAG=v0.0.11\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(mysql, "Dockerfile"), []byte("FROM golang:1.26.11\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	bumps := []bump{
+		{ecosystem: "go", name: "github.com/a/a", current: mustVersion(t, "1.0.0"), target: mustVersion(t, "1.0.1"), action: "patch", directories: []string{"hack/delete-e2e-data-mysql"}, vulnIDs: []string{"GO-1"}},
+		{ecosystem: "go", name: "github.com/b/b", current: mustVersion(t, "1.0.0"), target: mustVersion(t, "1.0.1"), action: "patch", directories: []string{"hack/delete-e2e-data-mysql"}, vulnIDs: []string{"GO-2"}},
+		{ecosystem: "yarn", name: "js-yaml", current: mustVersion(t, "4.1.0"), target: mustVersion(t, "4.1.1"), action: "patch", directories: []string{"ui/dashboard"}, vulnIDs: []string{"GHSA-1"}},
+		{ecosystem: "go", name: "github.com/c/c", current: mustVersion(t, "1.0.0"), target: mustVersion(t, "1.0.1"), action: "patch", directories: []string{"hack/delete-e2e-data-postgres"}, vulnIDs: []string{"GO-3"}},
+	}
+	ready, notes := releaseImageTags(root, bumps, nil)
+	if len(ready) != 3 || len(notes) != 1 || ready[0].name != "github.com/a/a" || ready[1].name != "js-yaml" || ready[2].name != "github.com/c/c" {
+		t.Fatalf("ready=%v notes=%v", ready, notes)
+	}
+	if !strings.Contains(ready[0].body(), "Image: hack/delete-e2e-data-mysql") || strings.Contains(ready[1].body(), "Image:") {
+		t.Fatal(ready[0].body(), ready[1].body())
+	}
+
+	held := []pullRequest{{Body: "Security-Fix: patch\nImage: hack/delete-e2e-data-postgres\n"}}
+	ready, notes = releaseImageTags(root, bumps[3:], held)
+	if len(ready) != 0 || len(notes) != 1 {
+		t.Fatalf("held: ready=%d notes=%v", len(ready), notes)
+	}
+
+	stdlib := []bump{{ecosystem: "stdlib", name: "stdlib", current: mustVersion(t, "1.26.11"), target: mustVersion(t, "1.26.12"), action: "patch", vulnIDs: []string{"GO-4"}}}
+	ready, notes = releaseImageTags(root, stdlib, nil)
+	if len(notes) != 0 || len(ready) != 1 || len(ready[0].images) != 1 || ready[0].images[0] != "hack/delete-e2e-data-mysql" {
+		t.Fatalf("stdlib ready=%+v notes=%v", ready, notes)
+	}
+}
+
 func TestResolutionsAreInsertedWithoutRewritingTheManifest(t *testing.T) {
 	original := "{\n  \"dependencies\": {\n    \"execa\": \"5.1.1\"\n  }\n}\n"
 	updated, err := upsertResolutions(original, map[string]string{"execa/cross-spawn": "7.1.1"})
