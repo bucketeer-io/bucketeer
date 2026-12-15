@@ -17,9 +17,9 @@ package notifier
 import (
 	"bytes"
 	"encoding/json"
-	"fmt"
 	"reflect"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/bucketeer-io/bucketeer/v2/pkg/locale"
@@ -61,12 +61,26 @@ func featureChangeSummary(n *senderproto.DomainEventNotification, l locale.Local
 		return variationLabel(feature, id)
 	}
 	lines := make([]string, 0, maxFeatureChanges+1)
+	emit := func(label, text string) {
+		lines = append(lines, "• "+label+": "+text)
+	}
 	add := func(label string, oldValue, newValue interface{}) {
 		if reflect.DeepEqual(oldValue, newValue) {
 			return
 		}
-		lines = append(lines, fmt.Sprintf("• %s: %s → %s", label,
-			featureChangeValue(oldValue), featureChangeValue(newValue)))
+		oldMissing, newMissing := featureChangeValueMissing(oldValue), featureChangeValueMissing(newValue)
+		switch {
+		case oldMissing && newMissing:
+			return
+		case oldMissing:
+			emit(label, l.MustLocalizeWithTemplate(locale.NotificationFeatureValueAddedTemplate,
+				featureChangeValue(newValue)))
+		case newMissing:
+			emit(label, l.MustLocalizeWithTemplate(locale.NotificationFeatureValueRemovedTemplate,
+				featureChangeValue(oldValue)))
+		default:
+			emit(label, featureChangeValue(oldValue)+" → "+featureChangeValue(newValue))
+		}
 	}
 	fields := []struct {
 		label         string
@@ -94,7 +108,7 @@ func featureChangeSummary(n *senderproto.DomainEventNotification, l locale.Local
 	}
 	addFeatureStrategyChanges(l.MustLocalize(locale.DefaultStrategy),
 		before.DefaultStrategy, after.DefaultStrategy, l, resolveVariation, add)
-	addFeatureRuleChanges(before.Rules, after.Rules, l, resolveVariation, add)
+	addFeatureRuleChanges(before.Rules, after.Rules, l, resolveVariation, add, emit)
 	// Match variations by stable ID so adding one does not report unrelated
 	// variations as changed just because their array positions moved.
 	for _, id := range sortedKeys(oldVariations, newVariations) {
@@ -104,11 +118,18 @@ func featureChangeSummary(n *senderproto.DomainEventNotification, l locale.Local
 			var oldLabel, newLabel interface{}
 			if oldVariation != nil {
 				oldLabel = resolveVariation(id, true)
+				if oldLabel == "" {
+					oldLabel = id
+				}
 			}
 			if newVariation != nil {
 				newLabel = resolveVariation(id, false)
+				if newLabel == "" {
+					newLabel = id
+				}
 			}
 			add(l.MustLocalize(locale.Variation), oldLabel, newLabel)
+			continue
 		}
 		add(label+" / "+l.MustLocalize(locale.NotificationFeatureName), oldVariation.GetName(), newVariation.GetName())
 		add(label+" / "+l.MustLocalize(locale.NotificationFeatureDescription),
@@ -124,14 +145,14 @@ func featureChangeSummary(n *senderproto.DomainEventNotification, l locale.Local
 		}
 		for _, change := range []struct {
 			template string
-			users    []string
+			count    int
 		}{
-			{locale.NotificationFeatureTargetAdded, addedUsers(newTargets[id], oldTargets[id])},
-			{locale.NotificationFeatureTargetRemoved, addedUsers(oldTargets[id], newTargets[id])},
+			{locale.NotificationFeatureTargetAdded, countFeatureValuesAdded(newTargets[id], oldTargets[id])},
+			{locale.NotificationFeatureTargetRemoved, countFeatureValuesAdded(oldTargets[id], newTargets[id])},
 		} {
-			if len(change.users) > 0 {
+			if change.count > 0 {
 				lines = append(lines, "• "+l.MustLocalizeWithTemplate(change.template,
-					featureChangeValue(label), featureChangeValue(change.users)))
+					featureChangeValue(label), strconv.Itoa(change.count)))
 			}
 		}
 	}
@@ -250,15 +271,16 @@ func addFeatureRuleChanges(
 	l locale.Localizer,
 	resolveVariation func(string, bool) string,
 	add func(string, interface{}, interface{}),
+	emit func(string, string),
 ) {
 	oldRules, newRules := featureItemsByID(before), featureItemsByID(after)
 	for _, id := range sortedKeys(oldRules, newRules) {
 		oldRule, newRule := oldRules[id], newRules[id]
 		label := l.MustLocalize(locale.Rule) + " (" + slackEscape(limitChangeValue(id)) + ")"
 		if oldRule == nil || newRule == nil {
-			// Keep the existence change small; configuration details follow in
-			// their own entries instead of one truncated object.
+			// Whole-item changes get one line; detailed fields belong to updates.
 			add(l.MustLocalize(locale.Rule), featureItemID(oldRule), featureItemID(newRule))
+			continue
 		}
 		addFeatureStrategyChanges(label+" / "+l.MustLocalize(locale.RuleStrategy),
 			oldRule.GetStrategy(), newRule.GetStrategy(), l, resolveVariation, add)
@@ -271,20 +293,21 @@ func addFeatureRuleChanges(
 			if oldClause == nil || newClause == nil {
 				add(label+" / "+l.MustLocalize(locale.RuleCondition),
 					featureItemID(oldClause), featureItemID(newClause))
+				continue
 			}
 			add(clauseLabel+" / "+l.MustLocalize(locale.RuleAttribute),
 				oldClause.GetAttribute(), newClause.GetAttribute())
 			add(clauseLabel+" / "+l.MustLocalize(locale.RuleOperator),
 				oldClause.GetOperator().String(), newClause.GetOperator().String())
-			// Values are a set. Omit shared values so a late change in a large
-			// condition remains visible within the per-value display limit.
-			removed := addedUsers(featureValueSet(oldClause.GetValues()), featureValueSet(newClause.GetValues()))
-			added := addedUsers(featureValueSet(newClause.GetValues()), featureValueSet(oldClause.GetValues()))
-			attribute := newClause.GetAttribute()
-			if newClause == nil {
-				attribute = oldClause.GetAttribute()
+			// Clause values can contain personal data. Only report set-difference
+			// counts, including replacements that keep the same total.
+			removed := countFeatureValuesAdded(featureValueSet(oldClause.GetValues()), featureValueSet(newClause.GetValues()))
+			added := countFeatureValuesAdded(featureValueSet(newClause.GetValues()), featureValueSet(oldClause.GetValues()))
+			if added+removed > 0 {
+				emit(clauseLabel+" / "+featureChangeLabel(newClause.GetAttribute()),
+					l.MustLocalizeWithTemplate(locale.NotificationFeatureClauseValueCountsTemplate,
+						strconv.Itoa(added), strconv.Itoa(removed)))
 			}
-			add(clauseLabel+" / "+slackEscape(limitChangeValue(attribute)), removed, added)
 		}
 	}
 	// Compare relative priority among surviving rules. Insertions/deletions
@@ -330,6 +353,22 @@ func featureValueSet(values []string) map[string]bool {
 		result[value] = true
 	}
 	return result
+}
+
+// Missing settings use added/removed wording. Zero and false are real values.
+func featureChangeValueMissing(value interface{}) bool {
+	if value == nil {
+		return true
+	}
+	v := reflect.ValueOf(value)
+	switch v.Kind() {
+	case reflect.Ptr, reflect.Map, reflect.Slice, reflect.Interface:
+		return v.IsNil()
+	case reflect.String:
+		return v.Len() == 0
+	default:
+		return false
+	}
 }
 
 func featureChangeValue(value interface{}) string {
@@ -402,15 +441,14 @@ func targetMap(feature *featureproto.Feature) map[string]map[string]bool {
 	return result
 }
 
-func addedUsers(users, previous map[string]bool) []string {
-	var result []string
-	for user := range users {
-		if !previous[user] {
-			result = append(result, user)
+func countFeatureValuesAdded(values, previous map[string]bool) int {
+	count := 0
+	for value := range values {
+		if !previous[value] {
+			count++
 		}
 	}
-	sort.Strings(result)
-	return result
+	return count
 }
 
 func sortedKeys[V any](before, after map[string]V) []string {

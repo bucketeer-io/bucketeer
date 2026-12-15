@@ -54,18 +54,18 @@ func TestFeatureChangeSummary(t *testing.T) {
 			assert.Contains(t, actual, "false → true")
 			assert.Contains(t, actual, `["team-a"] → ["payments","team-a"]`)
 			assert.Contains(t, actual, `"On (true)"`)
-			assert.Contains(t, actual, `["9941"]`)
-			assert.Contains(t, actual, `["old"]`)
+			assert.NotContains(t, actual, "9941")
+			assert.NotContains(t, actual, "old")
 			assert.NotContains(t, actual, "unchanged")
 			assert.Len(t, strings.Split(actual, "\n"), 4)
 			if lang == locale.Ja {
 				assert.Contains(t, actual, "有効")
-				assert.Contains(t, actual, "を追加")
-				assert.Contains(t, actual, "を削除")
+				assert.Contains(t, actual, "追加したユーザー: 1 人")
+				assert.Contains(t, actual, "削除したユーザー: 1 人")
 			} else {
 				assert.Contains(t, actual, "Enabled")
-				assert.Contains(t, actual, "added users")
-				assert.Contains(t, actual, "removed users")
+				assert.Contains(t, actual, "users added: 1")
+				assert.Contains(t, actual, "users removed: 1")
 			}
 		})
 	}
@@ -115,12 +115,12 @@ func TestFeatureChangeConfiguration(t *testing.T) {
 	assert.Contains(t, summary, "Variation (new) / Value:")
 	assert.Contains(t, summary, `"old"`)
 	assert.Contains(t, summary, `"new"`)
-	assert.Contains(t, summary, `Variation: null → "other"`)
+	assert.Contains(t, summary, `Variation: added "other"`)
 	assert.NotContains(t, summary, "updated_at")
 	assert.NotContains(t, summary, "version")
 	n.EntityData, n.PreviousEntityData = n.PreviousEntityData, n.EntityData
-	assert.Contains(t, featureChangeSummary(n, newTestLocalizer(locale.En)), `Variation: "other" → null`)
-	assert.Contains(t, featureChangeSummary(n, newTestLocalizer(locale.En)), `Variation (other) / Value: "other" → ""`)
+	assert.Contains(t, featureChangeSummary(n, newTestLocalizer(locale.En)), `Variation: removed "other"`)
+	assert.NotContains(t, featureChangeSummary(n, newTestLocalizer(locale.En)), "Variation (other) / Value:")
 }
 
 func TestFeatureChangeIgnoresBookkeepingAndTargetOrder(t *testing.T) {
@@ -238,7 +238,10 @@ func TestFeatureChangeRuleClauseValuesWithRealisticIDs(t *testing.T) {
 		summary := featureChangeSummary(n, newTestLocalizer(lang))
 		assert.Contains(t, summary, ruleID)
 		assert.Contains(t, summary, clauseID)
-		assert.Contains(t, summary, `country: ["US"] → ["JP"]`)
+		assert.Contains(t, summary, "country: "+newTestLocalizer(lang).MustLocalizeWithTemplate(
+			locale.NotificationFeatureClauseValueCountsTemplate, "1", "1"))
+		assert.NotContains(t, summary, "US")
+		assert.NotContains(t, summary, "JP")
 		assert.NotContains(t, summary, variationID)
 		assert.Len(t, strings.Split(summary, "\n"), 1)
 	}
@@ -256,19 +259,19 @@ func TestFeatureChangeRulesAndClauses(t *testing.T) {
 			before: `[{"id":"rule","clauses":[{"id":"clause","attribute":"country","operator":0,"values":["US"]}]}]`,
 			after:  `[{"id":"rule","clauses":[{"id":"clause","attribute":"region","operator":1,"values":["JP"]}]}]`,
 			contains: []string{`Rule attribute: "country" → "region"`, `Rule operator: "EQUALS" → "IN"`,
-				`region: ["US"] → ["JP"]`},
+				`region: values added: 1, removed: 1`},
 		},
 		{
 			name:     "rule added",
 			before:   `[]`,
 			after:    `[{"id":"rule","clauses":[{"id":"clause","attribute":"country","values":["JP"]}]}]`,
-			contains: []string{`Rule: null → "rule"`, `Rule condition: null → "clause"`, `country: null → ["JP"]`},
+			contains: []string{`Rule: added "rule"`},
 		},
 		{
 			name:     "clause removed",
 			before:   `[{"id":"rule","clauses":[{"id":"clause","attribute":"country","values":["US"]}]}]`,
 			after:    `[{"id":"rule"}]`,
-			contains: []string{`Rule condition: "clause" → null`, `country: ["US"] → null`},
+			contains: []string{`Rule condition: removed "clause"`},
 		},
 		{
 			name:     "rule order changed",
@@ -286,7 +289,7 @@ func TestFeatureChangeRulesAndClauses(t *testing.T) {
 			name:     "shared condition values omitted",
 			before:   `[{"id":"rule","clauses":[{"id":"clause","attribute":"country","values":["shared","US"]}]}]`,
 			after:    `[{"id":"rule","clauses":[{"id":"clause","attribute":"country","values":["shared","JP"]}]}]`,
-			contains: []string{`country: ["US"] → ["JP"]`},
+			contains: []string{`country: values added: 1, removed: 1`},
 		},
 		{
 			name:   "null entries ignored",
@@ -298,7 +301,7 @@ func TestFeatureChangeRulesAndClauses(t *testing.T) {
 			name:     "rule and attribute escaped",
 			before:   `[{"id":"<!channel>","clauses":[{"id":"<clause>","attribute":"<country>","values":["US"]}]}]`,
 			after:    `[{"id":"<!channel>","clauses":[{"id":"<clause>","attribute":"<country>","values":["JP"]}]}]`,
-			contains: []string{`Rule (&lt;!channel&gt;)`, `Rule condition (&lt;clause&gt;)`, `&lt;country&gt;: ["US"] → ["JP"]`},
+			contains: []string{`Rule (&lt;!channel&gt;)`, `Rule condition (&lt;clause&gt;)`, `&lt;country&gt;: values added: 1, removed: 1`},
 		},
 	}
 	for _, tt := range tests {
@@ -390,13 +393,13 @@ func TestFeatureChangeStrategyLeaves(t *testing.T) {
 			name:   "audience added at zero percent",
 			before: `{"type":1,"rollout_strategy":{}}`,
 			after:  `{"type":1,"rollout_strategy":{"audience":{"percentage":0}}}`,
-			want:   []string{"Audience percentage: null → 0"},
+			want:   []string{"Audience percentage: added 0"},
 		},
 		{
 			name:   "audience removed",
 			before: `{"type":1,"rollout_strategy":{"audience":{"percentage":10,"default_variation":"a"}}}`,
 			after:  `{"type":1,"rollout_strategy":{}}`,
-			want:   []string{"Audience percentage: 10 → null", `Audience default variation: "a" → ""`},
+			want:   []string{"Audience percentage: removed 10", `Audience default variation: removed "a"`},
 		},
 		{
 			name:   "fixed variation",
@@ -407,12 +410,12 @@ func TestFeatureChangeStrategyLeaves(t *testing.T) {
 		{
 			name:   "strategy added",
 			before: `null`, after: `{"type":0,"fixed_strategy":{"variation":"a"}}`,
-			want: []string{`Strategy type: null → "FIXED"`, `Variation: "" → "a"`},
+			want: []string{`Strategy type: added "FIXED"`, `Variation: added "a"`},
 		},
 		{
 			name:   "strategy removed",
 			before: `{"type":1,"rollout_strategy":{"variations":[{"variation":"a","weight":100000}]}}`, after: `null`,
-			want: []string{`Strategy type: "ROLLOUT" → null`, `Rollout weight (a): 100000 → null`},
+			want: []string{`Strategy type: removed "ROLLOUT"`, `Rollout weight (a): removed 100000`},
 		},
 		{
 			name:   "rollout variation order changes cohort assignment",
@@ -646,7 +649,8 @@ func TestFeatureChangeStrategyPresentationOrder(t *testing.T) {
 				}
 				assert.Contains(t, summary, `"On (true)"`)
 				assert.Contains(t, summary, `"Off (false)"`)
-				assert.Contains(t, summary, "(Off (false)): null → 50000")
+				assert.Contains(t, summary, "(Off (false)): "+l.MustLocalizeWithTemplate(
+					locale.NotificationFeatureValueAddedTemplate, "50000"))
 				assert.NotContains(t, summary, firstID)
 				assert.NotContains(t, summary, secondID)
 			}
@@ -665,8 +669,7 @@ func TestFeatureChangeVariationLabels(t *testing.T) {
 			before: `{"id":"flag","variations":[{"id":"a","name":"Old","value":"false"}],"default_strategy":{"fixed_strategy":{"variation":"a"}}}`,
 			after:  `{"id":"flag","variations":[{"id":"b","name":"New","value":"true"}],"default_strategy":{"fixed_strategy":{"variation":"b"}}}`,
 			want: []string{`Default strategy / Variation: "Old (false)" → "New (true)"`,
-				`Variation: "Old (false)" → null`, `Variation: null → "New (true)"`,
-				`Variation (New (true)) / Name: "" → "New"`},
+				`Variation: removed "Old (false)"`, `Variation: added "New (true)"`},
 		},
 		{
 			name:   "fixed reference falls back to missing ID",
@@ -800,4 +803,123 @@ func TestFeatureChangeEscapesVariationContext(t *testing.T) {
 	assert.Contains(t, summary, `Off\n&lt;!channel&gt;&amp; (false)`)
 	assert.NotContains(t, summary, "<!channel>")
 	assert.Len(t, strings.Split(summary, "\n"), 1)
+}
+
+func TestFeatureChangeTargetingCountsDoNotExposeValues(t *testing.T) {
+	t.Parallel()
+	before := &featureproto.Feature{
+		Id:         "flag",
+		Variations: []*featureproto.Variation{{Id: "a", Name: "On", Value: "true"}},
+		Targets: []*featureproto.Target{{Variation: "a", Users: []string{
+			"kept-target@example.test", "old-target@example.test", "old-target@example.test",
+		}}},
+		Rules: []*featureproto.Rule{{Id: "rule", Clauses: []*featureproto.Clause{{
+			Id: "clause", Attribute: "email", Operator: featureproto.Clause_IN,
+			Values: []string{"kept-clause@example.test", "old-clause@example.test", "old-clause@example.test"},
+		}}}},
+	}
+	var after featureproto.Feature
+	require.NoError(t, json.Unmarshal([]byte(featureSnapshot(t, before)), &after))
+	after.Targets[0].Users = []string{"kept-target@example.test", "new-target@example.test"}
+	after.Rules[0].Clauses[0].Values = []string{"kept-clause@example.test", "new-clause@example.test"}
+	n := &senderproto.DomainEventNotification{
+		EntityId: "flag", EntityType: domainproto.Event_FEATURE, Type: domainproto.Event_FEATURE_UPDATED,
+		Editor:             &domainproto.Editor{Email: "editor@example.test"},
+		PreviousEntityData: featureSnapshot(t, before), EntityData: featureSnapshot(t, &after),
+	}
+	for _, lang := range []string{locale.En, locale.Ja} {
+		l := newTestLocalizer(lang)
+		attachment, err := (&slackNotifier{webURL: "https://example.com"}).createDomainEventAttachment(n, l)
+		require.NoError(t, err)
+		for _, template := range []string{locale.NotificationFeatureTargetAdded, locale.NotificationFeatureTargetRemoved} {
+			assert.Contains(t, attachment.Text, l.MustLocalizeWithTemplate(template, `"On (true)"`, "1"))
+		}
+		// Equal cardinalities still report one replacement, rather than disappearing as 2 -> 2.
+		assert.Contains(t, attachment.Text, l.MustLocalizeWithTemplate(
+			locale.NotificationFeatureClauseValueCountsTemplate, "1", "1"))
+		for _, confidential := range []string{
+			"kept-target@example.test", "old-target@example.test", "new-target@example.test",
+			"kept-clause@example.test", "old-clause@example.test", "new-clause@example.test",
+		} {
+			assert.NotContains(t, attachment.Text, confidential)
+		}
+	}
+}
+
+func TestFeatureChangeWholeItemsUseOneLineEach(t *testing.T) {
+	t.Parallel()
+	empty := &featureproto.Feature{Id: "flag"}
+	populated := &featureproto.Feature{Id: "flag", Enabled: true}
+	for _, id := range []string{"one", "two", "three", "four"} {
+		populated.Variations = append(populated.Variations, &featureproto.Variation{
+			Id: id, Name: "Name " + id, Value: id, Description: "hidden detailed description",
+		})
+		populated.Rules = append(populated.Rules, &featureproto.Rule{
+			Id:       "rule-" + id,
+			Strategy: &featureproto.Strategy{FixedStrategy: &featureproto.FixedStrategy{Variation: id}},
+			Clauses: []*featureproto.Clause{
+				{Id: "first", Attribute: "email", Values: []string{"first-secret@example.test"}},
+				{Id: "second", Attribute: "email", Values: []string{"second-secret@example.test"}},
+			},
+		})
+	}
+	for _, removed := range []bool{false, true} {
+		before, after := empty, populated
+		template := locale.NotificationFeatureValueAddedTemplate
+		if removed {
+			before, after = populated, empty
+			template = locale.NotificationFeatureValueRemovedTemplate
+		}
+		n := &senderproto.DomainEventNotification{
+			EntityId: "flag", PreviousEntityData: featureSnapshot(t, before), EntityData: featureSnapshot(t, after),
+		}
+		for _, lang := range []string{locale.En, locale.Ja} {
+			l := newTestLocalizer(lang)
+			summary := featureChangeSummary(n, l)
+			// Four whole rules + four whole variations + enabled state all fit the ten-line budget.
+			assert.Len(t, strings.Split(summary, "\n"), 9)
+			assert.NotContains(t, summary, l.MustLocalize(locale.NotificationFeatureChangesOmitted))
+			assert.Contains(t, summary, l.MustLocalize(locale.Rule)+": "+
+				l.MustLocalizeWithTemplate(template, `"rule-one"`))
+			assert.Contains(t, summary, l.MustLocalize(locale.Variation)+": "+
+				l.MustLocalizeWithTemplate(template, `"Name one (one)"`))
+			assert.NotContains(t, summary, "hidden detailed description")
+			assert.NotContains(t, summary, "secret@example.test")
+			assert.NotContains(t, summary, ": null")
+			assert.NotContains(t, summary, `→ ""`)
+		}
+	}
+}
+
+func TestFeatureChangeMissingSettingsUseReadableWording(t *testing.T) {
+	t.Parallel()
+	before := &featureproto.Feature{
+		Id: "flag", Description: "old description",
+		DefaultStrategy: &featureproto.Strategy{
+			Type:            featureproto.Strategy_ROLLOUT,
+			RolloutStrategy: &featureproto.RolloutStrategy{Audience: &featureproto.Audience{Percentage: 0}},
+		},
+	}
+	var after featureproto.Feature
+	require.NoError(t, json.Unmarshal([]byte(featureSnapshot(t, before)), &after))
+	after.Name = "new name"
+	after.Description = ""
+	after.Enabled = true
+	after.DefaultStrategy.RolloutStrategy.Audience.Percentage = 10
+	n := &senderproto.DomainEventNotification{
+		EntityId: "flag", PreviousEntityData: featureSnapshot(t, before), EntityData: featureSnapshot(t, &after),
+	}
+	for _, lang := range []string{locale.En, locale.Ja} {
+		l := newTestLocalizer(lang)
+		summary := featureChangeSummary(n, l)
+		assert.Contains(t, summary, l.MustLocalize(locale.NotificationFeatureName)+": "+
+			l.MustLocalizeWithTemplate(locale.NotificationFeatureValueAddedTemplate, `"new name"`))
+		assert.Contains(t, summary, l.MustLocalize(locale.NotificationFeatureDescription)+": "+
+			l.MustLocalizeWithTemplate(locale.NotificationFeatureValueRemovedTemplate, `"old description"`))
+		assert.Contains(t, summary, l.MustLocalize(locale.NotificationFeatureEnabled)+": false → true")
+		assert.Contains(t, summary, l.MustLocalize(locale.NotificationFeatureAudiencePercentage)+": 0 → 10")
+		assert.NotContains(t, summary, ": null")
+		assert.NotContains(t, summary, `: ""`)
+		assert.NotContains(t, summary, `→ ""`)
+	}
 }
