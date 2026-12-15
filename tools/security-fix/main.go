@@ -562,13 +562,19 @@ func applyYarn(root string, item bump) error {
 			}
 		}
 		if len(resolutions) > 0 {
-			// yarn upgrade may have rewritten package.json. Add the nested
-			// resolutions to whatever is on disk now.
+			// yarn upgrade may have rewritten package.json. Fold the pins
+			// into whatever is on disk now, including a broad resolution
+			// that would otherwise hide them.
 			current, err := os.ReadFile(manifestPath)
 			if err != nil {
 				return err
 			}
-			updated, err := upsertResolutions(string(current), resolutions)
+			existing, _, _, _, findErr := findResolutions(string(current))
+			if findErr != nil {
+				return findErr
+			}
+			pins := mergeResolutionPins(existing, resolutions, string(lock), item.name, item.target, moved)
+			updated, err := upsertResolutions(string(current), pins)
 			if err != nil {
 				return err
 			}

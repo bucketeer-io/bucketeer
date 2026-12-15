@@ -325,6 +325,31 @@ func TestLockfileUpgradeIsChecked(t *testing.T) {
 	}
 }
 
+func TestBroadResolutionDoesNotHideTheFix(t *testing.T) {
+	lock := "" +
+		"seroval@^1.6.0:\n  version \"1.6.3\"\n\n" +
+		"solid-js@^1.0.0:\n  version \"1.8.0\"\n  dependencies:\n    seroval \"^1.6.0\"\n"
+	existing := map[string]string{"seroval": "^1.6.3"}
+	extra := map[string]string{"**/solid-js/seroval": "1.6.4"}
+	pins := mergeResolutionPins(existing, extra, lock, "seroval", mustVersion(t, "1.6.4"), []version{mustVersion(t, "1.6.3")})
+	if pins["seroval"] != "1.6.4" {
+		t.Fatalf("broad pin left behind: %v", pins)
+	}
+
+	split := "" +
+		"seroval@^1.6.0:\n  version \"1.6.3\"\n\n" +
+		"seroval@^1.5.0:\n  version \"1.5.0\"\n\n" +
+		"solid-js@^1.0.0:\n  version \"1.8.0\"\n  dependencies:\n    seroval \"^1.6.0\"\n\n" +
+		"older@^1.0.0:\n  version \"1.0.0\"\n  dependencies:\n    seroval \"^1.5.0\"\n"
+	pins = mergeResolutionPins(existing, extra, split, "seroval", mustVersion(t, "1.6.4"), []version{mustVersion(t, "1.6.3")})
+	if _, ok := pins["seroval"]; ok {
+		t.Fatalf("broad pin still covers both lines: %v", pins)
+	}
+	if pins["**/solid-js/seroval"] != "1.6.4" || pins["**/older/seroval"] != "1.5.0" {
+		t.Fatalf("%v", pins)
+	}
+}
+
 func TestUncalledGovulncheckIsSkipped(t *testing.T) {
 	message := "Your code imports 1 vulnerable package (golang.org/x/net), but doesn’t appear to call any of the vulnerable symbols."
 	if govulncheckReachable(message) {

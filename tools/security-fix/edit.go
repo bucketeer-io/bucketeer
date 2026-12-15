@@ -524,6 +524,77 @@ func planYarnUpdate(lockText string, manifest map[string]any, name string, targe
 	return direct, resolutions, moving, nil
 }
 
+func resolutionSelectsAll(key, name string) bool {
+	return key == name || key == "**/"+name
+}
+
+func versionListed(list []version, want version) bool {
+	for _, item := range list {
+		if item == want {
+			return true
+		}
+	}
+	return false
+}
+
+// mergeResolutionPins folds parent-specific pins into the manifest. Yarn 1
+// uses the first matching resolution, and a broad "package" entry is visited
+// before "**/parent/package" when the broad key sorts first. A broad entry is
+// moved to the target when every locked copy can move. Otherwise it is
+// replaced with one pin per parent, so a copy that must stay does not float
+// and does not hide the fix.
+func mergeResolutionPins(existing, extra map[string]string, lock, name string, target version, moved []version) map[string]string {
+	result := map[string]string{}
+	for key, value := range existing {
+		result[key] = value
+	}
+	var broad []string
+	for key := range result {
+		if resolutionSelectsAll(key, name) {
+			broad = append(broad, key)
+		}
+	}
+	if len(broad) > 0 {
+		othersStay := false
+		seen := map[version]bool{}
+		for _, current := range yarnVersions(lock, name) {
+			if seen[current] || !current.less(target) {
+				seen[current] = true
+				continue
+			}
+			seen[current] = true
+			if !versionListed(moved, current) {
+				othersStay = true
+			}
+		}
+		if !othersStay {
+			for _, key := range broad {
+				result[key] = target.String()
+			}
+		} else {
+			for _, key := range broad {
+				delete(result, key)
+			}
+			for current := range seen {
+				if !current.less(target) {
+					continue
+				}
+				dest := current.String()
+				if versionListed(moved, current) {
+					dest = target.String()
+				}
+				for _, parent := range yarnParents(lock, name, current) {
+					result["**/"+parent+"/"+name] = dest
+				}
+			}
+		}
+	}
+	for key, value := range extra {
+		result[key] = value
+	}
+	return result
+}
+
 func verifyYarnMoved(before, after, name string, target version, moved []version) error {
 	if !lockHasVersion(after, name, target) {
 		return fmt.Errorf("%s %s is not in the lockfile after the upgrade", name, target)
@@ -546,21 +617,15 @@ func verifyYarnMoved(before, after, name string, target version, moved []version
 	return nil
 }
 
-func upsertResolutions(text string, extra map[string]string) (string, error) {
-	if len(extra) == 0 {
+func upsertResolutions(text string, resolutions map[string]string) (string, error) {
+	if len(resolutions) == 0 {
 		return text, nil
 	}
-	existing, start, end, ok, err := findResolutions(text)
+	_, start, end, ok, err := findResolutions(text)
 	if err != nil {
 		return "", err
 	}
-	if existing == nil {
-		existing = map[string]string{}
-	}
-	for key, value := range extra {
-		existing[key] = value
-	}
-	encoded := marshalResolutions(existing)
+	encoded := marshalResolutions(resolutions)
 	if ok {
 		return text[:start] + encoded + text[end:], nil
 	}
