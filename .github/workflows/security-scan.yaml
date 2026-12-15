@@ -6,12 +6,16 @@ name: security-scan
 #   - govulncheck (Go vulnerability database, reports only reachable code)
 #
 # Pull requests are gated by pr-dependency-review instead, which only looks at
-# what the pull request itself changes. This workflow reports everything else:
-# results go to the Security tab, and a failed scan is posted to Slack.
+# what the pull request itself changes. This workflow reports everything else.
 #
-# Trivy and govulncheck fail on findings. OSV-Scanner only reports, because it
-# cannot tell the development-only packages in a yarn.lock from the ones that
-# ship, so failing on its results would mostly alert on build tooling.
+# Findings do not fail the workflow. They go to the Security tab, and Slack
+# gets a "found vulnerabilities" message when Trivy or govulncheck has any.
+# A red run means the scan itself is broken, and Slack gets a different
+# message for that.
+#
+# OSV-Scanner never triggers the Slack message, because it cannot tell the
+# development-only packages in a yarn.lock from the ones that ship, so its
+# results are mostly build tooling. Its count is included for reference.
 #
 # Findings are written to SARIF files and never printed, because job logs of
 # a public repository can be read by anyone.
@@ -51,6 +55,8 @@ jobs:
     permissions:
       contents: read
       security-events: write
+    outputs:
+      findings: ${{ steps.count.outputs.findings }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
@@ -68,7 +74,19 @@ jobs:
           output: trivy.sarif
           # Without this the action drops the severity filter for SARIF output.
           limit-severities-for-sarif: true
-          exit-code: 1
+          # Findings are counted below instead of failing the step, so the
+          # step only fails when Trivy itself cannot run.
+          exit-code: 0
+      # The SARIF file only holds what the filters above let through, so every
+      # result in it counts.
+      - name: Count findings
+        id: count
+        run: |
+          count=$(jq '[.runs[] | (.results // [])[]] | length' trivy.sarif)
+          echo "findings=${count}" >> "$GITHUB_OUTPUT"
+          if [ "$count" -gt 0 ]; then
+            echo "::warning::Trivy reported ${count} fixable high or critical finding(s). See the Security tab (tool: Trivy)."
+          fi
       - name: Upload results to the Security tab
         if: ${{ !cancelled() && hashFiles('trivy.sarif') != '' }}
         uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
@@ -82,6 +100,8 @@ jobs:
     permissions:
       contents: read
       security-events: write
+    outputs:
+      findings: ${{ steps.count.outputs.findings }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
@@ -123,12 +143,14 @@ jobs:
         with:
           sarif_file: osv-scanner.sarif
           category: osv-scanner
-      # Report only. Every finding is uploaded above and none fails the job:
-      # yarn.lock does not record which packages are development-only, so
-      # OSV-Scanner cannot leave them out the way Trivy does. The number of
-      # CRITICAL and HIGH findings (CVSS 7.0 and up) is shown as a notice on
-      # the run. To accept one, add it to osv-scanner.toml with a reason.
-      - name: Report high or critical findings
+      # For reference only. Every finding is uploaded above, and this count
+      # does not trigger the Slack message: yarn.lock does not record which
+      # packages are development-only, so OSV-Scanner cannot leave them out
+      # the way Trivy does. The number of CRITICAL and HIGH findings (CVSS 7.0
+      # and up) is shown as a notice on the run. To accept one, add it to
+      # osv-scanner.toml with a reason.
+      - name: Count high or critical findings
+        id: count
         run: |
           count=$(jq '
             [ .runs[]
@@ -138,6 +160,7 @@ jobs:
               | (.results // [])[]
               | select(($severity[.ruleId] // 0) >= 7)
             ] | length' osv-scanner.sarif)
+          echo "findings=${count}" >> "$GITHUB_OUTPUT"
           if [ "$count" -gt 0 ]; then
             echo "::notice::OSV-Scanner reported ${count} high or critical finding(s). See the Security tab (tool: osv-scanner)."
           fi
@@ -165,6 +188,13 @@ jobs:
     permissions:
       contents: read
       security-events: write
+    # Every job of the matrix writes to the same two outputs, and GitHub keeps
+    # the non-empty values. The root module is the only one that sets
+    # root_findings, so that is an exact count. A hack module sets
+    # hack_findings only when it has findings, so that is "found" or empty.
+    outputs:
+      root_findings: ${{ steps.count.outputs.root_findings }}
+      hack_findings: ${{ steps.count.outputs.hack_findings }}
     strategy:
       fail-fast: false
       matrix:
@@ -197,7 +227,7 @@ jobs:
           echo "category=govulncheck-${name}" >> "$GITHUB_OUTPUT"
 
           # With -format sarif govulncheck exits 0 even when it finds
-          # vulnerabilities; the gate below judges the result.
+          # vulnerabilities; the count step below judges the result.
           (cd "$MODULE" && govulncheck -format sarif ./...) > "$RUNNER_TEMP/govulncheck.sarif"
 
           # Two corrections before the upload:
@@ -218,16 +248,19 @@ jobs:
         with:
           sarif_file: govulncheck.sarif
           category: ${{ steps.scan.outputs.category }}
-      # Every finding is uploaded above. The job only fails for vulnerabilities
-      # whose affected code is actually reachable from this module (SARIF level
-      # "error"). govulncheck has no ignore file of its own, so the accepted
+      # Every finding is uploaded above. Only vulnerabilities whose affected
+      # code is actually reachable from this module (SARIF level "error") are
+      # counted. govulncheck has no ignore file of its own, so the accepted
       # exceptions are taken from .trivyignore: a finding is skipped when its
       # GO ID or one of its CVE/GHSA aliases is listed there.
       #
       # This runs even when the upload above fails, so a broken upload cannot
       # hide the result.
-      - name: Fail on reachable vulnerabilities
+      - name: Count reachable vulnerabilities
+        id: count
         if: ${{ !cancelled() && hashFiles('govulncheck.sarif') != '' }}
+        env:
+          MODULE: ${{ matrix.module }}
         run: |
           ignored=$(grep -Eo '^[A-Z]+-[A-Za-z0-9-]+' .trivyignore | jq -R . | jq -sc .)
           count=$(jq --argjson ignored "$ignored" '
@@ -239,11 +272,60 @@ jobs:
               | select(.level == "error")
               | select((($ids[.ruleId] // [.ruleId]) | any(. as $id | $ignored | index($id) != null)) | not)
             ] | length' govulncheck.sarif)
+          if [ "$MODULE" = "." ]; then
+            echo "root_findings=${count}" >> "$GITHUB_OUTPUT"
+          elif [ "$count" -gt 0 ]; then
+            echo "hack_findings=found" >> "$GITHUB_OUTPUT"
+          fi
           if [ "$count" -gt 0 ]; then
-            echo "::error::govulncheck reported ${count} reachable vulnerability(ies). See the Security tab (tool: govulncheck)."
-            exit 1
+            echo "::warning::govulncheck reported ${count} reachable vulnerability(ies). See the Security tab (tool: govulncheck)."
           fi
 
+  # Findings from Trivy or govulncheck. The jobs above stay green, so this
+  # message is what tells people to act. It also runs when another job failed,
+  # so a broken scanner does not hide what the others found.
+  notify-findings-to-slack:
+    needs: [trivy, osv-scanner, govulncheck]
+    if: >-
+      ${{ !cancelled() && (
+        needs.trivy.outputs.findings > 0 ||
+        needs.govulncheck.outputs.root_findings > 0 ||
+        needs.govulncheck.outputs.hack_findings == 'found'
+      ) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Slack notification
+        uses: slackapi/slack-github-action@91efab103c0de0a537f72a35f6b8cda0ee76bf0a # v2.1.1
+        with:
+          webhook: ${{ secrets.SLACK_WEBHOOK_URL_DEV_CI }}
+          webhook-type: incoming-webhook
+          payload: |
+            text: ""
+            attachments:
+              - title: "Security Scan Found Vulnerabilities"
+                title_link: "${{ github.server_url }}/${{ github.repository }}/security/code-scanning"
+                color: "warning"
+                fields:
+                  - title: "Trivy (fixable, high or critical)"
+                    value: "${{ needs.trivy.outputs.findings || 'no result' }}"
+                    short: true
+                  - title: "govulncheck (main module, reachable)"
+                    value: "${{ needs.govulncheck.outputs.root_findings || 'no result' }}"
+                    short: true
+                  - title: "govulncheck (hack tools, reachable)"
+                    value: "${{ needs.govulncheck.outputs.hack_findings || 'none' }}"
+                    short: true
+                  - title: "OSV-Scanner (for reference, includes dev tooling)"
+                    value: "${{ needs.osv-scanner.outputs.findings || 'no result' }}"
+                    short: true
+                  - title: "Findings"
+                    value: "${{ github.server_url }}/${{ github.repository }}/security/code-scanning"
+                  - title: "Run"
+                    value: "${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+
+  # The scan itself is broken: a scanner could not run or an upload failed.
   notify-failure-to-slack:
     needs: [trivy, osv-scanner, go-modules, govulncheck]
     if: ${{ failure() }}
@@ -259,7 +341,7 @@ jobs:
           payload: |
             text: ""
             attachments:
-              - title: "Security Scan Failed"
+              - title: "Security Scan Could Not Complete"
                 title_link: "${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
                 color: "danger"
                 fields:
@@ -269,8 +351,9 @@ jobs:
                   - title: "OSV-Scanner"
                     value: "${{ needs.osv-scanner.result }}"
                     short: true
+                  - title: "Go modules"
+                    value: "${{ needs.go-modules.result }}"
+                    short: true
                   - title: "govulncheck"
                     value: "${{ needs.govulncheck.result }}"
                     short: true
-                  - title: "Findings"
-                    value: "${{ github.server_url }}/${{ github.repository }}/security/code-scanning"
