@@ -33,9 +33,12 @@ on:
 permissions:
   contents: read
 
+# Runs that open pull requests share one group so two never push at once.
+# Pull request tests get their own group per branch, so a waiting test is not
+# replaced by a scan run, and a scan run is not replaced by a test.
 concurrency:
-  group: security-fix
-  cancel-in-progress: false
+  group: ${{ github.event_name == 'pull_request' && format('security-fix-test-{0}', github.ref) || 'security-fix' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   test:
