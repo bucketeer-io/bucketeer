@@ -81,7 +81,9 @@ var (
 	}
 )
 
-const e2eEnvironmentNameMarker = "-env-"
+// Name suffixes of the environments the e2e tests create, after
+// "e2e-test[-<test id>]-".
+var e2eEnvironmentKinds = []string{"holdout-env-", "clone-env-"}
 
 type postgresE2EInfo struct {
 	table       string
@@ -232,16 +234,21 @@ func (c *command) constructDeleteQueryForOrganization(target *postgresE2EInfo) (
 	return
 }
 
-// e2eEnvironmentNamePattern matches the environments created by the e2e
-// tests: "e2e-test-<test-id>-<kind>-env-<id>" when a test ID is given,
-// otherwise every "e2e-test-...-env-<id>". The test ID is escaped so LIKE
-// metacharacters in it ("_" and "%") match literally and a run such as
-// "run_1" cannot select the environment of "run-1".
-func (c *command) e2eEnvironmentNamePattern() string {
+// e2eEnvironmentNamePatterns matches the environments created by the e2e
+// tests, one pattern per kind: "e2e-test-<test-id>-<kind>-env-<id>" when a
+// test ID is given, otherwise every "e2e-test-...<kind>-env-<id>". The test
+// ID is escaped so LIKE metacharacters in it ("_" and "%") match literally
+// and a run such as "run_1" cannot select the environment of "run-1".
+func (c *command) e2eEnvironmentNamePatterns() []string {
+	prefix := prefixTestName + "-%"
 	if *c.testID != "" {
-		return prefixTestName + "-" + escapeLikePattern(*c.testID) + "-%" + e2eEnvironmentNameMarker + "%"
+		prefix = prefixTestName + "-" + escapeLikePattern(*c.testID) + "-"
 	}
-	return prefixTestName + "-%" + e2eEnvironmentNameMarker + "%"
+	patterns := make([]string, 0, len(e2eEnvironmentKinds))
+	for _, kind := range e2eEnvironmentKinds {
+		patterns = append(patterns, prefix+kind+"%")
+	}
+	return patterns
 }
 
 // escapeLikePattern escapes the LIKE metacharacters and the escape character
@@ -261,35 +268,45 @@ const likeEscapeChar = `\`
 // so a same-named environment elsewhere is never touched.
 // The project lookup is wrapped in a derived table so the statement is also
 // valid when environment_v2 itself is the delete target.
-const e2eEnvironmentsSubquery = `
+func (c *command) e2eEnvironmentsSubquery() (query string, args []interface{}) {
+	patterns := c.e2eEnvironmentNamePatterns()
+	likes := make([]string, 0, len(patterns))
+	for i, pattern := range patterns {
+		likes = append(likes, fmt.Sprintf(`name LIKE $%d ESCAPE '\'`, i+1))
+		args = append(args, pattern)
+	}
+	query = fmt.Sprintf(`
 	SELECT id FROM environment_v2
 	WHERE
-		name LIKE $1 ESCAPE '\' AND
+		(%s) AND
 		project_id = (
 			SELECT project_id FROM (
-				SELECT project_id FROM environment_v2 WHERE id = $2
+				SELECT project_id FROM environment_v2 WHERE id = $%d
 			) AS shared_environment
 		)
-`
+	`, strings.Join(likes, " OR "), len(patterns)+1)
+	args = append(args, envNamespace)
+	return
+}
 
 func (c *command) constructDeleteQueryForE2EEnvironments(table string) (query string, args []interface{}) {
+	subquery, args := c.e2eEnvironmentsSubquery()
 	query = fmt.Sprintf(`
 		DELETE FROM
 			%s
 		WHERE
 			environment_id IN (%s)
-	`, table, e2eEnvironmentsSubquery)
-	args = []interface{}{c.e2eEnvironmentNamePattern(), envNamespace}
+	`, table, subquery)
 	return
 }
 
 func (c *command) constructDeleteE2EEnvironmentsQuery() (query string, args []interface{}) {
+	subquery, args := c.e2eEnvironmentsSubquery()
 	query = fmt.Sprintf(`
 		DELETE FROM
 			environment_v2
 		WHERE
 			id IN (SELECT id FROM (%s) AS e2e_environments)
-	`, e2eEnvironmentsSubquery)
-	args = []interface{}{c.e2eEnvironmentNamePattern(), envNamespace}
+	`, subquery)
 	return
 }

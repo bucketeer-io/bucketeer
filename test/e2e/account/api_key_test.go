@@ -18,6 +18,7 @@ import (
 	"context"
 	"fmt"
 	"testing"
+	"time"
 
 	accountproto "github.com/bucketeer-io/bucketeer/v2/proto/account"
 )
@@ -31,7 +32,7 @@ func TestCreateGetAndListAPIKey(t *testing.T) {
 	c := newAccountClientWithToken(t, *orgOwnerDefaultAccessTokenPath)
 	defer c.Close()
 
-	name := fmt.Sprintf("%s-api-key-%s", e2eAccountAddressPrefix, uniqueSuffix())
+	name := fmt.Sprintf("%s-%s-api-key-%d-%s", e2eAccountAddressPrefix, *testID, time.Now().UnixNano(), randomString())
 	createResp, err := c.CreateAPIKey(ctx, &accountproto.CreateAPIKeyRequest{
 		EnvironmentId: *environmentID,
 		Name:          name,
