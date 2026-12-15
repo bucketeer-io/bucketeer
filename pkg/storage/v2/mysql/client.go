@@ -27,7 +27,7 @@ import (
 	"github.com/bucketeer-io/bucketeer/v2/pkg/metrics"
 )
 
-const dsnParams = "collation=utf8mb4_bin"
+const dsnParams = "collation=utf8mb4_bin&clientFoundRows=true"
 
 type contextKey string
 
