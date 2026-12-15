@@ -536,7 +536,7 @@ func TestOverlapsExperimentWithEnrollment(t *testing.T) {
 // that has rollout strategies. The flag is enabled and has no progressive
 // rollout, so that it accepts one new experiment.
 func createEnrollmentExperimentService(c *gomock.Controller) *experimentService {
-	s := createExperimentService(c, nil, nil, nil)
+	s := createExperimentService(c)
 	featureClient := featureclientmock.NewMockClient(c)
 	featureClient.EXPECT().GetFeature(gomock.Any(), gomock.Any()).Return(
 		&featureproto.GetFeatureResponse{Feature: newEnrollmentFeature()}, nil,
@@ -548,7 +548,7 @@ func createEnrollmentExperimentService(c *gomock.Controller) *experimentService 
 
 func TestCreateExperimentWithEnrollmentTarget(t *testing.T) {
 	t.Parallel()
-	ctx := createContextWithToken()
+	ctx := createContextWithEditor()
 	// expectCreated expects the experiment to be stored and published. The
 	// transaction that stores it first locks the flag and finds no schedule
 	// on it.
@@ -767,7 +767,7 @@ func TestCreateExperimentListsTheExperimentsOfTheFlag(t *testing.T) {
 	).Return([]*experimentproto.Experiment{{
 		Id: "other", StartAt: 1, StopAt: 5000, Enrollment: &experimentproto.Enrollment{},
 	}}, 1, int64(1), nil).After(lock)
-	_, err := s.CreateExperiment(createContextWithToken(), &experimentproto.CreateExperimentRequest{
+	_, err := s.CreateExperiment(createContextWithEditor(), &experimentproto.CreateExperimentRequest{
 		EnvironmentId:   "ns0",
 		FeatureId:       "fid",
 		GoalIds:         []string{"goalId"},
@@ -781,7 +781,7 @@ func TestCreateExperimentListsTheExperimentsOfTheFlag(t *testing.T) {
 
 func TestUpdateExperimentPeriodOverlap(t *testing.T) {
 	t.Parallel()
-	ctx := createContextWithToken()
+	ctx := createContextWithEditor()
 	now := time.Now().Unix()
 	const day = int64(24 * 60 * 60)
 	bound := &experimentproto.Enrollment{RolloutStrategy: newEnrollmentRollout(0)}
@@ -988,7 +988,7 @@ func TestUpdateExperimentPeriodOverlap(t *testing.T) {
 	for _, p := range patterns {
 		t.Run(p.desc, func(t *testing.T) {
 			t.Parallel()
-			s := createExperimentService(gomock.NewController(t), nil, nil, nil)
+			s := createExperimentService(gomock.NewController(t))
 			var stored *domain.Experiment
 			p.setup(s, &stored)
 			resp, err := s.UpdateExperiment(ctx, p.req)
@@ -1016,7 +1016,7 @@ func TestUpdateExperimentPeriodOverlap(t *testing.T) {
 func TestUpdateExperimentListsTheExperimentsOfTheFlag(t *testing.T) {
 	t.Parallel()
 	now := time.Now().Unix()
-	s := createExperimentService(gomock.NewController(t), nil, nil, nil)
+	s := createExperimentService(gomock.NewController(t))
 	s.dbClient.(*dbmock.MockClient).EXPECT().RunInTransactionV2(
 		gomock.Any(), gomock.Any(),
 	).DoAndReturn(func(ctx context.Context, fn func(ctx context.Context) error) error {
@@ -1050,7 +1050,7 @@ func TestUpdateExperimentListsTheExperimentsOfTheFlag(t *testing.T) {
 	).Return([]*experimentproto.Experiment{{
 		Id: "other", StartAt: now + 100, StopAt: now + 200, Enrollment: &experimentproto.Enrollment{},
 	}}, 1, int64(1), nil)
-	_, err := s.UpdateExperiment(createContextWithToken(), &experimentproto.UpdateExperimentRequest{
+	_, err := s.UpdateExperiment(createContextWithEditor(), &experimentproto.UpdateExperimentRequest{
 		Id:            "id-1",
 		EnvironmentId: "ns0",
 		StartAt:       wrapperspb.Int64(now + 150),
