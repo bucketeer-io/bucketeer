@@ -141,6 +141,32 @@ func TestListAndGetAuditLog(t *testing.T) {
 		t.Fatal("GetAuditLog ID error")
 	}
 
+	// The feature history is the same log filtered by the flag, so it holds
+	// the creation entry found above.
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+	historyResp, err := auditlogClient.ListFeatureHistory(ctx, &auditlog.ListFeatureHistoryRequest{
+		FeatureId:      req.Id,
+		EnvironmentId:  *environmentID,
+		PageSize:       pageSize,
+		OrderBy:        auditlog.ListFeatureHistoryRequest_TIMESTAMP,
+		OrderDirection: auditlog.ListFeatureHistoryRequest_DESC,
+		From:           fromTime,
+	})
+	if err != nil {
+		t.Fatal("Failed to list feature history:", err)
+	}
+	found := false
+	for _, log := range historyResp.AuditLogs {
+		if log.Id == auditLogID {
+			found = true
+			break
+		}
+	}
+	if !found {
+		t.Fatalf("Audit log %s not found in the %d feature history entries of %s",
+			auditLogID, len(historyResp.AuditLogs), req.Id)
+	}
 }
 
 func newFeatureID(t *testing.T) string {

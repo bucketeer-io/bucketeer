@@ -58,11 +58,12 @@ var (
 	targetEntitiesInOrganization = []*mysqlE2EInfo{
 		{table: "account_v2", targetField: "email"},
 	}
-	// Tables written by test/e2e/holdout in the environments it creates
-	// (named "<prefix>-holdout-env-<id>", in the project of the shared e2e
-	// environment). Rows are matched by environment, children before
-	// parents, then the environments themselves are deleted.
-	holdoutEnvironmentTables = []string{
+	// Tables written by the e2e tests in the environments they create
+	// (named "<prefix>-<kind>-env-<id>", such as the holdout and the feature
+	// clone suites, in the project of the shared e2e environment). Rows are
+	// matched by environment, children before parents, then the environments
+	// themselves are deleted.
+	e2eEnvironmentTables = []string{
 		"holdout_group_coverage_dismissal",
 		"holdout_group_feature",
 		"holdout_group_segment_user",
@@ -80,7 +81,7 @@ var (
 	}
 )
 
-const holdoutEnvironmentNameSuffix = "holdout-env-"
+const e2eEnvironmentNameMarker = "-env-"
 
 type mysqlE2EInfo struct {
 	table       string
@@ -143,16 +144,16 @@ func (c *command) Run(ctx context.Context, metrics metrics.Metrics, logger *zap.
 			return err
 		}
 	}
-	for _, table := range holdoutEnvironmentTables {
-		query, args := c.constructDeleteQueryForHoldoutEnvironments(table)
+	for _, table := range e2eEnvironmentTables {
+		query, args := c.constructDeleteQueryForE2EEnvironments(table)
 		if _, err := client.ExecContext(ctx, query, args...); err != nil {
-			logger.Error("Failed to delete data in holdout environments", zap.Error(err), zap.String("table", table))
+			logger.Error("Failed to delete data in e2e environments", zap.Error(err), zap.String("table", table))
 			return err
 		}
 	}
-	query, args := c.constructDeleteHoldoutEnvironmentsQuery()
+	query, args := c.constructDeleteE2EEnvironmentsQuery()
 	if _, err := client.ExecContext(ctx, query, args...); err != nil {
-		logger.Error("Failed to delete holdout environments", zap.Error(err))
+		logger.Error("Failed to delete e2e environments", zap.Error(err))
 		return err
 	}
 	logger.Info("Done")
@@ -231,20 +232,20 @@ func (c *command) constructDeleteQueryForOrganization(target *mysqlE2EInfo) (que
 	return
 }
 
-// holdoutEnvironmentNamePattern matches the environments created by
-// test/e2e/holdout: "e2e-test-<test-id>-holdout-env-<id>" when a test ID is
-// given, otherwise every "e2e-test-...holdout-env-<id>". The test ID is
-// escaped so LIKE metacharacters in it ("_" and "%") match literally and a
-// run such as "run_1" cannot select the environment of "run-1".
-func (c *command) holdoutEnvironmentNamePattern() string {
+// e2eEnvironmentNamePattern matches the environments created by the e2e
+// tests: "e2e-test-<test-id>-<kind>-env-<id>" when a test ID is given,
+// otherwise every "e2e-test-...-env-<id>". The test ID is escaped so LIKE
+// metacharacters in it ("_" and "%") match literally and a run such as
+// "run_1" cannot select the environment of "run-1".
+func (c *command) e2eEnvironmentNamePattern() string {
 	if *c.testID != "" {
-		return prefixTestName + "-" + escapeLikePattern(*c.testID) + "-" + holdoutEnvironmentNameSuffix + "%"
+		return prefixTestName + "-" + escapeLikePattern(*c.testID) + "-%" + e2eEnvironmentNameMarker + "%"
 	}
-	return prefixTestName + "-%" + holdoutEnvironmentNameSuffix + "%"
+	return prefixTestName + "-%" + e2eEnvironmentNameMarker + "%"
 }
 
 // escapeLikePattern escapes the LIKE metacharacters and the escape character
-// itself, matching the ESCAPE clause used by holdoutEnvironmentsSubquery.
+// itself, matching the ESCAPE clause used by e2eEnvironmentsSubquery.
 func escapeLikePattern(s string) string {
 	return strings.NewReplacer(
 		likeEscapeChar, likeEscapeChar+likeEscapeChar,
@@ -255,12 +256,12 @@ func escapeLikePattern(s string) string {
 
 const likeEscapeChar = `\`
 
-// holdoutEnvironmentsSubquery selects the holdout environments created by
-// test/e2e/holdout: matched by name and limited to the project of the shared
-// e2e environment, so a same-named environment elsewhere is never touched.
+// e2eEnvironmentsSubquery selects the environments created by the e2e tests:
+// matched by name and limited to the project of the shared e2e environment,
+// so a same-named environment elsewhere is never touched.
 // The project lookup is wrapped in a derived table so the statement is also
 // valid when environment_v2 itself is the delete target.
-const holdoutEnvironmentsSubquery = `
+const e2eEnvironmentsSubquery = `
 	SELECT id FROM environment_v2
 	WHERE
 		name LIKE ? ESCAPE '\\' AND
@@ -271,24 +272,24 @@ const holdoutEnvironmentsSubquery = `
 		)
 `
 
-func (c *command) constructDeleteQueryForHoldoutEnvironments(table string) (query string, args []interface{}) {
+func (c *command) constructDeleteQueryForE2EEnvironments(table string) (query string, args []interface{}) {
 	query = fmt.Sprintf(`
 		DELETE FROM
 			%s
 		WHERE
 			environment_id IN (%s)
-	`, table, holdoutEnvironmentsSubquery)
-	args = []interface{}{c.holdoutEnvironmentNamePattern(), envNamespace}
+	`, table, e2eEnvironmentsSubquery)
+	args = []interface{}{c.e2eEnvironmentNamePattern(), envNamespace}
 	return
 }
 
-func (c *command) constructDeleteHoldoutEnvironmentsQuery() (query string, args []interface{}) {
+func (c *command) constructDeleteE2EEnvironmentsQuery() (query string, args []interface{}) {
 	query = fmt.Sprintf(`
 		DELETE FROM
 			environment_v2
 		WHERE
-			id IN (SELECT id FROM (%s) AS holdout_environments)
-	`, holdoutEnvironmentsSubquery)
-	args = []interface{}{c.holdoutEnvironmentNamePattern(), envNamespace}
+			id IN (SELECT id FROM (%s) AS e2e_environments)
+	`, e2eEnvironmentsSubquery)
+	args = []interface{}{c.e2eEnvironmentNamePattern(), envNamespace}
 	return
 }

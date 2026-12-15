@@ -291,3 +291,67 @@ func listAdminSubscriptions(
 	}
 	return resp.Subscriptions
 }
+
+func TestEnableAndDisableAdminSubscription(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+	subscriptionClient := newSubscriptionClient(t, *sysAdminAccessTokenPath)
+	defer subscriptionClient.Close()
+
+	name := fmt.Sprintf("%s-name-%s", prefixTestName, newUUID(t))
+	sourceTypes := []proto.Subscription_SourceType{
+		proto.Subscription_DOMAIN_EVENT_ACCOUNT,
+	}
+	webhookURL := fmt.Sprintf("https://hooks.slack.com/services/%s/%s", prefixTestName, newUUID(t))
+	recipient := &proto.Recipient{
+		Type:                  proto.Recipient_SlackChannel,
+		SlackChannelRecipient: &proto.SlackChannelRecipient{WebhookUrl: webhookURL},
+	}
+	id, err := domain.ID(recipient)
+	if err != nil {
+		t.Fatal(err)
+	}
+	createAdminSubscription(ctx, t, subscriptionClient, name, sourceTypes, recipient)
+
+	if _, err := subscriptionClient.DisableAdminSubscription(ctx, &proto.DisableAdminSubscriptionRequest{
+		Id:      id,
+		Command: &proto.DisableAdminSubscriptionCommand{},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if disabled := getAdminSubscription(ctx, t, subscriptionClient, id).Disabled; !disabled {
+		t.Fatalf("Incorrect disabled after DisableAdminSubscription. Expected: %t actual: %t", true, disabled)
+	}
+
+	if _, err := subscriptionClient.EnableAdminSubscription(ctx, &proto.EnableAdminSubscriptionRequest{
+		Id:      id,
+		Command: &proto.EnableAdminSubscriptionCommand{},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if disabled := getAdminSubscription(ctx, t, subscriptionClient, id).Disabled; disabled {
+		t.Fatalf("Incorrect disabled after EnableAdminSubscription. Expected: %t actual: %t", false, disabled)
+	}
+
+	if _, err := subscriptionClient.DeleteAdminSubscription(ctx, &proto.DeleteAdminSubscriptionRequest{
+		Id:      id,
+		Command: &proto.DeleteAdminSubscriptionCommand{},
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func getAdminSubscription(
+	ctx context.Context,
+	t *testing.T,
+	client subscriptionclient.Client,
+	id string,
+) *proto.Subscription {
+	t.Helper()
+	resp, err := client.GetAdminSubscription(ctx, &proto.GetAdminSubscriptionRequest{Id: id})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return resp.Subscription
+}

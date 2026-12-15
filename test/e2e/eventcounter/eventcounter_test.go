@@ -487,6 +487,33 @@ func waitForEventFlowCounts(
 	}
 }
 
+func TestListExperimentResults(t *testing.T) {
+	t.Parallel()
+	featureClient := newFeatureClient(t)
+	defer featureClient.Close()
+	ecClient := newEventCounterClient(t)
+	defer ecClient.Close()
+	uuid := newUUID(t)
+
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+
+	tag := fmt.Sprintf("%s-tag-%s", prefixTestName, uuid)
+	featureID := createFeatureID(t, uuid)
+	createFeature(t, featureClient, featureID, tag, "a", "b")
+
+	resp, err := ecClient.ListExperimentResults(ctx, &ecproto.ListExperimentResultsRequest{
+		FeatureId:     featureID,
+		EnvironmentId: *environmentID,
+	})
+	if err != nil {
+		t.Fatalf("Failed to list experiment results. ID: %s. Error: %v", featureID, err)
+	}
+	if len(resp.Results) != 0 {
+		t.Fatalf("Unexpected experiment results for a flag without experiments: %v", resp.Results)
+	}
+}
+
 func TestGrpcExperimentResult(t *testing.T) {
 	t.Parallel()
 	featureClient := newFeatureClient(t)
