@@ -249,7 +249,8 @@ type bump struct {
 	vulnIDs     []string
 	// images are helper-image directories whose Makefile TAG this bump
 	// increments. A later bump that needs one of them waits for the next run.
-	images []string
+	images    []string
+	imageTags map[string]version
 }
 
 func (b bump) branch() string { return branchName(b.ecosystem, b.name, b.target) }
@@ -278,6 +279,10 @@ func (b bump) body() string {
 	var text strings.Builder
 	fmt.Fprintf(&text, "%s\nAdvisories: %d\n", marker, len(b.vulnIDs))
 	for _, image := range b.images {
+		if tag, ok := b.imageTags[image]; ok {
+			fmt.Fprintf(&text, "Image: %s v%s\n", image, tag)
+			continue
+		}
 		fmt.Fprintf(&text, "Image: %s\n", image)
 	}
 	fmt.Fprintf(&text, "\n## Summary\n\nThe daily security scan found %s in `%s` %s, fixed in %s. %s\n\n## Test plan\n\n- [ ] CI passes\n",

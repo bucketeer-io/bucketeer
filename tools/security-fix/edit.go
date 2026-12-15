@@ -53,26 +53,50 @@ func updateGoImages(text string, target version) string {
 	})
 }
 
-func incrementTag(text string) string {
+// nextImageTag writes the next helper-image tag. Every pull request in a run
+// starts from the same main, so adding one to the tag in that file gives two
+// pull requests the same tag and the second image is not published. floor is
+// the highest tag already reserved for this image; the result is one past
+// both the file and that reservation.
+func nextImageTag(text string, floor version) string {
 	return tagRE.ReplaceAllStringFunc(text, func(line string) string {
 		match := tagRE.FindStringSubmatch(line)
+		major, _ := strconv.Atoi(match[1])
+		minor, _ := strconv.Atoi(match[2])
 		patch, _ := strconv.Atoi(match[3])
-		return "TAG=v" + match[1] + "." + match[2] + "." + strconv.Itoa(patch+1)
+		next := version{major, minor, patch + 1}
+		if !floor.less(next) {
+			next = version{floor.major, floor.minor, floor.patch + 1}
+		}
+		return "TAG=v" + next.String()
 	})
 }
 
-// imageLine is written on a pull request that increments a helper image TAG.
-// The next run reads it so a second bump does not publish the same tag.
-var imageLine = regexp.MustCompile(`(?m)^Image: ([A-Za-z0-9._/-]+)$`)
+func incrementTag(text string) string {
+	return nextImageTag(text, version{})
+}
 
-func imagesHeld(prs []pullRequest) map[string]bool {
+// imageLine is written on a pull request that reserves a helper image TAG.
+// The next run reads it and will not publish that same tag.
+var imageLine = regexp.MustCompile(`(?m)^Image: ([A-Za-z0-9._/-]+)(?: v(\d+\.\d+\.\d+))?$`)
+
+func imagesHeld(prs []pullRequest) (map[string]bool, map[string]version) {
 	held := map[string]bool{}
+	floors := map[string]version{}
 	for _, pr := range prs {
 		for _, match := range imageLine.FindAllStringSubmatch(pr.Body, -1) {
 			held[match[1]] = true
+			if match[2] == "" {
+				continue
+			}
+			parsed, ok := parseVersion(match[2])
+			if !ok || !floors[match[1]].less(parsed) {
+				continue
+			}
+			floors[match[1]] = parsed
 		}
 	}
-	return held
+	return held, floors
 }
 
 // releaseImageTags drops a bump whose image tag is already moved by an open
@@ -80,7 +104,7 @@ func imagesHeld(prs []pullRequest) map[string]bool {
 // is claimed for this run only after that pull request exists, so a bump that
 // is rejected does not block the next fix for the same image.
 func releaseImageTags(root string, bumps []bump, prs []pullRequest) ([]bump, []string) {
-	held := imagesHeld(prs)
+	held, _ := imagesHeld(prs)
 	var ready []bump
 	var notes []string
 	for _, item := range bumps {

@@ -155,6 +155,9 @@ func TestGoFileEdits(t *testing.T) {
 	if incrementTag("TAG=v0.0.11\n") != "TAG=v0.0.12\n" {
 		t.Fatal(incrementTag("TAG=v0.0.11\n"))
 	}
+	if nextImageTag("TAG=v0.0.11\n", mustVersion(t, "0.0.12")) != "TAG=v0.0.13\n" {
+		t.Fatal(nextImageTag("TAG=v0.0.11\n", mustVersion(t, "0.0.12")))
+	}
 }
 
 func TestTrivyGoFinding(t *testing.T) {
@@ -436,7 +439,7 @@ func TestModuleFixBumpsTheImageTag(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "Makefile"), []byte("TAG=v0.0.11\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := bumpImageTags(root, []string{"hack/delete-e2e-data-mysql"}); err != nil {
+	if err := bumpImageTags(root, []string{"hack/delete-e2e-data-mysql"}, nil, &bump{}); err != nil {
 		t.Fatal(err)
 	}
 	text, err := os.ReadFile(filepath.Join(dir, "Makefile"))

@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 )
 
@@ -67,6 +68,7 @@ func main() {
 		return
 	}
 	claimed := map[string]bool{}
+	floors := map[string]version{}
 	opened := 0
 	failures := 0
 	for _, item := range bumps {
@@ -80,7 +82,7 @@ func main() {
 			fmt.Printf("skip %s %s: the %s image tag already has an open bump\n", item.name, item.target, conflict)
 			continue
 		}
-		didOpen, err := publish(root, repo, item)
+		didOpen, err := publish(root, repo, &item, floors)
 		if err != nil {
 			failures++
 			fmt.Printf("failed %s: %s\n", item.branch(), err)
@@ -93,6 +95,12 @@ func main() {
 			continue
 		}
 		claimImages(claimed, item.images)
+		for directory, tag := range item.imageTags {
+			claimed[directory] = true
+			if floors[directory].less(tag) {
+				floors[directory] = tag
+			}
+		}
 		opened++
 	}
 	if failures > 0 {
@@ -353,11 +361,11 @@ func ghJSON(token string, args ...string) ([]byte, error) {
 	return out, nil
 }
 
-func publish(root, repo string, item bump) (bool, error) {
+func publish(root, repo string, item *bump, floors map[string]version) (bool, error) {
 	if err := resetWorktree(root); err != nil {
 		return false, err
 	}
-	if err := applyBump(root, item); err != nil {
+	if err := applyBump(root, item, floors); err != nil {
 		return false, err
 	}
 	status, err := gitText(root, "status", "--porcelain")
@@ -394,26 +402,26 @@ func publish(root, repo string, item bump) (bool, error) {
 	return true, nil
 }
 
-func applyBump(root string, item bump) error {
+func applyBump(root string, item *bump, floors map[string]version) error {
 	switch item.ecosystem {
 	case "stdlib":
-		return applyStdlib(root, item)
+		return applyStdlib(root, item, floors)
 	case "go":
 		if !modulePath.MatchString(item.name) {
 			return fmt.Errorf("refusing to run go get for %s", item.name)
 		}
-		return applyModule(root, item)
+		return applyModule(root, item, floors)
 	case "yarn":
 		if !npmName.MatchString(item.name) {
 			return fmt.Errorf("refusing to run yarn upgrade for %s", item.name)
 		}
-		return applyYarn(root, item)
+		return applyYarn(root, *item)
 	default:
 		return fmt.Errorf("unknown ecosystem %s", item.ecosystem)
 	}
 }
 
-func applyStdlib(root string, item bump) error {
+func applyStdlib(root string, item *bump, floors map[string]version) error {
 	changed := map[string]bool{}
 	err := filepath.WalkDir(root, func(path string, entry os.DirEntry, err error) error {
 		if err != nil || entry.IsDir() || entry.Name() != "go.mod" {
@@ -475,8 +483,19 @@ func applyStdlib(root string, item bump) error {
 		if err != nil {
 			continue
 		}
-		if _, err := writeIfChanged(makefile, incrementTag(string(text))); err != nil {
+		directory := moduleDir(relPath(root, makefile))
+		updated := nextImageTag(string(text), floors[directory])
+		changedFile, err := writeIfChanged(makefile, updated)
+		if err != nil {
 			return err
+		}
+		if changedFile {
+			if tag, ok := tagValue(updated); ok {
+				if item.imageTags == nil {
+					item.imageTags = map[string]version{}
+				}
+				item.imageTags[directory] = tag
+			}
 		}
 	}
 	env := append(os.Environ(), "GOTOOLCHAIN=auto")
@@ -489,7 +508,7 @@ func applyStdlib(root string, item bump) error {
 	return buildReadonly(root, dirs)
 }
 
-func applyModule(root string, item bump) error {
+func applyModule(root string, item *bump, floors map[string]version) error {
 	env := append(os.Environ(), "GOTOOLCHAIN=auto")
 	changed := map[string]bool{}
 	for _, directory := range directoriesToUpgrade(readGoMods(root)[item.name], item.directories, item.target) {
@@ -512,7 +531,7 @@ func applyModule(root string, item bump) error {
 		changed[directory] = true
 	}
 	dirs := sortedKeys(changed)
-	if err := bumpImageTags(root, dirs); err != nil {
+	if err := bumpImageTags(root, dirs, floors, item); err != nil {
 		return err
 	}
 	return buildReadonly(root, dirs)
@@ -559,18 +578,44 @@ func directoriesToUpgrade(installed map[string]version, planned []string, target
 	return out
 }
 
-func bumpImageTags(root string, directories []string) error {
+func bumpImageTags(root string, directories []string, floors map[string]version, item *bump) error {
 	for _, directory := range directories {
 		makefile := filepath.Join(modulePathJoin(root, directory), "Makefile")
 		text, err := os.ReadFile(makefile)
 		if err != nil {
 			continue
 		}
-		if _, err := writeIfChanged(makefile, incrementTag(string(text))); err != nil {
+		updated := nextImageTag(string(text), floors[directory])
+		if _, err := writeIfChanged(makefile, updated); err != nil {
 			return err
+		}
+		if tag, ok := tagValue(updated); ok {
+			if item.imageTags == nil {
+				item.imageTags = map[string]version{}
+			}
+			item.imageTags[directory] = tag
 		}
 	}
 	return nil
+}
+
+func relPath(root, path string) string {
+	rel, err := filepath.Rel(root, path)
+	if err != nil {
+		return path
+	}
+	return rel
+}
+
+func tagValue(text string) (version, bool) {
+	match := tagRE.FindStringSubmatch(text)
+	if match == nil {
+		return version{}, false
+	}
+	major, _ := strconv.Atoi(match[1])
+	minor, _ := strconv.Atoi(match[2])
+	patch, _ := strconv.Atoi(match[3])
+	return version{major, minor, patch}, true
 }
 
 func buildReadonly(root string, directories []string) error {
