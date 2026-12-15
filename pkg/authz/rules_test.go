@@ -201,6 +201,7 @@ func TestWebRulesSpotChecks(t *testing.T) {
 		{method: "/bucketeer.account.AccountService/GetEnvironmentAPIKey", kind: requireSystemAdmin},
 		{method: "/bucketeer.environment.EnvironmentService/CreateOrganization", kind: requireSystemAdmin},
 		{method: "/bucketeer.environment.EnvironmentService/ExchangeDemoToken", kind: requirePublic},
+		{method: "/bucketeer.environment.EnvironmentService/CreateDemoOrganization", kind: requirePublic},
 		{method: "/bucketeer.auth.AuthService/SignIn", kind: requirePublic},
 	}
 	for _, p := range patterns {
