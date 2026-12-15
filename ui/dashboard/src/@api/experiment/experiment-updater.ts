@@ -1,6 +1,9 @@
 import axiosClient from '@api/axios-client';
 import { ExperimentStatus } from '@types';
-import { ExperimentCreateUpdateResponse } from './experiment-creator';
+import {
+  EnrollmentTarget,
+  ExperimentCreateUpdateResponse
+} from './experiment-creator';
 
 export interface ExperimentUpdaterParams {
   id?: string;
@@ -13,6 +16,11 @@ export interface ExperimentUpdaterParams {
   status?: {
     status: ExperimentStatus;
   };
+  // Replaces the rollout of a waiting experiment. The rule stays the same.
+  enrollmentTarget?: EnrollmentTarget;
+  // With FORCE_STOPPED: the one variation the bound strategy serves from the
+  // stop on. Unset keeps the rollout of the experiment on the flag.
+  ruleVariationId?: string;
 }
 
 export const experimentUpdater = async (

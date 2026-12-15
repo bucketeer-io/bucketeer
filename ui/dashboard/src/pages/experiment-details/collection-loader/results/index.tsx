@@ -1,7 +1,9 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { getCurrentEnvironment, useAuth } from 'auth';
+import { useTranslation } from 'i18n';
 import cloneDeep from 'lodash/cloneDeep';
 import { Experiment, ExperimentResult, Feature } from '@types';
+import { hasEnrollment } from 'utils/experiment-enrollment';
 import { getInitialGoalResultState } from 'utils/experiment-result';
 import SrmBanner from 'pages/experiment-details/elements/srm-banner';
 import PageLayout from 'elements/page-layout';
@@ -36,8 +38,18 @@ const Results = ({
   experiment: Experiment;
   experimentResult?: ExperimentResult;
 }) => {
+  const { t } = useTranslation(['form', 'table']);
   const { consoleAccount } = useAuth();
   const currentEnvironment = getCurrentEnvironment(consoleAccount!);
+  const enrollment = experiment.enrollment;
+  const ruleTitle = useMemo(() => {
+    if (!hasEnrollment(enrollment)) return '';
+    if (!enrollment.ruleId) return t('targeting.default-rule');
+    const index =
+      feature?.rules.findIndex(rule => rule.id === enrollment.ruleId) ?? -1;
+    if (index < 0) return t('experiments.targeting-rule');
+    return t('table:feature-flags.rule-index', { index: index + 1 });
+  }, [enrollment, feature, t]);
 
   // The primary goal drives the experiment verdict (banner + rollout CTA). It
   // is the first goal attached to the experiment, which the calculator emits
@@ -93,6 +105,14 @@ const Results = ({
     <EmptyCollection />
   ) : (
     <div className="flex flex-col w-full gap-y-6">
+      {hasEnrollment(enrollment) && (
+        <p className="typo-para-medium text-gray-700">
+          {t('experiments.results-enrolled', {
+            rule: ruleTitle,
+            flag: feature?.name || experiment.featureId
+          })}
+        </p>
+      )}
       <SrmBanner
         experiment={experiment}
         srmResult={experimentResult?.srmResult}

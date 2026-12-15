@@ -1,4 +1,4 @@
-TAG=v0.0.2
+TAG=v0.0.3
 IMAGE=ghcr.io/bucketeer-io/bucketeer-delete-e2e-data-postgres
 
 .PHONY: deps

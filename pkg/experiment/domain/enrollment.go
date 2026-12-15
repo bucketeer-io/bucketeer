@@ -77,9 +77,9 @@ func HasEnrollment(experiment *experimentproto.Experiment) bool {
 //     prerequisite, a holdout group) gives another reason.
 //  4. Its user is in the audience of the bound rollout strategy.
 //
-// It tests against the copy of the strategy and of the sampling seed the
-// experiment took when it was created, and never reads the flag: the flag can
-// change after the experiment stops, while its late events are still linked.
+// It tests against the rollout and the sampling seed the experiment started
+// with, and never reads the flag: the flag can change after the experiment
+// stops, while its late events are still linked.
 //
 // It reports false for an experiment without an enrollment. Nothing is
 // enrolled in such an experiment, and its caller must keep the test it has for
@@ -97,7 +97,7 @@ func IsEnrolled(experiment *experimentproto.Experiment, facts *EvaluationFacts) 
 // It reports whether the experiment counts the evaluation if its timestamp is
 // inside the window of the experiment.
 //
-// What it tests is set when the experiment is created and never changes. The
+// What it tests is the rollout and the seed the experiment started with. The
 // window can change while the experiment runs, and a reader that holds an
 // older copy of the experiment holds an older window. The gateway is such a
 // reader: it decides by this function which events to publish, and leaves the

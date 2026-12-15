@@ -230,19 +230,22 @@ export const useColumns = ({
                 icon: IconEditOutlined,
                 value: 'EDIT'
               },
+              ...(status === 'WAITING'
+                ? [
+                    {
+                      label: `${t('table:popover.start-experiment')}`,
+                      icon: IconStartExperiment,
+                      value: 'START'
+                    }
+                  ]
+                : []),
               ...(['WAITING', 'RUNNING'].includes(status)
                 ? [
-                    status === 'WAITING'
-                      ? {
-                          label: `${t('table:popover.start-experiment')}`,
-                          icon: IconStartExperiment,
-                          value: 'START'
-                        }
-                      : {
-                          label: `${t('table:popover.stop-experiment')}`,
-                          icon: IconStopExperiment,
-                          value: 'STOP'
-                        }
+                    {
+                      label: `${t('table:popover.stop-experiment')}`,
+                      icon: IconStopExperiment,
+                      value: 'STOP'
+                    }
                   ]
                 : []),
               searchOptions.status === 'ARCHIVED'

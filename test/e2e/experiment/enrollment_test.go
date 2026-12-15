@@ -724,6 +724,14 @@ func (s *enrollmentScenario) startExperiment(
 	})
 	require.NoError(t, err)
 	require.Equal(t, experimentproto.Experiment_RUNNING, resp.Experiment.Status)
+	// The bound strategy already has the rollout, so the start writes
+	// nothing and the flag stays on the version the experiment was created on.
+	flagAfter := getFeature(ctx, t, s.feature.Id)
+	require.Equal(t, s.feature.Version, flagAfter.Version)
+	require.Equal(t, flagAfter.Version, resp.Experiment.FeatureVersion)
+	if target != nil {
+		require.Equal(t, flagAfter.SamplingSeed, resp.Experiment.Enrollment.SamplingSeed)
+	}
 	refreshExperimentCache(t)
 	return resp.Experiment
 }

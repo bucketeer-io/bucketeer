@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/jinzhu/copier"
+	pb "google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/wrapperspb"
 
 	pkgErr "github.com/bucketeer-io/bucketeer/v2/pkg/error"
@@ -28,6 +29,10 @@ import (
 	"github.com/bucketeer-io/bucketeer/v2/proto/common"
 	environmentproto "github.com/bucketeer-io/bucketeer/v2/proto/environment"
 )
+
+// MaxAvatarImageBytes caps a stored avatar. Avatars are sent in list responses,
+// which share the 4 MiB gRPC message limit of the gateway.
+const MaxAvatarImageBytes = 100 * 1024
 
 // nolint:lll
 var (
@@ -199,6 +204,18 @@ func (a *AccountV2) ChangeAvatarImageURL(url string) error {
 	a.AvatarImageUrl = url
 	a.UpdatedAt = time.Now().Unix()
 	return nil
+}
+
+// SnapshotWithoutAvatarImage returns a copy of the account without the avatar
+// image bytes, for audit log entity data: MySQL stores it in a TEXT column,
+// which a base64 encoded avatar can overflow.
+func SnapshotWithoutAvatarImage(account *proto.AccountV2) *proto.AccountV2 {
+	if account == nil {
+		return nil
+	}
+	snapshot := pb.Clone(account).(*proto.AccountV2)
+	snapshot.AvatarImage = nil
+	return snapshot
 }
 
 func (a *AccountV2) ChangeAvatar(image []byte, fileType string) error {

@@ -18,6 +18,7 @@ import (
 	"context"
 	"errors"
 	"strconv"
+	"time"
 
 	"go.uber.org/zap"
 	"google.golang.org/grpc/codes"
@@ -28,6 +29,7 @@ import (
 	domainevent "github.com/bucketeer-io/bucketeer/v2/pkg/domainevent/domain"
 	"github.com/bucketeer-io/bucketeer/v2/pkg/experiment/domain"
 	v2es "github.com/bucketeer-io/bucketeer/v2/pkg/experiment/storage/v2"
+	featuredomain "github.com/bucketeer-io/bucketeer/v2/pkg/feature/domain"
 	"github.com/bucketeer-io/bucketeer/v2/pkg/log"
 	accountproto "github.com/bucketeer-io/bucketeer/v2/proto/account"
 	eventproto "github.com/bucketeer-io/bucketeer/v2/proto/event/domain"
@@ -329,6 +331,49 @@ func validateCreateExperimentRequest(
 	return nil
 }
 
+// requestsFlagWrite reports whether the request would change the flag: a
+// waiting experiment starting, or a stop that sets the bound variation.
+func requestsFlagWrite(
+	current *domain.Experiment,
+	req *proto.UpdateExperimentRequest,
+) bool {
+	if req.RuleVariationId != nil {
+		return true
+	}
+	return current.Status == proto.Experiment_WAITING &&
+		req.Status != nil &&
+		req.Status.Status == proto.Experiment_RUNNING
+}
+
+// statusToApply is the status the update stores. A scheduled stop of an
+// experiment that is still waiting after its stop time is stored as
+// force-stopped: the row is read under the lock, so a period extended after
+// the caller listed the experiment is not ended, and an experiment that has
+// started since is stopped as a running experiment. A force-stopped
+// experiment is not read by the analytics caches. One that ran is.
+func statusToApply(
+	current *domain.Experiment,
+	req *proto.UpdateExperimentRequest,
+) *proto.UpdateExperimentRequest_UpdatedStatus {
+	status := req.Status
+	if status == nil || status.Status != proto.Experiment_STOPPED {
+		return status
+	}
+	if current.Status != proto.Experiment_WAITING {
+		return status
+	}
+	stopAt := current.StopAt
+	if req.StopAt != nil {
+		stopAt = req.StopAt.Value
+	}
+	if stopAt <= 0 || stopAt > time.Now().Unix() {
+		return status
+	}
+	return &proto.UpdateExperimentRequest_UpdatedStatus{
+		Status: proto.Experiment_FORCE_STOPPED,
+	}
+}
+
 func validateExperimentPeriod(startAt, stopAt int64) error {
 	period := stopAt - startAt
 	if period <= 0 || period > int64(maxExperimentPeriod) {
@@ -365,13 +410,17 @@ func (s *experimentService) UpdateExperiment(
 
 	var experimentPb *proto.Experiment
 	var event *eventproto.Event
+	var featureEvent *eventproto.Event
+	var locked *featuredomain.Feature
 	err = s.dbClient.RunInTransactionV2(ctx, func(ctxWithTx context.Context) error {
-		// The flag is locked before anything else is read when the update can
-		// move the period: a period set by the request, or a start, which
-		// sets the start time to now. A stop does not, and neither does an
-		// experiment of a holdout group, which has no flag.
+		// The flag is locked before anything else is read when the update
+		// reads it: a period that can move, a rollout replacement, or a stop
+		// that sets the variation of the bound strategy. A stop that leaves
+		// the flag as it is takes no lock, and neither does an experiment of
+		// a holdout group, which has no flag.
 		if lockFlag {
-			if _, err := s.lockFlag(ctxWithTx, flagID, req.EnvironmentId); err != nil {
+			locked, err = s.lockFlag(ctxWithTx, flagID, req.EnvironmentId)
+			if err != nil {
 				return err
 			}
 		}
@@ -388,12 +437,31 @@ func (s *experimentService) UpdateExperiment(
 		if experiment.Kind == proto.Experiment_HOLDOUT {
 			return statusExperimentOwnedByHoldoutGroup.Err()
 		}
+		// A deleted experiment is absent from the flag lock and the caches.
+		// Reject it before a start or a variation stop can change the flag.
+		if experiment.Deleted && requestsFlagWrite(experiment, req) {
+			return statusExperimentNotFound.Err()
+		}
+		// A variation for the bound strategy is only accepted for a running
+		// experiment that has an enrollment. Checked before the status
+		// changes, so a waiting experiment is not stopped.
+		if req.RuleVariationId != nil &&
+			(experiment.Status != proto.Experiment_RUNNING || !domain.HasEnrollment(experiment.Experiment)) {
+			return statusRuleVariationNotAccepted.Err()
+		}
+		// Copied before Update, which can change the period on the same request.
+		// The variation stop judges later experiments from the run that is
+		// locked, and a shallow copy would share that period with the update.
+		var running *domain.Experiment
+		if req.RuleVariationId != nil {
+			running = &domain.Experiment{Experiment: pb.Clone(experiment.Experiment).(*proto.Experiment)}
+		}
 		updated, err := experiment.Update(
 			req.Name,
 			req.Description,
 			req.StartAt,
 			req.StopAt,
-			req.Status,
+			statusToApply(experiment, req),
 			req.Archived,
 		)
 		if err != nil {
@@ -406,6 +474,25 @@ func (s *experimentService) UpdateExperiment(
 			ctxWithTx, req.StartAt != nil && req.StopAt != nil, experiment, updated, req.EnvironmentId,
 		); err != nil {
 			return err
+		}
+		if req.EnrollmentTarget != nil {
+			if err := replaceWaitingRollout(locked, experiment, updated, req.EnrollmentTarget); err != nil {
+				return err
+			}
+		}
+		if experiment.Status == proto.Experiment_WAITING && updated.Status == proto.Experiment_RUNNING {
+			featureEvent, err = s.startOnFlag(ctxWithTx, editor, locked, updated, req.EnvironmentId)
+			if err != nil {
+				return err
+			}
+		}
+		if req.RuleVariationId != nil {
+			featureEvent, err = s.stopOnVariation(
+				ctxWithTx, editor, locked, running, updated, req.RuleVariationId.Value, req.EnvironmentId,
+			)
+			if err != nil {
+				return err
+			}
 		}
 
 		var eventMsg pb.Message
@@ -465,8 +552,17 @@ func (s *experimentService) UpdateExperiment(
 		)
 		return nil, api.NewGRPCStatus(err).Err()
 	}
-	if err := s.publishDomainEvent(ctx, event); err != nil {
-		return nil, err
+	// The experiment event goes out first. A failure still tries the flag
+	// event: both writes are already committed, and the cache is rebuilt
+	// from the storage.
+	publishErr := s.publishDomainEvent(ctx, event)
+	if featureEvent != nil {
+		if err := s.publishDomainEvent(ctx, featureEvent); err != nil && publishErr == nil {
+			publishErr = err
+		}
+	}
+	if publishErr != nil {
+		return nil, publishErr
 	}
 	return &proto.UpdateExperimentResponse{
 		Experiment: experimentPb,
@@ -492,6 +588,17 @@ func validateUpdateExperimentRequest(
 			req.StopAt.Value,
 		); err != nil {
 			return err
+		}
+	}
+	if req.EnrollmentTarget != nil && req.Status != nil {
+		return statusEnrollmentAndStatus.Err()
+	}
+	if req.RuleVariationId != nil {
+		if req.Status == nil || req.Status.Status != proto.Experiment_FORCE_STOPPED {
+			return statusRuleVariationStatus.Err()
+		}
+		if req.RuleVariationId.Value == "" {
+			return statusRuleVariationUnknown.Err()
 		}
 	}
 	return nil

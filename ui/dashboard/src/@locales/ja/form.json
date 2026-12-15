@@ -107,6 +107,127 @@
     "select-flag": "フラグを選択",
     "select-goal": "ゴールを選択",
     "select-rule": "ルールを選択",
+    "targeting-rule": "ターゲティングルール",
+    "targeting-rule-hint": "フラグのターゲティングページと同じ名前で表示します。すべてのルールとデフォルトストラテジーを選べます。",
+    "flag-off": "有効なフラグを選んでください。無効なフラグは全員にオフバリエーションを配信します。",
+    "open-targeting": "ターゲティングを開く",
+    "served-outside": "オーディエンス外に配信するバリエーション",
+    "nobody-left-out": "すべてのユーザーがオーディエンスに含まれます",
+    "split": "分割",
+    "rule-locked": "エクスペリメントは終了までこのターゲティングルールを使います。",
+    "rule-missing": "このルールはフラグから削除されました。結果はエクスペリメントに保存されたオーディエンスと分割を使います。",
+    "preview": "プレビュー",
+    "preview-counted": "結果に含まれるのは、このルールが登録したユーザーです。ルールに一致し、オーディエンスを通過したユーザーだけが数えられます。",
+    "preview-miss-rule": "結果に含まれるのは、このルールに一致するユーザーだけです。",
+    "preview-miss-default": "結果に含まれるのは、すべてのルールを経てデフォルトストラテジーに届いたユーザーだけです。",
+    "preview-outside": "このルールが配信するユーザーの{{percent}}%は{{variation}}を受け取り、結果の対象外になります。",
+    "preview-everyone": "このストラテジーが配信するすべてのユーザーがエクスペリメントに含まれます。",
+    "preview-of-audience": "オーディエンス内のユーザーに対する割合です。",
+    "preview-needs-rollout": "ターゲティングルールを選ぶと、フローが表示されます。",
+    "progressive-rollout-block": "このフラグには開始予定または実行中のプログレッシブロールアウトがあります。エクスペリメントを作成する前に停止してください。",
+    "schedule-block": "このフラグのスケジュールが{{time}}に、エクスペリメントの終了前に実行されます。スケジュールを変えるか、それより前にエクスペリメントが終わるようにしてください。",
+    "view-operations": "オペレーションを表示",
+    "set-primary-goal": "プライマリに設定",
+    "baseline-of": "ベースライン: {{variation}}",
+    "create-experiment": "エクスペリメントを作成",
+    "results-enrolled": "この結果に含まれるのは、{{flag}}の{{rule}}が登録したユーザーです。",
+    "enrollment-badge": "エクスペリメント",
+    "serves-now": "現在の配信: <value/>",
+    "edit": "編集",
+    "create-custom-rule": "カスタムルールを作成",
+    "edit-rules": "ルールを編集",
+    "flag-updated": "フラグが更新されました",
+    "flag-updated-desc": "下のルールはフラグの最新のターゲティングを表示しています。入力した内容はそのまま残ります。",
+    "flag-updated-rule-removed": "選択したルールはフラグから削除されました。続けるにはルールを選択してください。",
+    "flag-turned-off": "フラグは現在無効です。エクスペリメントを作成するには、フラグのページで有効にしてください。",
+    "clause": {
+      "first": "<clause/>",
+      "next": "かつ、<clause/>",
+      "equals": {
+        "one": "<attr/>が<values/>の場合",
+        "many": "<attr/>が<values/>のいずれかの場合"
+      },
+      "not-equals": {
+        "one": "<attr/>が<values/>以外の場合",
+        "many": "<attr/>が<values/>以外の場合"
+      },
+      "greater": {
+        "one": "<attr/>が<values/>より大きい場合",
+        "many": "<attr/>が<values/>のいずれかより大きい場合"
+      },
+      "greater-or-equal": {
+        "one": "<attr/>が<values/>以上の場合",
+        "many": "<attr/>が<values/>のいずれか以上の場合"
+      },
+      "less": {
+        "one": "<attr/>が<values/>より小さい場合",
+        "many": "<attr/>が<values/>のいずれかより小さい場合"
+      },
+      "less-or-equal": {
+        "one": "<attr/>が<values/>以下の場合",
+        "many": "<attr/>が<values/>のいずれか以下の場合"
+      },
+      "contains": {
+        "one": "<attr/>に<values/>が含まれる場合",
+        "many": "<attr/>に<values/>のいずれかが含まれる場合"
+      },
+      "starts-with": {
+        "one": "<attr/>が<values/>で始まる場合",
+        "many": "<attr/>が<values/>のいずれかで始まる場合"
+      },
+      "ends-with": {
+        "one": "<attr/>が<values/>で終わる場合",
+        "many": "<attr/>が<values/>のいずれかで終わる場合"
+      },
+      "before": {
+        "one": "<attr/>が<values/>より前の場合",
+        "many": "<attr/>が<values/>のいずれかより前の場合"
+      },
+      "after": {
+        "one": "<attr/>が<values/>より後の場合",
+        "many": "<attr/>が<values/>のいずれかより後の場合"
+      },
+      "segment": {
+        "one": "ユーザーがセグメント<values/>に含まれる場合",
+        "many": "ユーザーがセグメント<values/>のいずれかに含まれる場合"
+      },
+      "flag": {
+        "one": "<attr/>が<values/>を配信する場合",
+        "many": "<attr/>が<values/>のいずれかを配信する場合"
+      }
+    },
+    "split-of-audience": "ユーザーの{{percentage}}%に<split/>",
+    "rollout-of-experiment": "エクスペリメントのロールアウト",
+    "rollout-variation-split": "ロールアウトとバリエーションの配分",
+    "flag-and-targeting": "フラグとターゲティング",
+    "variation-allocation-baseline": "バリエーションの配分とベースライン",
+    "serves-from-start": "{{rule}}はエクスペリメントの開始まで現在のストラテジーを配信します。開始時から、このロールアウトを配信します。",
+    "rollout-running": "エクスペリメントの実行中、ルールはこのロールアウトを配信します。",
+    "rollout-waiting": "ルールはエクスペリメントの開始時からこのロールアウトを配信します。",
+    "rollout-measured": "エクスペリメントは、このロールアウトが登録したユーザーを計測しました。",
+    "rollout-issue": {
+      "weight-range": "各重みを0%から100%の範囲で設定してください。",
+      "weights-sum": "重みの合計を100%にしてください。",
+      "one-variation": "2つ以上のバリエーションに0%より大きい重みを設定してください。",
+      "audience-range": "オーディエンスは1から100の整数で設定してください。",
+      "outside-variation": "オーディエンス外に配信するバリエーションを選んでください。",
+      "baseline-unserved": "重みが0%より大きいバリエーションをベースラインに選んでください。"
+    },
+    "starts-when-flag-enabled": "フラグが有効になると開始します",
+    "after-stop": "停止後に{{rule}}が配信するもの",
+    "after-stop-split": "エクスペリメントの分割を続ける",
+    "after-stop-split-desc": "ルールはエクスペリメントのロールアウトを配信し続けます。停止後はターゲティングページで変更できます。",
+    "after-stop-one": "1つのバリエーションを配信する",
+    "after-stop-one-desc": "ルールは一致するすべてのユーザーに選んだバリエーションを配信します。",
+    "enrollment-badge-waiting": "開始時に置き換えるエクスペリメント",
+    "rule-delete-held": "{{name}}がこのルールを使っています。削除するにはエクスペリメントを停止してください。",
+    "variation-delete-held": "{{name}}がこのバリエーションを使っています。削除するには、エクスペリメントを停止するか、エクスペリメントのロールアウトでこのバリエーションの重みを0%にしてください。",
+    "variation-delete-baseline": "{{name}}がこのバリエーションをベースラインにしています。削除するには、エクスペリメントを停止してください。",
+    "variation-delete-outside": "{{name}}がオーディエンス外のユーザーにこのバリエーションを配信しています。削除するには、エクスペリメントのロールアウトで別のバリエーションを選ぶか、エクスペリメントを停止してください。",
+    "targeting-running": "このフラグは実行中のエクスペリメントのロールアウトを配信しています。",
+    "targeting-running-desc": "このフラグのターゲティングを変更するには、エクスペリメントを停止してください。",
+    "baseline": "ベースライン",
+    "period": "期間",
     "archive-desc": "エクスペリメントがアーカイブされると、アーカイブ済みタブをクリックしたときのみリストページに表示されます。",
     "archive-warning-desc": "実行中のエクスペリメントはアーカイブできません",
     "base-variation": "ベースラインバリエーション",
@@ -125,6 +246,7 @@
   "advanced": "詳細設定",
   "link": "リンク",
   "select-date": "日付を選択",
+  "select-time": "時間を選択",
   "start-at": "開始日時",
   "end-at": "終了日時",
   "select-evaluation": "評価を選択",
@@ -418,6 +540,10 @@
   },
   "has-rollout-running": "進行中の<comp>段階的ロールアウト</comp>があります。停止されます。",
   "targeting": {
+    "flag-updated": "このフラグは別の画面で更新されました。",
+    "flag-updated-desc": "最新のフラグを読み込んでから、変更をやり直してください。",
+    "load-latest": "最新のバージョンを読み込む",
+    "flag-refreshing": "フラグの最新バージョンを読み込むと保存できます。読み込み直すには、この画面に戻ってください。",
     "all-audience-traffic": "すべてのオーディエンストラフィック",
     "flag-switch-on": "フラグは<switch></switch>以下のルールに基づいてバリエーションを配信しています",
     "flag-switch-off": "フラグは<switch></switch>オフバリエーションを配信しています",

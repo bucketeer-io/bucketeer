@@ -1,5 +1,4 @@
 import { useEffect } from 'react';
-import { IconDonutLargeOutlined } from 'react-icons-material-design';
 import { Link, useLocation, useNavigate } from 'react-router';
 import logoIcon from 'assets/logos/logo-icon.svg';
 import logo from 'assets/logos/logo-white.svg';
@@ -150,7 +149,7 @@ const Navigation = ({ isCollapsed, onToggleCollapsed }: NavigationProps) => {
           ? [
               {
                 label: t(`navigation.holdout-groups`),
-                icon: IconDonutLargeOutlined,
+                icon: IconSystem.IconHoldout,
                 href: getHoldoutGroupNavigationPath(envUrlCode)
               }
             ]

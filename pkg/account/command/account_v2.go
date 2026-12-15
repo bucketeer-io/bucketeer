@@ -167,8 +167,8 @@ func (h *accountV2CommandHandler) send(
 		eventType,
 		event,
 		h.account.OrganizationId,
-		h.account.AccountV2,
-		prev,
+		domain.SnapshotWithoutAvatarImage(h.account.AccountV2),
+		domain.SnapshotWithoutAvatarImage(prev),
 	)
 	if err != nil {
 		return err

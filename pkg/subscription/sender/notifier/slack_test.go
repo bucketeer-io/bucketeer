@@ -152,7 +152,12 @@ func TestNotifyDeliversOnlyToSlackIncomingWebhooks(t *testing.T) {
 			}
 			recipient := newSlackRecipient(p.webhookURL)
 			err := notifier.Notify(context.Background(), newMAUCountNotification(), recipient, recipient.Language)
-			assert.Equal(t, p.expectedErr, err)
+			if p.expectedErr == nil {
+				assert.NoError(t, err)
+			} else {
+				assert.ErrorIs(t, err, p.expectedErr)
+				assert.ErrorIs(t, err, ErrInvalidRecipient)
+			}
 			assert.Equal(t, p.expectedRequests, atomic.LoadInt32(&requests))
 		})
 	}
@@ -221,6 +226,97 @@ func TestPostWebhook(t *testing.T) {
 		})
 	}
 	assert.Equal(t, int32(0), atomic.LoadInt32(&redirectTargetHits))
+}
+
+func TestNotifyLogsInvalidRecipientAsWarning(t *testing.T) {
+	t.Parallel()
+
+	core, logs := observer.New(zapcore.DebugLevel)
+	client := newWebhookHTTPClient()
+	client.Transport = roundTripperFunc(func(req *http.Request) (*http.Response, error) {
+		return &http.Response{
+			StatusCode: http.StatusNotFound,
+			Status:     "404 Not Found",
+			Body:       io.NopCloser(strings.NewReader("no_service")),
+			Request:    req,
+		}, nil
+	})
+	notifier := &slackNotifier{
+		webURL:     "https://example.com",
+		httpClient: client,
+		logger:     zap.New(core),
+	}
+	recipient := newSlackRecipient(testSlackWebhookURL)
+	err := notifier.Notify(context.Background(), newMAUCountNotification(), recipient, recipient.Language)
+	assert.ErrorIs(t, err, ErrInvalidRecipient)
+	assert.Zero(t, logs.FilterLevelExact(zapcore.ErrorLevel).Len())
+	assert.Equal(t, 1, logs.FilterLevelExact(zapcore.WarnLevel).Len())
+}
+
+func TestPostWebhookClassifiesInvalidRecipient(t *testing.T) {
+	t.Parallel()
+
+	patterns := []struct {
+		desc             string
+		statusCode       int
+		invalidRecipient bool
+	}{
+		{
+			desc:             "err: 404 deleted webhook is an invalid recipient",
+			statusCode:       http.StatusNotFound,
+			invalidRecipient: true,
+		},
+		{
+			desc:             "err: 403 revoked webhook is an invalid recipient",
+			statusCode:       http.StatusForbidden,
+			invalidRecipient: true,
+		},
+		{
+			desc:             "err: 410 archived channel is an invalid recipient",
+			statusCode:       http.StatusGone,
+			invalidRecipient: true,
+		},
+		{
+			desc:             "err: 400 bad payload is a delivery error",
+			statusCode:       http.StatusBadRequest,
+			invalidRecipient: false,
+		},
+		{
+			desc:             "err: 408 request timeout is transient",
+			statusCode:       http.StatusRequestTimeout,
+			invalidRecipient: false,
+		},
+		{
+			desc:             "err: 429 rate limit is transient",
+			statusCode:       http.StatusTooManyRequests,
+			invalidRecipient: false,
+		},
+		{
+			desc:             "err: 500 server error is transient",
+			statusCode:       http.StatusInternalServerError,
+			invalidRecipient: false,
+		},
+	}
+	for _, p := range patterns {
+		t.Run(p.desc, func(t *testing.T) {
+			t.Parallel()
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.WriteHeader(p.statusCode)
+			}))
+			t.Cleanup(server.Close)
+			notifier := &slackNotifier{
+				webURL:     "https://example.com",
+				httpClient: newWebhookHTTPClient(),
+				logger:     zap.NewNop(),
+			}
+			err := notifier.postWebhook(context.Background(), &slack.WebhookMessage{Text: "hello"}, server.URL)
+			require.Error(t, err)
+			var statusErr slack.StatusCodeError
+			assert.ErrorAs(t, err, &statusErr)
+			assert.Equal(t, p.statusCode, statusErr.Code)
+			assert.Equal(t, p.invalidRecipient, errors.Is(err, ErrInvalidRecipient))
+		})
+	}
 }
 
 func TestPostWebhookMasksWebhookURLInErrors(t *testing.T) {

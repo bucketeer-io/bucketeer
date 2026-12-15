@@ -1643,6 +1643,15 @@ func TestChangeRolloutStrategy(t *testing.T) {
 			}},
 			expected: ErrInvalidVariationWeightTotal,
 		},
+		{
+			ruleID: rID,
+			strategy: &ftproto.RolloutStrategy{Variations: []*ftproto.RolloutStrategy_Variation{
+				{Variation: vID1, Weight: 60000},
+				{Variation: vID2, Weight: 60000},
+				{Variation: vID1, Weight: -20000},
+			}},
+			expected: errInvalidVariationWeight,
+		},
 	}
 	for _, p := range patterns {
 		err := f.ChangeRolloutStrategy(p.ruleID, p.strategy)

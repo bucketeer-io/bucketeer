@@ -64,9 +64,11 @@ export interface GoalResultPresentation {
 // experiment of a flag the first goal drives the rollout decision. The
 // internal experiment of a holdout group has no flag to roll out and no goal
 // that drives a decision: every goal shows its own verdict, and none has the
-// rollout.
+// rollout. The rollout writes the default strategy, so an experiment bound to
+// a rule does not offer it either.
 export const getGoalResultPresentation = (
-  experiment: Pick<Experiment, 'kind'>,
+  experiment: Pick<Experiment, 'kind'> &
+    Partial<Pick<Experiment, 'enrollment'>>,
   isPrimary: boolean,
   goalResult: GoalResult
 ): GoalResultPresentation => {
@@ -74,7 +76,8 @@ export const getGoalResultPresentation = (
   return {
     showVerdict: isHoldout || isPrimary,
     showPrimaryBadge: isPrimary && !isHoldout,
-    canRollout: isPrimary && !isHoldout,
+    canRollout:
+      isPrimary && !isHoldout && (experiment.enrollment ?? null) === null,
     showNoGoalEvents: isHoldout && !hasGoalEvents(goalResult)
   };
 };

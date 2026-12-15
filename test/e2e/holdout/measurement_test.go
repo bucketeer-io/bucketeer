@@ -343,6 +343,10 @@ func pickRangeUsers(
 // startFlagExperiment creates an experiment on the flag with the goal and
 // starts it, which sets its start_at to the time of the start. The
 // experiment is stopped when the test ends.
+//
+// start_at is kept in the future so the ExperimentStatusUpdater cron cannot
+// start the experiment between CreateExperiment and the manual start, which
+// would make the second call fail with an invalid status.
 func startFlagExperiment(
 	t *testing.T,
 	client experimentclient.Client,
@@ -353,14 +357,17 @@ func startFlagExperiment(
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 	now := time.Now()
+	stopAt := now.Add(2 * servingWindow)
+	startAt := now.Add(servingWindow)
+	require.True(t, startAt.After(now), "stopAt is too close: %v", stopAt)
 	created, err := client.CreateExperiment(ctx, &experimentproto.CreateExperimentRequest{
 		EnvironmentId:   holdoutEnv.id,
 		FeatureId:       flag.Id,
 		Name:            prefixed("experiment", newUUID(t)),
 		Description:     "e2e-test-holdout-experiment",
 		GoalIds:         []string{goalID},
-		StartAt:         now.Unix(),
-		StopAt:          now.Add(2 * servingWindow).Unix(),
+		StartAt:         startAt.Unix(),
+		StopAt:          stopAt.Unix(),
 		BaseVariationId: variationID(flag, "A"),
 	})
 	require.NoError(t, err)

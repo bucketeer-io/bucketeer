@@ -51,6 +51,10 @@ const (
 var (
 	ErrUnknownNotification = errors.New("slacknotifier: unknown notification")
 	ErrInvalidLanguage     = errors.New("slacknotifier: invalid language")
+	// ErrInvalidRecipient marks a failure caused by the recipient itself, such as
+	// a deleted or revoked webhook. Retrying will not succeed until the
+	// subscription is fixed, so callers may skip it without failing the whole send.
+	ErrInvalidRecipient = errors.New("slacknotifier: invalid recipient")
 )
 
 type options struct {
@@ -122,9 +126,12 @@ func (n *slackNotifier) Notify(
 	}
 	receivedCounter.WithLabelValues(typeSlack).Inc()
 	if err := n.notify(ctx, notification, recipient.SlackChannelRecipient, language); err != nil {
-		n.logger.Error("Failed to notify",
-			zap.Error(err),
-		)
+		// Invalid recipients are already logged as warnings where they are detected.
+		if !errors.Is(err, ErrInvalidRecipient) {
+			n.logger.Error("Failed to notify",
+				zap.Error(err),
+			)
+		}
 		handledCounter.WithLabelValues(typeSlack, codeFail).Inc()
 		return err
 	}
@@ -146,7 +153,7 @@ func (n *slackNotifier) notify(
 			// Avoid logging a webhook URL which contains secret.
 			zap.String("slackRecipientId", subscriptiondomain.SlackChannelRecipientID(slackRecipient.WebhookUrl)),
 		)
-		return err
+		return fmt.Errorf("%w: %w", ErrInvalidRecipient, err)
 	}
 	localizer, err := n.newLocalizer(ctx, language)
 	if err != nil {
@@ -381,10 +388,20 @@ func lastDays(now, stopAt time.Time) int {
 
 func (n *slackNotifier) postWebhook(ctx context.Context, msg *slack.WebhookMessage, webhookURL string) error {
 	if err := slack.PostWebhookCustomHTTPContext(ctx, webhookURL, n.httpClient, msg); err != nil {
+		// Classify before masking, since masking may drop the original error type.
+		permanent := isPermanentRecipientError(err)
 		// Transport errors embed the request URL, which contains the secret,
 		// so mask it before the error is logged here or returned to callers
 		// that log it themselves.
 		err = maskWebhookURLInError(err, webhookURL)
+		if permanent {
+			n.logger.Warn("Failed to post a message because the webhook is no longer valid",
+				zap.Error(err),
+				// Avoid logging a webhook URL which contains secret.
+				zap.String("slackRecipientId", subscriptiondomain.SlackChannelRecipientID(webhookURL)),
+			)
+			return fmt.Errorf("%w: %w", ErrInvalidRecipient, err)
+		}
 		n.logger.Error("Failed to post a message",
 			zap.Error(err),
 			// Avoid logging a webhook URL which contains secret.
@@ -393,6 +410,23 @@ func (n *slackNotifier) postWebhook(ctx context.Context, msg *slack.WebhookMessa
 		return err
 	}
 	return nil
+}
+
+// isPermanentRecipientError reports whether Slack rejected the webhook itself:
+// 403 for a revoked webhook, 404 for a deleted one and 410 for an archived channel.
+// Other statuses such as 400 (bad payload), 408 or 429 do not mean the
+// recipient is broken, so they are left to be reported as delivery errors.
+func isPermanentRecipientError(err error) bool {
+	var statusErr slack.StatusCodeError
+	if !errors.As(err, &statusErr) {
+		return false
+	}
+	switch statusErr.HTTPStatusCode() {
+	case http.StatusForbidden, http.StatusNotFound, http.StatusGone:
+		return true
+	default:
+		return false
+	}
 }
 
 // maskWebhookURLInError replaces the webhook URL embedded in err (for example
