@@ -83,7 +83,7 @@ var (
 
 // Name suffixes of the environments the e2e tests create, after
 // "e2e-test[-<test id>]-".
-var e2eEnvironmentKinds = []string{"holdout-env-", "clone-env-"}
+var e2eEnvironmentKinds = []string{"holdout-env-", "clone-env-", "lifecycle-env-"}
 
 type mysqlE2EInfo struct {
 	table       string

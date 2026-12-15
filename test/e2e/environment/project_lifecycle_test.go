@@ -17,6 +17,7 @@ package environment
 import (
 	"context"
 	"fmt"
+	"strconv"
 	"sync"
 	"testing"
 	"time"
@@ -26,21 +27,25 @@ import (
 )
 
 const (
-	// The lifecycle tests disable, convert and archive their targets, so
-	// they run on a project and an environment of their own rather than on
-	// the shared ones. Projects cannot be deleted, so the fixture is created
-	// once and found again on later runs.
-	lifecycleProjectURLCode     = "e2e-environment-tests"
-	lifecycleEnvironmentURLCode = "e2e-environment-tests"
-	lifecycleFixtureName        = "E2E environment tests"
-	fixtureListPageSize         = int64(100)
+	// The project tests disable and convert their target, so they run on a
+	// project of their own rather than on the shared one. Projects cannot be
+	// deleted, so it is created once and found again on later runs.
+	lifecycleProjectURLCode = "e2e-environment-tests"
+	lifecycleProjectName    = "E2E environment tests"
+	fixtureListPageSize     = int64(100)
+	// The environment test archives its target, so each run creates one of
+	// its own in the shared project. The name carries the test ID, and the
+	// e2e data cleanup removes it by the "lifecycle-env-" kind.
+	lifecycleEnvironmentKind   = "lifecycle-env-"
+	e2eNamePrefix              = "e2e-test"
+	maxEnvironmentNameLength   = 50
+	minEnvironmentSuffixLength = 8
 )
 
 var (
-	lifecycleFixtureOnce sync.Once
+	lifecycleProjectOnce sync.Once
 	lifecycleProject     string
-	lifecycleEnvironment string
-	lifecycleFixtureErr  error
+	lifecycleProjectErr  error
 )
 
 func TestDisableAndEnableProject(t *testing.T) {
@@ -48,7 +53,8 @@ func TestDisableAndEnableProject(t *testing.T) {
 	defer cancel()
 	c := newEnvironmentClient(t, *orgOwnerDefaultAccessTokenPath)
 	defer c.Close()
-	id, _ := lifecycleFixture(t)
+	id := lifecycleProjectID(t)
+	t.Cleanup(func() { enableProjectIfDisabled(t, id) })
 
 	if _, err := c.DisableProject(ctx, &environmentproto.DisableProjectRequest{Id: id}); err != nil {
 		t.Fatal(err)
@@ -70,7 +76,7 @@ func TestConvertTrialProject(t *testing.T) {
 	defer cancel()
 	c := newEnvironmentClient(t, *orgOwnerDefaultAccessTokenPath)
 	defer c.Close()
-	id, _ := lifecycleFixture(t)
+	id := lifecycleProjectID(t)
 	waitForNextSecond(getProject(ctx, t, c, id).UpdatedAt)
 
 	if _, err := c.ConvertTrialProject(ctx, &environmentproto.ConvertTrialProjectRequest{Id: id}); err != nil {
@@ -110,7 +116,7 @@ func TestArchiveAndUnarchiveEnvironmentV2(t *testing.T) {
 	defer cancel()
 	c := newEnvironmentClient(t, *orgOwnerDefaultAccessTokenPath)
 	defer c.Close()
-	_, id := lifecycleFixture(t)
+	id := createLifecycleEnvironment(t)
 
 	if _, err := c.ArchiveEnvironmentV2(ctx, &environmentproto.ArchiveEnvironmentV2Request{Id: id}); err != nil {
 		t.Fatal(err)
@@ -127,61 +133,117 @@ func TestArchiveAndUnarchiveEnvironmentV2(t *testing.T) {
 	}
 }
 
-// lifecycleFixture returns the IDs of the project and the environment the
-// lifecycle tests work on, creating them in the e2e organization when they do
-// not exist yet.
-func lifecycleFixture(t *testing.T) (projectID, environmentID string) {
+// lifecycleProjectID returns the ID of the project the project tests work
+// on, creating it in the e2e organization when it does not exist yet.
+func lifecycleProjectID(t *testing.T) string {
 	t.Helper()
-	lifecycleFixtureOnce.Do(func() {
-		lifecycleProject, lifecycleEnvironment, lifecycleFixtureErr = ensureLifecycleFixture(t)
+	lifecycleProjectOnce.Do(func() {
+		lifecycleProject, lifecycleProjectErr = ensureLifecycleProject(t)
 	})
-	if lifecycleFixtureErr != nil {
-		t.Fatal("Failed to set up the project and the environment:", lifecycleFixtureErr)
+	if lifecycleProjectErr != nil {
+		t.Fatal("Failed to set up the project:", lifecycleProjectErr)
 	}
-	return lifecycleProject, lifecycleEnvironment
+	return lifecycleProject
 }
 
-func ensureLifecycleFixture(t *testing.T) (projectID, environmentID string, err error) {
+func ensureLifecycleProject(t *testing.T) (string, error) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 	c := newEnvironmentClient(t, *orgOwnerDefaultAccessTokenPath)
 	defer c.Close()
 
-	projectID, err = findProjectID(ctx, c)
+	id, err := findProjectID(ctx, c)
+	if err != nil || id != "" {
+		return id, err
+	}
+	created, err := c.CreateProject(ctx, &environmentproto.CreateProjectRequest{
+		OrganizationId: *organizationID,
+		Name:           lifecycleProjectName,
+		UrlCode:        lifecycleProjectURLCode,
+		Description:    "Project of the environment e2e tests",
+	})
 	if err != nil {
-		return "", "", err
+		return "", fmt.Errorf("create project: %w", err)
 	}
-	if projectID == "" {
-		created, err := c.CreateProject(ctx, &environmentproto.CreateProjectRequest{
-			OrganizationId: *organizationID,
-			Name:           lifecycleFixtureName,
-			UrlCode:        lifecycleProjectURLCode,
-			Description:    "Project of the environment e2e tests",
-		})
-		if err != nil {
-			return "", "", fmt.Errorf("create project: %w", err)
-		}
-		projectID = created.Project.Id
-	}
+	return created.Project.Id, nil
+}
 
-	environmentID, err = findEnvironmentID(ctx, c, projectID)
+// enableProjectIfDisabled restores the project a failed test left disabled.
+func enableProjectIfDisabled(t *testing.T, id string) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+	c := newEnvironmentClient(t, *orgOwnerDefaultAccessTokenPath)
+	defer c.Close()
+	if !getProject(ctx, t, c, id).Disabled {
+		return
+	}
+	if _, err := c.EnableProject(ctx, &environmentproto.EnableProjectRequest{Id: id}); err != nil {
+		t.Errorf("Failed to enable the project %s again: %v", id, err)
+	}
+}
+
+// createLifecycleEnvironment creates an environment of this run in the
+// shared project and archives it when the test ends, so the e2e data
+// cleanup can remove it.
+func createLifecycleEnvironment(t *testing.T) string {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+	c := newEnvironmentClient(t, *orgOwnerDefaultAccessTokenPath)
+	defer c.Close()
+
+	shared, err := c.GetEnvironmentV2(ctx, &environmentproto.GetEnvironmentV2Request{Id: *environmentID})
 	if err != nil {
-		return "", "", err
+		t.Fatal("Failed to get the shared environment:", err)
 	}
-	if environmentID == "" {
-		created, err := c.CreateEnvironmentV2(ctx, &environmentproto.CreateEnvironmentV2Request{
-			Name:        lifecycleFixtureName,
-			UrlCode:     lifecycleEnvironmentURLCode,
-			Description: "Environment of the environment e2e tests",
-			ProjectId:   projectID,
-		})
-		if err != nil {
-			return "", "", fmt.Errorf("create environment: %w", err)
+	name := lifecycleEnvironmentName(t)
+	created, err := c.CreateEnvironmentV2(ctx, &environmentproto.CreateEnvironmentV2Request{
+		Name:        name,
+		UrlCode:     name,
+		Description: "Environment of the environment e2e tests",
+		ProjectId:   shared.Environment.ProjectId,
+	})
+	if err != nil {
+		t.Fatal("Failed to create the environment:", err)
+	}
+	id := created.Environment.Id
+	t.Cleanup(func() { archiveEnvironmentIfActive(t, id) })
+	return id
+}
+
+// lifecycleEnvironmentName builds a name of at most maxEnvironmentNameLength
+// bytes: the e2e prefix, the test ID, the kind and a suffix unique to this run.
+func lifecycleEnvironmentName(t *testing.T) string {
+	t.Helper()
+	base := e2eNamePrefix + "-" + lifecycleEnvironmentKind
+	if *testID != "" {
+		base = e2eNamePrefix + "-" + *testID + "-" + lifecycleEnvironmentKind
+	}
+	suffix := strconv.FormatInt(time.Now().UnixNano(), 36)
+	if room := maxEnvironmentNameLength - len(base); room < len(suffix) {
+		if room < minEnvironmentSuffixLength {
+			t.Fatalf("test ID %q is too long: the environment name %q leaves %d bytes for a suffix, need %d",
+				*testID, base, room, minEnvironmentSuffixLength)
 		}
-		environmentID = created.Environment.Id
+		suffix = suffix[len(suffix)-room:]
 	}
-	return projectID, environmentID, nil
+	return base + suffix
+}
+
+func archiveEnvironmentIfActive(t *testing.T, id string) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+	c := newEnvironmentClient(t, *orgOwnerDefaultAccessTokenPath)
+	defer c.Close()
+	if getEnvironment(ctx, t, c, id).Archived {
+		return
+	}
+	if _, err := c.ArchiveEnvironmentV2(ctx, &environmentproto.ArchiveEnvironmentV2Request{Id: id}); err != nil {
+		t.Errorf("Failed to archive the environment %s: %v", id, err)
+	}
 }
 
 func findProjectID(ctx context.Context, c environmentclient.Client) (string, error) {
@@ -201,27 +263,10 @@ func findProjectID(ctx context.Context, c environmentclient.Client) (string, err
 	return "", nil
 }
 
-func findEnvironmentID(ctx context.Context, c environmentclient.Client, projectID string) (string, error) {
-	resp, err := c.ListEnvironmentsV2(ctx, &environmentproto.ListEnvironmentsV2Request{
-		OrganizationId: *organizationID,
-		ProjectId:      projectID,
-		PageSize:       fixtureListPageSize,
-	})
-	if err != nil {
-		return "", fmt.Errorf("list environments: %w", err)
-	}
-	for _, e := range resp.Environments {
-		if e.UrlCode == lifecycleEnvironmentURLCode {
-			return e.Id, nil
-		}
-	}
-	return "", nil
-}
-
 // waitForNextSecond returns once the clock has passed the given update time.
 // Converting a trial that is already converted changes nothing but updated_at,
 // and an update within the same second changes no row, which the API reports
-// as not found.
+// as not found (#3159).
 func waitForNextSecond(updatedAt int64) {
 	if wait := time.Until(time.Unix(updatedAt+1, 0)); wait > 0 {
 		time.Sleep(wait)
