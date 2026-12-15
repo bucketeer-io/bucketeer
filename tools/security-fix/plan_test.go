@@ -131,11 +131,24 @@ func TestGovulncheckPicksCalledModule(t *testing.T) {
 		"golang.org/x/net": {".": mustVersion(t, "0.62.0")},
 	}
 	message := "Your code calls vulnerable functions in 1 package (golang.org/x/net/http2)."
-	raws, note := rawsFromGovulncheck(message, "GO-2026-7051", advisory, versions, nil)
+	raws, note := rawsFromGovulncheck(message, "go.mod", "GO-2026-7051", advisory, versions, nil)
 	if note != "" || len(raws) != 1 || raws[0].name != "golang.org/x/net" || raws[0].action != "minor" {
 		t.Fatalf("%v %s", raws, note)
 	}
-	raws, note = rawsFromGovulncheck(message, "GO-2026-7051", advisory, versions, map[string]bool{"CVE-2026-1": true})
+
+	// The same module in a hack tool was scanned on its own. A call found in
+	// the root module does not upgrade it there.
+	versions["golang.org/x/net"]["hack/create-e2e-accounts"] = mustVersion(t, "0.62.0")
+	raws, _ = rawsFromGovulncheck(message, "go.mod", "GO-2026-7051", advisory, versions, nil)
+	if len(raws) != 1 || raws[0].directory != "." {
+		t.Fatalf("root alert: %v", raws)
+	}
+	raws, _ = rawsFromGovulncheck(message, "hack/create-e2e-accounts/go.mod", "GO-2026-7051", advisory, versions, nil)
+	if len(raws) != 1 || raws[0].directory != "hack/create-e2e-accounts" {
+		t.Fatalf("hack alert: %v", raws)
+	}
+
+	raws, note = rawsFromGovulncheck(message, "go.mod", "GO-2026-7051", advisory, versions, map[string]bool{"CVE-2026-1": true})
 	if len(raws) != 0 || !strings.Contains(note, "accepted exception") {
 		t.Fatalf("%v %s", raws, note)
 	}
@@ -170,6 +183,18 @@ func TestTrivyGoFinding(t *testing.T) {
 	if note != "" || len(raws) != 1 || raws[0].action != "patch" || raws[0].target.String() != "1.20.2" {
 		t.Fatalf("%v %s", raws, note)
 	}
+
+	hack := filepath.Join(root, "hack", "tool")
+	if err := os.MkdirAll(hack, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(hack, "go.mod"), []byte("module tool\n\ngo 1.26.12\n\nrequire github.com/klauspost/compress v1.20.1\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	raws, _ = rawsFromTrivy(message, "hack/tool/go.mod", "CVE-2026-116591", readGoMods(root), root, nil)
+	if len(raws) != 1 || raws[0].directory != "hack/tool" {
+		t.Fatalf("only the alert's go.mod: %v", raws)
+	}
 }
 
 func TestYarnDevDependencyIsSkipped(t *testing.T) {
@@ -189,6 +214,26 @@ func TestYarnDevDependencyIsSkipped(t *testing.T) {
 	raws, note := rawsFromTrivy(message, "evaluation/typescript/yarn.lock", "CVE-1", nil, root, nil)
 	if len(raws) != 0 || !strings.Contains(note, "dev dependency") {
 		t.Fatalf("%v %s", raws, note)
+	}
+
+	// A runtime package also depends on that copy. Trivy reports it for that
+	// reason, so it is fixed.
+	lock := "cross-spawn@6.0.6, cross-spawn@^6.0.0:\n  version \"6.0.6\"\n\nexeca@1.0.0:\n  version \"1.0.0\"\n  dependencies:\n    cross-spawn \"^6.0.0\"\n"
+	if err := os.WriteFile(filepath.Join(dir, "yarn.lock"), []byte(lock), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	raws, note = rawsFromTrivy(message, "evaluation/typescript/yarn.lock", "CVE-1", nil, root, nil)
+	if len(raws) != 1 || raws[0].target.String() != "6.0.10" {
+		t.Fatalf("runtime copy: %v %s", raws, note)
+	}
+	if !directMatches(map[string]any{"devDependencies": map[string]any{"cross-spawn": "6.0.6"}}, lock, "cross-spawn", mustVersion(t, "6.0.6")) {
+		t.Fatal("the dev spec is moved with yarn upgrade")
+	}
+	if !directMatches(map[string]any{"optionalDependencies": map[string]any{"cross-spawn": "6.0.6"}}, lock, "cross-spawn", mustVersion(t, "6.0.6")) {
+		t.Fatal("an optional dependency is direct")
+	}
+	if directDevOnly(map[string]any{"devDependencies": map[string]any{"fsevents": "2.3.3"}, "optionalDependencies": map[string]any{"fsevents": "2.3.3"}}, "fsevents") {
+		t.Fatal("an optional dependency ships")
 	}
 }
 
@@ -413,7 +458,7 @@ func TestUncalledGovulncheckIsSkipped(t *testing.T) {
 	if govulncheckReachable(message) {
 		t.Fatal("import finding treated as reachable")
 	}
-	raws, note := rawsFromGovulncheck(message, "GO-2026-1", osvAdvisory{}, nil, nil)
+	raws, note := rawsFromGovulncheck(message, "go.mod", "GO-2026-1", osvAdvisory{}, nil, nil)
 	if len(raws) != 0 || !strings.Contains(note, "not called") {
 		t.Fatalf("%v %s", raws, note)
 	}

@@ -171,7 +171,7 @@ func collect(root, repo, alertToken, prToken string) ([]bump, []string, error) {
 				}
 				advisories[vulnID] = advisory
 			}
-			found, note = rawsFromGovulncheck(message, vulnID, advisory, versions, ignored)
+			found, note = rawsFromGovulncheck(message, path, vulnID, advisory, versions, ignored)
 		default:
 			continue
 		}

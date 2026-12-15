@@ -300,10 +300,32 @@ func yarnVersions(text, name string) []version {
 
 func directDevOnly(manifest map[string]any, name string) bool {
 	deps, _ := manifest["dependencies"].(map[string]any)
+	optional, _ := manifest["optionalDependencies"].(map[string]any)
 	dev, _ := manifest["devDependencies"].(map[string]any)
 	_, inDeps := deps[name]
+	_, inOptional := optional[name]
 	_, inDev := dev[name]
-	return inDev && !inDeps
+	return inDev && !inDeps && !inOptional
+}
+
+// directSections are the manifest sections yarn upgrade can move. A package in
+// any of them is changed through its own spec, not through a resolution.
+var directSections = []string{"dependencies", "optionalDependencies", "devDependencies"}
+
+// alertDirectory is the module or package directory an alert was raised on.
+func alertDirectory(path string) string {
+	return filepath.ToSlash(filepath.Dir(path))
+}
+
+// inDirectory keeps only the copy in the directory the alert named. Another
+// go.mod with the same module was scanned on its own, and govulncheck may
+// have found the vulnerable function is not called there.
+func inDirectory(installed map[string]version, directory string) map[string]version {
+	current, ok := installed[directory]
+	if !ok {
+		return nil
+	}
+	return map[string]version{directory: current}
 }
 
 func parseFixedList(text string) []version {
@@ -355,11 +377,11 @@ func rawsFromTrivy(message, path, vulnID string, versions map[string]map[string]
 		if name != "stdlib" && !modulePath.MatchString(name) {
 			return nil, "skip " + vulnID + ": unexpected module path " + name
 		}
-		ecosystem := "go"
 		if name == "stdlib" {
-			ecosystem = "stdlib"
+			// One Go version is shared by every module and Dockerfile.
+			return candidates("stdlib", name, versions[name], fixes, vulnID, true), ""
 		}
-		return candidates(ecosystem, name, versions[name], fixes, vulnID, name == "stdlib"), ""
+		return candidates("go", name, inDirectory(versions[name], alertDirectory(path)), fixes, vulnID, false), ""
 	}
 	if strings.HasSuffix(path, "yarn.lock") {
 		if !npmName.MatchString(pkg) {
@@ -375,9 +397,6 @@ func rawsFromTrivy(message, path, vulnID string, versions map[string]map[string]
 		if err := json.Unmarshal(data, &manifest); err != nil {
 			return nil, "skip " + vulnID + ": " + directory + " has no package.json"
 		}
-		if directDevOnly(manifest, pkg) {
-			return nil, "skip " + vulnID + ": " + pkg + " is a dev dependency"
-		}
 		installed, ok := parseVersion(installedText)
 		if !ok {
 			return nil, "skip " + vulnID + ": installed version " + installedText + " is not a release"
@@ -388,6 +407,12 @@ func rawsFromTrivy(message, path, vulnID string, versions map[string]map[string]
 		}
 		if !lockHasVersion(string(lock), pkg, installed) {
 			return nil, "skip " + vulnID + ": installed version " + installed.String() + " is not in " + path
+		}
+		// Trivy leaves out development-only packages. A dev dependency it
+		// still reports is also pulled in by a runtime package, and that copy
+		// needs the fix. Only a copy nothing else depends on is dev tooling.
+		if directDevOnly(manifest, pkg) && len(yarnParents(string(lock), pkg, installed)) == 0 {
+			return nil, "skip " + vulnID + ": " + pkg + " is a dev dependency"
 		}
 		found := candidates("yarn", pkg, map[string]version{directory: installed}, fixes, vulnID, false)
 		if len(found) == 0 {
@@ -438,9 +463,12 @@ func govulncheckReachable(message string) bool {
 	return strings.Contains(message, "calls vulnerable functions")
 }
 
-func rawsFromGovulncheck(message, vulnID string, advisory osvAdvisory, versions map[string]map[string]version, ignored map[string]bool) ([]raw, string) {
+func rawsFromGovulncheck(message, path, vulnID string, advisory osvAdvisory, versions map[string]map[string]version, ignored map[string]bool) ([]raw, string) {
 	if !govulncheckReachable(message) {
 		return nil, "skip " + vulnID + ": the vulnerable function is not called"
+	}
+	if !strings.HasSuffix(path, "go.mod") {
+		return nil, "skip " + vulnID + ": the alert is not on a go.mod"
 	}
 	if ignored[vulnID] {
 		return nil, "skip " + vulnID + ": accepted exception"
@@ -477,10 +505,12 @@ func rawsFromGovulncheck(message, vulnID string, advisory osvAdvisory, versions 
 			continue
 		}
 		ecosystem := "go"
+		installed := inDirectory(versions[module], alertDirectory(path))
 		if module == "stdlib" {
 			ecosystem = "stdlib"
+			installed = versions[module]
 		}
-		found := candidates(ecosystem, module, versions[module], fixedVersions(advisory, module), vulnID, module == "stdlib")
+		found := candidates(ecosystem, module, installed, fixedVersions(advisory, module), vulnID, module == "stdlib")
 		if len(found) == 0 {
 			notes = append(notes, "skip "+module+" for "+vulnID+": already fixed, or the bump is out of policy")
 		}
@@ -612,9 +642,14 @@ func yarnParents(text, name string, installed version) []string {
 }
 
 func directMatches(manifest map[string]any, lockText, name string, installed version) bool {
-	deps, _ := manifest["dependencies"].(map[string]any)
-	spec, ok := deps[name].(string)
-	if !ok {
+	specs := map[string]bool{}
+	for _, section := range directSections {
+		deps, _ := manifest[section].(map[string]any)
+		if spec, ok := deps[name].(string); ok {
+			specs[spec] = true
+		}
+	}
+	if len(specs) == 0 {
 		return false
 	}
 	for _, stanza := range yarnStanzas(lockText) {
@@ -623,7 +658,7 @@ func directMatches(manifest map[string]any, lockText, name string, installed ver
 		}
 		for _, descriptor := range stanza.descriptors {
 			pkg, rng, ok := splitDescriptor(descriptor)
-			if ok && pkg == name && rng == spec {
+			if ok && pkg == name && specs[rng] {
 				return true
 			}
 		}
