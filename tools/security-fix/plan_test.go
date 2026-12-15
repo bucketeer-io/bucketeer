@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -56,7 +57,7 @@ func TestGroupBumps(t *testing.T) {
 		{"go", "github.com/klauspost/compress", mustVersion(t, "1.20.1"), mustVersion(t, "1.20.2"), "patch", ".", "CVE-1"},
 		{"go", "github.com/klauspost/compress", mustVersion(t, "1.20.1"), mustVersion(t, "1.20.2"), "patch", "hack/create-e2e-accounts", "GO-1"},
 	}
-	bumps, skipped := groupBumps(raws, nil, nil)
+	bumps, skipped := groupBumps(raws, nil)
 	if len(skipped) != 0 || len(bumps) != 1 {
 		t.Fatalf("bumps=%d skipped=%v", len(bumps), skipped)
 	}
@@ -67,13 +68,13 @@ func TestGroupBumps(t *testing.T) {
 		t.Fatal(bumps[0].body())
 	}
 
-	bumps, skipped = groupBumps(raws[:1], []string{"build(deps): bump github.com/klauspost/compress from 1.20.1 to 1.20.2"}, nil)
+	bumps, skipped = groupBumps(raws[:1], []pullRequest{{Title: "build(deps): bump github.com/klauspost/compress from 1.20.1 to 1.20.2"}})
 	if len(bumps) != 0 || len(skipped) != 1 {
 		t.Fatalf("existing pr: bumps=%d skipped=%v", len(bumps), skipped)
 	}
 
 	minor := []raw{{"go", "google.golang.org/grpc", mustVersion(t, "1.85.0"), mustVersion(t, "1.86.0"), "minor", ".", "GO-9"}}
-	bumps, _ = groupBumps(minor, nil, nil)
+	bumps, _ = groupBumps(minor, nil)
 	if bumps[0].action != "minor" || !strings.Contains(bumps[0].body(), markerMinor) || strings.Contains(bumps[0].body(), markerPatch) {
 		t.Fatal(bumps[0].body())
 	}
@@ -176,5 +177,201 @@ func TestYarnDevDependencyIsSkipped(t *testing.T) {
 	raws, note := rawsFromTrivy(message, "evaluation/typescript/yarn.lock", "CVE-1", nil, root, nil)
 	if len(raws) != 0 || !strings.Contains(note, "dev dependency") {
 		t.Fatalf("%v %s", raws, note)
+	}
+}
+
+func TestReleaseNotesDoNotCountAsABump(t *testing.T) {
+	title := "build(deps): bump cross-spawn from 6.0.6 to 6.0.10 in /evaluation/typescript"
+	body := "Bumps [cross-spawn](https://example) from 6.0.6 to 6.0.10.\n<details>\nupgrade 7.x users to 7.1.1\n</details>"
+	if requestsBump(title, body, "cross-spawn", mustVersion(t, "7.1.1")) {
+		t.Fatal("release note version matched")
+	}
+	if !requestsBump(title, body, "cross-spawn", mustVersion(t, "6.0.10")) {
+		t.Fatal("requested version did not match")
+	}
+	table := "| [github.com/klauspost/compress](https://example) | `1.20.1` | `1.20.2` |\n"
+	if requestsBump("build(deps): bump the dependencies group", table, "github.com/klauspost/compress", mustVersion(t, "1.20.1")) {
+		t.Fatal("the From column matched")
+	}
+	if !requestsBump("build(deps): bump the dependencies group", table, "github.com/klauspost/compress", mustVersion(t, "1.20.2")) {
+		t.Fatal("the To column did not match")
+	}
+	if requestsBump("build(deps): bump the dependencies group", table, "github.com/klauspost/compress", mustVersion(t, "1.20.20")) {
+		t.Fatal("a longer version matched")
+	}
+}
+
+func TestConsolidateCompatibleFixes(t *testing.T) {
+	raws := []raw{
+		{"go", "github.com/klauspost/compress", mustVersion(t, "1.20.1"), mustVersion(t, "1.20.2"), "patch", ".", "CVE-1"},
+		{"go", "github.com/klauspost/compress", mustVersion(t, "1.20.1"), mustVersion(t, "1.20.3"), "patch", ".", "CVE-2"},
+	}
+	bumps, skipped := groupBumps(consolidate(raws), nil)
+	if len(skipped) != 0 || len(bumps) != 1 || bumps[0].target.String() != "1.20.3" || bumps[0].action != "patch" {
+		t.Fatalf("%+v %v", bumps, skipped)
+	}
+	if strings.Join(bumps[0].vulnIDs, ",") != "CVE-1,CVE-2" {
+		t.Fatal(bumps[0].vulnIDs)
+	}
+
+	mixed := []raw{
+		{"go", "google.golang.org/grpc", mustVersion(t, "1.85.0"), mustVersion(t, "1.85.1"), "patch", ".", "A"},
+		{"go", "google.golang.org/grpc", mustVersion(t, "1.85.0"), mustVersion(t, "1.86.0"), "minor", ".", "B"},
+	}
+	bumps, _ = groupBumps(consolidate(mixed), nil)
+	if len(bumps) != 1 || bumps[0].target.String() != "1.86.0" || bumps[0].action != "minor" {
+		t.Fatalf("%+v", bumps)
+	}
+}
+
+func TestCommaSeparatedFixedVersions(t *testing.T) {
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "go.mod"), []byte("module example\n\ngo 1.26.11\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	message := "Package: stdlib\nInstalled Version: 1.26.11\nFixed Version: 1.26.12, 1.27.5\n"
+	raws, note := rawsFromTrivy(message, "go.mod", "CVE-1", readGoMods(root), root, nil)
+	if note != "" || len(raws) != 1 || raws[0].action != "patch" || raws[0].target.String() != "1.26.12" {
+		t.Fatalf("%v %s", raws, note)
+	}
+}
+
+func TestYarnUsesTheInstalledReleaseLine(t *testing.T) {
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "package.json"), []byte(`{"dependencies":{"execa":"5.1.1"}}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	lock := "" +
+		"cross-spawn@^6.0.0:\n" +
+		"  version \"6.0.6\"\n" +
+		"\n" +
+		"cross-spawn@^7.0.3:\n" +
+		"  version \"7.0.6\"\n" +
+		"\n" +
+		"execa@^5.0.0:\n" +
+		"  version \"5.1.1\"\n" +
+		"  dependencies:\n" +
+		"    cross-spawn \"^7.0.3\"\n"
+	if err := os.WriteFile(filepath.Join(root, "yarn.lock"), []byte(lock), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	message := "Package: cross-spawn\nInstalled Version: 7.0.6\nFixed Version: 7.1.1\n"
+	raws, note := rawsFromTrivy(message, "yarn.lock", "CVE-1", nil, root, nil)
+	if note != "" || len(raws) != 1 || raws[0].action != "minor" || raws[0].current.String() != "7.0.6" || raws[0].target.String() != "7.1.1" {
+		t.Fatalf("%v %s", raws, note)
+	}
+	manifest := map[string]any{"dependencies": map[string]any{"execa": "5.1.1"}}
+	direct, resolutions, err := planYarnUpdate(lock, manifest, "cross-spawn", mustVersion(t, "7.1.1"))
+	if err != nil || direct {
+		t.Fatalf("direct=%v err=%v", direct, err)
+	}
+	if resolutions["execa/cross-spawn"] != "7.1.1" {
+		t.Fatalf("%v", resolutions)
+	}
+	moving := versionsToMove(lock, "cross-spawn", mustVersion(t, "7.1.1"))
+	if len(moving) != 1 || moving[0].String() != "7.0.6" {
+		t.Fatalf("%v", moving)
+	}
+}
+
+func TestUncalledGovulncheckIsSkipped(t *testing.T) {
+	message := "Your code imports 1 vulnerable package (golang.org/x/net), but doesn’t appear to call any of the vulnerable symbols."
+	if govulncheckReachable(message) {
+		t.Fatal("import finding treated as reachable")
+	}
+	raws, note := rawsFromGovulncheck(message, "GO-2026-1", osvAdvisory{}, nil, nil)
+	if len(raws) != 0 || !strings.Contains(note, "not called") {
+		t.Fatalf("%v %s", raws, note)
+	}
+}
+
+func TestModuleUpgradeStaysInPlannedDirectories(t *testing.T) {
+	installed := map[string]version{
+		".":                        mustVersion(t, "0.62.0"),
+		"hack/create-e2e-accounts": mustVersion(t, "0.35.0"),
+	}
+	got := directoriesToUpgrade(installed, []string{"."}, mustVersion(t, "0.64.0"))
+	if len(got) != 1 || got[0] != "." {
+		t.Fatalf("%v", got)
+	}
+}
+
+func TestModuleFixBumpsTheImageTag(t *testing.T) {
+	root := t.TempDir()
+	dir := filepath.Join(root, "hack", "delete-e2e-data-mysql")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "Makefile"), []byte("TAG=v0.0.11\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := bumpImageTags(root, []string{"hack/delete-e2e-data-mysql"}); err != nil {
+		t.Fatal(err)
+	}
+	text, err := os.ReadFile(filepath.Join(dir, "Makefile"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(text) != "TAG=v0.0.12\n" {
+		t.Fatal(string(text))
+	}
+}
+
+func TestResolutionsAreInsertedWithoutRewritingTheManifest(t *testing.T) {
+	original := "{\n  \"dependencies\": {\n    \"execa\": \"5.1.1\"\n  }\n}\n"
+	updated, err := upsertResolutions(original, map[string]string{"execa/cross-spawn": "7.1.1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(updated, "\"execa\": \"5.1.1\"") || !strings.Contains(updated, "\"execa/cross-spawn\": \"7.1.1\"") {
+		t.Fatal(updated)
+	}
+	again, err := upsertResolutions(updated, map[string]string{"execa/cross-spawn": "7.1.2"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(again, "7.1.1") || !strings.Contains(again, "7.1.2") {
+		t.Fatal(again)
+	}
+}
+
+func TestOrphanBranchIsRemoved(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip(err)
+	}
+	remote := filepath.Join(t.TempDir(), "remote.git")
+	origin := t.TempDir()
+	git := func(dir string, args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", args...)
+		cmd.Dir = dir
+		cmd.Env = append(os.Environ(),
+			"GIT_AUTHOR_NAME=test", "GIT_AUTHOR_EMAIL=test@example.com",
+			"GIT_COMMITTER_NAME=test", "GIT_COMMITTER_EMAIL=test@example.com",
+		)
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %s: %s", strings.Join(args, " "), out)
+		}
+	}
+	git("", "init", "--bare", "--initial-branch=main", remote)
+	git(origin, "init", "--initial-branch=main")
+	git(origin, "remote", "add", "origin", remote)
+	if err := os.WriteFile(filepath.Join(origin, "README"), []byte("hi\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	git(origin, "add", "README")
+	git(origin, "commit", "-m", "init")
+	git(origin, "checkout", "-b", "security-fix/example-1.2.3")
+	git(origin, "push", "--set-upstream", "origin", "security-fix/example-1.2.3")
+	if err := deleteRemoteBranchIfPresent(origin, "security-fix/example-1.2.3"); err != nil {
+		t.Fatal(err)
+	}
+	exists, err := remoteBranchExists(origin, "security-fix/example-1.2.3")
+	if err != nil || exists {
+		t.Fatalf("exists=%v err=%v", exists, err)
+	}
+	if err := deleteRemoteBranchIfPresent(origin, "security-fix/example-1.2.3"); err != nil {
+		t.Fatal(err)
 	}
 }

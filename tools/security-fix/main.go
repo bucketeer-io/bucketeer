@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sort"
 	"strings"
 )
 
@@ -98,19 +99,29 @@ func collect(root, repo, alertToken, prToken string) ([]bump, []string, error) {
 		return nil, nil, err
 	}
 	for _, alert := range alerts {
-		if alert.Rule.Severity != "error" {
-			continue
-		}
 		tool := strings.ToLower(alert.Tool.Name)
 		message := alert.MostRecentInstance.Message.Text
 		path := alert.MostRecentInstance.Location.Path
 		vulnID := alert.Rule.ID
+		// Trivy high and critical findings are uploaded with result level error.
+		// A reachable govulncheck finding is selected from its call-stack
+		// sentence, the same gate as result.level == "error" in the daily scan.
+		if tool == "trivy" && alert.Rule.Severity != "error" {
+			continue
+		}
 		var found []raw
 		var note string
 		switch tool {
 		case "trivy":
 			found, note = rawsFromTrivy(message, path, vulnID, versions, root, ignored)
 		case "govulncheck":
+			if !govulncheckReachable(message) {
+				if vulnID == "" {
+					vulnID = "govulncheck"
+				}
+				notes = append(notes, "skip "+vulnID+": the vulnerable function is not called")
+				continue
+			}
 			if !goVulnID.MatchString(vulnID) {
 				label := vulnID
 				if label == "" {
@@ -136,11 +147,11 @@ func collect(root, repo, alertToken, prToken string) ([]bump, []string, error) {
 			notes = append(notes, note)
 		}
 	}
-	texts, branches, err := openPRTexts(repo, prToken)
+	prs, err := openPRTexts(repo, prToken)
 	if err != nil {
 		return nil, nil, err
 	}
-	bumps, skipped := groupBumps(raws, texts, branches)
+	bumps, skipped := groupBumps(consolidate(raws), prs)
 	return bumps, append(notes, skipped...), nil
 }
 
@@ -222,22 +233,16 @@ type pullRequest struct {
 	HeadRefName string `json:"headRefName"`
 }
 
-func openPRTexts(repo, token string) ([]string, map[string]bool, error) {
+func openPRTexts(repo, token string) ([]pullRequest, error) {
 	payload, err := ghJSON(token, "pr", "list", "--repo", repo, "--state", "open", "--limit", "100", "--json", "title,body,headRefName")
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	var prs []pullRequest
 	if err := json.Unmarshal(payload, &prs); err != nil {
-		return nil, nil, fmt.Errorf("unexpected pull request payload: %w", err)
+		return nil, fmt.Errorf("unexpected pull request payload: %w", err)
 	}
-	texts := make([]string, 0, len(prs))
-	branches := map[string]bool{}
-	for _, pr := range prs {
-		texts = append(texts, pr.Title+"\n"+pr.Body)
-		branches[pr.HeadRefName] = true
-	}
-	return texts, branches, nil
+	return prs, nil
 }
 
 func ghJSON(token string, args ...string) ([]byte, error) {
@@ -284,10 +289,19 @@ func publish(root, repo string, item bump) error {
 	if err := run(root, nil, "git", "-c", "user.name="+botName, "-c", "user.email="+botEmail, "commit", "-am", item.title()); err != nil {
 		return err
 	}
+	// A previous run can leave the branch behind when the push works and the
+	// pull request does not. Replace that branch so this push is a fast-forward
+	// of nothing: the branch is deleted first, then created again.
+	if err := deleteRemoteBranchIfPresent(root, item.branch()); err != nil {
+		return err
+	}
 	if err := run(root, nil, "git", "push", "--set-upstream", "origin", item.branch()); err != nil {
 		return err
 	}
 	if err := run(root, nil, "gh", "pr", "create", "--repo", repo, "--base", "main", "--head", item.branch(), "--title", item.title(), "--body", item.body()); err != nil {
+		if delErr := deleteRemoteBranchIfPresent(root, item.branch()); delErr != nil {
+			return fmt.Errorf("%w; deleting %s: %v", err, item.branch(), delErr)
+		}
 		return err
 	}
 	fmt.Println("opened", item.branch())
@@ -392,10 +406,7 @@ func applyStdlib(root string, item bump) error {
 func applyModule(root string, item bump) error {
 	env := append(os.Environ(), "GOTOOLCHAIN=auto")
 	changed := map[string]bool{}
-	for directory, current := range readGoMods(root)[item.name] {
-		if !current.less(item.target) {
-			continue
-		}
+	for _, directory := range directoriesToUpgrade(readGoMods(root)[item.name], item.directories, item.target) {
 		cwd := modulePathJoin(root, directory)
 		if err := run(cwd, env, "go", "get", item.name+"@v"+item.target.String()); err != nil {
 			return err
@@ -405,7 +416,40 @@ func applyModule(root string, item bump) error {
 		}
 		changed[directory] = true
 	}
-	return buildReadonly(root, sortedKeys(changed))
+	dirs := sortedKeys(changed)
+	if err := bumpImageTags(root, dirs); err != nil {
+		return err
+	}
+	return buildReadonly(root, dirs)
+}
+
+func directoriesToUpgrade(installed map[string]version, planned []string, target version) []string {
+	allowed := map[string]bool{}
+	for _, directory := range planned {
+		allowed[directory] = true
+	}
+	var out []string
+	for directory, current := range installed {
+		if allowed[directory] && current.less(target) {
+			out = append(out, directory)
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+func bumpImageTags(root string, directories []string) error {
+	for _, directory := range directories {
+		makefile := filepath.Join(modulePathJoin(root, directory), "Makefile")
+		text, err := os.ReadFile(makefile)
+		if err != nil {
+			continue
+		}
+		if _, err := writeIfChanged(makefile, incrementTag(string(text))); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func buildReadonly(root string, directories []string) error {
@@ -419,17 +463,72 @@ func buildReadonly(root string, directories []string) error {
 }
 
 func applyYarn(root string, item bump) error {
+	// Yarn runs dependency lifecycle scripts. Those scripts must not see the
+	// release app token or the alert token, and --ignore-scripts keeps them
+	// from running at all. Git still uses the credentials stored for the push.
+	env := yarnEnv()
 	for _, directory := range item.directories {
 		cwd := modulePathJoin(root, directory)
-		spec := item.name + "@" + item.target.String()
-		if err := run(cwd, nil, "yarn", "upgrade", spec, "--ignore-engines"); err != nil {
+		lockPath := filepath.Join(cwd, "yarn.lock")
+		manifestPath := filepath.Join(cwd, "package.json")
+		lock, err := os.ReadFile(lockPath)
+		if err != nil {
 			return err
 		}
-		if err := run(cwd, nil, "yarn", "install", "--frozen-lockfile", "--ignore-engines"); err != nil {
+		manifestText, err := os.ReadFile(manifestPath)
+		if err != nil {
+			return err
+		}
+		var manifest map[string]any
+		if err := json.Unmarshal(manifestText, &manifest); err != nil {
+			return err
+		}
+		direct, resolutions, err := planYarnUpdate(string(lock), manifest, item.name, item.target)
+		if err != nil {
+			return err
+		}
+		if direct {
+			spec := item.name + "@" + item.target.String()
+			if err := run(cwd, env, "yarn", "upgrade", spec, "--ignore-scripts", "--ignore-engines"); err != nil {
+				return err
+			}
+		}
+		if len(resolutions) > 0 {
+			// yarn upgrade may have rewritten package.json. Add the nested
+			// resolutions to whatever is on disk now.
+			current, err := os.ReadFile(manifestPath)
+			if err != nil {
+				return err
+			}
+			updated, err := upsertResolutions(string(current), resolutions)
+			if err != nil {
+				return err
+			}
+			if err := os.WriteFile(manifestPath, []byte(updated), 0o644); err != nil {
+				return err
+			}
+			if err := run(cwd, env, "yarn", "install", "--ignore-scripts", "--ignore-engines"); err != nil {
+				return err
+			}
+		}
+		if err := run(cwd, env, "yarn", "install", "--frozen-lockfile", "--ignore-scripts", "--ignore-engines"); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+func yarnEnv() []string {
+	var env []string
+	for _, item := range os.Environ() {
+		key, _, _ := strings.Cut(item, "=")
+		switch key {
+		case "GH_TOKEN", "ALERT_TOKEN", "GITHUB_TOKEN":
+			continue
+		}
+		env = append(env, item)
+	}
+	return env
 }
 
 func moduleDir(rel string) string {
@@ -468,6 +567,27 @@ func writeIfChanged(path, updated string) (bool, error) {
 		return false, err
 	}
 	return true, nil
+}
+
+func deleteRemoteBranchIfPresent(root, branch string) error {
+	exists, err := remoteBranchExists(root, branch)
+	if err != nil || !exists {
+		return err
+	}
+	return run(root, nil, "git", "push", "origin", "--delete", branch)
+}
+
+func remoteBranchExists(root, branch string) (bool, error) {
+	cmd := exec.Command("git", "ls-remote", "--exit-code", "--heads", "origin", branch)
+	cmd.Dir = root
+	err := cmd.Run()
+	if err == nil {
+		return true, nil
+	}
+	if exit, ok := err.(*exec.ExitError); ok && exit.ExitCode() == 2 {
+		return false, nil
+	}
+	return false, err
 }
 
 func resetWorktree(root string) error {

@@ -2,9 +2,11 @@ package main
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 )
@@ -153,14 +155,14 @@ func directDevOnly(manifest map[string]any, name string) bool {
 	return inDev && !inDeps
 }
 
-func minVersion(list []version) version {
-	best := list[0]
-	for _, item := range list[1:] {
-		if item.less(best) {
-			best = item
+func parseFixedList(text string) []version {
+	var found []version
+	for _, part := range strings.Split(text, ",") {
+		if parsed, ok := parseVersion(part); ok {
+			found = append(found, parsed)
 		}
 	}
-	return best
+	return found
 }
 
 func parseTrivy(message string) (string, string, string, bool) {
@@ -183,12 +185,12 @@ func rawsFromTrivy(message, path, vulnID string, versions map[string]map[string]
 	if ignored[vulnID] {
 		return nil, "skip " + vulnID + ": accepted exception"
 	}
-	pkg, _, fixedText, ok := parseTrivy(message)
+	pkg, installedText, fixedText, ok := parseTrivy(message)
 	if !ok {
 		return nil, "skip " + vulnID + ": the alert has no package or fixed version"
 	}
-	fixed, ok := parseVersion(fixedText)
-	if !ok {
+	fixes := parseFixedList(fixedText)
+	if len(fixes) == 0 {
 		return nil, "skip " + vulnID + ": fixed version " + fixedText + " is not a release"
 	}
 	if strings.HasSuffix(path, "go.mod") {
@@ -203,7 +205,7 @@ func rawsFromTrivy(message, path, vulnID string, versions map[string]map[string]
 		if name == "stdlib" {
 			ecosystem = "stdlib"
 		}
-		return candidates(ecosystem, name, versions[name], []version{fixed}, vulnID, name == "stdlib"), ""
+		return candidates(ecosystem, name, versions[name], fixes, vulnID, name == "stdlib"), ""
 	}
 	if strings.HasSuffix(path, "yarn.lock") {
 		if !npmName.MatchString(pkg) {
@@ -222,17 +224,20 @@ func rawsFromTrivy(message, path, vulnID string, versions map[string]map[string]
 		if directDevOnly(manifest, pkg) {
 			return nil, "skip " + vulnID + ": " + pkg + " is a dev dependency"
 		}
+		installed, ok := parseVersion(installedText)
+		if !ok {
+			return nil, "skip " + vulnID + ": installed version " + installedText + " is not a release"
+		}
 		lock, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(path)))
 		if err != nil {
 			return nil, "skip " + vulnID + ": " + pkg + " is not in " + path
 		}
-		locked := yarnVersions(string(lock), pkg)
-		if len(locked) == 0 {
-			return nil, "skip " + vulnID + ": " + pkg + " is not in " + path
+		if !lockHasVersion(string(lock), pkg, installed) {
+			return nil, "skip " + vulnID + ": installed version " + installed.String() + " is not in " + path
 		}
-		found := candidates("yarn", pkg, map[string]version{directory: minVersion(locked)}, []version{fixed}, vulnID, false)
+		found := candidates("yarn", pkg, map[string]version{directory: installed}, fixes, vulnID, false)
 		if len(found) == 0 {
-			return nil, "skip " + pkg + " " + fixed.String() + ": already at the fixed version, or the bump is out of policy"
+			return nil, "skip " + pkg + " " + installed.String() + ": already at the fixed version, or the bump is out of policy"
 		}
 		return found, ""
 	}
@@ -270,7 +275,19 @@ func fixedVersions(advisory osvAdvisory, module string) []version {
 	return found
 }
 
+func govulncheckReachable(message string) bool {
+	// govulncheck sets the SARIF result level to "error" only when this
+	// sentence is the finding: the vulnerable function is on a call stack.
+	// Imported and module-level findings use a different sentence. Match the
+	// sentence, the same reachability gate as result.level == "error" in the
+	// daily scan. The alerts API does not return that result level on its own.
+	return strings.Contains(message, "calls vulnerable functions")
+}
+
 func rawsFromGovulncheck(message, vulnID string, advisory osvAdvisory, versions map[string]map[string]version, ignored map[string]bool) ([]raw, string) {
+	if !govulncheckReachable(message) {
+		return nil, "skip " + vulnID + ": the vulnerable function is not called"
+	}
 	if ignored[vulnID] {
 		return nil, "skip " + vulnID + ": accepted exception"
 	}
@@ -312,4 +329,295 @@ func rawsFromGovulncheck(message, vulnID string, advisory osvAdvisory, versions 
 		raws = append(raws, found...)
 	}
 	return raws, strings.Join(notes, "; ")
+}
+
+func lockHasVersion(lock, name string, installed version) bool {
+	for _, current := range yarnVersions(lock, name) {
+		if current == installed {
+			return true
+		}
+	}
+	return false
+}
+
+type yarnStanza struct {
+	descriptors []string
+	version     version
+	versionOK   bool
+	deps        map[string]string
+}
+
+func yarnStanzas(text string) []yarnStanza {
+	var stanzas []yarnStanza
+	var header string
+	var lines []string
+	flush := func() {
+		if header == "" {
+			return
+		}
+		stanzas = append(stanzas, parseYarnStanza(header, lines))
+		header, lines = "", nil
+	}
+	for _, line := range strings.Split(text, "\n") {
+		if strings.TrimSpace(line) == "" || strings.HasPrefix(line, "#") {
+			if header != "" {
+				flush()
+			}
+			continue
+		}
+		if !strings.HasPrefix(line, " ") {
+			if header != "" {
+				flush()
+			}
+			header = strings.TrimSuffix(strings.TrimSpace(line), ":")
+			continue
+		}
+		lines = append(lines, line)
+	}
+	flush()
+	return stanzas
+}
+
+func parseYarnStanza(header string, lines []string) yarnStanza {
+	stanza := yarnStanza{deps: map[string]string{}}
+	for _, part := range strings.Split(header, ", ") {
+		part = strings.Trim(strings.TrimSpace(part), `"`)
+		if part != "" {
+			stanza.descriptors = append(stanza.descriptors, part)
+		}
+	}
+	inDeps := false
+	for _, line := range lines {
+		if strings.HasPrefix(line, "  dependencies:") {
+			inDeps = true
+			continue
+		}
+		if inDeps {
+			if !strings.HasPrefix(line, "    ") {
+				inDeps = false
+				continue
+			}
+			dep, rng, ok := strings.Cut(strings.TrimSpace(line), " ")
+			if ok {
+				stanza.deps[strings.Trim(dep, `"`)] = strings.Trim(rng, `"`)
+			}
+			continue
+		}
+		match := yarnVersionRE.FindStringSubmatch(line)
+		if match == nil {
+			continue
+		}
+		if parsed, ok := parseVersion(match[1]); ok {
+			stanza.version = parsed
+			stanza.versionOK = true
+		}
+	}
+	return stanza
+}
+
+func splitDescriptor(descriptor string) (string, string, bool) {
+	at := strings.LastIndex(descriptor, "@")
+	if at <= 0 {
+		return "", "", false
+	}
+	return descriptor[:at], descriptor[at+1:], true
+}
+
+func yarnParents(text, name string, installed version) []string {
+	stanzas := yarnStanzas(text)
+	ranges := map[string]bool{}
+	for _, stanza := range stanzas {
+		if !stanza.versionOK || stanza.version != installed {
+			continue
+		}
+		for _, descriptor := range stanza.descriptors {
+			pkg, rng, ok := splitDescriptor(descriptor)
+			if ok && pkg == name {
+				ranges[rng] = true
+			}
+		}
+	}
+	parents := map[string]bool{}
+	for _, stanza := range stanzas {
+		rng, ok := stanza.deps[name]
+		if !ok || !ranges[rng] {
+			continue
+		}
+		for _, descriptor := range stanza.descriptors {
+			pkg, _, ok := splitDescriptor(descriptor)
+			if ok {
+				parents[pkg] = true
+			}
+		}
+	}
+	return sortedKeys(parents)
+}
+
+func directMatches(manifest map[string]any, lockText, name string, installed version) bool {
+	deps, _ := manifest["dependencies"].(map[string]any)
+	spec, ok := deps[name].(string)
+	if !ok {
+		return false
+	}
+	for _, stanza := range yarnStanzas(lockText) {
+		if !stanza.versionOK || stanza.version != installed {
+			continue
+		}
+		for _, descriptor := range stanza.descriptors {
+			pkg, rng, ok := splitDescriptor(descriptor)
+			if ok && pkg == name && rng == spec {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func versionsToMove(lock, name string, target version) []version {
+	seen := map[version]bool{}
+	var out []version
+	for _, current := range yarnVersions(lock, name) {
+		if seen[current] || !current.less(target) {
+			continue
+		}
+		got, _, ok := chooseTarget(current, []version{target}, false)
+		if ok && got == target {
+			seen[current] = true
+			out = append(out, current)
+		}
+	}
+	return out
+}
+
+func planYarnUpdate(lockText string, manifest map[string]any, name string, target version) (bool, map[string]string, error) {
+	moving := versionsToMove(lockText, name, target)
+	if len(moving) == 0 {
+		return false, nil, fmt.Errorf("%s is not behind %s in the lockfile", name, target)
+	}
+	direct := false
+	resolutions := map[string]string{}
+	for _, installed := range moving {
+		if directMatches(manifest, lockText, name, installed) {
+			direct = true
+		}
+		for _, parent := range yarnParents(lockText, name, installed) {
+			resolutions[parent+"/"+name] = target.String()
+		}
+	}
+	if !direct && len(resolutions) == 0 {
+		return false, nil, fmt.Errorf("no dependency selects %s %s", name, target)
+	}
+	return direct, resolutions, nil
+}
+
+func upsertResolutions(text string, extra map[string]string) (string, error) {
+	if len(extra) == 0 {
+		return text, nil
+	}
+	existing, start, end, ok, err := findResolutions(text)
+	if err != nil {
+		return "", err
+	}
+	if existing == nil {
+		existing = map[string]string{}
+	}
+	for key, value := range extra {
+		existing[key] = value
+	}
+	encoded := marshalResolutions(existing)
+	if ok {
+		return text[:start] + encoded + text[end:], nil
+	}
+	closeBrace := strings.LastIndex(text, "}")
+	if closeBrace < 0 {
+		return "", fmt.Errorf("package.json has no closing brace")
+	}
+	prefix := strings.TrimRight(text[:closeBrace], " \t\n")
+	comma := ","
+	if strings.HasSuffix(prefix, "{") || strings.HasSuffix(prefix, ",") {
+		comma = ""
+	}
+	return prefix + comma + "\n  \"resolutions\": " + encoded + "\n" + text[closeBrace:], nil
+}
+
+func findResolutions(text string) (map[string]string, int, int, bool, error) {
+	key := `"resolutions"`
+	i := strings.Index(text, key)
+	if i < 0 {
+		return nil, 0, 0, false, nil
+	}
+	rest := text[i+len(key):]
+	colon := strings.Index(rest, ":")
+	if colon < 0 {
+		return nil, 0, 0, false, fmt.Errorf("resolutions has no value")
+	}
+	braceRel := strings.Index(rest[colon:], "{")
+	if braceRel < 0 {
+		return nil, 0, 0, false, fmt.Errorf("resolutions is not an object")
+	}
+	start := i + len(key) + colon + braceRel
+	depth, inString, escape, end := 0, false, false, -1
+	for j := start; j < len(text); j++ {
+		char := text[j]
+		if inString {
+			if escape {
+				escape = false
+				continue
+			}
+			if char == '\\' {
+				escape = true
+				continue
+			}
+			if char == '"' {
+				inString = false
+			}
+			continue
+		}
+		switch char {
+		case '"':
+			inString = true
+		case '{':
+			depth++
+		case '}':
+			depth--
+			if depth == 0 {
+				end = j + 1
+			}
+		}
+		if end >= 0 {
+			break
+		}
+	}
+	if end < 0 {
+		return nil, 0, 0, false, fmt.Errorf("resolutions object is not closed")
+	}
+	var parsed map[string]string
+	if err := json.Unmarshal([]byte(text[start:end]), &parsed); err != nil {
+		return nil, 0, 0, false, err
+	}
+	return parsed, start, end, true, nil
+}
+
+func marshalResolutions(values map[string]string) string {
+	keys := make([]string, 0, len(values))
+	for key := range values {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	var buf strings.Builder
+	buf.WriteString("{\n")
+	for i, key := range keys {
+		encodedKey, _ := json.Marshal(key)
+		encodedValue, _ := json.Marshal(values[key])
+		buf.WriteString("    ")
+		buf.Write(encodedKey)
+		buf.WriteString(": ")
+		buf.Write(encodedValue)
+		if i < len(keys)-1 {
+			buf.WriteString(",")
+		}
+		buf.WriteString("\n")
+	}
+	buf.WriteString("  }")
+	return buf.String()
 }

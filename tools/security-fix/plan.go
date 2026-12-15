@@ -127,23 +127,96 @@ func isVersionByte(b byte) bool {
 	return b == '.' || (b >= '0' && b <= '9')
 }
 
-func alreadyRequested(texts []string, name string, target version) bool {
-	for _, text := range texts {
-		lowered := strings.ToLower(text)
-		if !versionTokenPresent(lowered, target) {
-			continue
-		}
-		if name == "stdlib" {
-			if regexp.MustCompile(`\bbump go\b`).MatchString(lowered) {
-				return true
-			}
-			continue
-		}
-		if strings.Contains(lowered, strings.ToLower(name)) {
+// requestsBump reports whether a pull request is asking for this dependency at
+// this version. The destination has to be on the same line as the package
+// name, in the title or in the summary above the release notes. A version
+// mentioned only inside those notes is a different release line.
+func requestsBump(title, body, name string, target version) bool {
+	if lineRequests(title, name, target) {
+		return true
+	}
+	if i := strings.Index(strings.ToLower(body), "<details>"); i >= 0 {
+		body = body[:i]
+	}
+	for _, line := range strings.Split(body, "\n") {
+		if lineRequests(line, name, target) {
 			return true
 		}
 	}
 	return false
+}
+
+func lineRequests(line, name string, target version) bool {
+	if tableDestination(line, name, target) {
+		return true
+	}
+	return namesPackage(line, name) && hasDestination(line, target)
+}
+
+func namesPackage(text, name string) bool {
+	lower := strings.ToLower(text)
+	if name == "stdlib" {
+		return regexp.MustCompile(`\bbump go\b`).MatchString(lower)
+	}
+	needle := strings.ToLower(name)
+	for i := 0; i+len(needle) <= len(lower); {
+		j := strings.Index(lower[i:], needle)
+		if j < 0 {
+			return false
+		}
+		j += i
+		end := j + len(needle)
+		beforeOK := j == 0 || !isNameByte(lower[j-1])
+		afterOK := end == len(lower) || !isNameByte(lower[end])
+		if beforeOK && afterOK {
+			return true
+		}
+		i = j + 1
+	}
+	return false
+}
+
+func isNameByte(b byte) bool {
+	return (b >= 'a' && b <= 'z') || (b >= '0' && b <= '9') || b == '.' || b == '-' || b == '_' || b == '/' || b == '@'
+}
+
+func hasDestination(line string, target version) bool {
+	lower := strings.ToLower(line)
+	raw := target.String()
+	for _, prefix := range []string{"to v", "to "} {
+		needle := prefix + raw
+		start := 0
+		for start < len(lower) {
+			j := strings.Index(lower[start:], needle)
+			if j < 0 {
+				break
+			}
+			j += start
+			end := j + len(needle)
+			if end == len(lower) || !isVersionByte(lower[end]) {
+				return true
+			}
+			start = j + 1
+		}
+	}
+	return false
+}
+
+func tableDestination(line, name string, target version) bool {
+	if strings.Count(line, "|") < 3 {
+		return false
+	}
+	var cells []string
+	for _, cell := range strings.Split(line, "|") {
+		cell = strings.TrimSpace(cell)
+		if cell != "" {
+			cells = append(cells, cell)
+		}
+	}
+	if len(cells) < 3 || !namesPackage(cells[0], name) {
+		return false
+	}
+	return versionTokenPresent(cells[len(cells)-1], target)
 }
 
 func branchName(ecosystem, name string, target version) string {
@@ -203,7 +276,53 @@ func (b bump) body() string {
 		marker, strings.Join(b.vulnIDs, ", "), b.name, b.current, b.target, follow)
 }
 
-func groupBumps(raws []raw, openTexts []string, branches map[string]bool) ([]bump, []string) {
+// consolidate picks one target per dependency and directory. Two advisories
+// that fix 1.20.1 in 1.20.2 and 1.20.3 become one bump to 1.20.3, and the
+// merge policy is calculated again for that target.
+func consolidate(raws []raw) []raw {
+	type key struct {
+		ecosystem, name, directory string
+	}
+	grouped := map[key][]raw{}
+	var order []key
+	for _, item := range raws {
+		k := key{item.ecosystem, item.name, item.directory}
+		if _, ok := grouped[k]; !ok {
+			order = append(order, k)
+		}
+		grouped[k] = append(grouped[k], item)
+	}
+	var out []raw
+	for _, k := range order {
+		items := grouped[k]
+		best := items[0].target
+		ids := map[string]bool{}
+		for _, item := range items {
+			if best.less(item.target) {
+				best = item.target
+			}
+			ids[item.vulnID] = true
+		}
+		target, action, ok := chooseTarget(items[0].current, []version{best}, k.ecosystem == "stdlib")
+		if !ok {
+			out = append(out, items...)
+			continue
+		}
+		for _, id := range sortedKeys(ids) {
+			out = append(out, raw{
+				ecosystem: k.ecosystem, name: k.name, current: items[0].current,
+				target: target, action: action, directory: k.directory, vulnID: id,
+			})
+		}
+	}
+	return out
+}
+
+func groupBumps(raws []raw, prs []pullRequest) ([]bump, []string) {
+	branches := map[string]bool{}
+	for _, pr := range prs {
+		branches[pr.HeadRefName] = true
+	}
 	type key struct {
 		ecosystem, name string
 		target          version
@@ -239,7 +358,7 @@ func groupBumps(raws []raw, openTexts []string, branches map[string]bool) ([]bum
 			ecosystem: k.ecosystem, name: k.name, current: current, target: k.target, action: action,
 			directories: sortedKeys(dirs), vulnIDs: sortedKeys(ids),
 		}
-		if branches[b.branch()] || alreadyRequested(openTexts, k.name, k.target) {
+		if branches[b.branch()] || requestedBy(prs, k.name, k.target) {
 			skipped = append(skipped, fmt.Sprintf("skip %s %s: a pull request already exists", k.name, k.target))
 			continue
 		}
@@ -255,6 +374,15 @@ func groupBumps(raws []raw, openTexts []string, branches map[string]bool) ([]bum
 		return bumps[i].target.less(bumps[j].target)
 	})
 	return bumps, skipped
+}
+
+func requestedBy(prs []pullRequest, name string, target version) bool {
+	for _, pr := range prs {
+		if requestsBump(pr.Title, pr.Body, name, target) {
+			return true
+		}
+	}
+	return false
 }
 
 func sortedKeys(set map[string]bool) []string {
