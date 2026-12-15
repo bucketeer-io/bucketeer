@@ -323,10 +323,6 @@ func consolidate(raws []raw) []raw {
 }
 
 func groupBumps(raws []raw, prs []pullRequest) ([]bump, []string) {
-	branches := map[string]bool{}
-	for _, pr := range prs {
-		branches[pr.HeadRefName] = true
-	}
 	type key struct {
 		ecosystem, name string
 		target          version
@@ -348,8 +344,13 @@ func groupBumps(raws []raw, prs []pullRequest) ([]bump, []string) {
 		action := "patch"
 		dirs := map[string]bool{}
 		ids := map[string]bool{}
+		covered := false
 		for _, item := range items {
-			if item.current.less(current) {
+			if directoryCovered(prs, k.name, k.target, item.directory) {
+				covered = true
+				continue
+			}
+			if len(dirs) == 0 || item.current.less(current) {
 				current = item.current
 			}
 			if item.action == "minor" {
@@ -358,13 +359,16 @@ func groupBumps(raws []raw, prs []pullRequest) ([]bump, []string) {
 			dirs[item.directory] = true
 			ids[item.vulnID] = true
 		}
+		if len(dirs) == 0 {
+			skipped = append(skipped, fmt.Sprintf("skip %s %s: a pull request already exists", k.name, k.target))
+			continue
+		}
+		if covered {
+			skipped = append(skipped, fmt.Sprintf("skip %s %s in directories a pull request already covers", k.name, k.target))
+		}
 		b := bump{
 			ecosystem: k.ecosystem, name: k.name, current: current, target: k.target, action: action,
 			directories: sortedKeys(dirs), vulnIDs: sortedKeys(ids),
-		}
-		if branches[b.branch()] || requestedBy(prs, k.name, k.target) {
-			skipped = append(skipped, fmt.Sprintf("skip %s %s: a pull request already exists", k.name, k.target))
-			continue
 		}
 		bumps = append(bumps, b)
 	}
@@ -380,10 +384,37 @@ func groupBumps(raws []raw, prs []pullRequest) ([]bump, []string) {
 	return bumps, skipped
 }
 
-func requestedBy(prs []pullRequest, name string, target version) bool {
+var directoryMention = regexp.MustCompile(`(?i)\bin (?:the )?(/[A-Za-z0-9._/-]*)`)
+
+func mentionedDirectories(title, body string) []string {
+	text := title + "\n" + body
+	if i := strings.Index(strings.ToLower(text), "<details>"); i >= 0 {
+		text = text[:i]
+	}
+	seen := map[string]bool{}
+	for _, match := range directoryMention.FindAllStringSubmatch(text, -1) {
+		directory := strings.Trim(match[1], "/")
+		if directory == "" {
+			directory = "."
+		}
+		seen[directory] = true
+	}
+	return sortedKeys(seen)
+}
+
+func directoryCovered(prs []pullRequest, name string, target version, directory string) bool {
 	for _, pr := range prs {
-		if requestsBump(pr.Title, pr.Body, name, target) {
+		if !requestsBump(pr.Title, pr.Body, name, target) {
+			continue
+		}
+		mentioned := mentionedDirectories(pr.Title, pr.Body)
+		if len(mentioned) == 0 {
 			return true
+		}
+		for _, item := range mentioned {
+			if item == directory {
+				return true
+			}
 		}
 	}
 	return false

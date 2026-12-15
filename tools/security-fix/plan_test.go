@@ -72,6 +72,15 @@ func TestGroupBumps(t *testing.T) {
 	if len(bumps) != 0 || len(skipped) != 1 {
 		t.Fatalf("existing pr: bumps=%d skipped=%v", len(bumps), skipped)
 	}
+	split := []raw{
+		{"yarn", "js-yaml", mustVersion(t, "4.1.0"), mustVersion(t, "4.1.1"), "patch", "evaluation/typescript", "A"},
+		{"yarn", "js-yaml", mustVersion(t, "4.1.0"), mustVersion(t, "4.1.1"), "patch", "ui/dashboard", "B"},
+	}
+	open := []pullRequest{{Title: "build(deps): bump js-yaml from 4.1.0 to 4.1.1 in /evaluation/typescript"}}
+	bumps, _ = groupBumps(split, open)
+	if len(bumps) != 1 || len(bumps[0].directories) != 1 || bumps[0].directories[0] != "ui/dashboard" {
+		t.Fatalf("%+v", bumps)
+	}
 
 	minor := []raw{{"go", "google.golang.org/grpc", mustVersion(t, "1.85.0"), mustVersion(t, "1.86.0"), "minor", ".", "GO-9"}}
 	bumps, _ = groupBumps(minor, nil)

@@ -476,10 +476,19 @@ func applyModule(root string, item bump) error {
 	changed := map[string]bool{}
 	for _, directory := range directoriesToUpgrade(readGoMods(root)[item.name], item.directories, item.target) {
 		cwd := modulePathJoin(root, directory)
+		// go get can raise the go line before tidy runs, so the comparison
+		// has to start from the file as it was before either command.
+		before, err := os.ReadFile(filepath.Join(cwd, "go.mod"))
+		if err != nil {
+			return err
+		}
 		if err := run(cwd, env, "go", "get", item.name+"@v"+item.target.String()); err != nil {
 			return err
 		}
-		if err := tidyWithoutRaisingGo(cwd, env); err != nil {
+		if err := run(cwd, env, "go", "mod", "tidy"); err != nil {
+			return err
+		}
+		if err := rejectRaisedGo(cwd, before); err != nil {
 			return err
 		}
 		changed[directory] = true
@@ -500,7 +509,11 @@ func tidyWithoutRaisingGo(dir string, env []string) error {
 	if err := run(dir, env, "go", "mod", "tidy"); err != nil {
 		return err
 	}
-	after, err := os.ReadFile(modPath)
+	return rejectRaisedGo(dir, before)
+}
+
+func rejectRaisedGo(dir string, before []byte) error {
+	after, err := os.ReadFile(filepath.Join(dir, "go.mod"))
 	if err != nil {
 		return err
 	}
