@@ -10,8 +10,8 @@ name: security-fix
 # Dependabot's own pull requests are left as they are; this does not open a
 # second one for the same bump.
 #
-# security-fix-merged.yaml posts the pull request link to Slack once the
-# update is on main. The scan itself has already finished by then.
+# security-fix-notify.yaml posts to Slack when a fix needs review, is merged,
+# or is closed without merging. The scan itself has already finished by then.
 on:
   workflow_run:
     workflows: ["security-scan"]
@@ -25,7 +25,7 @@ on:
   pull_request:
     paths:
       - ".github/workflows/security-fix.yaml"
-      - ".github/workflows/security-fix-merged.yaml"
+      - ".github/workflows/security-fix-notify.yaml"
       - ".github/workflows/auto_merge.yaml"
       - "tools/security-fix/**"
       - ".github/dependabot.yaml"
@@ -135,6 +135,6 @@ jobs:
           payload: |
             text: ""
             attachments:
-              - title: "Security Fix Bot Could Not Complete"
+              - title: "${{ github.repository }}: security fix bot could not complete"
                 title_link: "${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
                 color: "danger"

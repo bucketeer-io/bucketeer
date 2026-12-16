@@ -57,6 +57,7 @@ jobs:
       security-events: write
     outputs:
       findings: ${{ steps.count.outputs.findings }}
+      by_ecosystem: ${{ steps.count.outputs.by_ecosystem }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
@@ -78,12 +79,21 @@ jobs:
           # step only fails when Trivy itself cannot run.
           exit-code: 0
       # The SARIF file only holds what the filters above let through, so every
-      # result in it counts.
+      # result in it counts. The split by ecosystem comes from the file each
+      # result is in, and is only counts, never package names.
       - name: Count findings
         id: count
         run: |
           count=$(jq '[.runs[] | (.results // [])[]] | length' trivy.sarif)
+          by_ecosystem=$(jq -r '
+            [ .runs[] | (.results // [])[]
+              | (.locations[0].physicalLocation.artifactLocation.uri // "")
+              | if test("(^|/)go\\.(mod|sum)$") then "Go"
+                elif test("(^|/)(yarn\\.lock|package-lock\\.json|pnpm-lock\\.yaml|package\\.json)$") then "npm"
+                else "other" end
+            ] | group_by(.) | map("\(.[0]) \(length)") | join(", ")' trivy.sarif)
           echo "findings=${count}" >> "$GITHUB_OUTPUT"
+          echo "by_ecosystem=${by_ecosystem}" >> "$GITHUB_OUTPUT"
           if [ "$count" -gt 0 ]; then
             echo "::warning::Trivy reported ${count} fixable high or critical finding(s). See the Security tab (tool: Trivy)."
           fi
@@ -299,17 +309,17 @@ jobs:
       - name: Slack notification
         uses: slackapi/slack-github-action@91efab103c0de0a537f72a35f6b8cda0ee76bf0a # v2.1.1
         with:
-          webhook: ${{ secrets.SLACK_WEBHOOK_URL_DEV_CI }}
+          webhook: ${{ secrets.SLACK_WEBHOOK_URL_DEV_OPS_CI }}
           webhook-type: incoming-webhook
           payload: |
             text: ""
             attachments:
-              - title: "Security Scan Found Vulnerabilities"
+              - title: "${{ github.repository }}: security scan found vulnerabilities"
                 title_link: "${{ github.server_url }}/${{ github.repository }}/security/code-scanning"
                 color: "warning"
                 fields:
                   - title: "Trivy (fixable, high or critical)"
-                    value: "${{ needs.trivy.outputs.findings || 'no result' }}"
+                    value: "${{ needs.trivy.outputs.findings || 'no result' }}${{ needs.trivy.outputs.by_ecosystem && format(' ({0})', needs.trivy.outputs.by_ecosystem) || '' }}"
                     short: true
                   - title: "govulncheck (main module, reachable)"
                     value: "${{ needs.govulncheck.outputs.root_findings || 'no result' }}"
@@ -336,12 +346,12 @@ jobs:
       - name: Slack notification
         uses: slackapi/slack-github-action@91efab103c0de0a537f72a35f6b8cda0ee76bf0a # v2.1.1
         with:
-          webhook: ${{ secrets.SLACK_WEBHOOK_URL_DEV_CI }}
+          webhook: ${{ secrets.SLACK_WEBHOOK_URL_DEV_OPS_CI }}
           webhook-type: incoming-webhook
           payload: |
             text: ""
             attachments:
-              - title: "Security Scan Could Not Complete"
+              - title: "${{ github.repository }}: security scan could not complete"
                 title_link: "${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
                 color: "danger"
                 fields:

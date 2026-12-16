@@ -67,6 +67,20 @@ func TestGroupBumps(t *testing.T) {
 	if !strings.Contains(bumps[0].body(), markerPatch) || !strings.Contains(bumps[0].body(), "Advisories: 2") {
 		t.Fatal(bumps[0].body())
 	}
+	header, _, _ := strings.Cut(bumps[0].body(), "\n\n")
+	for _, line := range []string{
+		"Ecosystem: Go module", "Package: github.com/klauspost/compress", "From: 1.20.1", "To: 1.20.2",
+		"Advisory: CVE-1", "Advisory: GO-1", "Directory: .", "Directory: hack/create-e2e-accounts",
+	} {
+		if !strings.Contains(header+"\n", line+"\n") {
+			t.Fatalf("missing %q in\n%s", line, header)
+		}
+	}
+	// The header lines must not make the pull request look like it covers a
+	// version it does not bump.
+	if requestsBump("unrelated", bumps[0].body(), "github.com/klauspost/compress", mustVersion(t, "1.20.1")) {
+		t.Fatal("the From line counted as a destination")
+	}
 
 	bumps, skipped = groupBumps(raws[:1], []pullRequest{{Title: "build(deps): bump github.com/klauspost/compress from 1.20.1 to 1.20.2"}})
 	if len(bumps) != 0 || len(skipped) != 1 {

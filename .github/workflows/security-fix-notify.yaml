@@ -1,0 +1,113 @@
+name: security-fix notify
+
+# Slack messages for the pull requests the security-fix workflow opens:
+#   - opened, and the fix needs a minor release: a person has to merge it,
+#     so the message mentions @here;
+#   - merged: what changed and who merged it, without a mention;
+#   - closed without merging: the vulnerability is still open, so the
+#     message mentions @here.
+# A patch fix that opens is not announced, because it merges on its own.
+#
+# The message is built from the header lines the bot writes at the top of the
+# pull request body. They are only read on the bot's own pull requests.
+on:
+  pull_request:
+    types: [opened, closed]
+
+permissions: {}
+
+jobs:
+  notify:
+    if: >-
+      ${{ github.event.pull_request.user.login == 'bucketeer-release-bot[bot]' &&
+          startsWith(github.event.pull_request.body, 'Security-Fix:') &&
+          (github.event.action == 'closed' ||
+           startsWith(github.event.pull_request.body, 'Security-Fix: minor')) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Build the message
+        env:
+          ACTION: ${{ github.event.action }}
+          MERGED: ${{ github.event.pull_request.merged }}
+          BODY: ${{ github.event.pull_request.body }}
+          TITLE: ${{ github.event.pull_request.title }}
+          URL: ${{ github.event.pull_request.html_url }}
+          AUTHOR: ${{ github.event.pull_request.user.login }}
+          MERGED_BY: ${{ github.event.pull_request.merged_by.login }}
+          SENDER: ${{ github.event.sender.login }}
+          REPOSITORY: ${{ github.repository }}
+          SECURITY_TAB: ${{ github.server_url }}/${{ github.repository }}/security/code-scanning
+        run: |
+          set -euo pipefail
+          # Only the header, up to the first blank line, is read.
+          header=$(printf '%s\n' "$BODY" | tr -d '\r' | sed '/^$/q')
+          field() { printf '%s\n' "$header" | sed -n "s/^$1: //p"; }
+          kind=$(printf '%s\n' "$header" | sed -n '1s/^Security-Fix: //p')
+          ecosystem=$(field Ecosystem | head -n 1)
+          package=$(field Package | head -n 1)
+          from=$(field From | head -n 1)
+          to=$(field To | head -n 1)
+          advisories=$(field Advisory | paste -sd ',' - | sed 's/,/, /g')
+          directories=$(field Directory | sed 's#^\.$#/#; s#^\([^/]\)#/\1#; s#.*#`&`#' | paste -sd ',' - | sed 's/,/, /g')
+          images=$(field Image | sed 's#^\([^ ]*\)#`\1`#' | paste -sd ',' - | sed 's/,/, /g')
+
+          if [ "$ecosystem" = "Go" ]; then
+            change="*Go:* ${from} → ${to} (go.mod, Dockerfiles, devcontainer)"
+          elif [ -n "$ecosystem" ] && [ -n "$package" ]; then
+            change="*${ecosystem}:* \`${package}\` ${from} → ${to}"
+          else
+            # A pull request opened before these header lines existed.
+            change="$TITLE"
+          fi
+
+          if [ "$kind" = "patch" ]; then
+            reason="the fix is a patch release"
+          else
+            reason="the fix needs a minor release"
+          fi
+
+          mention=""
+          if [ "$ACTION" = "opened" ]; then
+            title="${REPOSITORY}: security fix needs review"
+            color="warning"
+            mention="<!here>"
+            outcome="*Needs review:* ${reason}, so a person has to merge it"
+          elif [ "$MERGED" = "true" ]; then
+            title="${REPOSITORY}: security fix merged"
+            color="good"
+            if [ "$MERGED_BY" = "$AUTHOR" ]; then
+              outcome="*Merged:* automatically, because ${reason}"
+            elif [ "$kind" = "minor" ]; then
+              outcome="*Merged:* by @${MERGED_BY}, because the fix needed a minor release"
+            else
+              outcome="*Merged:* by @${MERGED_BY}"
+            fi
+          else
+            title="${REPOSITORY}: security fix closed without merging"
+            color="danger"
+            mention="<!here>"
+            outcome="*Closed by:* @${SENDER}. The vulnerability is still open: ${SECURITY_TAB}"
+          fi
+
+          lines=("$change")
+          advisories_label="Advisories"
+          [ "$MERGED" = "true" ] && advisories_label="Fixed"
+          [ -n "$advisories" ] && lines+=("*${advisories_label}:* ${advisories}")
+          [ -n "$directories" ] && lines+=("*Directories:* ${directories}")
+          [ -n "$images" ] && lines+=("*Images:* ${images}")
+          lines+=("$outcome" "*Pull request:* ${URL}")
+          text=$(printf '%s\n' "${lines[@]}")
+
+          jq -n \
+            --arg mention "$mention" --arg title "$title" --arg link "$URL" \
+            --arg color "$color" --arg text "$text" \
+            '{text: $mention, attachments: [{title: $title, title_link: $link, color: $color, text: $text, mrkdwn_in: ["text"]}]}' \
+            > "$RUNNER_TEMP/slack.json"
+      - name: Slack notification
+        uses: slackapi/slack-github-action@91efab103c0de0a537f72a35f6b8cda0ee76bf0a # v2.1.1
+        with:
+          webhook: ${{ secrets.SLACK_WEBHOOK_URL_DEV_OPS_CI }}
+          webhook-type: incoming-webhook
+          payload-file-path: ${{ runner.temp }}/slack.json

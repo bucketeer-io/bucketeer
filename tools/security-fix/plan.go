@@ -293,6 +293,26 @@ func (b bump) title() string {
 	return fmt.Sprintf("build(deps): bump %s from %s to %s", b.name, b.current, b.target)
 }
 
+func (b bump) ecosystemLabel() string {
+	switch b.ecosystem {
+	case "stdlib":
+		return "Go"
+	case "go":
+		return "Go module"
+	case "yarn":
+		return "npm"
+	default:
+		return b.ecosystem
+	}
+}
+
+func (b bump) packageLabel() string {
+	if b.ecosystem == "stdlib" {
+		return "go"
+	}
+	return b.name
+}
+
 func (b bump) body() string {
 	marker := markerMinor
 	follow := "This is not a patch, so it needs a person to merge it."
@@ -300,8 +320,14 @@ func (b bump) body() string {
 		marker = markerPatch
 		follow = "This is a patch, so it is set to auto-merge when CI passes."
 	}
+	// The lines up to the first blank line are read by the Slack
+	// notification workflow, which only trusts them on the bot's pull requests.
 	var text strings.Builder
 	fmt.Fprintf(&text, "%s\nAdvisories: %d\n", marker, len(b.vulnIDs))
+	fmt.Fprintf(&text, "Ecosystem: %s\nPackage: %s\nFrom: %s\nTo: %s\n", b.ecosystemLabel(), b.packageLabel(), b.current, b.target)
+	for _, id := range b.vulnIDs {
+		fmt.Fprintf(&text, "Advisory: %s\n", id)
+	}
 	for _, directory := range b.directories {
 		fmt.Fprintf(&text, "Directory: %s\n", directory)
 	}
