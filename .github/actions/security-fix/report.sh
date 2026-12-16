@@ -45,7 +45,14 @@ def attention_line:
   ": \(.reason | esc)" +
   (if .url != "" then " (<\(.url)|\((.ids[0] // "alert") | esc)>)" else "" end);
 def stuck_line: "• <\(.url)|#\(.number)> \(.title | esc)";
-def capped(n): if length > n then .[:n] + ["…and \(length - n) more"] else . end;
+# A titled list of at most 15 lines that stays under the 3,000 characters
+# Slack allows in one section.
+def listed($title; $lines):
+  ($lines | length) as $n
+  | reduce $lines[] as $line ({text: $title, shown: 0, full: false};
+      if .full or .shown >= 15 or (.text | length) + ($line | length) > 2800 then .full = true
+      else .text += "\n" + $line | .shown += 1 end)
+  | .text + (if .shown < $n then "\n…and \($n - .shown) more" else "" end);
 '
 
 if [ "$MODE" = "daily" ] || [ "$MODE" = "both" ]; then
@@ -62,10 +69,10 @@ if [ "$MODE" = "daily" ] || [ "$MODE" = "both" ]; then
           mrkdwn_in: ["text"],
           text: ([
             (if ($new | length) > 0 then
-              "*New vulnerabilities the bot can'"'"'t fix:*\n" + ($new | map(attention_line) | capped(15) | join("\n"))
+              listed("*New vulnerabilities the bot can'"'"'t fix:*"; $new | map(attention_line))
              else empty end),
             (if ($stuck | length) > 0 then
-              "*Security fixes not merged after a day:* check their CI, then fix or close them.\n" + ($stuck | map(stuck_line) | capped(15) | join("\n"))
+              listed("*Security fixes not merged after a day:* check their CI, then fix or close them."; $stuck | map(stuck_line))
              else empty end)
           ] | join("\n\n"))
         }]
@@ -112,21 +119,21 @@ if [ "$MODE" = "weekly" ] || [ "$MODE" = "both" ]; then
        else ":tada: No vulnerabilities this week!" end) as $header
     | ([
         (if ($fixes | length) > 0 then
-          "*Merged this week (\($fixes | length)):*\n" + ($fixes | map(merged_line) | capped(15) | join("\n"))
+          listed("*Merged this week (\($fixes | length)):*"; $fixes | map(merged_line))
          else empty end),
         (if $needs > 0 then
-          "*Needs attention (\($needs)):*\n" + ((($attention | map(attention_line)) + ($stuck | map(stuck_line))) | capped(15) | join("\n"))
+          listed("*Needs attention (\($needs)):*"; ($attention | map(attention_line)) + ($stuck | map(stuck_line)))
          else empty end),
         (if $open > 0 and $needs == 0 then "*Open findings:* \($open), with fixes in progress"
          elif $open > 0 then "*Open findings:* \($open)"
          elif ($fixes | length) == 0 then "Nothing to fix, and no open findings."
          else "No open findings." end)
-      ] | join("\n\n")) as $text
+      ]) as $sections
     | {
         text: "\($repo): \($header | gsub(":[a-z_]+: "; ""))",
         blocks: [
           {type: "header", text: {type: "plain_text", text: $header, emoji: true}},
-          {type: "section", text: {type: "mrkdwn", text: $text}},
+          ($sections[] | {type: "section", text: {type: "mrkdwn", text: .}}),
           {type: "context", elements: [{type: "mrkdwn", text: "<\($repo_url)|\($repo)> · <\($tab)|Security tab>"}]}
         ]
       }' > "$OUT_DIR/weekly.json"

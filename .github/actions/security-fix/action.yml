@@ -12,7 +12,8 @@ description: >-
 # Slack (see report.sh for the messages):
 #   - after a scheduled scan, a message with @here only when something needs a
 #     person: a new finding the bot cannot fix, or a fix still open after a day;
-#   - on the summary day (Monday by default), the summary of the last week.
+#   - on the summary day (Monday by default), the summary of the last week,
+#     when the scan succeeded.
 # Scans started by a push post nothing.
 #
 # A failure is reported by a separate job that runs security-notify with
@@ -130,6 +131,7 @@ runs:
         SUMMARY_DAY: ${{ inputs.summary-day }}
         EVENT: ${{ github.event_name }}
         SCAN_EVENT: ${{ github.event.workflow_run.event }}
+        SCAN_CONCLUSION: ${{ github.event.workflow_run.conclusion }}
         REPORT_FILE: ${{ runner.temp }}/security-report.json
         OUT_DIR: ${{ runner.temp }}/security-slack
         REPOSITORY: ${{ github.repository }}
@@ -147,7 +149,9 @@ runs:
           mode=none
           if [ "$EVENT" = "workflow_run" ] && [ "$SCAN_EVENT" = "schedule" ]; then
             mode=daily
-            if [ "$(TZ=Asia/Tokyo date +%u)" = "$SUMMARY_DAY" ]; then
+            # A failed scan already posted its own message, and its findings
+            # may be incomplete, so it gets no "no vulnerabilities" summary.
+            if [ "$SCAN_CONCLUSION" = "success" ] && [ "$(TZ=Asia/Tokyo date +%u)" = "$SUMMARY_DAY" ]; then
               mode=both
             fi
           fi

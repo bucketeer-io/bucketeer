@@ -709,6 +709,8 @@ func TestOutOfPolicy(t *testing.T) {
 		{"large 0.x jump", map[string]version{".": v("0.10.0")}, []version{v("0.40.0")}, false, reasonLargeJump},
 		{"next Go minor", map[string]version{".": v("1.25.9")}, []version{v("1.26.2")}, true, reasonGoMinor},
 		{"one directory can be fixed", map[string]version{".": v("5.0.0"), "web": v("7.4.0")}, []version{v("7.5.0")}, false, ""},
+		{"no fixed release", map[string]version{".": v("1.2.3")}, nil, false, reasonNoFix},
+		{"not installed here", map[string]version{}, nil, false, ""},
 		{"major wins over a large jump", map[string]version{".": v("0.1.0"), "web": v("1.0.0")}, []version{v("0.40.0"), v("2.0.0")}, false, reasonMajor},
 	}
 	for _, c := range cases {
@@ -745,6 +747,10 @@ func TestAttentionFinding(t *testing.T) {
 	found.add(finding{Ecosystem: "npm", Package: "undici", Installed: "5.28.4", Reason: "r", IDs: []string{"CVE-1"}})
 	if len(found.Attention) != 1 || strings.Join(found.Attention[0].IDs, ",") != "CVE-1,GHSA-1" || !found.Attention[0].New {
 		t.Fatalf("%+v", found.Attention)
+	}
+	found.add(finding{Ecosystem: "npm", Package: "undici", Installed: "5.28.4", Fixed: "8.0.0", Reason: "r", IDs: []string{"CVE-2"}})
+	if len(found.Attention) != 2 {
+		t.Fatalf("a different fixed version is its own item: %+v", found.Attention)
 	}
 }
 

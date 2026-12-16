@@ -272,7 +272,7 @@ func (r *report) add(item finding) {
 	for i := range r.Attention {
 		existing := &r.Attention[i]
 		if existing.Ecosystem == item.Ecosystem && existing.Package == item.Package &&
-			existing.Installed == item.Installed && existing.Reason == item.Reason {
+			existing.Installed == item.Installed && existing.Fixed == item.Fixed && existing.Reason == item.Reason {
 			for _, id := range item.IDs {
 				if !containsString(existing.IDs, id) {
 					existing.IDs = append(existing.IDs, id)

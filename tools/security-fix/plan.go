@@ -27,6 +27,7 @@ const (
 	reasonMajor     = "the fix needs a new major version"
 	reasonGoMinor   = "the fix needs a new Go minor version"
 	reasonLargeJump = "the fix is more than 10 minor versions away"
+	reasonNoFix     = "there is no fixed release yet"
 )
 
 var (
@@ -598,6 +599,9 @@ func heldModule(name string) bool {
 // version is already past the fix, which leaves a stale alert for the next
 // scan to close.
 func outOfPolicy(installed map[string]version, fixes []version, toolchain bool) string {
+	if len(installed) > 0 && len(fixes) == 0 {
+		return reasonNoFix
+	}
 	reasons := map[string]bool{}
 	for _, current := range installed {
 		if _, _, ok := chooseTarget(current, fixes, toolchain); ok {
