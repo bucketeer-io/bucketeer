@@ -3,8 +3,9 @@ description: >-
   Approves and auto-merges a patch pull request from the security-fix action
   once the other checks pass. Anything else is left alone.
 
-# Runs on `pull_request`, in a job that has `contents: write` and
-# `pull-requests: write` for the built-in token. The job name is passed as
+# Runs on `pull_request`, in a job that has `contents: write`,
+# `pull-requests: write` and `checks: read` (to wait for the other checks)
+# for the built-in token. The job name is passed as
 # job-name, because the wait step must not wait for this job itself.
 #
 # The release app opened the pull request, so it cannot approve it. Approving

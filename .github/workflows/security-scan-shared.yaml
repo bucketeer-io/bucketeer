@@ -209,8 +209,8 @@ jobs:
       # its govulncheck results; an empty list when there is none. The root
       # module is govulncheck-root and another module is named after its
       # directory. When two directories share a name, or a directory is
-      # called root, the full path is used instead, so no two modules share
-      # a category.
+      # called root, the path is used instead, starting with ./ so it cannot
+      # match either of the other forms.
       - name: Find Go modules
         id: find
         run: |
@@ -220,7 +220,7 @@ jobs:
                 | {module: $dir,
                    category: ("govulncheck-" + (
                      if $dir == "." then "root"
-                     elif $count[$base] > 1 or $base == "root" then $dir
+                     elif $count[$base] > 1 or $base == "root" then "./" + $dir
                      else $base end))})')
           echo "dirs=${dirs}" >> "$GITHUB_OUTPUT"
 
