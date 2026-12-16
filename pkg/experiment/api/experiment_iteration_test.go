@@ -204,8 +204,11 @@ func TestSyncIterationOnUpdate(t *testing.T) {
 		before     experimentproto.Experiment_Status
 		after      experimentproto.Experiment_Status
 		last       *experimentproto.ExperimentIteration
+		unchanged  bool
+		featureErr error
 		wantUpdate bool
 		wantStatus experimentproto.Experiment_Status
+		wantErr    error
 	}{
 		{
 			desc:       "stopping the experiment stops the running iteration",
@@ -230,6 +233,21 @@ func TestSyncIterationOnUpdate(t *testing.T) {
 			wantStatus: experimentproto.Experiment_RUNNING,
 		},
 		{
+			desc:      "an edit that changes nothing on the waiting iteration skips the write",
+			before:    experimentproto.Experiment_WAITING,
+			after:     experimentproto.Experiment_WAITING,
+			last:      iteration(1, experimentproto.Experiment_WAITING),
+			unchanged: true,
+		},
+		{
+			desc:       "a failed flag read fails the start",
+			before:     experimentproto.Experiment_WAITING,
+			after:      experimentproto.Experiment_RUNNING,
+			last:       iteration(1, experimentproto.Experiment_WAITING),
+			featureErr: errors.New("read"),
+			wantErr:    errors.New("read"),
+		},
+		{
 			desc:   "no iteration",
 			before: experimentproto.Experiment_RUNNING,
 			after:  experimentproto.Experiment_STOPPED,
@@ -247,7 +265,7 @@ func TestSyncIterationOnUpdate(t *testing.T) {
 			if p.after == experimentproto.Experiment_RUNNING {
 				fs.EXPECT().GetFeature(gomock.Any(), "fid", "ns0").Return(&featuredomain.Feature{
 					Feature: &featureproto.Feature{Id: "fid", SamplingSeed: "seed"},
-				}, nil)
+				}, p.featureErr)
 			}
 			var written *experimentproto.ExperimentIteration
 			if p.wantUpdate {
@@ -261,7 +279,16 @@ func TestSyncIterationOnUpdate(t *testing.T) {
 			before.Status = p.before
 			after := runningExperiment(now + 3600)
 			after.Status = p.after
-			require.NoError(t, s.syncIterationOnUpdate(context.Background(), before, after, "ns0"))
+			after.StartAt = before.StartAt
+			if p.unchanged {
+				p.last.StartAt, p.last.StopAt, p.last.FeatureVersion = after.StartAt, after.StopAt, after.FeatureVersion
+			}
+			err := s.syncIterationOnUpdate(context.Background(), before, after, "ns0")
+			if p.wantErr != nil {
+				assert.Equal(t, p.wantErr, err)
+				return
+			}
+			require.NoError(t, err)
 			if !p.wantUpdate {
 				return
 			}

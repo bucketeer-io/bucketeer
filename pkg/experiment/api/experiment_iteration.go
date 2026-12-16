@@ -24,6 +24,7 @@ import (
 	"google.golang.org/grpc/status"
 
 	"go.uber.org/zap"
+	pb "google.golang.org/protobuf/proto"
 
 	"github.com/bucketeer-io/bucketeer/v2/pkg/api/api"
 	domainevent "github.com/bucketeer-io/bucketeer/v2/pkg/domainevent/domain"
@@ -86,18 +87,19 @@ func (s *experimentService) syncIterationOnUpdate(
 		return nil
 	}
 	now := time.Now().Unix()
-	changed := false
+	persisted := pb.Clone(it).(*proto.ExperimentIteration)
 	if before.Status == proto.Experiment_WAITING && it.Status == proto.Experiment_WAITING {
 		it.StartAt = after.StartAt
 		it.StopAt = after.StopAt
 		it.FeatureVersion = after.FeatureVersion
 		it.Enrollment = after.Enrollment
-		changed = true
 		if after.Status == proto.Experiment_RUNNING {
-			it.Status = proto.Experiment_RUNNING
-			if feature, err := s.featureStorage.GetFeature(ctx, after.FeatureId, environmentID); err == nil {
-				it.FeatureSnapshot = snapshotOf(feature.Feature)
+			feature, err := s.featureStorage.GetFeature(ctx, after.FeatureId, environmentID)
+			if err != nil {
+				return err
 			}
+			it.Status = proto.Experiment_RUNNING
+			it.FeatureSnapshot = snapshotOf(feature.Feature)
 		}
 	}
 	stopped := after.Status == proto.Experiment_STOPPED || after.Status == proto.Experiment_FORCE_STOPPED
@@ -107,9 +109,9 @@ func (s *experimentService) syncIterationOnUpdate(
 		if it.StoppedAt == 0 {
 			it.StoppedAt = now
 		}
-		changed = true
 	}
-	if !changed {
+	// An unchanged row would update nothing and read as missing.
+	if pb.Equal(persisted, it) {
 		return nil
 	}
 	it.UpdatedAt = now
