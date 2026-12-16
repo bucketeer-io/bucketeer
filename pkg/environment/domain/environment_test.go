@@ -229,6 +229,22 @@ func TestUpdateEnvironmentV2_AutoArchiveValidation(t *testing.T) {
 			expectedError:              nil,
 		},
 		{
+			name:                       "success: keep auto-archive disabled without other auto-archive fields",
+			existingAutoArchiveEnabled: false,
+			autoArchiveEnabled:         wrapperspb.Bool(false),
+			autoArchiveUnusedDays:      nil,
+			autoArchiveCheckCodeRefs:   nil,
+			expectedError:              nil,
+		},
+		{
+			name:                       "err: keep auto-archive disabled and send unused_days",
+			existingAutoArchiveEnabled: false,
+			autoArchiveEnabled:         wrapperspb.Bool(false),
+			autoArchiveUnusedDays:      wrapperspb.Int32(7),
+			autoArchiveCheckCodeRefs:   wrapperspb.Bool(false),
+			expectedError:              ErrAutoArchiveNotEnabled,
+		},
+		{
 			name:                       "success: disable auto-archive only",
 			existingAutoArchiveEnabled: true,
 			autoArchiveEnabled:         wrapperspb.Bool(false),
