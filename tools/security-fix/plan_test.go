@@ -240,6 +240,15 @@ func TestYarnDevDependencyIsSkipped(t *testing.T) {
 	if len(raws) != 1 || raws[0].target.String() != "6.0.10" {
 		t.Fatalf("runtime copy: %v %s", raws, note)
 	}
+
+	// The same runtime copy in a yarn 2 lockfile is left alone.
+	if err := os.WriteFile(filepath.Join(dir, "yarn.lock"), []byte("__metadata:\n  version: 8\n\n"+lock), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	raws, note = rawsFromTrivy(message, "evaluation/typescript/yarn.lock", "CVE-1", nil, root, nil)
+	if len(raws) != 0 || !strings.Contains(note, "yarn 2 or later") {
+		t.Fatalf("yarn 2 lockfile: %v %s", raws, note)
+	}
 	if !directMatches(map[string]any{"devDependencies": map[string]any{"cross-spawn": "6.0.6"}}, lock, "cross-spawn", mustVersion(t, "6.0.6")) {
 		t.Fatal("the dev spec is moved with yarn upgrade")
 	}
