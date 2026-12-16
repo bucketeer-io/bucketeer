@@ -92,7 +92,9 @@ jobs:
           fi
 
           lines=("$change")
-          [ -n "$advisories" ] && lines+=("*Fixed:* ${advisories}")
+          advisories_label="Advisories"
+          [ "$MERGED" = "true" ] && advisories_label="Fixed"
+          [ -n "$advisories" ] && lines+=("*${advisories_label}:* ${advisories}")
           [ -n "$directories" ] && lines+=("*Directories:* ${directories}")
           [ -n "$images" ] && lines+=("*Images:* ${images}")
           lines+=("$outcome" "*Pull request:* ${URL}")
