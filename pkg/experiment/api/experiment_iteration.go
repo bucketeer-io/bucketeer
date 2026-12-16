@@ -146,7 +146,18 @@ func (s *experimentService) StartExperimentIteration(
 		if stopAt <= now || stopAt > experiment.StopAt {
 			return statusIterationStopAtInvalid.Err()
 		}
+		updated := &domain.Experiment{Experiment: pb.Clone(experiment.Experiment).(*proto.Experiment)}
+		updated.Enrollment, err = newEnrollment(feature.Feature, req.EnrollmentTarget, experiment.BaseVariationId)
+		if err != nil {
+			return err
+		}
+		if err := s.checkExperimentPeriodOverlap(ctxWithTx, updated.Experiment, req.EnvironmentId); err != nil {
+			return err
+		}
 		if req.ResetSamplingSeed {
+			if err := s.runningExperimentNeedsTheFlagVersion(ctxWithTx, updated, req.EnvironmentId); err != nil {
+				return err
+			}
 			next := &featuredomain.Feature{Feature: pb.Clone(feature.Feature).(*featureproto.Feature)}
 			if err := next.ResetSamplingSeed(); err != nil {
 				return err
@@ -178,9 +189,16 @@ func (s *experimentService) StartExperimentIteration(
 			events = append(events, featureEvent)
 			feature = next
 		}
-		enrollment, err := newEnrollment(feature.Feature, req.EnrollmentTarget, experiment.BaseVariationId)
+		// The same checks and rollout write as starting the experiment.
+		flagEvent, err := s.startOnFlag(ctxWithTx, editor, feature, updated, req.EnvironmentId)
 		if err != nil {
 			return err
+		}
+		if flagEvent != nil {
+			events = append(events, flagEvent)
+			if feature, err = s.featureStorage.GetFeature(ctxWithTx, feature.Id, req.EnvironmentId); err != nil {
+				return err
+			}
 		}
 		id, err := uuid.NewUUID()
 		if err != nil {
@@ -190,9 +208,9 @@ func (s *experimentService) StartExperimentIteration(
 			Id:                id.String(),
 			ExperimentId:      experiment.Id,
 			Sequence:          last.Sequence + 1,
-			FeatureVersion:    feature.Version,
+			FeatureVersion:    updated.FeatureVersion,
 			FeatureSnapshot:   snapshotOf(feature.Feature),
-			Enrollment:        enrollment,
+			Enrollment:        updated.Enrollment,
 			ResetSamplingSeed: req.ResetSamplingSeed,
 			Status:            proto.Experiment_RUNNING,
 			StartAt:           now,
@@ -203,14 +221,6 @@ func (s *experimentService) StartExperimentIteration(
 		}
 		if err := s.experimentStorage.CreateExperimentIteration(ctxWithTx, started, req.EnvironmentId); err != nil {
 			return err
-		}
-		updated := &domain.Experiment{Experiment: pb.Clone(experiment.Experiment).(*proto.Experiment)}
-		updated.FeatureVersion = feature.Version
-		updated.Enrollment = enrollment
-		if enrollment != nil {
-			updated.Variations = servedVariations(feature.Feature, enrollment.RolloutStrategy)
-		} else {
-			updated.Variations = feature.Variations
 		}
 		updated.UpdatedAt = now
 		if err := s.experimentStorage.UpdateExperiment(ctxWithTx, updated, req.EnvironmentId); err != nil {
@@ -227,10 +237,14 @@ func (s *experimentService) StartExperimentIteration(
 	if err != nil {
 		return nil, s.iterationError(ctx, err, req.EnvironmentId)
 	}
+	var publishErr error
 	for _, e := range events {
-		if err := s.publishDomainEvent(ctx, e); err != nil {
-			return nil, err
+		if err := s.publishDomainEvent(ctx, e); err != nil && publishErr == nil {
+			publishErr = err
 		}
+	}
+	if publishErr != nil {
+		return nil, publishErr
 	}
 	return &proto.StartExperimentIterationResponse{Iteration: started}, nil
 }
@@ -307,6 +321,7 @@ func (s *experimentService) iterationError(ctx context.Context, err error, envir
 	for _, st := range []error{
 		statusIterationNotPaused.Err(),
 		statusIterationStopAtInvalid.Err(),
+		statusExperimentPeriodOverlap.Err(),
 		statusExperimentOwnedByHoldoutGroup.Err(),
 		statusFeatureNotFound.Err(),
 	} {

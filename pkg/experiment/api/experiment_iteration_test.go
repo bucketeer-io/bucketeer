@@ -23,6 +23,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/mock/gomock"
+	"google.golang.org/grpc/status"
 
 	"github.com/bucketeer-io/bucketeer/v2/pkg/experiment/domain"
 	v2es "github.com/bucketeer-io/bucketeer/v2/pkg/experiment/storage/v2"
@@ -55,13 +56,14 @@ func iterationTestService(t *testing.T) (
 
 func runningExperiment(stopAt int64) *domain.Experiment {
 	return &domain.Experiment{Experiment: &experimentproto.Experiment{
-		Id:             "exp-1",
-		Name:           "exp",
-		FeatureId:      "fid",
-		FeatureVersion: 1,
-		Status:         experimentproto.Experiment_RUNNING,
-		StartAt:        time.Now().Unix() - 3600,
-		StopAt:         stopAt,
+		Id:              "exp-1",
+		Name:            "exp",
+		FeatureId:       "fid",
+		FeatureVersion:  1,
+		BaseVariationId: "v1",
+		Status:          experimentproto.Experiment_RUNNING,
+		StartAt:         time.Now().Unix() - 3600,
+		StopAt:          stopAt,
 	}}
 }
 
@@ -140,6 +142,8 @@ func TestStartExperimentIteration(t *testing.T) {
 		iterations []*experimentproto.ExperimentIteration
 		stopAt     int64
 		resetSeed  bool
+		disabled   bool
+		others     []*experimentproto.Experiment
 		wantErr    error
 	}{
 		{
@@ -178,6 +182,35 @@ func TestStartExperimentIteration(t *testing.T) {
 			wantErr:    statusIterationStopAtInvalid.Err(),
 		},
 		{
+			desc: "deleted experiment",
+			experiment: func() *domain.Experiment {
+				e := runningExperiment(expStopAt)
+				e.Deleted = true
+				return e
+			}(),
+			iterations: []*experimentproto.ExperimentIteration{iteration(1, experimentproto.Experiment_FORCE_STOPPED)},
+			wantErr:    statusExperimentNotFound.Err(),
+		},
+		{
+			desc:       "disabled flag",
+			experiment: runningExperiment(expStopAt),
+			iterations: []*experimentproto.ExperimentIteration{iteration(1, experimentproto.Experiment_FORCE_STOPPED)},
+			disabled:   true,
+			wantErr:    statusFeatureDisabled.Err(),
+		},
+		{
+			desc:       "seed reset while another experiment runs on the flag",
+			experiment: runningExperiment(expStopAt),
+			iterations: []*experimentproto.ExperimentIteration{iteration(1, experimentproto.Experiment_FORCE_STOPPED)},
+			resetSeed:  true,
+			others: []*experimentproto.Experiment{
+				{Id: "exp-2", Name: "other", FeatureId: "fid", StopAt: expStopAt},
+			},
+			wantErr: statusLaterExperimentOwnsTheStrategy(
+				&experimentproto.Experiment{Id: "exp-2", Name: "other", FeatureId: "fid", StopAt: expStopAt},
+			),
+		},
+		{
 			desc:       "success keeping the sampling seed",
 			experiment: runningExperiment(expStopAt),
 			iterations: []*experimentproto.ExperimentIteration{iteration(1, experimentproto.Experiment_FORCE_STOPPED)},
@@ -195,6 +228,7 @@ func TestStartExperimentIteration(t *testing.T) {
 			s, es, fs, pub := iterationTestService(t)
 			feature := &featuredomain.Feature{Feature: &featureproto.Feature{
 				Id:           "fid",
+				Enabled:      !p.disabled,
 				Version:      3,
 				SamplingSeed: "seed",
 				Variations:   []*featureproto.Variation{{Id: "v1"}, {Id: "v2"}},
@@ -203,6 +237,7 @@ func TestStartExperimentIteration(t *testing.T) {
 			fs.EXPECT().GetFeatureForUpdate(gomock.Any(), "fid", "ns0").Return(feature, nil)
 			es.EXPECT().GetExperimentForUpdate(gomock.Any(), "exp-1", "ns0").Return(p.experiment, nil)
 			es.EXPECT().ListExperimentIterations(gomock.Any(), "exp-1", "ns0").Return(p.iterations, nil)
+			es.EXPECT().ListExperiments(gomock.Any(), gomock.Any()).Return(p.others, 0, int64(0), nil).AnyTimes()
 			var created *experimentproto.ExperimentIteration
 			var updated *domain.Experiment
 			if p.wantErr == nil {
@@ -230,7 +265,9 @@ func TestStartExperimentIteration(t *testing.T) {
 				ResetSamplingSeed: p.resetSeed,
 			})
 			if p.wantErr != nil {
-				assert.Equal(t, p.wantErr, err)
+				want, got := status.Convert(p.wantErr), status.Convert(err)
+				assert.Equal(t, want.Code(), got.Code())
+				assert.Equal(t, want.Message(), got.Message())
 				return
 			}
 			require.NoError(t, err)
