@@ -2,7 +2,8 @@ name: security-scan
 
 # Full dependency scan of the default branch. The scan itself lives in
 # security-scan-shared.yaml, which the other bucketeer-io repositories call
-# too; see that file for what it scans and when it posts to Slack.
+# too; see that file for what it scans. It only posts to Slack when the scan
+# itself is broken; security-fix.yaml reports the findings.
 #
 # Pull requests are gated by pr-dependency-review instead, which only looks at
 # what the pull request itself changes. This workflow reports everything else.
@@ -24,11 +25,6 @@ on:
       - ".github/workflows/security-scan.yaml"
       - ".github/workflows/security-scan-shared.yaml"
   workflow_dispatch:
-    inputs:
-      send_all_clear:
-        description: "Post the all-clear message if the scan is clean"
-        type: boolean
-        default: false
 
 permissions:
   contents: read
@@ -49,6 +45,5 @@ jobs:
       # only brought in line with the root module when the image is built
       # (make deps). Tidying first makes the scan cover what the image ships.
       tidy-submodules: true
-      send-all-clear: ${{ github.event_name == 'workflow_dispatch' && inputs.send_all_clear }}
     secrets:
       slack-webhook-url: ${{ secrets.SLACK_WEBHOOK_URL_DEV_OPS_CI }}

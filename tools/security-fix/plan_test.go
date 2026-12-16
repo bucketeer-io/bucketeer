@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func mustVersion(t *testing.T, text string) version {
@@ -689,5 +690,86 @@ func TestOrphanBranchIsRemoved(t *testing.T) {
 	}
 	if err := deleteRemoteBranchIfPresent(origin, "security-fix/example-1.2.3"); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestOutOfPolicy(t *testing.T) {
+	v := func(s string) version { return mustVersion(t, s) }
+	cases := []struct {
+		name      string
+		installed map[string]version
+		fixes     []version
+		toolchain bool
+		want      string
+	}{
+		{"allowed patch", map[string]version{".": v("1.2.3")}, []version{v("1.2.4")}, false, ""},
+		{"allowed minor", map[string]version{".": v("1.2.3")}, []version{v("1.5.0")}, false, ""},
+		{"already fixed", map[string]version{".": v("1.2.4")}, []version{v("1.2.4")}, false, ""},
+		{"major", map[string]version{".": v("5.28.4")}, []version{v("7.5.0")}, false, reasonMajor},
+		{"large 0.x jump", map[string]version{".": v("0.10.0")}, []version{v("0.40.0")}, false, reasonLargeJump},
+		{"next Go minor", map[string]version{".": v("1.25.9")}, []version{v("1.26.2")}, true, reasonGoMinor},
+		{"one directory can be fixed", map[string]version{".": v("5.0.0"), "web": v("7.4.0")}, []version{v("7.5.0")}, false, ""},
+		{"major wins over a large jump", map[string]version{".": v("0.1.0"), "web": v("1.0.0")}, []version{v("0.40.0"), v("2.0.0")}, false, reasonMajor},
+	}
+	for _, c := range cases {
+		if got := outOfPolicy(c.installed, c.fixes, c.toolchain); got != c.want {
+			t.Errorf("%s: got %q, want %q", c.name, got, c.want)
+		}
+	}
+}
+
+func TestAttentionFinding(t *testing.T) {
+	now := time.Date(2026, 12, 16, 1, 30, 0, 0, time.UTC)
+	alert := codeAlert{HTMLURL: "https://github.com/o/r/security/code-scanning/7", CreatedAt: "2026-12-16T01:05:00Z"}
+	alert.Tool.Name = "Trivy"
+	alert.Rule.ID = "CVE-2026-1"
+	alert.MostRecentInstance.Location.Path = "web/pnpm-lock.yaml"
+	alert.MostRecentInstance.Message.Text = "Package: undici\nInstalled Version: 5.28.4\nFixed Version: 7.5.0\n"
+
+	if _, ok := attentionFinding(alert, "skip CVE-2026-1: accepted exception", now, 24*time.Hour); ok {
+		t.Fatal("a skip note is not reported")
+	}
+	item, ok := attentionFinding(alert, attentionPrefix+"CVE-2026-1: the bot only updates go.mod and yarn 1 lockfiles, not web/pnpm-lock.yaml", now, 24*time.Hour)
+	if !ok || item.Ecosystem != "npm" || item.Package != "undici" || item.Installed != "5.28.4" || item.Fixed != "7.5.0" ||
+		item.Reason != "the bot only updates go.mod and yarn 1 lockfiles, not web/pnpm-lock.yaml" || !item.New || item.URL != alert.HTMLURL {
+		t.Fatalf("%+v", item)
+	}
+	alert.CreatedAt = "2026-12-14T01:00:00Z"
+	if item, _ := attentionFinding(alert, attentionPrefix+"x: y", now, 24*time.Hour); item.New {
+		t.Fatal("an alert from two days ago is not new")
+	}
+
+	var found report
+	found.add(finding{Ecosystem: "npm", Package: "undici", Installed: "5.28.4", Reason: "r", IDs: []string{"CVE-1"}})
+	found.add(finding{Ecosystem: "npm", Package: "undici", Installed: "5.28.4", Reason: "r", IDs: []string{"GHSA-1"}, New: true})
+	found.add(finding{Ecosystem: "npm", Package: "undici", Installed: "5.28.4", Reason: "r", IDs: []string{"CVE-1"}})
+	if len(found.Attention) != 1 || strings.Join(found.Attention[0].IDs, ",") != "CVE-1,GHSA-1" || !found.Attention[0].New {
+		t.Fatalf("%+v", found.Attention)
+	}
+}
+
+func TestPolicyNotes(t *testing.T) {
+	v := func(s string) version { return mustVersion(t, s) }
+	note := policyNote("undici", "5.28.4", map[string]version{".": v("5.28.4")}, []version{v("7.5.0")}, false)
+	if note != attentionPrefix+"undici 5.28.4: "+reasonMajor {
+		t.Fatal(note)
+	}
+	if note := policyNote("undici", "7.5.0", map[string]version{".": v("7.5.0")}, []version{v("7.5.0")}, false); !strings.HasPrefix(note, "skip ") {
+		t.Fatal(note)
+	}
+}
+
+func TestBodyAutoMergesAndLinksTheScan(t *testing.T) {
+	saved := foundBy
+	defer func() { foundBy = saved }()
+	foundBy = "Found by [this security scan run](https://github.com/o/r/actions/runs/1)."
+	for _, action := range []string{"patch", "minor"} {
+		body := bump{ecosystem: "go", name: "golang.org/x/net", current: mustVersion(t, "0.57.0"), target: mustVersion(t, "0.64.0"), action: action, vulnIDs: []string{"GO-1"}}.body()
+		if !strings.Contains(body, "auto-merge when CI passes") || !strings.Contains(body, foundBy) {
+			t.Fatalf("%s: %s", action, body)
+		}
+		if header, _, _ := strings.Cut(body, "\n\n"); strings.Contains(header, "actions/runs") {
+			t.Fatal("the scan link is not a header line")
+		}
 	}
 }

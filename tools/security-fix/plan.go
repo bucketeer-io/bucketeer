@@ -1,7 +1,8 @@
 // Command security-fix opens one pull request per fix the daily security scan found.
 //
-// A patch is marked for auto-merge. A minor of a 1.x module, and a small minor
-// bump of a 0.x module, is opened for a person. Anything else is left as an alert.
+// A patch, a minor of a 1.x module, and a small minor bump of a 0.x module are
+// opened and auto-merged once CI passes. Anything else is left as an alert and
+// reported as needing a person.
 package main
 
 import (
@@ -19,6 +20,13 @@ const (
 	maxZeroMinorDelta = 10
 	markerPatch       = "Security-Fix: patch"
 	markerMinor       = "Security-Fix: minor"
+
+	// A note that starts with this is a finding the bot cannot fix. It is
+	// reported to Slack, unlike a "skip" note, which needs nothing from anyone.
+	attentionPrefix = "needs a person: "
+	reasonMajor     = "the fix needs a new major version"
+	reasonGoMinor   = "the fix needs a new Go minor version"
+	reasonLargeJump = "the fix is more than 10 minor versions away"
 )
 
 var (
@@ -315,10 +323,12 @@ func (b bump) packageLabel() string {
 
 func (b bump) body() string {
 	marker := markerMinor
-	follow := "This is not a patch, so it needs a person to merge it."
 	if b.action == "patch" {
 		marker = markerPatch
-		follow = "This is a patch, so it is set to auto-merge when CI passes."
+	}
+	follow := "It is set to auto-merge when CI passes."
+	if foundBy != "" {
+		follow += "\n\n" + foundBy
 	}
 	// The lines up to the first blank line are read by the Slack
 	// notification workflow, which only trusts them on the bot's pull requests.
@@ -581,6 +591,42 @@ func heldModule(name string) bool {
 	// .github/dependabot.yaml freezes github.com/hashicorp/* until the
 	// signing credentials in HCSEC-2026-64 are rotated.
 	return name == "github.com/hashicorp" || strings.HasPrefix(name, "github.com/hashicorp/")
+}
+
+// outOfPolicy says why no installed version has a fix the bot may open: the
+// reason a person has to make the bump. It is empty when every installed
+// version is already past the fix, which leaves a stale alert for the next
+// scan to close.
+func outOfPolicy(installed map[string]version, fixes []version, toolchain bool) string {
+	reasons := map[string]bool{}
+	for _, current := range installed {
+		if _, _, ok := chooseTarget(current, fixes, toolchain); ok {
+			return ""
+		}
+		newer := false
+		sameMajor := false
+		for _, fix := range fixes {
+			if current.less(fix) {
+				newer = true
+				sameMajor = sameMajor || fix.major == current.major
+			}
+		}
+		switch {
+		case !newer:
+		case toolchain:
+			reasons[reasonGoMinor] = true
+		case !sameMajor:
+			reasons[reasonMajor] = true
+		default:
+			reasons[reasonLargeJump] = true
+		}
+	}
+	for _, reason := range []string{reasonMajor, reasonGoMinor, reasonLargeJump} {
+		if reasons[reason] {
+			return reason
+		}
+	}
+	return ""
 }
 
 func candidates(ecosystem, name string, versions map[string]version, fixes []version, vulnID string, toolchain bool) []raw {
