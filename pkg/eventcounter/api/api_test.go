@@ -26,7 +26,9 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.uber.org/mock/gomock"
 	"go.uber.org/zap"
+	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/metadata"
+	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/types/known/wrapperspb"
 
 	accountclientmock "github.com/bucketeer-io/bucketeer/v2/pkg/account/client/mock"
@@ -323,6 +325,9 @@ func TestGetExperimentResultMySQL(t *testing.T) {
 		"accept-language": []string{"ja"},
 	})
 
+	result := func(id, experimentID string) *domain.ExperimentResult {
+		return &domain.ExperimentResult{ExperimentResult: &ecproto.ExperimentResult{Id: id, ExperimentId: experimentID}}
+	}
 	patterns := []struct {
 		desc        string
 		orgRole     *accountproto.AccountV2_Role_Organization
@@ -339,6 +344,9 @@ func TestGetExperimentResultMySQL(t *testing.T) {
 		{
 			desc: "err: ErrNotFound",
 			setup: func(s *eventCounterService) {
+				s.experimentClient.(*experimentclientmock.MockClient).EXPECT().ListExperimentIterations(
+					gomock.Any(), gomock.Any(),
+				).Return(&experimentproto.ListExperimentIterationsResponse{}, nil)
 				s.experimentResultStorage.(*opmock.MockExperimentResultStorage).EXPECT().GetExperimentResult(
 					gomock.Any(), gomock.Any(), gomock.Any(),
 				).Return(nil, operationaldatabase.ErrExperimentResultNotFound)
@@ -364,15 +372,85 @@ func TestGetExperimentResultMySQL(t *testing.T) {
 			orgRole: toPtr(accountproto.AccountV2_Role_Organization_MEMBER),
 			envRole: toPtr(accountproto.AccountV2_Role_Environment_VIEWER),
 			setup: func(s *eventCounterService) {
+				s.experimentClient.(*experimentclientmock.MockClient).EXPECT().ListExperimentIterations(
+					gomock.Any(), gomock.Any(),
+				).Return(&experimentproto.ListExperimentIterationsResponse{}, nil)
 				s.experimentResultStorage.(*opmock.MockExperimentResultStorage).EXPECT().GetExperimentResult(
-					gomock.Any(), gomock.Any(), gomock.Any(),
-				).Return(&domain.ExperimentResult{}, nil)
+					gomock.Any(), "eid", "ns0",
+				).Return(result("eid", "eid"), nil)
 			},
 			input: &ecproto.GetExperimentResultRequest{
 				ExperimentId:  "eid",
 				EnvironmentId: "ns0",
 			},
 			expectedErr: nil,
+		},
+		{
+			desc:    "success: the latest iteration by default",
+			orgRole: toPtr(accountproto.AccountV2_Role_Organization_MEMBER),
+			envRole: toPtr(accountproto.AccountV2_Role_Environment_VIEWER),
+			setup: func(s *eventCounterService) {
+				s.experimentClient.(*experimentclientmock.MockClient).EXPECT().ListExperimentIterations(
+					gomock.Any(), &experimentproto.ListExperimentIterationsRequest{Id: "eid", EnvironmentId: "ns0"},
+				).Return(&experimentproto.ListExperimentIterationsResponse{
+					Iterations: []*experimentproto.ExperimentIteration{{Id: "eid"}, {Id: "it-2"}},
+				}, nil)
+				s.experimentResultStorage.(*opmock.MockExperimentResultStorage).EXPECT().GetExperimentResult(
+					gomock.Any(), "it-2", "ns0",
+				).Return(result("it-2", "eid"), nil)
+			},
+			input: &ecproto.GetExperimentResultRequest{
+				ExperimentId:  "eid",
+				EnvironmentId: "ns0",
+			},
+			expectedErr: nil,
+		},
+		{
+			desc:    "success: the requested iteration",
+			orgRole: toPtr(accountproto.AccountV2_Role_Organization_MEMBER),
+			envRole: toPtr(accountproto.AccountV2_Role_Environment_VIEWER),
+			setup: func(s *eventCounterService) {
+				s.experimentResultStorage.(*opmock.MockExperimentResultStorage).EXPECT().GetExperimentResult(
+					gomock.Any(), "it-2", "ns0",
+				).Return(result("it-2", "eid"), nil)
+			},
+			input: &ecproto.GetExperimentResultRequest{
+				ExperimentId:  "eid",
+				IterationId:   "it-2",
+				EnvironmentId: "ns0",
+			},
+			expectedErr: nil,
+		},
+		{
+			desc:    "error: the iteration belongs to another experiment",
+			orgRole: toPtr(accountproto.AccountV2_Role_Organization_MEMBER),
+			envRole: toPtr(accountproto.AccountV2_Role_Environment_VIEWER),
+			setup: func(s *eventCounterService) {
+				s.experimentResultStorage.(*opmock.MockExperimentResultStorage).EXPECT().GetExperimentResult(
+					gomock.Any(), "it-9", "ns0",
+				).Return(result("it-9", "other"), nil)
+			},
+			input: &ecproto.GetExperimentResultRequest{
+				ExperimentId:  "eid",
+				IterationId:   "it-9",
+				EnvironmentId: "ns0",
+			},
+			expectedErr: statusExperimentResultNotFound.Err(),
+		},
+		{
+			desc:    "error: the experiment is not found",
+			orgRole: toPtr(accountproto.AccountV2_Role_Organization_MEMBER),
+			envRole: toPtr(accountproto.AccountV2_Role_Environment_VIEWER),
+			setup: func(s *eventCounterService) {
+				s.experimentClient.(*experimentclientmock.MockClient).EXPECT().ListExperimentIterations(
+					gomock.Any(), gomock.Any(),
+				).Return(nil, status.Error(codes.NotFound, "not found"))
+			},
+			input: &ecproto.GetExperimentResultRequest{
+				ExperimentId:  "eid",
+				EnvironmentId: "ns0",
+			},
+			expectedErr: statusExperimentResultNotFound.Err(),
 		},
 	}
 	for _, p := range patterns {

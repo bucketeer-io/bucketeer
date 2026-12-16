@@ -26,6 +26,7 @@ import (
 	"github.com/go-gota/gota/dataframe"
 	"go.uber.org/zap"
 
+	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/wrapperspb"
 
 	envclient "github.com/bucketeer-io/bucketeer/v2/pkg/environment/client"
@@ -97,6 +98,51 @@ func NewExperimentCalculator(
 }
 
 func (e ExperimentCalculator) Run(ctx context.Context, request *domain.ExperimentCalculatorReq) error {
+	for _, run := range iterationRuns(request.Experiment, time.Now().In(e.location).Unix()) {
+		if err := e.runOne(ctx, request.EnvironmentId, run); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// iterationLateEventWindow is how long a stopped iteration is still calculated,
+// so late events are counted.
+const iterationLateEventWindow = 2 * day
+
+type iterationRun struct {
+	experiment *experiment.Experiment
+	resultID   string
+}
+
+// iterationRuns returns the experiment itself, then one run per later
+// iteration with its period and flag version. Iteration 1 shares the
+// experiment ID, so its result is the experiment's.
+// The experiment run is temporary, until the dashboard reads iteration results.
+func iterationRuns(exp *experiment.Experiment, now int64) []iterationRun {
+	runs := []iterationRun{{experiment: exp, resultID: exp.Id}}
+	for _, it := range exp.Iterations {
+		if it.Id == exp.Id {
+			continue
+		}
+		stopAt := it.StopAt
+		if it.StoppedAt > 0 {
+			if it.StoppedAt < now-iterationLateEventWindow {
+				continue
+			}
+			stopAt = it.StoppedAt
+		}
+		c := proto.Clone(exp).(*experiment.Experiment)
+		c.StartAt = it.StartAt
+		c.StopAt = stopAt
+		c.FeatureVersion = it.FeatureVersion
+		runs = append(runs, iterationRun{experiment: c, resultID: it.Id})
+	}
+	return runs
+}
+
+func (e ExperimentCalculator) runOne(ctx context.Context, environmentID string, run iterationRun) error {
+	request := &domain.ExperimentCalculatorReq{EnvironmentId: environmentID, Experiment: run.experiment}
 	startTime := time.Now()
 	experimentResult, calculationErr := e.createExperimentResult(ctx, request.EnvironmentId, request.Experiment)
 	if calculationErr != nil {
@@ -109,6 +155,7 @@ func (e ExperimentCalculator) Run(ctx context.Context, request *domain.Experimen
 		)
 		return calculationErr
 	}
+	experimentResult.Id = run.resultID
 	if err := e.experimentResultStorage.
 		UpdateExperimentResult(ctx, request.EnvironmentId, &domain.ExperimentResult{
 			ExperimentResult: experimentResult,

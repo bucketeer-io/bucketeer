@@ -28,6 +28,7 @@ import (
 	"go.uber.org/zap"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/proto"
 
 	envclient "github.com/bucketeer-io/bucketeer/v2/pkg/environment/client/mock"
 	ecclient "github.com/bucketeer-io/bucketeer/v2/pkg/eventcounter/client/mock"
@@ -791,4 +792,53 @@ func TestRunDoesNotWriteResultWhenSamplingFails(t *testing.T) {
 		},
 	})
 	assert.ErrorIs(t, err, errFailedToSample)
+}
+
+func TestIterationRuns(t *testing.T) {
+	t.Parallel()
+	now := int64(1_000_000)
+	exp := &experimentproto.Experiment{Id: "exp-1", StartAt: 100, StopAt: 2_000_000, FeatureVersion: 1}
+	type run struct {
+		resultID       string
+		startAt        int64
+		stopAt         int64
+		featureVersion int32
+	}
+	patterns := []struct {
+		desc       string
+		iterations []*experimentproto.ExperimentIteration
+		expected   []run
+	}{
+		{
+			desc:     "no iterations: the experiment",
+			expected: []run{{"exp-1", 100, 2_000_000, 1}},
+		},
+		{
+			desc: "the experiment, then each later iteration in its period and flag version",
+			iterations: []*experimentproto.ExperimentIteration{
+				{Id: "exp-1", StartAt: 100, StopAt: 2_000_000, StoppedAt: now - 2*day - 1, FeatureVersion: 1},
+				{Id: "it-2", StartAt: now - 2*day, StopAt: 2_000_000, StoppedAt: now - 10, FeatureVersion: 2},
+				{Id: "it-3", StartAt: now - 5, StopAt: 1_500_000, FeatureVersion: 3},
+			},
+			expected: []run{
+				{"exp-1", 100, 2_000_000, 1},
+				{"it-2", now - 2*day, now - 10, 2},
+				{"it-3", now - 5, 1_500_000, 3},
+			},
+		},
+	}
+	for _, p := range patterns {
+		t.Run(p.desc, func(t *testing.T) {
+			t.Parallel()
+			e := proto.Clone(exp).(*experimentproto.Experiment)
+			e.Iterations = p.iterations
+			var actual []run
+			for _, r := range iterationRuns(e, now) {
+				actual = append(actual, run{r.resultID, r.experiment.StartAt, r.experiment.StopAt, r.experiment.FeatureVersion})
+				assert.Equal(t, "exp-1", r.experiment.Id)
+			}
+			assert.Equal(t, p.expected, actual)
+			assert.Equal(t, int64(100), e.StartAt)
+		})
+	}
 }

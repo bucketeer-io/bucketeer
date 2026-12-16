@@ -234,7 +234,12 @@ func (e *experimentCalculate) calculateExperiment(ctx context.Context,
 	env *environment.EnvironmentV2,
 	experiment *experiment.Experiment,
 ) error {
-	err := e.calculator.Run(ctx, &domain.ExperimentCalculatorReq{
+	iterations, err := e.listIterations(ctx, env.Id, experiment.Id)
+	if err != nil {
+		return err
+	}
+	experiment.Iterations = iterations
+	err = e.calculator.Run(ctx, &domain.ExperimentCalculatorReq{
 		EnvironmentId: env.Id,
 		Experiment:    experiment,
 	})
@@ -289,4 +294,18 @@ func (e *experimentCalculate) listExperiments(
 		return nil, err
 	}
 	return resp.Experiments, nil
+}
+
+func (e *experimentCalculate) listIterations(
+	ctx context.Context,
+	environmentID, experimentID string,
+) ([]*experiment.ExperimentIteration, error) {
+	resp, err := e.experimentClient.ListExperimentIterations(ctx, &experiment.ListExperimentIterationsRequest{
+		Id:            experimentID,
+		EnvironmentId: environmentID,
+	})
+	if err != nil {
+		return nil, err
+	}
+	return resp.Iterations, nil
 }
