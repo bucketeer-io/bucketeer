@@ -49,6 +49,10 @@ var (
 		pkgErr.ExperimentPackageName,
 		"the iteration must stop after now and not later than the experiment",
 	))
+	statusIterationStartTooSoon = api.NewGRPCStatus(pkgErr.NewErrorFailedPrecondition(
+		pkgErr.ExperimentPackageName,
+		"a new iteration must start after the second its previous iteration stopped",
+	))
 )
 
 // Iterations are not served until the backend for them ships.
@@ -113,6 +117,10 @@ func (s *experimentService) StartExperimentIteration(
 	if err != nil {
 		return nil, s.iterationError(ctx, err, req.EnvironmentId)
 	}
+	// The flag ID of a holdout experiment is its holdout group.
+	if current.Kind == proto.Experiment_HOLDOUT {
+		return nil, statusExperimentOwnedByHoldoutGroup.Err()
+	}
 	var started *proto.ExperimentIteration
 	var events []*eventproto.Event
 	err = s.dbClient.RunInTransactionV2(ctx, func(ctxWithTx context.Context) error {
@@ -139,6 +147,9 @@ func (s *experimentService) StartExperimentIteration(
 			return statusIterationNotPaused.Err()
 		}
 		now := time.Now().Unix()
+		if now <= last.StoppedAt {
+			return statusIterationStartTooSoon.Err()
+		}
 		stopAt := req.StopAt
 		if stopAt == 0 {
 			stopAt = experiment.StopAt
@@ -321,6 +332,7 @@ func (s *experimentService) iterationError(ctx context.Context, err error, envir
 	for _, st := range []error{
 		statusIterationNotPaused.Err(),
 		statusIterationStopAtInvalid.Err(),
+		statusIterationStartTooSoon.Err(),
 		statusExperimentPeriodOverlap.Err(),
 		statusExperimentOwnedByHoldoutGroup.Err(),
 		statusFeatureNotFound.Err(),

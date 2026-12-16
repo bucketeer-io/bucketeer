@@ -144,8 +144,27 @@ func TestStartExperimentIteration(t *testing.T) {
 		resetSeed  bool
 		disabled   bool
 		others     []*experimentproto.Experiment
+		target     *experimentproto.EnrollmentTarget
 		wantErr    error
 	}{
+		{
+			desc: "holdout experiment",
+			experiment: func() *domain.Experiment {
+				e := runningExperiment(expStopAt)
+				e.Kind = experimentproto.Experiment_HOLDOUT
+				return e
+			}(),
+			wantErr: statusExperimentOwnedByHoldoutGroup.Err(),
+		},
+		{
+			desc:       "start in the second the last iteration stopped",
+			experiment: runningExperiment(expStopAt),
+			iterations: []*experimentproto.ExperimentIteration{{
+				Id: "it-1", Sequence: 1, Status: experimentproto.Experiment_FORCE_STOPPED,
+				StoppedAt: time.Now().Unix() + 60,
+			}},
+			wantErr: statusIterationStartTooSoon.Err(),
+		},
 		{
 			desc:       "last iteration still running",
 			experiment: runningExperiment(expStopAt),
@@ -216,6 +235,18 @@ func TestStartExperimentIteration(t *testing.T) {
 			iterations: []*experimentproto.ExperimentIteration{iteration(1, experimentproto.Experiment_FORCE_STOPPED)},
 		},
 		{
+			desc:       "success with a new rollout and a seed reset",
+			experiment: runningExperiment(expStopAt),
+			iterations: []*experimentproto.ExperimentIteration{iteration(1, experimentproto.Experiment_FORCE_STOPPED)},
+			resetSeed:  true,
+			target: &experimentproto.EnrollmentTarget{RolloutStrategy: &featureproto.RolloutStrategy{
+				Variations: []*featureproto.RolloutStrategy_Variation{
+					{Variation: "v1", Weight: 70000},
+					{Variation: "v2", Weight: 30000},
+				},
+			}},
+		},
+		{
 			desc:       "success resetting the sampling seed",
 			experiment: runningExperiment(expStopAt),
 			iterations: []*experimentproto.ExperimentIteration{iteration(1, experimentproto.Experiment_FORCE_STOPPED)},
@@ -231,13 +262,24 @@ func TestStartExperimentIteration(t *testing.T) {
 				Enabled:      !p.disabled,
 				Version:      3,
 				SamplingSeed: "seed",
-				Variations:   []*featureproto.Variation{{Id: "v1"}, {Id: "v2"}},
+				Variations:   []*featureproto.Variation{{Id: "v1", Value: "a"}, {Id: "v2", Value: "b"}},
+				DefaultStrategy: &featureproto.Strategy{
+					Type: featureproto.Strategy_ROLLOUT,
+					RolloutStrategy: &featureproto.RolloutStrategy{
+						Variations: []*featureproto.RolloutStrategy_Variation{
+							{Variation: "v1", Weight: 50000},
+							{Variation: "v2", Weight: 50000},
+						},
+					},
+				},
 			}}
 			es.EXPECT().GetExperiment(gomock.Any(), "exp-1", "ns0").Return(p.experiment, nil)
-			fs.EXPECT().GetFeatureForUpdate(gomock.Any(), "fid", "ns0").Return(feature, nil)
-			es.EXPECT().GetExperimentForUpdate(gomock.Any(), "exp-1", "ns0").Return(p.experiment, nil)
-			es.EXPECT().ListExperimentIterations(gomock.Any(), "exp-1", "ns0").Return(p.iterations, nil)
-			es.EXPECT().ListExperiments(gomock.Any(), gomock.Any()).Return(p.others, 0, int64(0), nil).AnyTimes()
+			if p.experiment.Kind != experimentproto.Experiment_HOLDOUT {
+				fs.EXPECT().GetFeatureForUpdate(gomock.Any(), "fid", "ns0").Return(feature, nil)
+				es.EXPECT().GetExperimentForUpdate(gomock.Any(), "exp-1", "ns0").Return(p.experiment, nil)
+				es.EXPECT().ListExperimentIterations(gomock.Any(), "exp-1", "ns0").Return(p.iterations, nil)
+				es.EXPECT().ListExperiments(gomock.Any(), gomock.Any()).Return(p.others, 0, int64(0), nil).AnyTimes()
+			}
 			var created *experimentproto.ExperimentIteration
 			var updated *domain.Experiment
 			if p.wantErr == nil {
@@ -256,6 +298,14 @@ func TestStartExperimentIteration(t *testing.T) {
 					fs.EXPECT().UpdateFeature(gomock.Any(), gomock.Any(), "ns0").Return(nil)
 					published = 2
 				}
+				if p.target != nil {
+					fs.EXPECT().UpdateFeature(gomock.Any(), gomock.Any(), "ns0").DoAndReturn(
+						func(_ context.Context, f *featuredomain.Feature, _ string) error {
+							fs.EXPECT().GetFeature(gomock.Any(), "fid", "ns0").Return(f, nil)
+							return nil
+						})
+					published++
+				}
 				pub.EXPECT().Publish(gomock.Any(), gomock.Any()).Return(nil).Times(published)
 			}
 			resp, err := s.StartExperimentIteration(createContextWithToken(), &experimentproto.StartExperimentIterationRequest{
@@ -263,6 +313,7 @@ func TestStartExperimentIteration(t *testing.T) {
 				EnvironmentId:     "ns0",
 				StopAt:            p.stopAt,
 				ResetSamplingSeed: p.resetSeed,
+				EnrollmentTarget:  p.target,
 			})
 			if p.wantErr != nil {
 				want, got := status.Convert(p.wantErr), status.Convert(err)
@@ -278,7 +329,13 @@ func TestStartExperimentIteration(t *testing.T) {
 			assert.Equal(t, expStopAt, created.StopAt)
 			assert.Equal(t, p.resetSeed, created.ResetSamplingSeed)
 			wantVersion := int32(3)
-			if p.resetSeed {
+			if p.target != nil {
+				wantVersion = 5
+				assert.Equal(t, int32(70000), created.Enrollment.RolloutStrategy.Variations[0].Weight)
+				assert.Equal(t, int32(70000), created.FeatureSnapshot.DefaultStrategy.RolloutStrategy.Variations[0].Weight)
+				assert.Equal(t, created.FeatureSnapshot.SamplingSeed, created.Enrollment.SamplingSeed)
+				assert.NotEqual(t, "seed", created.FeatureSnapshot.SamplingSeed)
+			} else if p.resetSeed {
 				wantVersion = 4
 				assert.NotEqual(t, "seed", created.FeatureSnapshot.SamplingSeed)
 			} else {
