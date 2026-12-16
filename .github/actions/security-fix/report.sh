@@ -89,9 +89,9 @@ if [ "$MODE" = "weekly" ] || [ "$MODE" = "both" ]; then
   if [ -n "${MERGED_PRS_FILE:-}" ]; then
     merged=$(cat "$MERGED_PRS_FILE")
   else
-    merged=$(gh api -X GET search/issues \
+    merged=$(gh api --paginate -X GET search/issues \
       -f q="repo:${REPOSITORY} is:pr is:merged author:app/${BOT_LOGIN%\[bot\]} merged:${since}..${until}" \
-      -f per_page=100 --jq '.items')
+      -f per_page=100 --jq '.items[]' | jq -s .)
   fi
   jq -n --slurpfile report "$REPORT_FILE" --argjson stuck "$stuck" --argjson merged "$merged" \
     --arg repo "$REPOSITORY" --arg repo_url "$repo_url" --arg tab "$security_tab" "$helpers"'
