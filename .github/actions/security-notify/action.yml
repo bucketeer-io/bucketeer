@@ -1,7 +1,8 @@
 name: security-notify
 description: >-
   Posts to Slack when a pull request from the security-fix action needs
-  review, is merged, or is closed without merging.
+  review, is merged, or is closed without merging, and when a security-fix
+  run fails.
 
 # Runs on `pull_request` with types [opened, closed]. The job needs no
 # permissions.
@@ -15,6 +16,9 @@ description: >-
 #
 # The message is built from the header lines the bot writes at the top of the
 # pull request body. They are only read on the bot's own pull requests.
+#
+# With fix-run-failed, it instead reports that the security-fix run failed.
+# Use it in a job that needs the security-fix job and runs on failure().
 inputs:
   slack-webhook-url:
     description: "Incoming webhook for the messages"
@@ -22,14 +26,30 @@ inputs:
   bot-login:
     description: "Login of the GitHub App that opens the pull requests"
     default: "bucketeer-release-bot[bot]"
+  fix-run-failed:
+    description: "Report that this security-fix run failed, instead of a pull request event"
+    default: "false"
 
 runs:
   using: composite
   steps:
+    - name: Slack notification of the failed run
+      if: ${{ inputs.fix-run-failed == 'true' }}
+      uses: slackapi/slack-github-action@91efab103c0de0a537f72a35f6b8cda0ee76bf0a # v2.1.1
+      with:
+        webhook: ${{ inputs.slack-webhook-url }}
+        webhook-type: incoming-webhook
+        payload: |
+          text: ""
+          attachments:
+            - title: "${{ github.repository }}: security fix bot could not complete"
+              title_link: "${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+              color: "danger"
     - name: Build the message
       id: message
       if: >-
-        ${{ github.event.pull_request.user.login == inputs.bot-login &&
+        ${{ inputs.fix-run-failed != 'true' &&
+            github.event.pull_request.user.login == inputs.bot-login &&
             github.event.pull_request.head.repo.full_name == github.repository &&
             startsWith(github.event.pull_request.body, 'Security-Fix:') &&
             (github.event.action == 'closed' ||

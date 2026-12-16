@@ -8,6 +8,7 @@ name: security-scan-shared
 #     scan:
 #       uses: bucketeer-io/bucketeer/.github/workflows/security-scan-shared.yaml@<commit sha>
 #       permissions:
+#         actions: read # the SARIF upload needs it in private repositories
 #         contents: read
 #         security-events: write
 #       secrets:
@@ -68,6 +69,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
+      actions: read
       contents: read
       security-events: write
     outputs:
@@ -123,6 +125,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
+      actions: read
       contents: read
       security-events: write
     outputs:
@@ -202,19 +205,33 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
-      # Every directory with its own go.mod; an empty list when there is none.
+      # Every directory with its own go.mod, and the Security tab category of
+      # its govulncheck results; an empty list when there is none. The root
+      # module is govulncheck-root and another module is named after its
+      # directory. When two directories share a name, or a directory is
+      # called root, the full path is used instead, so no two modules share
+      # a category.
       - name: Find Go modules
         id: find
         run: |
-          dirs=$(git ls-files -- 'go.mod' '*/go.mod' | xargs -r -n1 dirname | jq -R . | jq -sc .)
+          dirs=$(git ls-files -- 'go.mod' '*/go.mod' | xargs -r -n1 dirname | jq -R . | jq -sc '
+            (map(select(. != ".") | split("/") | last) | group_by(.) | map({(.[0]): length}) | add // {}) as $count
+            | map(. as $dir | ($dir | split("/") | last) as $base
+                | {module: $dir,
+                   category: ("govulncheck-" + (
+                     if $dir == "." then "root"
+                     elif $count[$base] > 1 or $base == "root" then $dir
+                     else $base end))})')
           echo "dirs=${dirs}" >> "$GITHUB_OUTPUT"
 
   govulncheck:
+    name: govulncheck (${{ matrix.module }})
     needs: go-modules
     if: ${{ needs.go-modules.outputs.dirs != '[]' }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
+      actions: read
       contents: read
       security-events: write
     # Every job of the matrix writes to the same two outputs, and GitHub keeps
@@ -227,7 +244,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        module: ${{ fromJSON(needs.go-modules.outputs.dirs) }}
+        include: ${{ fromJSON(needs.go-modules.outputs.dirs) }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
@@ -239,20 +256,13 @@ jobs:
       - name: Install govulncheck
         run: go install "golang.org/x/vuln/cmd/govulncheck@${GOVULNCHECK_VERSION}"
       - name: Scan with govulncheck
-        id: scan
         env:
           MODULE: ${{ matrix.module }}
           TIDY: ${{ inputs.tidy-submodules }}
         run: |
-          if [ "$MODULE" = "." ]; then
-            name=root
-          else
-            name=$(basename "$MODULE")
-            if [ "$TIDY" = "true" ]; then
-              (cd "$MODULE" && go mod tidy)
-            fi
+          if [ "$MODULE" != "." ] && [ "$TIDY" = "true" ]; then
+            (cd "$MODULE" && go mod tidy)
           fi
-          echo "category=govulncheck-${name}" >> "$GITHUB_OUTPUT"
 
           # With -format sarif govulncheck exits 0 even when it finds
           # vulnerabilities; the count step below judges the result.
@@ -275,7 +285,7 @@ jobs:
         uses: github/codeql-action/upload-sarif@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
         with:
           sarif_file: govulncheck.sarif
-          category: ${{ steps.scan.outputs.category }}
+          category: ${{ matrix.category }}
       # Every finding is uploaded above. Only vulnerabilities whose affected
       # code is actually reachable from this module (SARIF level "error") are
       # counted. govulncheck has no ignore file of its own, so the accepted
@@ -370,7 +380,7 @@ jobs:
         (needs.govulncheck.result == 'success' ||
          (needs.govulncheck.result == 'skipped' && needs.go-modules.outputs.dirs == '[]')) &&
         needs.trivy.outputs.findings == '0' &&
-        (!contains(needs.go-modules.outputs.dirs, '"."') || needs.govulncheck.outputs.root_findings == '0') &&
+        (!contains(needs.go-modules.outputs.dirs, '"module":"."') || needs.govulncheck.outputs.root_findings == '0') &&
         needs.govulncheck.outputs.module_findings != 'found' }}
     runs-on: ubuntu-latest
     timeout-minutes: 5

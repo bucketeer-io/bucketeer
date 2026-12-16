@@ -83,6 +83,23 @@ jobs:
         with:
           app-client-id: ${{ secrets.RELEASE_BOT_APP_ID }}
           app-private-key: ${{ secrets.RELEASE_BOT_PRIVATE_KEY }}
-          slack-webhook-url: ${{ secrets.SLACK_WEBHOOK_URL_DEV_OPS_CI }}
           dry-run: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run }}
           path: target
+
+  # A separate job, so a failed checkout or a timeout is reported too.
+  notify-failure-to-slack:
+    needs: open-prs
+    if: ${{ failure() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          sparse-checkout: .github/actions
+          persist-credentials: false
+      - uses: ./.github/actions/security-notify
+        with:
+          slack-webhook-url: ${{ secrets.SLACK_WEBHOOK_URL_DEV_OPS_CI }}
+          fix-run-failed: "true"

@@ -9,6 +9,9 @@ description: >-
 # the alerts. The pull requests are opened with the app token, so the built-in
 # token needs nothing else.
 #
+# A failure is reported by a separate job that runs security-notify with
+# fix-run-failed, so a checkout failure or a timeout is reported too.
+#
 # The planner is tools/security-fix in this repository. It runs from the copy
 # of this repository that comes with the action, so it always matches the
 # commit the action was loaded from.
@@ -18,9 +21,6 @@ inputs:
     required: true
   app-private-key:
     description: "Private key of that GitHub App"
-    required: true
-  slack-webhook-url:
-    description: "Incoming webhook that gets a message when this action fails"
     required: true
   base-branch:
     description: "Branch that is scanned and that the pull requests target"
@@ -100,15 +100,3 @@ runs:
         else
           go run . -root "$ROOT" -apply
         fi
-    - name: Slack notification
-      if: ${{ failure() }}
-      uses: slackapi/slack-github-action@91efab103c0de0a537f72a35f6b8cda0ee76bf0a # v2.1.1
-      with:
-        webhook: ${{ inputs.slack-webhook-url }}
-        webhook-type: incoming-webhook
-        payload: |
-          text: ""
-          attachments:
-            - title: "${{ github.repository }}: security fix bot could not complete"
-              title_link: "${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
-              color: "danger"

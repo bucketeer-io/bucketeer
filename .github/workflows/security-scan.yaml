@@ -41,6 +41,7 @@ jobs:
   scan:
     uses: ./.github/workflows/security-scan-shared.yaml
     permissions:
+      actions: read
       contents: read
       security-events: write
     with:
