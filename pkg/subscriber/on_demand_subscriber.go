@@ -118,7 +118,6 @@ func (s *onDemandSubscriber) Run(ctx context.Context) {
 				continue
 			}
 			if start {
-				s.pendingSubscriptionDelete = false
 				if !s.IsRunning() {
 					err = s.createPuller()
 					if err != nil {
@@ -129,6 +128,8 @@ func (s *onDemandSubscriber) Run(ctx context.Context) {
 						continue
 					}
 					s.group = errgroup.Group{}
+					// Cleared only here, so a delete deferred by a stopping puller stays pending.
+					s.pendingSubscriptionDelete = false
 					subscription <- struct{}{}
 				}
 			} else {

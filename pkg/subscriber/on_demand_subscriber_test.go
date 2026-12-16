@@ -35,16 +35,27 @@ import (
 type switchProcessor struct {
 	on     atomic.Bool
 	checks atomic.Int64
+	// If hold is set, Process signals stopping once the puller has stopped,
+	// then returns only after hold is closed.
+	stopping chan struct{}
+	hold     chan struct{}
 }
 
 func (p *switchProcessor) Process(ctx context.Context, msgChan <-chan *puller.Message) error {
 	for {
 		select {
 		case <-ctx.Done():
+			if p.hold != nil {
+				for range msgChan {
+				}
+				p.stopping <- struct{}{}
+				<-p.hold
+			}
 			return nil
 		case msg, ok := <-msgChan:
 			if !ok {
-				return nil
+				msgChan = nil // Wait for the cancellation.
+				continue
 			}
 			msg.Ack()
 		}
@@ -56,15 +67,53 @@ func (p *switchProcessor) Switch(context.Context) (bool, error) {
 	return p.on.Load(), nil
 }
 
+// waitChecks waits for n more switch checks.
+func (p *switchProcessor) waitChecks(t *testing.T, n int64) {
+	t.Helper()
+	target := p.checks.Load() + n
+	require.Eventually(t, func() bool { return p.checks.Load() >= target },
+		onDemandTestTimeout, 10*time.Millisecond)
+}
+
+const (
+	onDemandTestGroup   = "group"
+	onDemandTestTimeout = 15 * time.Second
+)
+
+func newTestOnDemandSubscriber(mr *miniredis.Miniredis, processor OnDemandProcessor) *onDemandSubscriber {
+	return NewOnDemandSubscriber("test", OnDemandConfiguration{
+		Configuration: Configuration{
+			PubSubType:   "redis-stream",
+			Subscription: onDemandTestGroup,
+			Topic:        "topic",
+			MaxMPS:       100,
+			WorkerNum:    1,
+			RedisAddr:    mr.Addr(),
+			RedisMode:    string(redisv3.RedisModeStandalone),
+		},
+		CheckInterval: 1,
+	}, processor).(*onDemandSubscriber)
+}
+
+// consumerGroups returns a function that counts the consumer groups on partition 0.
+func consumerGroups(t *testing.T, mr *miniredis.Miniredis) func() int {
+	t.Helper()
+	client, err := redisv3.NewClient(mr.Addr(), redisv3.WithRedisMode(redisv3.RedisModeStandalone))
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = client.Close() })
+	return func() int {
+		groups, err := client.XInfoGroups(context.Background(), "topic-0{stream}")
+		if err != nil {
+			return 0
+		}
+		return len(groups)
+	}
+}
+
 // Switching off deletes the subscription. If the puller is still creating the
 // consumer group, the delete must wait for it, or the group would reappear.
 func TestOnDemandSubscriberDeletesSubscriptionAfterPullerStops(t *testing.T) {
 	t.Parallel()
-	const (
-		group   = "group"
-		stream  = "topic-0{stream}"
-		timeout = 15 * time.Second
-	)
 	mr := miniredis.RunT(t)
 
 	// Hold the first group creation until the test releases it.
@@ -92,49 +141,57 @@ func TestOnDemandSubscriberDeletesSubscriptionAfterPullerStops(t *testing.T) {
 
 	processor := &switchProcessor{}
 	processor.on.Store(true)
-	s := NewOnDemandSubscriber("test", OnDemandConfiguration{
-		Configuration: Configuration{
-			PubSubType:   "redis-stream",
-			Subscription: group,
-			Topic:        "topic",
-			MaxMPS:       100,
-			WorkerNum:    1,
-			RedisAddr:    mr.Addr(),
-			RedisMode:    string(redisv3.RedisModeStandalone),
-		},
-		CheckInterval: 1,
-	}, processor).(*onDemandSubscriber)
+	s := newTestOnDemandSubscriber(mr, processor)
 	go s.Run(context.Background())
 
 	select {
 	case <-creating:
-	case <-time.After(timeout):
+	case <-time.After(onDemandTestTimeout):
 		t.Fatal("the puller did not create the consumer group")
 	}
 
 	// Switch off while the creation is in flight.
 	processor.on.Store(false)
-	waitChecks := func(n int64) {
-		t.Helper()
-		target := processor.checks.Load() + n
-		require.Eventually(t, func() bool { return processor.checks.Load() >= target },
-			timeout, 10*time.Millisecond)
-	}
 	// Stay below the 3s Redis read timeout, after which the client retries.
-	waitChecks(2)
+	processor.waitChecks(t, 2)
 	assert.True(t, s.IsRunning())
 	assert.Zero(t, destroys.Load(), "deleted the subscription while the puller was running")
 
 	releaseCreate()
-	require.Eventually(t, func() bool { return destroys.Load() > 0 }, timeout, 10*time.Millisecond,
+	require.Eventually(t, func() bool { return destroys.Load() > 0 }, onDemandTestTimeout, 10*time.Millisecond,
 		"the subscription was never deleted")
-	waitChecks(2)
+	processor.waitChecks(t, 2)
 
-	client, err := redisv3.NewClient(mr.Addr(), redisv3.WithRedisMode(redisv3.RedisModeStandalone))
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = client.Close() })
-	groups, err := client.XInfoGroups(context.Background(), stream)
-	require.NoError(t, err)
-	assert.Empty(t, groups, "the deleted consumer group reappeared")
+	assert.True(t, mr.Exists("topic-0{stream}"), "the released creation never ran")
+	assert.Zero(t, consumerGroups(t, mr)(), "the deleted consumer group reappeared")
+	assert.False(t, s.IsRunning())
+}
+
+// The switch can go on and off again while the old puller is still stopping.
+// No new puller starts in between, so the delete must stay pending.
+func TestOnDemandSubscriberKeepsDeletePendingWhileStopping(t *testing.T) {
+	t.Parallel()
+	mr := miniredis.RunT(t)
+	groups := consumerGroups(t, mr)
+	processor := &switchProcessor{stopping: make(chan struct{}, 1), hold: make(chan struct{})}
+	processor.on.Store(true)
+	s := newTestOnDemandSubscriber(mr, processor)
+	go s.Run(context.Background())
+	require.Eventually(t, func() bool { return groups() == 1 }, onDemandTestTimeout, 10*time.Millisecond)
+
+	processor.on.Store(false)
+	select {
+	case <-processor.stopping:
+	case <-time.After(onDemandTestTimeout):
+		t.Fatal("the puller did not stop")
+	}
+	// The worker is still busy, so an on check does not start a new puller.
+	processor.on.Store(true)
+	processor.waitChecks(t, 2)
+	processor.on.Store(false)
+	close(processor.hold)
+
+	require.Eventually(t, func() bool { return groups() == 0 }, onDemandTestTimeout, 10*time.Millisecond,
+		"the subscription was never deleted")
 	assert.False(t, s.IsRunning())
 }
