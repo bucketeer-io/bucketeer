@@ -136,9 +136,35 @@ func iterationRuns(exp *experiment.Experiment, now int64) []iterationRun {
 		c.StartAt = it.StartAt
 		c.StopAt = stopAt
 		c.FeatureVersion = it.FeatureVersion
+		c.Enrollment = it.Enrollment
+		if it.FeatureSnapshot != nil {
+			c.Variations = iterationArms(it)
+		}
 		runs = append(runs, iterationRun{experiment: c, resultID: it.Id})
 	}
 	return runs
+}
+
+// iterationArms returns the variations of the iteration's flag snapshot,
+// only those its enrollment rollout serves when it has one.
+func iterationArms(it *experiment.ExperimentIteration) []*featureproto.Variation {
+	rollout := it.GetEnrollment().GetRolloutStrategy()
+	if rollout == nil {
+		return it.FeatureSnapshot.Variations
+	}
+	served := make(map[string]bool)
+	for _, v := range rollout.Variations {
+		if v.Weight > 0 {
+			served[v.Variation] = true
+		}
+	}
+	var arms []*featureproto.Variation
+	for _, v := range it.FeatureSnapshot.Variations {
+		if served[v.Id] {
+			arms = append(arms, v)
+		}
+	}
+	return arms
 }
 
 func (e ExperimentCalculator) runOne(ctx context.Context, environmentID string, run iterationRun) error {

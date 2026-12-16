@@ -842,3 +842,41 @@ func TestIterationRuns(t *testing.T) {
 		})
 	}
 }
+
+func TestIterationArms(t *testing.T) {
+	t.Parallel()
+	snapshot := &experimentproto.FeatureSnapshot{
+		Variations: []*featureproto.Variation{{Id: "a"}, {Id: "b"}, {Id: "c"}},
+	}
+	patterns := []struct {
+		desc       string
+		enrollment *experimentproto.Enrollment
+		expected   []string
+	}{
+		{desc: "every flag variation without an enrollment", expected: []string{"a", "b", "c"}},
+		{
+			desc: "only the served arms of the rollout",
+			enrollment: &experimentproto.Enrollment{RolloutStrategy: &featureproto.RolloutStrategy{
+				Variations: []*featureproto.RolloutStrategy_Variation{
+					{Variation: "a", Weight: 50000},
+					{Variation: "b", Weight: 0},
+					{Variation: "c", Weight: 50000},
+				},
+			}},
+			expected: []string{"a", "c"},
+		},
+	}
+	for _, p := range patterns {
+		t.Run(p.desc, func(t *testing.T) {
+			t.Parallel()
+			var actual []string
+			for _, v := range iterationArms(&experimentproto.ExperimentIteration{
+				FeatureSnapshot: snapshot,
+				Enrollment:      p.enrollment,
+			}) {
+				actual = append(actual, v.Id)
+			}
+			assert.Equal(t, p.expected, actual)
+		})
+	}
+}
