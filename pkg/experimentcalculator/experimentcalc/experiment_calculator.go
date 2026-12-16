@@ -98,12 +98,14 @@ func NewExperimentCalculator(
 }
 
 func (e ExperimentCalculator) Run(ctx context.Context, request *domain.ExperimentCalculatorReq) error {
+	// Each run is independent, so a failed one does not stop the others.
+	var firstErr error
 	for _, run := range iterationRuns(request.Experiment, time.Now().In(e.location).Unix()) {
-		if err := e.runOne(ctx, request.EnvironmentId, run); err != nil {
-			return err
+		if err := e.runOne(ctx, request.EnvironmentId, run); err != nil && firstErr == nil {
+			firstErr = err
 		}
 	}
-	return nil
+	return firstErr
 }
 
 // iterationLateEventWindow is how long a stopped iteration is still calculated,
