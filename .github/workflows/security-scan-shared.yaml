@@ -20,15 +20,14 @@ name: security-scan-shared
 #   - govulncheck (Go vulnerability database, reports only reachable code),
 #     for every Go module in the repository; skipped when there is none
 #
-# Findings do not fail the workflow. They go to the Security tab, and Slack
-# gets a "found vulnerabilities" message when Trivy or govulncheck has any.
-# A red run means the scan itself is broken, and Slack gets a different
-# message for that. On one day of the week a clean scheduled run posts an
-# all-clear, so a scan that stopped running does not look like a clean one.
+# Findings do not fail the workflow and post nothing to Slack. They go to the
+# Security tab, where the security-fix action picks them up: it opens the
+# fixes, posts what needs a person, and posts the weekly summary. Slack only
+# hears from this workflow, with @here, when the scan itself is broken.
 #
-# OSV-Scanner never triggers the Slack message, because it cannot tell the
+# OSV-Scanner results are for reference only: it cannot tell the
 # development-only packages in a yarn.lock from the ones that ship, so its
-# results are mostly build tooling. Its count is included for reference.
+# results are mostly build tooling.
 #
 # Exceptions are read from the calling repository: .trivyignore for Trivy and
 # govulncheck, and osv-scanner.toml for OSV-Scanner. Both are optional.
@@ -45,12 +44,14 @@ on:
           the root module when they are built.
         type: boolean
         default: false
+      # Kept so existing callers keep working. The weekly summary of the
+      # security-fix action replaced the all-clear.
       all-clear-day:
-        description: "Day of the week a clean scheduled run posts an all-clear, 1 (Monday) to 7 (Sunday)"
+        description: "Unused"
         type: number
         default: 1
       send-all-clear:
-        description: "Post the all-clear on this run when it is clean, whatever the day"
+        description: "Unused"
         type: boolean
         default: false
     secrets:
@@ -72,9 +73,6 @@ jobs:
       actions: read
       contents: read
       security-events: write
-    outputs:
-      findings: ${{ steps.count.outputs.findings }}
-      by_ecosystem: ${{ steps.count.outputs.by_ecosystem }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
@@ -96,21 +94,10 @@ jobs:
           # step only fails when Trivy itself cannot run.
           exit-code: 0
       # The SARIF file only holds what the filters above let through, so every
-      # result in it counts. The split by ecosystem comes from the file each
-      # result is in, and is only counts, never package names.
+      # result in it counts.
       - name: Count findings
-        id: count
         run: |
           count=$(jq '[.runs[] | (.results // [])[]] | length' trivy.sarif)
-          by_ecosystem=$(jq -r '
-            [ .runs[] | (.results // [])[]
-              | (.locations[0].physicalLocation.artifactLocation.uri // "")
-              | if test("(^|/)go\\.(mod|sum)$") then "Go"
-                elif test("(^|/)(yarn\\.lock|package-lock\\.json|pnpm-lock\\.yaml|package\\.json)$") then "npm"
-                else "other" end
-            ] | group_by(.) | map("\(.[0]) \(length)") | join(", ")' trivy.sarif)
-          echo "findings=${count}" >> "$GITHUB_OUTPUT"
-          echo "by_ecosystem=${by_ecosystem}" >> "$GITHUB_OUTPUT"
           if [ "$count" -gt 0 ]; then
             echo "::warning::Trivy reported ${count} fixable high or critical finding(s). See the Security tab (tool: Trivy)."
           fi
@@ -128,8 +115,6 @@ jobs:
       actions: read
       contents: read
       security-events: write
-    outputs:
-      findings: ${{ steps.count.outputs.findings }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
@@ -174,14 +159,12 @@ jobs:
         with:
           sarif_file: osv-scanner.sarif
           category: osv-scanner
-      # For reference only. Every finding is uploaded above, and this count
-      # does not trigger the Slack message: yarn.lock does not record which
-      # packages are development-only, so OSV-Scanner cannot leave them out
-      # the way Trivy does. The number of CRITICAL and HIGH findings (CVSS 7.0
+      # For reference only. Every finding is uploaded above. yarn.lock does
+      # not record which packages are development-only, so OSV-Scanner cannot
+      # leave them out the way Trivy does. The number of CRITICAL and HIGH findings (CVSS 7.0
       # and up) is shown as a notice on the run. To accept one, add it to
       # osv-scanner.toml with a reason.
       - name: Count high or critical findings
-        id: count
         run: |
           count=$(jq '
             [ .runs[]
@@ -191,7 +174,6 @@ jobs:
               | (.results // [])[]
               | select(($severity[.ruleId] // 0) >= 7)
             ] | length' osv-scanner.sarif)
-          echo "findings=${count}" >> "$GITHUB_OUTPUT"
           if [ "$count" -gt 0 ]; then
             echo "::notice::OSV-Scanner reported ${count} high or critical finding(s). See the Security tab (tool: osv-scanner)."
           fi
@@ -234,13 +216,6 @@ jobs:
       actions: read
       contents: read
       security-events: write
-    # Every job of the matrix writes to the same two outputs, and GitHub keeps
-    # the non-empty values. The root module is the only one that sets
-    # root_findings, so that is an exact count. Another module sets
-    # module_findings only when it has findings, so that is "found" or empty.
-    outputs:
-      root_findings: ${{ steps.count.outputs.root_findings }}
-      module_findings: ${{ steps.count.outputs.module_findings }}
     strategy:
       fail-fast: false
       matrix:
@@ -295,10 +270,7 @@ jobs:
       # This runs even when the upload above fails, so a broken upload cannot
       # hide the result.
       - name: Count reachable vulnerabilities
-        id: count
         if: ${{ !cancelled() && hashFiles('govulncheck.sarif') != '' }}
-        env:
-          MODULE: ${{ matrix.module }}
         run: |
           ignored='[]'
           if [ -f .trivyignore ]; then
@@ -313,101 +285,9 @@ jobs:
               | select(.level == "error")
               | select((($ids[.ruleId] // [.ruleId]) | any(. as $id | $ignored | index($id) != null)) | not)
             ] | length' govulncheck.sarif)
-          if [ "$MODULE" = "." ]; then
-            echo "root_findings=${count}" >> "$GITHUB_OUTPUT"
-          elif [ "$count" -gt 0 ]; then
-            echo "module_findings=found" >> "$GITHUB_OUTPUT"
-          fi
           if [ "$count" -gt 0 ]; then
             echo "::warning::govulncheck reported ${count} reachable vulnerability(ies). See the Security tab (tool: govulncheck)."
           fi
-
-  # Findings from Trivy or govulncheck. The jobs above stay green, so this
-  # message is what tells people to act. It also runs when another job failed,
-  # so a broken scanner does not hide what the others found.
-  notify-findings-to-slack:
-    needs: [trivy, osv-scanner, govulncheck]
-    if: >-
-      ${{ !cancelled() && (
-        needs.trivy.outputs.findings > 0 ||
-        needs.govulncheck.outputs.root_findings > 0 ||
-        needs.govulncheck.outputs.module_findings == 'found'
-      ) }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    permissions: {}
-    steps:
-      - name: Slack notification
-        uses: slackapi/slack-github-action@91efab103c0de0a537f72a35f6b8cda0ee76bf0a # v2.1.1
-        with:
-          webhook: ${{ secrets.slack-webhook-url }}
-          webhook-type: incoming-webhook
-          payload: |
-            text: ""
-            attachments:
-              - title: "${{ github.repository }}: security scan found vulnerabilities"
-                title_link: "${{ github.server_url }}/${{ github.repository }}/security/code-scanning"
-                color: "warning"
-                fields:
-                  - title: "Trivy (fixable, high or critical)"
-                    value: "${{ needs.trivy.outputs.findings || 'no result' }}${{ needs.trivy.outputs.by_ecosystem && format(' ({0})', needs.trivy.outputs.by_ecosystem) || '' }}"
-                    short: true
-                  - title: "govulncheck (root module, reachable)"
-                    value: "${{ needs.govulncheck.result == 'skipped' && 'no Go module' || needs.govulncheck.outputs.root_findings || 'no result' }}"
-                    short: true
-                  - title: "govulncheck (other modules, reachable)"
-                    value: "${{ needs.govulncheck.outputs.module_findings || 'none' }}"
-                    short: true
-                  - title: "OSV-Scanner (for reference, includes dev tooling)"
-                    value: "${{ needs.osv-scanner.outputs.findings || 'no result' }}"
-                    short: true
-                  - title: "Findings"
-                    value: "${{ github.server_url }}/${{ github.repository }}/security/code-scanning"
-                  - title: "Run"
-                    value: "${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
-
-  # A clean scheduled run on the all-clear day, so silence on the other days
-  # can be trusted. Every scanner has to have run: a skipped govulncheck only
-  # counts when the repository has no Go module.
-  notify-all-clear-to-slack:
-    needs: [trivy, osv-scanner, go-modules, govulncheck]
-    if: >-
-      ${{ !cancelled() &&
-        (github.event_name == 'schedule' || inputs.send-all-clear) &&
-        needs.trivy.result == 'success' &&
-        needs.osv-scanner.result == 'success' &&
-        needs.go-modules.result == 'success' &&
-        (needs.govulncheck.result == 'success' ||
-         (needs.govulncheck.result == 'skipped' && needs.go-modules.outputs.dirs == '[]')) &&
-        needs.trivy.outputs.findings == '0' &&
-        (!contains(needs.go-modules.outputs.dirs, '"module":"."') || needs.govulncheck.outputs.root_findings == '0') &&
-        needs.govulncheck.outputs.module_findings != 'found' }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    permissions: {}
-    steps:
-      - name: Check the day
-        id: day
-        env:
-          DAY: ${{ inputs.all-clear-day }}
-          FORCE: ${{ inputs.send-all-clear }}
-        run: |
-          if [ "$FORCE" = "true" ] || [ "$(date -u +%u)" = "$DAY" ]; then
-            echo "send=true" >> "$GITHUB_OUTPUT"
-          fi
-      - name: Slack notification
-        if: ${{ steps.day.outputs.send == 'true' }}
-        uses: slackapi/slack-github-action@91efab103c0de0a537f72a35f6b8cda0ee76bf0a # v2.1.1
-        with:
-          webhook: ${{ secrets.slack-webhook-url }}
-          webhook-type: incoming-webhook
-          payload: |
-            text: ""
-            attachments:
-              - title: "${{ github.repository }}: security scan clean"
-                title_link: "${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
-                color: "good"
-                text: "Trivy 0, govulncheck ${{ needs.go-modules.outputs.dirs == '[]' && 'no Go module' || '0' }}, OSV-Scanner ${{ needs.osv-scanner.outputs.findings }} (for reference). Silence on the other days means the daily scan found nothing."
 
   # The scan itself is broken: a scanner could not run or an upload failed.
   notify-failure-to-slack:
@@ -423,7 +303,7 @@ jobs:
           webhook: ${{ secrets.slack-webhook-url }}
           webhook-type: incoming-webhook
           payload: |
-            text: ""
+            text: "<!here>"
             attachments:
               - title: "${{ github.repository }}: security scan could not complete"
                 title_link: "${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"

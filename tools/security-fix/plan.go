@@ -1,7 +1,8 @@
 // Command security-fix opens one pull request per fix the daily security scan found.
 //
-// A patch is marked for auto-merge. A minor of a 1.x module, and a small minor
-// bump of a 0.x module, is opened for a person. Anything else is left as an alert.
+// A patch, a minor of a 1.x module, and a small minor bump of a 0.x module are
+// opened and auto-merged once CI passes. Anything else is left as an alert and
+// reported as needing a person.
 package main
 
 import (
@@ -19,6 +20,15 @@ const (
 	maxZeroMinorDelta = 10
 	markerPatch       = "Security-Fix: patch"
 	markerMinor       = "Security-Fix: minor"
+
+	// A note that starts with this is a finding the bot cannot fix. It is
+	// reported to Slack, unlike a "skip" note, which needs nothing from anyone.
+	attentionPrefix = "needs a person: "
+	reasonMajor     = "the fix needs a new major version"
+	reasonGoMinor   = "the fix needs a new Go minor version"
+	reasonLargeJump = "the fix is more than 10 minor versions away"
+	reasonNoFix     = "there is no fixed release yet"
+	reasonNoRelease = "its version in the go.mod is not a release the bot can compare"
 )
 
 var (
@@ -315,10 +325,12 @@ func (b bump) packageLabel() string {
 
 func (b bump) body() string {
 	marker := markerMinor
-	follow := "This is not a patch, so it needs a person to merge it."
 	if b.action == "patch" {
 		marker = markerPatch
-		follow = "This is a patch, so it is set to auto-merge when CI passes."
+	}
+	follow := "It is set to auto-merge when CI passes."
+	if foundBy != "" {
+		follow += "\n\n" + foundBy
 	}
 	// The lines up to the first blank line are read by the Slack
 	// notification workflow, which only trusts them on the bot's pull requests.
@@ -581,6 +593,74 @@ func heldModule(name string) bool {
 	// .github/dependabot.yaml freezes github.com/hashicorp/* until the
 	// signing credentials in HCSEC-2026-64 are rotated.
 	return name == "github.com/hashicorp" || strings.HasPrefix(name, "github.com/hashicorp/")
+}
+
+// outOfPolicy says why an installed version has no fix the bot may open: the
+// reason a person has to make the bump. Every directory counts on its own,
+// because a fix opened for one does not move another to a different release
+// line. It is empty when each installed version is fixed or has an allowed
+// fix.
+func outOfPolicy(installed map[string]version, fixes []version, toolchain bool) string {
+	reason, _ := blockedDirectories(installed, fixes, toolchain)
+	return reason
+}
+
+// blockedDirectories is outOfPolicy with the directories the reason covers.
+func blockedDirectories(installed map[string]version, fixes []version, toolchain bool) (string, []string) {
+	directories := make([]string, 0, len(installed))
+	for directory := range installed {
+		directories = append(directories, directory)
+	}
+	sort.Strings(directories)
+	if len(installed) > 0 && len(fixes) == 0 {
+		return reasonNoFix, directories
+	}
+	reasons := map[string][]string{}
+	for _, directory := range directories {
+		current := installed[directory]
+		if fixedBy(fixes, current) {
+			continue
+		}
+		if _, _, ok := chooseTarget(current, fixes, toolchain); ok {
+			continue
+		}
+		newer := false
+		sameMajor := false
+		for _, fix := range fixes {
+			if current.less(fix) {
+				newer = true
+				sameMajor = sameMajor || fix.major == current.major
+			}
+		}
+		switch {
+		case !newer:
+		case toolchain:
+			reasons[reasonGoMinor] = append(reasons[reasonGoMinor], directory)
+		case !sameMajor:
+			reasons[reasonMajor] = append(reasons[reasonMajor], directory)
+		default:
+			reasons[reasonLargeJump] = append(reasons[reasonLargeJump], directory)
+		}
+	}
+	for _, reason := range []string{reasonMajor, reasonGoMinor, reasonLargeJump} {
+		if len(reasons[reason]) > 0 {
+			return reason, reasons[reason]
+		}
+	}
+	return "", nil
+}
+
+// inDirectories names where a reason applies, for when fixes were opened for
+// the other directories.
+func inDirectories(reason string, directories []string) string {
+	shown := make([]string, len(directories))
+	for i, directory := range directories {
+		shown[i] = "/" + directory
+		if directory == "." {
+			shown[i] = "/"
+		}
+	}
+	return reason + " (in " + strings.Join(shown, ", ") + ")"
 }
 
 func candidates(ecosystem, name string, versions map[string]version, fixes []version, vulnID string, toolchain bool) []raw {

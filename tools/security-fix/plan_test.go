@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func mustVersion(t *testing.T, text string) version {
@@ -166,6 +167,21 @@ func TestGovulncheckPicksCalledModule(t *testing.T) {
 	if len(raws) != 0 || !strings.Contains(note, "accepted exception") {
 		t.Fatalf("%v %s", raws, note)
 	}
+
+	// x/net can be fixed, Go cannot: the fix is opened and Go is reported.
+	both := "Your code calls vulnerable functions in 2 packages (net/http, golang.org/x/net/http2)."
+	versions["stdlib"]["."] = mustVersion(t, "1.25.9")
+	raws, note = rawsFromGovulncheck(both, "go.mod", "GO-2026-7051", advisory, versions, nil)
+	if len(raws) != 1 || raws[0].name != "golang.org/x/net" || note != attentionPrefix+"GO-2026-7051: stdlib: "+reasonGoMinor {
+		t.Fatalf("%v %s", raws, note)
+	}
+
+	// A pseudo-version is not in versions; it is not "already fixed".
+	delete(versions["golang.org/x/net"], ".")
+	raws, note = rawsFromGovulncheck(message, "go.mod", "GO-2026-7051", advisory, versions, nil)
+	if len(raws) != 0 || note != attentionPrefix+"GO-2026-7051: golang.org/x/net: "+reasonNoRelease {
+		t.Fatalf("%v %s", raws, note)
+	}
 }
 
 func TestGoFileEdits(t *testing.T) {
@@ -208,6 +224,16 @@ func TestTrivyGoFinding(t *testing.T) {
 	raws, _ = rawsFromTrivy(message, "hack/tool/go.mod", "CVE-2026-116591", readGoMods(root), root, nil)
 	if len(raws) != 1 || raws[0].directory != "hack/tool" {
 		t.Fatalf("only the alert's go.mod: %v", raws)
+	}
+
+	pseudo := "v1.20.2-0.20260101000000-abcdef123456"
+	if err := os.WriteFile(filepath.Join(hack, "go.mod"), []byte("module tool\n\ngo 1.26.12\n\nrequire github.com/klauspost/compress "+pseudo+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	message = "Package: github.com/klauspost/compress\nInstalled Version: " + pseudo + "\nFixed Version: 1.20.2\n"
+	raws, note = rawsFromTrivy(message, "hack/tool/go.mod", "CVE-2026-116591", readGoMods(root), root, nil)
+	if len(raws) != 0 || note != attentionPrefix+"github.com/klauspost/compress "+pseudo+": "+reasonNoRelease {
+		t.Fatalf("pseudo-version: %v %s", raws, note)
 	}
 }
 
@@ -689,5 +715,126 @@ func TestOrphanBranchIsRemoved(t *testing.T) {
 	}
 	if err := deleteRemoteBranchIfPresent(origin, "security-fix/example-1.2.3"); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestOutOfPolicy(t *testing.T) {
+	v := func(s string) version { return mustVersion(t, s) }
+	cases := []struct {
+		name      string
+		installed map[string]version
+		fixes     []version
+		toolchain bool
+		want      string
+	}{
+		{"allowed patch", map[string]version{".": v("1.2.3")}, []version{v("1.2.4")}, false, ""},
+		{"allowed minor", map[string]version{".": v("1.2.3")}, []version{v("1.5.0")}, false, ""},
+		{"already fixed", map[string]version{".": v("1.2.4")}, []version{v("1.2.4")}, false, ""},
+		{"major", map[string]version{".": v("5.28.4")}, []version{v("7.5.0")}, false, reasonMajor},
+		{"large 0.x jump", map[string]version{".": v("0.10.0")}, []version{v("0.40.0")}, false, reasonLargeJump},
+		{"next Go minor", map[string]version{".": v("1.25.9")}, []version{v("1.26.2")}, true, reasonGoMinor},
+		{"one directory can be fixed, the other cannot", map[string]version{".": v("5.0.0"), "web": v("7.4.0")}, []version{v("7.5.0")}, false, reasonMajor},
+		{"Go a minor behind in one module", map[string]version{".": v("1.26.11"), "hack": v("1.25.9")}, []version{v("1.26.12")}, true, reasonGoMinor},
+		{"Go already fixed on its line", map[string]version{".": v("1.26.12")}, []version{v("1.26.12"), v("1.27.5")}, true, ""},
+		{"no fixed release", map[string]version{".": v("1.2.3")}, nil, false, reasonNoFix},
+		{"not installed here", map[string]version{}, nil, false, ""},
+		{"major wins over a large jump", map[string]version{".": v("0.1.0"), "web": v("1.0.0")}, []version{v("0.40.0"), v("2.0.0")}, false, reasonMajor},
+	}
+	for _, c := range cases {
+		if got := outOfPolicy(c.installed, c.fixes, c.toolchain); got != c.want {
+			t.Errorf("%s: got %q, want %q", c.name, got, c.want)
+		}
+	}
+}
+
+func TestAttentionFinding(t *testing.T) {
+	now := time.Date(2026, 12, 16, 1, 30, 0, 0, time.UTC)
+	alert := codeAlert{HTMLURL: "https://github.com/o/r/security/code-scanning/7", CreatedAt: "2026-12-16T01:05:00Z"}
+	alert.Tool.Name = "Trivy"
+	alert.Rule.ID = "CVE-2026-1"
+	alert.MostRecentInstance.Location.Path = "web/pnpm-lock.yaml"
+	alert.MostRecentInstance.Message.Text = "Package: undici\nInstalled Version: 5.28.4\nFixed Version: 7.5.0\n"
+
+	if _, ok := attentionFinding(alert, "skip CVE-2026-1: accepted exception", now, 24*time.Hour); ok {
+		t.Fatal("a skip note is not reported")
+	}
+	item, ok := attentionFinding(alert, attentionPrefix+"CVE-2026-1: the bot only updates go.mod and yarn 1 lockfiles, not web/pnpm-lock.yaml", now, 24*time.Hour)
+	if empty, _ := attentionFinding(codeAlert{}, attentionPrefix+"govulncheck: unexpected advisory id", now, 24*time.Hour); empty.IDs == nil {
+		t.Fatal("ids must be a list, not null, in the report")
+	}
+	if !ok || item.Ecosystem != "npm" || item.Package != "undici" || item.Installed != "5.28.4" || item.Fixed != "7.5.0" ||
+		item.Reason != "the bot only updates go.mod and yarn 1 lockfiles, not web/pnpm-lock.yaml" || !item.New || item.URL != alert.HTMLURL {
+		t.Fatalf("%+v", item)
+	}
+	alert.CreatedAt = "2026-12-14T01:00:00Z"
+	if item, _ := attentionFinding(alert, attentionPrefix+"x: y", now, 24*time.Hour); item.New {
+		t.Fatal("an alert from two days ago is not new")
+	}
+
+	var found report
+	found.add(finding{Ecosystem: "npm", Package: "undici", Installed: "5.28.4", Reason: "r", IDs: []string{"CVE-1"}})
+	found.add(finding{Ecosystem: "npm", Package: "undici", Installed: "5.28.4", Reason: "r", IDs: []string{"GHSA-1"}, New: true})
+	found.add(finding{Ecosystem: "npm", Package: "undici", Installed: "5.28.4", Reason: "r", IDs: []string{"CVE-1"}})
+	if len(found.Attention) != 1 || strings.Join(found.Attention[0].IDs, ",") != "CVE-1,GHSA-1" || !found.Attention[0].New {
+		t.Fatalf("%+v", found.Attention)
+	}
+	found.add(finding{Ecosystem: "npm", Package: "undici", Installed: "5.28.4", Fixed: "8.0.0", Reason: "r", IDs: []string{"CVE-2"}})
+	if len(found.Attention) != 2 {
+		t.Fatalf("a different fixed version is its own item: %+v", found.Attention)
+	}
+}
+
+func TestPolicyNotes(t *testing.T) {
+	v := func(s string) version { return mustVersion(t, s) }
+	note := policyNote("undici", "5.28.4", map[string]version{".": v("5.28.4")}, []version{v("7.5.0")}, false, false)
+	if note != attentionPrefix+"undici 5.28.4: "+reasonMajor {
+		t.Fatal(note)
+	}
+	if note := policyNote("undici", "7.5.0", map[string]version{".": v("7.5.0")}, []version{v("7.5.0")}, false, false); !strings.HasPrefix(note, "skip ") {
+		t.Fatal(note)
+	}
+	if note := policyNote("undici", "7.4.0", map[string]version{".": v("7.4.0")}, []version{v("7.5.0")}, false, true); note != "" {
+		t.Fatal(note)
+	}
+
+	// Go 1.26.11 gets the patch; the module on 1.25.9 still needs a person.
+	root := t.TempDir()
+	hack := filepath.Join(root, "hack")
+	if err := os.MkdirAll(hack, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for dir, goVersion := range map[string]string{root: "1.26.11", hack: "1.25.9"} {
+		if err := os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module m\n\ngo "+goVersion+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	message := "Package: stdlib\nInstalled Version: v1.26.11\nFixed Version: 1.26.12\n"
+	raws, note := rawsFromTrivy(message, "go.mod", "CVE-1", readGoMods(root), root, nil)
+	if len(raws) != 1 || raws[0].directory != "." || note != attentionPrefix+"stdlib v1.26.11: "+reasonGoMinor+" (in /hack)" {
+		t.Fatalf("%v %s", raws, note)
+	}
+
+	// "go 1.26" is not a version the bot compares, whatever Trivy reports.
+	if err := os.WriteFile(filepath.Join(hack, "go.mod"), []byte("module m\n\ngo 1.26\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	raws, note = rawsFromTrivy(message, "hack/go.mod", "CVE-1", readGoMods(root), root, nil)
+	if len(raws) != 0 || note != attentionPrefix+"stdlib v1.26.11: "+reasonNoRelease {
+		t.Fatalf("go 1.26: %v %s", raws, note)
+	}
+}
+
+func TestBodyAutoMergesAndLinksTheScan(t *testing.T) {
+	saved := foundBy
+	defer func() { foundBy = saved }()
+	foundBy = "Found by [this security scan run](https://github.com/o/r/actions/runs/1)."
+	for _, action := range []string{"patch", "minor"} {
+		body := bump{ecosystem: "go", name: "golang.org/x/net", current: mustVersion(t, "0.57.0"), target: mustVersion(t, "0.64.0"), action: action, vulnIDs: []string{"GO-1"}}.body()
+		if !strings.Contains(body, "auto-merge when CI passes") || !strings.Contains(body, foundBy) {
+			t.Fatalf("%s: %s", action, body)
+		}
+		if header, _, _ := strings.Cut(body, "\n\n"); strings.Contains(header, "actions/runs") {
+			t.Fatal("the scan link is not a header line")
+		}
 	}
 }

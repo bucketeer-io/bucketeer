@@ -15,6 +15,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // baseBranch is the branch that is scanned and that pull requests target.
@@ -22,10 +23,18 @@ var baseBranch = "main"
 
 var baseBranchName = regexp.MustCompile(`^[A-Za-z0-9._/-]+$`)
 
+// foundBy is the line in each pull request that links the scan run that
+// found the issue and the Security tab.
+var foundBy string
+
+var runURL = regexp.MustCompile(`^https://github\.com/[A-Za-z0-9._-]+/[A-Za-z0-9._-]+/actions/runs/\d+$`)
+
 func main() {
 	apply := flag.Bool("apply", false, "open the pull requests")
 	max := flag.Int("max-prs", maxPRs, "maximum pull requests opened in one run")
 	rootFlag := flag.String("root", "", "repository to fix (default: the repository of the current directory)")
+	reportPath := flag.String("report", "", "write the findings that need a person, as JSON, to this file")
+	newWithin := flag.Duration("new-within", 24*time.Hour, "a finding first seen within this long is reported as new")
 	flag.Parse()
 
 	root, err := gitText(*rootFlag, "rev-parse", "--show-toplevel")
@@ -44,6 +53,10 @@ func main() {
 	repo := os.Getenv("GITHUB_REPOSITORY")
 	if repo == "" {
 		repo = "bucketeer-io/bucketeer"
+	}
+	foundBy = "All open findings are in the [Security tab](https://github.com/" + repo + "/security/code-scanning)."
+	if scan := os.Getenv("SCAN_RUN_URL"); runURL.MatchString(scan) {
+		foundBy = "Found by [this security scan run](" + scan + "). " + foundBy
 	}
 	prToken := os.Getenv("GH_TOKEN")
 	alertToken := os.Getenv("ALERT_TOKEN")
@@ -83,10 +96,16 @@ func main() {
 		}
 	}
 
-	bumps, notes, err := collect(root, repo, alertToken, prs)
+	bumps, notes, found, err := collect(root, repo, alertToken, prs, time.Now(), *newWithin)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
+	}
+	if *reportPath != "" {
+		if err := writeReport(*reportPath, found); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
 	}
 	for _, note := range notes {
 		fmt.Println(note)
@@ -151,7 +170,7 @@ func main() {
 	}
 }
 
-func collect(root, repo, alertToken string, prs []pullRequest) ([]bump, []string, error) {
+func collect(root, repo, alertToken string, prs []pullRequest, now time.Time, newWithin time.Duration) ([]bump, []string, report, error) {
 	ignored := map[string]bool{}
 	if text, err := os.ReadFile(filepath.Join(root, ".trivyignore")); err == nil {
 		for _, id := range ignoreID.FindAllString(string(text), -1) {
@@ -162,9 +181,10 @@ func collect(root, repo, alertToken string, prs []pullRequest) ([]bump, []string
 	advisories := map[string]osvAdvisory{}
 	var raws []raw
 	var notes []string
+	var found report
 	alerts, err := loadAlerts(repo, alertToken)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, found, err
 	}
 	for _, alert := range alerts {
 		tool := strings.ToLower(alert.Tool.Name)
@@ -177,11 +197,11 @@ func collect(root, repo, alertToken string, prs []pullRequest) ([]bump, []string
 		if tool == "trivy" && alert.Rule.Severity != "error" {
 			continue
 		}
-		var found []raw
+		var fixes []raw
 		var note string
 		switch tool {
 		case "trivy":
-			found, note = rawsFromTrivy(message, path, vulnID, versions, root, ignored)
+			fixes, note = rawsFromTrivy(message, path, vulnID, versions, root, ignored)
 		case "govulncheck":
 			if !govulncheckReachable(message) {
 				if vulnID == "" {
@@ -195,33 +215,143 @@ func collect(root, repo, alertToken string, prs []pullRequest) ([]bump, []string
 				if label == "" {
 					label = "govulncheck"
 				}
-				notes = append(notes, "skip "+label+": unexpected advisory id")
-				continue
+				note = attentionPrefix + label + ": unexpected advisory id"
+				break
 			}
 			advisory, ok := advisories[vulnID]
 			if !ok {
 				advisory, err = loadOSV(vulnID)
 				if err != nil {
-					return nil, nil, err
+					return nil, nil, found, err
 				}
 				advisories[vulnID] = advisory
 			}
-			found, note = rawsFromGovulncheck(message, path, vulnID, advisory, versions, ignored)
+			fixes, note = rawsFromGovulncheck(message, path, vulnID, advisory, versions, ignored)
 		default:
 			continue
 		}
-		raws = append(raws, found...)
+		raws = append(raws, fixes...)
+		item, attention := attentionFinding(alert, note, now, newWithin)
+		if len(fixes) > 0 || attention {
+			found.OpenFindings++
+		}
+		if attention {
+			found.add(item)
+			continue
+		}
 		if note != "" {
 			notes = append(notes, note)
 		}
 	}
 	bumps, skipped := groupBumps(consolidate(raws), prs)
 	bumps, waiting := releaseImageTags(root, bumps, prs)
-	return bumps, append(append(notes, skipped...), waiting...), nil
+	return bumps, append(append(notes, skipped...), waiting...), found, nil
+}
+
+// report is what the Slack messages are built from: how many findings are
+// open, and which of them the bot cannot fix.
+type report struct {
+	OpenFindings int       `json:"open_findings"`
+	Attention    []finding `json:"attention"`
+}
+
+// finding is one or more alerts for the same package and reason that need a
+// person. New means one of them first appeared within the -new-within window.
+type finding struct {
+	Ecosystem string   `json:"ecosystem"`
+	Package   string   `json:"package"`
+	Installed string   `json:"installed"`
+	Fixed     string   `json:"fixed"`
+	Reason    string   `json:"reason"`
+	IDs       []string `json:"ids"`
+	URL       string   `json:"url"`
+	New       bool     `json:"new"`
+}
+
+func (r *report) add(item finding) {
+	for i := range r.Attention {
+		existing := &r.Attention[i]
+		if existing.Ecosystem == item.Ecosystem && existing.Package == item.Package &&
+			existing.Installed == item.Installed && existing.Fixed == item.Fixed && existing.Reason == item.Reason {
+			for _, id := range item.IDs {
+				if !containsString(existing.IDs, id) {
+					existing.IDs = append(existing.IDs, id)
+				}
+			}
+			existing.New = existing.New || item.New
+			return
+		}
+	}
+	r.Attention = append(r.Attention, item)
+}
+
+func containsString(list []string, want string) bool {
+	for _, item := range list {
+		if item == want {
+			return true
+		}
+	}
+	return false
+}
+
+// attentionFinding turns a "needs a person" note into a finding for Slack.
+func attentionFinding(alert codeAlert, note string, now time.Time, newWithin time.Duration) (finding, bool) {
+	if !strings.HasPrefix(note, attentionPrefix) {
+		return finding{}, false
+	}
+	reason := strings.TrimPrefix(note, attentionPrefix)
+	if _, after, ok := strings.Cut(reason, ": "); ok {
+		reason = after
+	}
+	item := finding{
+		Ecosystem: alertEcosystem(alert.MostRecentInstance.Location.Path),
+		Reason:    reason,
+		IDs:       []string{},
+		URL:       alert.HTMLURL,
+	}
+	if alert.Rule.ID != "" {
+		item.IDs = []string{alert.Rule.ID}
+	}
+	if strings.EqualFold(alert.Tool.Name, "trivy") {
+		if pkg, installed, fixed, ok := parseTrivy(alert.MostRecentInstance.Message.Text); ok {
+			item.Package, item.Installed, item.Fixed = pkg, installed, fixed
+			if pkg == "stdlib" || pkg == "std" {
+				item.Ecosystem, item.Package = "Go", "go"
+			}
+		}
+	}
+	if created, err := time.Parse(time.RFC3339, alert.CreatedAt); err == nil {
+		item.New = now.Sub(created) <= newWithin
+	}
+	return item, true
+}
+
+func alertEcosystem(path string) string {
+	switch filepath.Base(path) {
+	case "go.mod", "go.sum":
+		return "Go module"
+	case "yarn.lock", "package-lock.json", "pnpm-lock.yaml", "package.json":
+		return "npm"
+	default:
+		return "other"
+	}
+}
+
+func writeReport(path string, found report) error {
+	if found.Attention == nil {
+		found.Attention = []finding{}
+	}
+	data, err := json.Marshal(found)
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(path, data, 0o600)
 }
 
 type codeAlert struct {
-	Rule struct {
+	HTMLURL   string `json:"html_url"`
+	CreatedAt string `json:"created_at"`
+	Rule      struct {
 		ID       string `json:"id"`
 		Severity string `json:"severity"`
 	} `json:"rule"`
