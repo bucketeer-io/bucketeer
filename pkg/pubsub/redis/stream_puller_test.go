@@ -18,6 +18,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -530,6 +532,87 @@ func TestStreamPullerNoGroupWithoutRecreation(t *testing.T) {
 			err := p.Pull(ctx, func(context.Context, *puller.Message) {})
 			assert.ErrorIs(t, err, context.Canceled)
 		})
+	}
+}
+
+// racingClient is a real Redis client where another consumer recreates the
+// group between the puller's lookup and its create, once the race is armed.
+type racingClient struct {
+	v3.Client
+	group string
+	armed atomic.Bool
+	mu    sync.Mutex
+	reads []time.Time
+}
+
+func (c *racingClient) Exists(key string) (int64, error) {
+	if c.armed.CompareAndSwap(true, false) {
+		// Report the stream as missing, then let the other consumer win.
+		if err := c.Client.XGroupCreateMkStream(key, c.group, "0"); err != nil {
+			return 0, err
+		}
+		return 0, nil
+	}
+	return c.Client.Exists(key)
+}
+
+func (c *racingClient) XReadGroup(
+	ctx context.Context,
+	group, consumer string,
+	streams []string,
+	count int64,
+	block time.Duration,
+) ([]goredis.XStream, error) {
+	c.mu.Lock()
+	c.reads = append(c.reads, time.Now())
+	c.mu.Unlock()
+	return c.Client.XReadGroup(ctx, group, consumer, streams, count, block)
+}
+
+func (c *racingClient) readCount() int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return len(c.reads)
+}
+
+// If another consumer recreates the group first, the puller created nothing,
+// so it backs off before reading again. Runs through the real Redis wrapper,
+// which must report BUSYGROUP for this to hold.
+func TestStreamPullerBacksOffWhenAnotherConsumerRecreatesGroup(t *testing.T) {
+	t.Parallel()
+	_, base := newTestRedis(t)
+	client := &racingClient{Client: base, group: pullerTestGroup}
+	key := testStreamKey(pullerTestTopic, 0)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	_, errCh := startPuller(ctx, t, client, pullerTestGroup)
+	// Let a read start so destroying the group fails the next one with NOGROUP.
+	require.Eventually(t, func() bool { return client.readCount() > 0 }, pullerTestTimeout, 5*time.Millisecond)
+
+	client.armed.Store(true)
+	require.NoError(t, base.XGroupDestroy(ctx, key, pullerTestGroup))
+	require.Eventually(t, func() bool { return !client.armed.Load() }, pullerTestTimeout, 5*time.Millisecond,
+		"the puller did not look the group up again")
+	lookup := time.Now()
+	readsAtLookup := client.readCount()
+
+	// With nothing created the next read waits for the backoff.
+	time.Sleep(defaultBackoff / 2)
+	assert.Equal(t, readsAtLookup, client.readCount(), "puller read again without backing off")
+	require.Eventually(t, func() bool { return client.readCount() > readsAtLookup },
+		pullerTestTimeout, 10*time.Millisecond, "puller never read again")
+	client.mu.Lock()
+	next := client.reads[readsAtLookup]
+	client.mu.Unlock()
+	assert.GreaterOrEqual(t, next.Sub(lookup), defaultBackoff-100*time.Millisecond)
+
+	cancel()
+	select {
+	case err := <-errCh:
+		assert.ErrorIs(t, err, context.Canceled)
+	case <-time.After(pullerTestTimeout):
+		t.Fatal("Pull did not return after cancel")
 	}
 }
 

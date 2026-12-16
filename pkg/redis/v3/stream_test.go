@@ -20,6 +20,7 @@ import (
 	"testing"
 
 	"github.com/alicebob/miniredis/v2"
+	goredis "github.com/redis/go-redis/v9"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/zap"
@@ -74,6 +75,43 @@ func TestXAddMaxLen(t *testing.T) {
 			assert.LessOrEqual(t, len(entries), p.expectedLen)
 			assert.NotEmpty(t, entries)
 			assert.Equal(t, lastID, entries[len(entries)-1].ID, "newest entry must be kept")
+		})
+	}
+}
+
+func TestXGroupCreateMkStream(t *testing.T) {
+	t.Parallel()
+	const (
+		stream = "s{stream}"
+		group  = "g"
+	)
+	patterns := []struct {
+		desc string
+		// existing creates the group before the call under test.
+		existing      bool
+		wantBusyGroup bool
+	}{
+		{desc: "creates a missing group", existing: false, wantBusyGroup: false},
+		{desc: "returns BUSYGROUP for an existing group", existing: true, wantBusyGroup: true},
+	}
+	for _, p := range patterns {
+		t.Run(p.desc, func(t *testing.T) {
+			t.Parallel()
+			_, client := newMiniRedisClient(t)
+			if p.existing {
+				require.NoError(t, client.XGroupCreateMkStream(stream, group, "$"))
+			}
+			err := client.XGroupCreateMkStream(stream, group, "$")
+			if p.wantBusyGroup {
+				require.Error(t, err)
+				assert.True(t, goredis.HasErrorPrefix(err, "BUSYGROUP"), "got %v", err)
+			} else {
+				require.NoError(t, err)
+			}
+			groups, err := client.XInfoGroups(context.Background(), stream)
+			require.NoError(t, err)
+			require.Len(t, groups, 1)
+			assert.Equal(t, group, groups[0].Name)
 		})
 	}
 }
