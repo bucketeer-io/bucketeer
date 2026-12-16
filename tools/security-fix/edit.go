@@ -388,10 +388,7 @@ func rawsFromTrivy(message, path, vulnID string, versions map[string]map[string]
 			}
 		}
 		found := candidates(ecosystem, name, installed, fixes, vulnID, toolchain)
-		if len(found) == 0 {
-			return nil, policyNote(name, installedText, installed, fixes, toolchain)
-		}
-		return found, ""
+		return found, policyNote(name, installedText, installed, fixes, toolchain, len(found) > 0)
 	}
 	if strings.HasSuffix(path, "yarn.lock") {
 		if !npmName.MatchString(pkg) {
@@ -430,10 +427,7 @@ func rawsFromTrivy(message, path, vulnID string, versions map[string]map[string]
 			return nil, "skip " + vulnID + ": " + pkg + " is a dev dependency"
 		}
 		found := candidates("yarn", pkg, map[string]version{directory: installed}, fixes, vulnID, false)
-		if len(found) == 0 {
-			return nil, policyNote(pkg, installedText, map[string]version{directory: installed}, fixes, false)
-		}
-		return found, ""
+		return found, policyNote(pkg, installedText, map[string]version{directory: installed}, fixes, false, len(found) > 0)
 	}
 	return nil, attentionPrefix + vulnID + ": the bot only updates go.mod and yarn 1 lockfiles, not " + path
 }
@@ -533,12 +527,13 @@ func rawsFromGovulncheck(message, path, vulnID string, advisory osvAdvisory, ver
 			continue
 		}
 		found := candidates(ecosystem, module, installed, fixes, vulnID, module == "stdlib")
-		if len(found) == 0 {
-			if reason := outOfPolicy(installed, fixes, module == "stdlib"); reason != "" {
-				reasons = append(reasons, module+": "+reason)
-			} else {
-				notes = append(notes, "skip "+module+" for "+vulnID+": already fixed")
+		if reason, directories := blockedDirectories(installed, fixes, module == "stdlib"); reason != "" {
+			if len(found) > 0 {
+				reason = inDirectories(reason, directories)
 			}
+			reasons = append(reasons, module+": "+reason)
+		} else if len(found) == 0 {
+			notes = append(notes, "skip "+module+" for "+vulnID+": already fixed")
 		}
 		raws = append(raws, found...)
 	}
@@ -550,11 +545,18 @@ func rawsFromGovulncheck(message, path, vulnID string, advisory osvAdvisory, ver
 	return raws, strings.Join(append(notes, reasons...), "; ")
 }
 
-// policyNote explains a finding with no fix the bot may open: either the
-// installed version is already fixed, or a person has to make the bump.
-func policyNote(name, installedText string, installed map[string]version, fixes []version, toolchain bool) string {
-	if reason := outOfPolicy(installed, fixes, toolchain); reason != "" {
+// policyNote reports an installed version a person has to bump, even next to
+// fixes the bot opens. Without one, it explains a finding with no fix: the
+// installed version is already fixed.
+func policyNote(name, installedText string, installed map[string]version, fixes []version, toolchain, opened bool) string {
+	if reason, directories := blockedDirectories(installed, fixes, toolchain); reason != "" {
+		if opened {
+			reason = inDirectories(reason, directories)
+		}
 		return attentionPrefix + name + " " + installedText + ": " + reason
+	}
+	if opened {
+		return ""
 	}
 	return "skip " + name + " " + installedText + ": already at the fixed version"
 }

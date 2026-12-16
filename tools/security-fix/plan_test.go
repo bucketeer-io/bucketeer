@@ -733,7 +733,8 @@ func TestOutOfPolicy(t *testing.T) {
 		{"major", map[string]version{".": v("5.28.4")}, []version{v("7.5.0")}, false, reasonMajor},
 		{"large 0.x jump", map[string]version{".": v("0.10.0")}, []version{v("0.40.0")}, false, reasonLargeJump},
 		{"next Go minor", map[string]version{".": v("1.25.9")}, []version{v("1.26.2")}, true, reasonGoMinor},
-		{"one directory can be fixed", map[string]version{".": v("5.0.0"), "web": v("7.4.0")}, []version{v("7.5.0")}, false, ""},
+		{"one directory can be fixed, the other cannot", map[string]version{".": v("5.0.0"), "web": v("7.4.0")}, []version{v("7.5.0")}, false, reasonMajor},
+		{"Go a minor behind in one module", map[string]version{".": v("1.26.11"), "hack": v("1.25.9")}, []version{v("1.26.12")}, true, reasonGoMinor},
 		{"Go already fixed on its line", map[string]version{".": v("1.26.12")}, []version{v("1.26.12"), v("1.27.5")}, true, ""},
 		{"no fixed release", map[string]version{".": v("1.2.3")}, nil, false, reasonNoFix},
 		{"not installed here", map[string]version{}, nil, false, ""},
@@ -782,12 +783,32 @@ func TestAttentionFinding(t *testing.T) {
 
 func TestPolicyNotes(t *testing.T) {
 	v := func(s string) version { return mustVersion(t, s) }
-	note := policyNote("undici", "5.28.4", map[string]version{".": v("5.28.4")}, []version{v("7.5.0")}, false)
+	note := policyNote("undici", "5.28.4", map[string]version{".": v("5.28.4")}, []version{v("7.5.0")}, false, false)
 	if note != attentionPrefix+"undici 5.28.4: "+reasonMajor {
 		t.Fatal(note)
 	}
-	if note := policyNote("undici", "7.5.0", map[string]version{".": v("7.5.0")}, []version{v("7.5.0")}, false); !strings.HasPrefix(note, "skip ") {
+	if note := policyNote("undici", "7.5.0", map[string]version{".": v("7.5.0")}, []version{v("7.5.0")}, false, false); !strings.HasPrefix(note, "skip ") {
 		t.Fatal(note)
+	}
+	if note := policyNote("undici", "7.4.0", map[string]version{".": v("7.4.0")}, []version{v("7.5.0")}, false, true); note != "" {
+		t.Fatal(note)
+	}
+
+	// Go 1.26.11 gets the patch; the module on 1.25.9 still needs a person.
+	root := t.TempDir()
+	hack := filepath.Join(root, "hack")
+	if err := os.MkdirAll(hack, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for dir, goVersion := range map[string]string{root: "1.26.11", hack: "1.25.9"} {
+		if err := os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module m\n\ngo "+goVersion+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	message := "Package: stdlib\nInstalled Version: v1.26.11\nFixed Version: 1.26.12\n"
+	raws, note := rawsFromTrivy(message, "go.mod", "CVE-1", readGoMods(root), root, nil)
+	if len(raws) != 1 || raws[0].directory != "." || note != attentionPrefix+"stdlib v1.26.11: "+reasonGoMinor+" (in /hack)" {
+		t.Fatalf("%v %s", raws, note)
 	}
 }
 

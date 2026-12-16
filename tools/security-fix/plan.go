@@ -595,21 +595,34 @@ func heldModule(name string) bool {
 	return name == "github.com/hashicorp" || strings.HasPrefix(name, "github.com/hashicorp/")
 }
 
-// outOfPolicy says why no installed version has a fix the bot may open: the
-// reason a person has to make the bump. It is empty when every installed
-// version is already past the fix, which leaves a stale alert for the next
-// scan to close.
+// outOfPolicy says why an installed version has no fix the bot may open: the
+// reason a person has to make the bump. Every directory counts on its own,
+// because a fix opened for one does not move another to a different release
+// line. It is empty when each installed version is fixed or has an allowed
+// fix.
 func outOfPolicy(installed map[string]version, fixes []version, toolchain bool) string {
-	if len(installed) > 0 && len(fixes) == 0 {
-		return reasonNoFix
+	reason, _ := blockedDirectories(installed, fixes, toolchain)
+	return reason
+}
+
+// blockedDirectories is outOfPolicy with the directories the reason covers.
+func blockedDirectories(installed map[string]version, fixes []version, toolchain bool) (string, []string) {
+	directories := make([]string, 0, len(installed))
+	for directory := range installed {
+		directories = append(directories, directory)
 	}
-	reasons := map[string]bool{}
-	for _, current := range installed {
+	sort.Strings(directories)
+	if len(installed) > 0 && len(fixes) == 0 {
+		return reasonNoFix, directories
+	}
+	reasons := map[string][]string{}
+	for _, directory := range directories {
+		current := installed[directory]
 		if fixedBy(fixes, current) {
 			continue
 		}
 		if _, _, ok := chooseTarget(current, fixes, toolchain); ok {
-			return ""
+			continue
 		}
 		newer := false
 		sameMajor := false
@@ -622,19 +635,32 @@ func outOfPolicy(installed map[string]version, fixes []version, toolchain bool) 
 		switch {
 		case !newer:
 		case toolchain:
-			reasons[reasonGoMinor] = true
+			reasons[reasonGoMinor] = append(reasons[reasonGoMinor], directory)
 		case !sameMajor:
-			reasons[reasonMajor] = true
+			reasons[reasonMajor] = append(reasons[reasonMajor], directory)
 		default:
-			reasons[reasonLargeJump] = true
+			reasons[reasonLargeJump] = append(reasons[reasonLargeJump], directory)
 		}
 	}
 	for _, reason := range []string{reasonMajor, reasonGoMinor, reasonLargeJump} {
-		if reasons[reason] {
-			return reason
+		if len(reasons[reason]) > 0 {
+			return reason, reasons[reason]
 		}
 	}
-	return ""
+	return "", nil
+}
+
+// inDirectories names where a reason applies, for when fixes were opened for
+// the other directories.
+func inDirectories(reason string, directories []string) string {
+	shown := make([]string, len(directories))
+	for i, directory := range directories {
+		shown[i] = "/" + directory
+		if directory == "." {
+			shown[i] = "/"
+		}
+	}
+	return reason + " (in " + strings.Join(shown, ", ") + ")"
 }
 
 func candidates(ecosystem, name string, versions map[string]version, fixes []version, vulnID string, toolchain bool) []raw {
