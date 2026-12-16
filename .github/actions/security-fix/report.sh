@@ -26,7 +26,7 @@ mkdir -p "$OUT_DIR"
 if [ -n "${OPEN_PRS_FILE:-}" ]; then
   open_prs=$(cat "$OPEN_PRS_FILE")
 else
-  open_prs=$(gh api --paginate --slurp "repos/${REPOSITORY}/pulls?state=open&base=${BASE_BRANCH}&per_page=100" --jq 'add // []')
+  open_prs=$(gh api --paginate --slurp "repos/${REPOSITORY}/pulls?state=open&base=${BASE_BRANCH}&per_page=100" | jq 'add // []')
 fi
 stuck=$(jq --arg bot "$BOT_LOGIN" '[.[]
   | select(.user.login == $bot and ((.body // "") | startswith("Security-Fix:")))
