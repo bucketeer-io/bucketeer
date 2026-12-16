@@ -16,6 +16,12 @@ description: >-
 #     when the scan succeeded.
 # Scans started by a push post nothing.
 #
+# Run it in two jobs. The job that opens pull requests sets `report: none`
+# and a concurrency group, so two runs never push at once. A second job,
+# outside that group, sets `dry-run: "true"` and does the Slack posting:
+# GitHub keeps one waiting run per group and cancels it for a newer one,
+# which would otherwise drop that day's messages.
+#
 # A failure is reported by a separate job that runs security-notify with
 # fix-run-failed, so a checkout failure or a timeout is reported too.
 #

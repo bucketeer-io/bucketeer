@@ -29,8 +29,11 @@ on:
 permissions:
   contents: read
 
+# A newer scan cancels an older one, but never the scheduled scan: the
+# security-fix workflow skips a cancelled scan, and the scheduled one is the
+# only scan that sends the daily problems and the Monday summary.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ github.event_name == 'schedule' && 'schedule' || 'other' }}
   cancel-in-progress: true
 
 jobs:
