@@ -68,6 +68,7 @@ jobs:
     if: >-
       ${{ github.event_name == 'workflow_dispatch' ||
       (github.event_name == 'workflow_run' &&
+      github.event.workflow_run.event == 'schedule' &&
       github.event.workflow_run.head_branch == 'main' &&
       github.event.workflow_run.conclusion != 'cancelled') }}
     runs-on: ubuntu-latest
@@ -99,7 +100,7 @@ jobs:
   # The Slack messages, outside the concurrency group above: GitHub keeps one
   # waiting run per group and cancels it for a newer one, which would drop the
   # daily problems or the Monday summary. This reads the same findings
-  # without opening anything.
+  # without opening anything. Only the scheduled scan sends messages.
   report:
     if: >-
       ${{ (github.event_name == 'workflow_dispatch' && inputs.report != 'none') ||
