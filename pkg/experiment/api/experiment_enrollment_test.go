@@ -564,6 +564,7 @@ func TestCreateExperimentWithEnrollmentTarget(t *testing.T) {
 		).DoAndReturn(func(ctx context.Context, fn func(ctx context.Context) error) error {
 			return fn(ctx)
 		})
+		s.experimentStorage.(*storagemock.MockExperimentStorage).EXPECT().CreateExperimentIteration(gomock.Any(), gomock.Any(), gomock.Any()).Return(nil)
 		s.experimentStorage.(*storagemock.MockExperimentStorage).EXPECT().CreateExperiment(
 			gomock.Any(), gomock.Any(), "ns0",
 		).DoAndReturn(func(_ context.Context, e *domain.Experiment, _ string) error {

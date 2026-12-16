@@ -18,6 +18,7 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -26,10 +27,12 @@ import (
 	"github.com/bucketeer-io/bucketeer/v2/pkg/experiment/domain"
 	v2es "github.com/bucketeer-io/bucketeer/v2/pkg/experiment/storage/v2"
 	storagemock "github.com/bucketeer-io/bucketeer/v2/pkg/experiment/storage/v2/mock"
+	featuredomain "github.com/bucketeer-io/bucketeer/v2/pkg/feature/domain"
 	featurestoragemock "github.com/bucketeer-io/bucketeer/v2/pkg/feature/storage/v2/mock"
 	publishermock "github.com/bucketeer-io/bucketeer/v2/pkg/pubsub/publisher/mock"
 	dbmock "github.com/bucketeer-io/bucketeer/v2/pkg/storage/v2/database/mock"
 	experimentproto "github.com/bucketeer-io/bucketeer/v2/proto/experiment"
+	featureproto "github.com/bucketeer-io/bucketeer/v2/proto/feature"
 )
 
 func iterationTestService(t *testing.T) (
@@ -48,6 +51,18 @@ func iterationTestService(t *testing.T) (
 		s.experimentStorage.(*storagemock.MockExperimentStorage),
 		s.featureStorage.(*featurestoragemock.MockFeatureStorage),
 		s.publisher.(*publishermock.MockPublisher)
+}
+
+func runningExperiment(stopAt int64) *domain.Experiment {
+	return &domain.Experiment{Experiment: &experimentproto.Experiment{
+		Id:             "exp-1",
+		Name:           "exp",
+		FeatureId:      "fid",
+		FeatureVersion: 1,
+		Status:         experimentproto.Experiment_RUNNING,
+		StartAt:        time.Now().Unix() - 3600,
+		StopAt:         stopAt,
+	}}
 }
 
 func iteration(sequence int32, status experimentproto.Experiment_Status) *experimentproto.ExperimentIteration {
@@ -114,4 +129,148 @@ func TestListExperimentIterations(t *testing.T) {
 			assert.Len(t, resp.Iterations, p.wantLen)
 		})
 	}
+}
+
+func TestStartExperimentIteration(t *testing.T) {
+	t.Parallel()
+	expStopAt := time.Now().Unix() + 7200
+	patterns := []struct {
+		desc       string
+		experiment *domain.Experiment
+		iterations []*experimentproto.ExperimentIteration
+		stopAt     int64
+		resetSeed  bool
+		wantErr    error
+	}{
+		{
+			desc:       "last iteration still running",
+			experiment: runningExperiment(expStopAt),
+			iterations: []*experimentproto.ExperimentIteration{iteration(1, experimentproto.Experiment_RUNNING)},
+			wantErr:    statusIterationNotPaused.Err(),
+		},
+		{
+			desc:       "no iteration",
+			experiment: runningExperiment(expStopAt),
+			wantErr:    statusIterationNotPaused.Err(),
+		},
+		{
+			desc: "experiment not running",
+			experiment: func() *domain.Experiment {
+				e := runningExperiment(expStopAt)
+				e.Status = experimentproto.Experiment_STOPPED
+				return e
+			}(),
+			iterations: []*experimentproto.ExperimentIteration{iteration(1, experimentproto.Experiment_STOPPED)},
+			wantErr:    statusIterationNotPaused.Err(),
+		},
+		{
+			desc:       "stop after the experiment",
+			experiment: runningExperiment(expStopAt),
+			iterations: []*experimentproto.ExperimentIteration{iteration(1, experimentproto.Experiment_FORCE_STOPPED)},
+			stopAt:     expStopAt + 1,
+			wantErr:    statusIterationStopAtInvalid.Err(),
+		},
+		{
+			desc:       "stop in the past",
+			experiment: runningExperiment(expStopAt),
+			iterations: []*experimentproto.ExperimentIteration{iteration(1, experimentproto.Experiment_FORCE_STOPPED)},
+			stopAt:     time.Now().Unix() - 1,
+			wantErr:    statusIterationStopAtInvalid.Err(),
+		},
+		{
+			desc:       "success keeping the sampling seed",
+			experiment: runningExperiment(expStopAt),
+			iterations: []*experimentproto.ExperimentIteration{iteration(1, experimentproto.Experiment_FORCE_STOPPED)},
+		},
+		{
+			desc:       "success resetting the sampling seed",
+			experiment: runningExperiment(expStopAt),
+			iterations: []*experimentproto.ExperimentIteration{iteration(1, experimentproto.Experiment_FORCE_STOPPED)},
+			resetSeed:  true,
+		},
+	}
+	for _, p := range patterns {
+		t.Run(p.desc, func(t *testing.T) {
+			t.Parallel()
+			s, es, fs, pub := iterationTestService(t)
+			feature := &featuredomain.Feature{Feature: &featureproto.Feature{
+				Id:           "fid",
+				Version:      3,
+				SamplingSeed: "seed",
+				Variations:   []*featureproto.Variation{{Id: "v1"}, {Id: "v2"}},
+			}}
+			es.EXPECT().GetExperiment(gomock.Any(), "exp-1", "ns0").Return(p.experiment, nil)
+			fs.EXPECT().GetFeatureForUpdate(gomock.Any(), "fid", "ns0").Return(feature, nil)
+			es.EXPECT().GetExperimentForUpdate(gomock.Any(), "exp-1", "ns0").Return(p.experiment, nil)
+			es.EXPECT().ListExperimentIterations(gomock.Any(), "exp-1", "ns0").Return(p.iterations, nil)
+			var created *experimentproto.ExperimentIteration
+			var updated *domain.Experiment
+			if p.wantErr == nil {
+				es.EXPECT().CreateExperimentIteration(gomock.Any(), gomock.Any(), "ns0").DoAndReturn(
+					func(_ context.Context, it *experimentproto.ExperimentIteration, _ string) error {
+						created = it
+						return nil
+					})
+				es.EXPECT().UpdateExperiment(gomock.Any(), gomock.Any(), "ns0").DoAndReturn(
+					func(_ context.Context, e *domain.Experiment, _ string) error {
+						updated = e
+						return nil
+					})
+				published := 1
+				if p.resetSeed {
+					fs.EXPECT().UpdateFeature(gomock.Any(), gomock.Any(), "ns0").Return(nil)
+					published = 2
+				}
+				pub.EXPECT().Publish(gomock.Any(), gomock.Any()).Return(nil).Times(published)
+			}
+			resp, err := s.StartExperimentIteration(createContextWithToken(), &experimentproto.StartExperimentIterationRequest{
+				Id:                "exp-1",
+				EnvironmentId:     "ns0",
+				StopAt:            p.stopAt,
+				ResetSamplingSeed: p.resetSeed,
+			})
+			if p.wantErr != nil {
+				assert.Equal(t, p.wantErr, err)
+				return
+			}
+			require.NoError(t, err)
+			require.NotNil(t, created)
+			assert.Equal(t, created, resp.Iteration)
+			assert.Equal(t, int32(2), created.Sequence)
+			assert.Equal(t, experimentproto.Experiment_RUNNING, created.Status)
+			assert.Equal(t, expStopAt, created.StopAt)
+			assert.Equal(t, p.resetSeed, created.ResetSamplingSeed)
+			wantVersion := int32(3)
+			if p.resetSeed {
+				wantVersion = 4
+				assert.NotEqual(t, "seed", created.FeatureSnapshot.SamplingSeed)
+			} else {
+				assert.Equal(t, "seed", created.FeatureSnapshot.SamplingSeed)
+			}
+			assert.Equal(t, wantVersion, created.FeatureVersion)
+			assert.Equal(t, wantVersion, updated.FeatureVersion)
+		})
+	}
+}
+
+func TestCreateFirstIteration(t *testing.T) {
+	t.Parallel()
+	s, es, _, _ := iterationTestService(t)
+	exp := runningExperiment(time.Now().Unix() + 3600)
+	exp.Status = experimentproto.Experiment_WAITING
+	exp.Maintainer = "a@example.com"
+	var created *experimentproto.ExperimentIteration
+	es.EXPECT().CreateExperimentIteration(gomock.Any(), gomock.Any(), "ns0").DoAndReturn(
+		func(_ context.Context, it *experimentproto.ExperimentIteration, _ string) error {
+			created = it
+			return nil
+		})
+	err := s.createFirstIteration(context.Background(), exp, &featureproto.Feature{SamplingSeed: "seed"}, "ns0")
+	require.NoError(t, err)
+	assert.Equal(t, exp.Id, created.Id)
+	assert.Equal(t, int32(1), created.Sequence)
+	assert.Equal(t, experimentproto.Experiment_WAITING, created.Status)
+	assert.Equal(t, exp.StartAt, created.StartAt)
+	assert.Equal(t, exp.StopAt, created.StopAt)
+	assert.Equal(t, "a@example.com", created.CreatedBy)
 }

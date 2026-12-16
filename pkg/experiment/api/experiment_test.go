@@ -247,6 +247,7 @@ func TestCreateExperimentMySQL(t *testing.T) {
 					return errCommit
 				})
 				expectNoOtherExperiment(s)
+				s.experimentStorage.(*storagemock.MockExperimentStorage).EXPECT().CreateExperimentIteration(gomock.Any(), gomock.Any(), gomock.Any()).Return(nil)
 				s.experimentStorage.(*storagemock.MockExperimentStorage).EXPECT().CreateExperiment(gomock.Any(), gomock.Any(), gomock.Any()).Return(nil)
 				// Publish must not be called because the commit failed
 			},
@@ -274,6 +275,7 @@ func TestCreateExperimentMySQL(t *testing.T) {
 					return fn(ctx)
 				})
 				expectNoOtherExperiment(s)
+				s.experimentStorage.(*storagemock.MockExperimentStorage).EXPECT().CreateExperimentIteration(gomock.Any(), gomock.Any(), gomock.Any()).Return(nil)
 				s.experimentStorage.(*storagemock.MockExperimentStorage).EXPECT().CreateExperiment(gomock.Any(), gomock.Any(), gomock.Any()).Return(nil)
 				s.publisher.(*publishermock.MockPublisher).EXPECT().Publish(
 					gomock.Any(), gomock.Any(),
@@ -303,6 +305,7 @@ func TestCreateExperimentMySQL(t *testing.T) {
 					return fn(ctx)
 				})
 				expectNoOtherExperiment(s)
+				s.experimentStorage.(*storagemock.MockExperimentStorage).EXPECT().CreateExperimentIteration(gomock.Any(), gomock.Any(), gomock.Any()).Return(nil)
 				s.experimentStorage.(*storagemock.MockExperimentStorage).EXPECT().CreateExperiment(gomock.Any(), gomock.Any(), gomock.Any()).Return(nil)
 				s.publisher.(*publishermock.MockPublisher).EXPECT().Publish(
 					gomock.Any(), gomock.Any(),
