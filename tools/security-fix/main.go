@@ -11,22 +11,36 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
 )
 
+// baseBranch is the branch that is scanned and that pull requests target.
+var baseBranch = "main"
+
+var baseBranchName = regexp.MustCompile(`^[A-Za-z0-9._/-]+$`)
+
 func main() {
 	apply := flag.Bool("apply", false, "open the pull requests")
 	max := flag.Int("max-prs", maxPRs, "maximum pull requests opened in one run")
+	rootFlag := flag.String("root", "", "repository to fix (default: the repository of the current directory)")
 	flag.Parse()
 
-	root, err := gitText("", "rev-parse", "--show-toplevel")
+	root, err := gitText(*rootFlag, "rev-parse", "--show-toplevel")
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
 	root = strings.TrimSpace(root)
+	if branch := os.Getenv("BASE_BRANCH"); branch != "" {
+		if !baseBranchName.MatchString(branch) {
+			fmt.Fprintf(os.Stderr, "unexpected BASE_BRANCH %q\n", branch)
+			os.Exit(1)
+		}
+		baseBranch = branch
+	}
 	repo := os.Getenv("GITHUB_REPOSITORY")
 	if repo == "" {
 		repo = "bucketeer-io/bucketeer"
@@ -48,10 +62,10 @@ func main() {
 		os.Exit(1)
 	}
 
-	// Open pull requests are read before main is fetched. A pull request that
-	// merges in between is then either still in this list, which reserves its
-	// image tag, or already on the fetched main, whose tag the next bump
-	// starts from. Reading them the other way round can miss both.
+	// Open pull requests are read before the base branch is fetched. A pull
+	// request that merges in between is then either still in this list, which
+	// reserves its image tag, or already on the fetched branch, whose tag the
+	// next bump starts from. Reading them the other way round can miss both.
 	prs, err := openPRTexts(repo, prToken)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
@@ -59,7 +73,7 @@ func main() {
 	}
 	prs = trustedPRs(prs, repo, trustedAuthors(author.name))
 	if *apply {
-		if err := run(root, nil, "git", "fetch", "--depth=1", "origin", "+refs/heads/main:refs/remotes/origin/main"); err != nil {
+		if err := run(root, nil, "git", "fetch", "--depth=1", "origin", "+refs/heads/"+baseBranch+":refs/remotes/origin/"+baseBranch); err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
 		}
@@ -225,7 +239,7 @@ type codeAlert struct {
 }
 
 func loadAlerts(repo, token string) ([]codeAlert, error) {
-	payload, err := ghJSON(token, "api", "--paginate", "--slurp", "repos/"+repo+"/code-scanning/alerts?state=open&ref=refs/heads/main&per_page=100")
+	payload, err := ghJSON(token, "api", "--paginate", "--slurp", "repos/"+repo+"/code-scanning/alerts?state=open&ref=refs/heads/"+baseBranch+"&per_page=100")
 	if err != nil {
 		return nil, err
 	}
@@ -453,7 +467,7 @@ func publish(root, repo string, author commitAuthor, item *bump, floors map[stri
 	if err := run(root, nil, "git", "push", "--set-upstream", "origin", item.branch()); err != nil {
 		return false, err
 	}
-	if err := run(root, nil, "gh", "pr", "create", "--repo", repo, "--base", "main", "--head", item.branch(), "--title", item.title(), "--body", item.body()); err != nil {
+	if err := run(root, nil, "gh", "pr", "create", "--repo", repo, "--base", baseBranch, "--head", item.branch(), "--title", item.title(), "--body", item.body()); err != nil {
 		if delErr := deleteOrphanBranch(root, repo, item.branch()); delErr != nil {
 			return false, fmt.Errorf("%w; deleting %s: %v", err, item.branch(), delErr)
 		}
@@ -842,10 +856,10 @@ func remoteBranchExists(root, branch string) (bool, error) {
 }
 
 func resetWorktree(root string) error {
-	if err := run(root, nil, "git", "checkout", "--force", "main"); err != nil {
+	if err := run(root, nil, "git", "checkout", "--force", baseBranch); err != nil {
 		return err
 	}
-	if err := run(root, nil, "git", "reset", "--hard", "origin/main"); err != nil {
+	if err := run(root, nil, "git", "reset", "--hard", "origin/"+baseBranch); err != nil {
 		return err
 	}
 	return run(root, nil, "git", "clean", "-fd")

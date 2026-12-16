@@ -2,6 +2,8 @@ name: security-fix
 
 # Turns a finding from the daily security-scan into a pull request, using the
 # release app so the pull request starts CI. One pull request per dependency.
+# The work is done by .github/actions/security-fix, which the other
+# bucketeer-io repositories use too.
 #
 # A patch is auto-merged by auto_merge.yaml. A minor of a 1.x module, and a
 # small 0.x minor bump (how golang.org/x ships a fix), is opened and left for
@@ -27,6 +29,9 @@ on:
       - ".github/workflows/security-fix.yaml"
       - ".github/workflows/security-fix-notify.yaml"
       - ".github/workflows/auto_merge.yaml"
+      - ".github/actions/security-fix/**"
+      - ".github/actions/security-auto-merge/**"
+      - ".github/actions/security-notify/**"
       - "tools/security-fix/**"
       - ".github/dependabot.yaml"
 
@@ -69,72 +74,32 @@ jobs:
       contents: read
       security-events: read
     steps:
-      - uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
-        id: app-token
-        with:
-          client-id: ${{ secrets.RELEASE_BOT_APP_ID }}
-          private-key: ${{ secrets.RELEASE_BOT_PRIVATE_KEY }}
-          permission-contents: write
-          permission-pull-requests: write
-      # Commits are authored as the app that opens the pull request. The name
-      # and the noreply address are public, so they come from the app itself.
-      - name: Resolve the commit author
-        id: author
-        env:
-          GH_TOKEN: ${{ github.token }}
-          APP_SLUG: ${{ steps.app-token.outputs.app-slug }}
-        run: |
-          set -euo pipefail
-          login="${APP_SLUG}[bot]"
-          user_id=$(gh api "users/${login}" --jq .id)
-          echo "name=${login}" >> "$GITHUB_OUTPUT"
-          echo "email=${user_id}+${login}@users.noreply.github.com" >> "$GITHUB_OUTPUT"
+      # Only to load the action. The action checks out the default branch
+      # again with the app token, into a subdirectory so this copy stays.
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
-          ref: main
-          token: ${{ steps.app-token.outputs.token }}
-          persist-credentials: true
-      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
+          persist-credentials: false
+      - uses: ./.github/actions/security-fix
         with:
-          go-version-file: go.mod
-          cache: false
-      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
-        with:
-          node-version: "22.18.0"
-      - name: Install yarn
-        run: npm install -g yarn@1.22.22
-      - name: Open pull requests for findings
-        env:
-          GH_TOKEN: ${{ steps.app-token.outputs.token }}
-          ALERT_TOKEN: ${{ github.token }}
-          GITHUB_REPOSITORY: ${{ github.repository }}
-          BOT_NAME: ${{ steps.author.outputs.name }}
-          BOT_EMAIL: ${{ steps.author.outputs.email }}
-          GOTOOLCHAIN: auto
-          DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run }}
-        run: |
-          if [ "$DRY_RUN" = "true" ]; then
-            go run .
-          else
-            go run . -apply
-          fi
-        working-directory: tools/security-fix
+          app-client-id: ${{ secrets.RELEASE_BOT_APP_ID }}
+          app-private-key: ${{ secrets.RELEASE_BOT_PRIVATE_KEY }}
+          dry-run: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run }}
+          path: target
 
+  # A separate job, so a failed checkout or a timeout is reported too.
   notify-failure-to-slack:
     needs: open-prs
     if: ${{ failure() }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
-    permissions: {}
+    permissions:
+      contents: read
     steps:
-      - name: Slack notification
-        uses: slackapi/slack-github-action@91efab103c0de0a537f72a35f6b8cda0ee76bf0a # v2.1.1
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
-          webhook: ${{ secrets.SLACK_WEBHOOK_URL_DEV_OPS_CI }}
-          webhook-type: incoming-webhook
-          payload: |
-            text: ""
-            attachments:
-              - title: "${{ github.repository }}: security fix bot could not complete"
-                title_link: "${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
-                color: "danger"
+          sparse-checkout: .github/actions
+          persist-credentials: false
+      - uses: ./.github/actions/security-notify
+        with:
+          slack-webhook-url: ${{ secrets.SLACK_WEBHOOK_URL_DEV_OPS_CI }}
+          fix-run-failed: "true"

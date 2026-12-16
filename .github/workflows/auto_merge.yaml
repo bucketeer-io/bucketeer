@@ -2,6 +2,7 @@ name: Dependabot auto-merge
 on: pull_request
 
 permissions:
+  checks: read
   contents: write
   pull-requests: write
 
@@ -34,40 +35,19 @@ jobs:
           PR_URL: ${{github.event.pull_request.html_url}}
           GITHUB_TOKEN: ${{secrets.GITHUB_TOKEN}}
 
-  # Pull requests opened by the security-fix workflow. The marker is written
-  # only for a patch; a minor is left for a person to merge.
+  # Pull requests opened by the security-fix workflow. Only a patch is merged;
+  # a minor is left for a person. See .github/actions/security-auto-merge.
   security-fix:
     runs-on: ubuntu-latest
     if: "${{ github.actor == 'bucketeer-release-bot[bot]' && contains(github.event.pull_request.body, 'Security-Fix: patch') }}"
     steps:
-      - name: Wait for other checks to succeed
-        uses: lewagon/wait-on-check-action@369769072fe522a3a8a85c03c96af1e5242a1994 # v1.9.1
+      # The action is taken from the default branch, not from the pull request.
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
-          ref: ${{ github.event.pull_request.head.sha }}
-          running-workflow-name: "security-fix"
-          repo-token: ${{ secrets.GITHUB_TOKEN }}
-          wait-interval: 120
-          # The dependabot job does not run on a security-fix pull request.
-          allowed-conclusions: success,skipped
-      # The release app opened the pull request, so it cannot approve it.
-      # Approving with the built-in token and merging with that same token
-      # would push to main as github-actions and no push workflow would start.
-      # The app token performs the merge, which starts the image and release
-      # workflows.
-      - uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
-        id: app-token
+          ref: ${{ github.event.repository.default_branch }}
+          sparse-checkout: .github/actions
+          persist-credentials: false
+      - uses: ./.github/actions/security-auto-merge
         with:
-          client-id: ${{ secrets.RELEASE_BOT_APP_ID }}
-          private-key: ${{ secrets.RELEASE_BOT_PRIVATE_KEY }}
-          permission-contents: write
-          permission-pull-requests: write
-      - name: Approve with the built-in token
-        run: gh pr review --approve "$PR_URL"
-        env:
-          PR_URL: ${{ github.event.pull_request.html_url }}
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-      - name: Enable auto-merge with the release app
-        run: gh pr merge --auto --squash "$PR_URL"
-        env:
-          PR_URL: ${{ github.event.pull_request.html_url }}
-          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          app-client-id: ${{ secrets.RELEASE_BOT_APP_ID }}
+          app-private-key: ${{ secrets.RELEASE_BOT_PRIVATE_KEY }}
