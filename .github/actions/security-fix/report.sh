@@ -38,12 +38,12 @@ helpers='
 def esc: gsub("&"; "&amp;") | gsub("<"; "&lt;") | gsub(">"; "&gt;");
 def attention_line:
   "• " +
-  (if .package == "" then (.ids | join(", ") | esc)
+  (if .package == "" then ((.ids // []) | if length > 0 then join(", ") else "alert" end | esc)
    elif .ecosystem == "Go" then "Go \(.installed | esc)" + (if .fixed != "" then " → \(.fixed | esc)" else "" end)
    else "\(.ecosystem) `\(.package | esc)` \(.installed | esc)" + (if .fixed != "" then " → \(.fixed | esc)" else "" end)
    end) +
   ": \(.reason | esc)" +
-  (if .url != "" then " (<\(.url)|\((.ids[0] // "alert") | esc)>)" else "" end);
+  (if (.url // "") != "" then " (<\(.url)|\(((.ids // [])[0] // "alert") | esc)>)" else "" end);
 def stuck_line: "• <\(.url)|#\(.number)> \(.title | esc)";
 # A titled list of at most 15 lines that stays under the 3,000 characters
 # Slack allows in one section.

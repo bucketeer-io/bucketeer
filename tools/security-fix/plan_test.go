@@ -759,6 +759,9 @@ func TestAttentionFinding(t *testing.T) {
 		t.Fatal("a skip note is not reported")
 	}
 	item, ok := attentionFinding(alert, attentionPrefix+"CVE-2026-1: the bot only updates go.mod and yarn 1 lockfiles, not web/pnpm-lock.yaml", now, 24*time.Hour)
+	if empty, _ := attentionFinding(codeAlert{}, attentionPrefix+"govulncheck: unexpected advisory id", now, 24*time.Hour); empty.IDs == nil {
+		t.Fatal("ids must be a list, not null, in the report")
+	}
 	if !ok || item.Ecosystem != "npm" || item.Package != "undici" || item.Installed != "5.28.4" || item.Fixed != "7.5.0" ||
 		item.Reason != "the bot only updates go.mod and yarn 1 lockfiles, not web/pnpm-lock.yaml" || !item.New || item.URL != alert.HTMLURL {
 		t.Fatalf("%+v", item)
@@ -809,6 +812,15 @@ func TestPolicyNotes(t *testing.T) {
 	raws, note := rawsFromTrivy(message, "go.mod", "CVE-1", readGoMods(root), root, nil)
 	if len(raws) != 1 || raws[0].directory != "." || note != attentionPrefix+"stdlib v1.26.11: "+reasonGoMinor+" (in /hack)" {
 		t.Fatalf("%v %s", raws, note)
+	}
+
+	// "go 1.26" is not a version the bot compares, whatever Trivy reports.
+	if err := os.WriteFile(filepath.Join(hack, "go.mod"), []byte("module m\n\ngo 1.26\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	raws, note = rawsFromTrivy(message, "hack/go.mod", "CVE-1", readGoMods(root), root, nil)
+	if len(raws) != 0 || note != attentionPrefix+"stdlib v1.26.11: "+reasonNoRelease {
+		t.Fatalf("go 1.26: %v %s", raws, note)
 	}
 }
 

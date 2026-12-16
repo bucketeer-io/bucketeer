@@ -382,10 +382,10 @@ func rawsFromTrivy(message, path, vulnID string, versions map[string]map[string]
 			// One Go version is shared by every module and Dockerfile.
 			ecosystem, installed, toolchain = "stdlib", versions[name], true
 		}
-		if len(installed) == 0 {
-			if _, ok := parseVersion(installedText); !ok {
-				return nil, attentionPrefix + name + " " + installedText + ": " + reasonNoRelease
-			}
+		// Trivy found the package in this go.mod, so a missing version is one
+		// readGoMods could not parse, such as a pseudo-version or "go 1.26".
+		if _, ok := versions[name][alertDirectory(path)]; !ok {
+			return nil, attentionPrefix + name + " " + installedText + ": " + reasonNoRelease
 		}
 		found := candidates(ecosystem, name, installed, fixes, vulnID, toolchain)
 		return found, policyNote(name, installedText, installed, fixes, toolchain, len(found) > 0)
@@ -522,7 +522,7 @@ func rawsFromGovulncheck(message, path, vulnID string, advisory osvAdvisory, ver
 		fixes := fixedVersions(advisory, module)
 		// govulncheck saw the module called from this go.mod, so a missing
 		// version is one readGoMods could not parse, such as a pseudo-version.
-		if len(installed) == 0 {
+		if _, ok := versions[module][alertDirectory(path)]; !ok {
 			reasons = append(reasons, module+": "+reasonNoRelease)
 			continue
 		}

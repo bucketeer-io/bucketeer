@@ -306,6 +306,7 @@ func attentionFinding(alert codeAlert, note string, now time.Time, newWithin tim
 	item := finding{
 		Ecosystem: alertEcosystem(alert.MostRecentInstance.Location.Path),
 		Reason:    reason,
+		IDs:       []string{},
 		URL:       alert.HTMLURL,
 	}
 	if alert.Rule.ID != "" {
