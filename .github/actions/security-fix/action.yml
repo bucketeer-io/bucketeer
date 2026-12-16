@@ -9,9 +9,9 @@ description: >-
 # the alerts. The pull requests are opened with the app token, so the built-in
 # token needs nothing else.
 #
-# The planner is tools/security-fix in this repository. It is copied out of
-# the action before the checkout below, so it always matches the commit the
-# action was loaded from, even when that copy is in the workspace.
+# The planner is tools/security-fix in this repository. It runs from the copy
+# of this repository that comes with the action, so it always matches the
+# commit the action was loaded from.
 inputs:
   app-client-id:
     description: "Client ID of the GitHub App that opens the pull requests"
@@ -31,6 +31,12 @@ inputs:
   node-version:
     description: "Node.js version used to run yarn"
     default: "22.18.0"
+  path:
+    description: >-
+      Directory, relative to the workspace, the repository is checked out to.
+      A repository that loads this action from its own checkout must use a
+      subdirectory, so the checkout does not replace the action.
+    default: "."
   github-token:
     description: "Token that reads the code scanning alerts"
     default: ${{ github.token }}
@@ -38,13 +44,6 @@ inputs:
 runs:
   using: composite
   steps:
-    - name: Copy the planner
-      shell: bash
-      env:
-        SOURCE: ${{ github.action_path }}/../../../tools/security-fix
-      run: |
-        rm -rf "$RUNNER_TEMP/security-fix"
-        cp -R "$SOURCE" "$RUNNER_TEMP/security-fix"
     - uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
       id: app-token
       with:
@@ -70,10 +69,11 @@ runs:
       with:
         ref: ${{ inputs.base-branch }}
         token: ${{ steps.app-token.outputs.token }}
+        path: ${{ inputs.path }}
         persist-credentials: true
     - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
       with:
-        go-version-file: ${{ runner.temp }}/security-fix/go.mod
+        go-version-file: ${{ github.action_path }}/../../../tools/security-fix/go.mod
         cache: false
     - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
       with:
@@ -83,7 +83,7 @@ runs:
       run: npm install -g yarn@1.22.22
     - name: Open pull requests for findings
       shell: bash
-      working-directory: ${{ runner.temp }}/security-fix
+      working-directory: ${{ github.action_path }}/../../../tools/security-fix
       env:
         GH_TOKEN: ${{ steps.app-token.outputs.token }}
         ALERT_TOKEN: ${{ inputs.github-token }}
@@ -93,11 +93,12 @@ runs:
         BOT_EMAIL: ${{ steps.author.outputs.email }}
         GOTOOLCHAIN: auto
         DRY_RUN: ${{ inputs.dry-run }}
+        ROOT: ${{ github.workspace }}/${{ inputs.path }}
       run: |
         if [ "$DRY_RUN" = "true" ]; then
-          go run . -root "$GITHUB_WORKSPACE"
+          go run . -root "$ROOT"
         else
-          go run . -root "$GITHUB_WORKSPACE" -apply
+          go run . -root "$ROOT" -apply
         fi
     - name: Slack notification
       if: ${{ failure() }}

@@ -74,8 +74,8 @@ jobs:
       contents: read
       security-events: read
     steps:
-      # Only to load the action; the action checks out the default branch
-      # again with the app token.
+      # Only to load the action. The action checks out the default branch
+      # again with the app token, into a subdirectory so this copy stays.
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
@@ -85,3 +85,4 @@ jobs:
           app-private-key: ${{ secrets.RELEASE_BOT_PRIVATE_KEY }}
           slack-webhook-url: ${{ secrets.SLACK_WEBHOOK_URL_DEV_OPS_CI }}
           dry-run: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run }}
+          path: target
