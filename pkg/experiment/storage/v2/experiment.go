@@ -71,6 +71,7 @@ type ExperimentStorage interface {
 		environmentID string,
 		kinds []proto.Experiment_Kind,
 	) (*ExperimentSummary, error)
+	UpdateExperimentIteration(ctx context.Context, it *proto.ExperimentIteration, environmentID string) error
 	// ListExperimentIterations returns the iterations ordered by sequence.
 	ListExperimentIterations(
 		ctx context.Context,

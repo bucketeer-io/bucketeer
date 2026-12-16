@@ -26,6 +26,7 @@ import (
 	"google.golang.org/protobuf/encoding/protojson"
 	goproto "google.golang.org/protobuf/proto"
 
+	v2es "github.com/bucketeer-io/bucketeer/v2/pkg/experiment/storage/v2"
 	"github.com/bucketeer-io/bucketeer/v2/pkg/storage/v2/mysql/mock"
 	proto "github.com/bucketeer-io/bucketeer/v2/proto/experiment"
 	featureproto "github.com/bucketeer-io/bucketeer/v2/proto/feature"
@@ -191,5 +192,36 @@ func testIterations() []*proto.ExperimentIteration {
 			CreatedAt:      210,
 			UpdatedAt:      210,
 		},
+	}
+}
+
+func TestUpdateExperimentIteration(t *testing.T) {
+	t.Parallel()
+	mockController := gomock.NewController(t)
+	defer mockController.Finish()
+
+	patterns := []struct {
+		desc        string
+		rows        int64
+		expectedErr error
+	}{
+		{desc: "no row", rows: 0, expectedErr: v2es.ErrExperimentUnexpectedAffectedRows},
+		{desc: "success", rows: 1},
+	}
+	for _, p := range patterns {
+		t.Run(p.desc, func(t *testing.T) {
+			storage := newExperimentStorageWithMock(t, mockController)
+			result := mock.NewMockResult(mockController)
+			result.EXPECT().RowsAffected().Return(p.rows, nil)
+			storage.qe.(*mock.MockQueryExecer).EXPECT().ExecContext(
+				gomock.Any(), updateIterationSQL, gomock.Any(),
+			).Return(result, nil)
+			err := storage.UpdateExperimentIteration(
+				context.Background(),
+				&proto.ExperimentIteration{Id: "it-1", Status: proto.Experiment_FORCE_STOPPED},
+				"ns0",
+			)
+			assert.Equal(t, p.expectedErr, err)
+		})
 	}
 }
