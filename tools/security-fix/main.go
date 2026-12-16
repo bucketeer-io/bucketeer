@@ -231,11 +231,11 @@ func collect(root, repo, alertToken string, prs []pullRequest, now time.Time, ne
 			continue
 		}
 		raws = append(raws, fixes...)
-		if len(fixes) > 0 {
+		item, attention := attentionFinding(alert, note, now, newWithin)
+		if len(fixes) > 0 || attention {
 			found.OpenFindings++
 		}
-		if item, ok := attentionFinding(alert, note, now, newWithin); ok {
-			found.OpenFindings++
+		if attention {
 			found.add(item)
 			continue
 		}

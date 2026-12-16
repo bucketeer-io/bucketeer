@@ -167,6 +167,21 @@ func TestGovulncheckPicksCalledModule(t *testing.T) {
 	if len(raws) != 0 || !strings.Contains(note, "accepted exception") {
 		t.Fatalf("%v %s", raws, note)
 	}
+
+	// x/net can be fixed, Go cannot: the fix is opened and Go is reported.
+	both := "Your code calls vulnerable functions in 2 packages (net/http, golang.org/x/net/http2)."
+	versions["stdlib"]["."] = mustVersion(t, "1.25.9")
+	raws, note = rawsFromGovulncheck(both, "go.mod", "GO-2026-7051", advisory, versions, nil)
+	if len(raws) != 1 || raws[0].name != "golang.org/x/net" || note != attentionPrefix+"GO-2026-7051: stdlib: "+reasonGoMinor {
+		t.Fatalf("%v %s", raws, note)
+	}
+
+	// A pseudo-version is not in versions; it is not "already fixed".
+	delete(versions["golang.org/x/net"], ".")
+	raws, note = rawsFromGovulncheck(message, "go.mod", "GO-2026-7051", advisory, versions, nil)
+	if len(raws) != 0 || note != attentionPrefix+"GO-2026-7051: golang.org/x/net: "+reasonNoRelease {
+		t.Fatalf("%v %s", raws, note)
+	}
 }
 
 func TestGoFileEdits(t *testing.T) {
@@ -209,6 +224,16 @@ func TestTrivyGoFinding(t *testing.T) {
 	raws, _ = rawsFromTrivy(message, "hack/tool/go.mod", "CVE-2026-116591", readGoMods(root), root, nil)
 	if len(raws) != 1 || raws[0].directory != "hack/tool" {
 		t.Fatalf("only the alert's go.mod: %v", raws)
+	}
+
+	pseudo := "v1.20.2-0.20260101000000-abcdef123456"
+	if err := os.WriteFile(filepath.Join(hack, "go.mod"), []byte("module tool\n\ngo 1.26.12\n\nrequire github.com/klauspost/compress "+pseudo+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	message = "Package: github.com/klauspost/compress\nInstalled Version: " + pseudo + "\nFixed Version: 1.20.2\n"
+	raws, note = rawsFromTrivy(message, "hack/tool/go.mod", "CVE-2026-116591", readGoMods(root), root, nil)
+	if len(raws) != 0 || note != attentionPrefix+"github.com/klauspost/compress "+pseudo+": "+reasonNoRelease {
+		t.Fatalf("pseudo-version: %v %s", raws, note)
 	}
 }
 
@@ -709,6 +734,7 @@ func TestOutOfPolicy(t *testing.T) {
 		{"large 0.x jump", map[string]version{".": v("0.10.0")}, []version{v("0.40.0")}, false, reasonLargeJump},
 		{"next Go minor", map[string]version{".": v("1.25.9")}, []version{v("1.26.2")}, true, reasonGoMinor},
 		{"one directory can be fixed", map[string]version{".": v("5.0.0"), "web": v("7.4.0")}, []version{v("7.5.0")}, false, ""},
+		{"Go already fixed on its line", map[string]version{".": v("1.26.12")}, []version{v("1.26.12"), v("1.27.5")}, true, ""},
 		{"no fixed release", map[string]version{".": v("1.2.3")}, nil, false, reasonNoFix},
 		{"not installed here", map[string]version{}, nil, false, ""},
 		{"major wins over a large jump", map[string]version{".": v("0.1.0"), "web": v("1.0.0")}, []version{v("0.40.0"), v("2.0.0")}, false, reasonMajor},

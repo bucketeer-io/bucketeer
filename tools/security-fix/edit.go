@@ -382,6 +382,11 @@ func rawsFromTrivy(message, path, vulnID string, versions map[string]map[string]
 			// One Go version is shared by every module and Dockerfile.
 			ecosystem, installed, toolchain = "stdlib", versions[name], true
 		}
+		if len(installed) == 0 {
+			if _, ok := parseVersion(installedText); !ok {
+				return nil, attentionPrefix + name + " " + installedText + ": " + reasonNoRelease
+			}
+		}
 		found := candidates(ecosystem, name, installed, fixes, vulnID, toolchain)
 		if len(found) == 0 {
 			return nil, policyNote(name, installedText, installed, fixes, toolchain)
@@ -521,6 +526,12 @@ func rawsFromGovulncheck(message, path, vulnID string, advisory osvAdvisory, ver
 			installed = versions[module]
 		}
 		fixes := fixedVersions(advisory, module)
+		// govulncheck saw the module called from this go.mod, so a missing
+		// version is one readGoMods could not parse, such as a pseudo-version.
+		if len(installed) == 0 {
+			reasons = append(reasons, module+": "+reasonNoRelease)
+			continue
+		}
 		found := candidates(ecosystem, module, installed, fixes, vulnID, module == "stdlib")
 		if len(found) == 0 {
 			if reason := outOfPolicy(installed, fixes, module == "stdlib"); reason != "" {
@@ -531,8 +542,10 @@ func rawsFromGovulncheck(message, path, vulnID string, advisory osvAdvisory, ver
 		}
 		raws = append(raws, found...)
 	}
-	if len(raws) == 0 && len(reasons) > 0 {
-		return nil, attentionPrefix + vulnID + ": " + strings.Join(reasons, "; ")
+	// A module that needs a person is reported even when another module of
+	// the same advisory gets a fix.
+	if len(reasons) > 0 {
+		return raws, attentionPrefix + vulnID + ": " + strings.Join(reasons, "; ")
 	}
 	return raws, strings.Join(append(notes, reasons...), "; ")
 }

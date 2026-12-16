@@ -28,6 +28,7 @@ const (
 	reasonGoMinor   = "the fix needs a new Go minor version"
 	reasonLargeJump = "the fix is more than 10 minor versions away"
 	reasonNoFix     = "there is no fixed release yet"
+	reasonNoRelease = "its version in the go.mod is not a release the bot can compare"
 )
 
 var (
@@ -604,6 +605,9 @@ func outOfPolicy(installed map[string]version, fixes []version, toolchain bool) 
 	}
 	reasons := map[string]bool{}
 	for _, current := range installed {
+		if fixedBy(fixes, current) {
+			continue
+		}
 		if _, _, ok := chooseTarget(current, fixes, toolchain); ok {
 			return ""
 		}
