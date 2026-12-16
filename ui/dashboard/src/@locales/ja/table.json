@@ -210,7 +210,21 @@
         "audience-default-not-in-rollout": "オーディエンスのデフォルトバリエーションがロールアウトのバリエーションに含まれていません（期待される配分を計算できません）",
         "insufficient-samples": "観測ユーザー数の合計が、カイ二乗検定の信頼性に必要な最小値を下回っています",
         "small-expected-cell": "最小の期待ユーザー数が、カイ二乗検定の信頼性基準を下回っています",
-        "too-few-cells": "ロールアウトが単一のバリエーションにすべてのトラフィックを送信しているため、検定可能な配分がありません"
+        "too-few-cells": "ロールアウトが単一のバリエーションにすべてのトラフィックを送信しているため、検定可能な配分がありません",
+        "holdout-group-missing": "ホールドアウトグループが利用できません",
+        "holdout-group-fetch-failed": "ホールドアウトグループを取得できませんでした",
+        "holdout-not-hash": "ホールドアウトグループがユーザーセグメントをホールドアウトしているため、比較対象となる配分がありません"
+      }
+    },
+    "holdout": {
+      "evaluation-user-tooltip": "結果の対象期間中に、ホールドアウトグループの対象フラグを1つ以上評価した、このバリエーションのユニークユーザー数。フラグの数や評価の回数にかかわらず、ユーザーは1回だけカウントされます。",
+      "no-goal-events": "このゴールのゴールイベントはまだカウントされていません。各バリエーションのユーザー数を以下に表示しています。",
+      "status-safe": "十分な証拠あり",
+      "srm": {
+        "mismatch-desc": "ホールドアウトされたユーザーと比較対象のユーザーは同数になる想定ですが、観測されたユーザー数が大きく異なっています（カイ二乗検定 p = {{pValue}}、しきい値 = {{threshold}}）。バリエーション別の内訳をご確認ください。",
+        "mismatch-cause": "既知の原因: 対象フラグがAndroid、iOSまたはFlutterのSDKで評価されている場合です。これらのSDKはユーザーをホールドアウトしますが、理由としてHOLDOUTを報告しないため、ホールドアウトされたユーザーはカウントされず、比較グループの範囲のユーザーだけがカウントされます。この場合、結果は有効ではありません。",
+        "expected-users-tooltip": "観測ユーザー数の半分です。グループのホールドアウトの範囲と比較グループの範囲は同じ大きさです。",
+        "expected-weight-tooltip": "グループのホールドアウトの範囲と比較グループの範囲は同じ大きさのため、グループの割合にかかわらず、各バリエーションのユーザーは50%になる想定です。"
       }
     }
   },
@@ -231,6 +245,18 @@
     "code-references": "コードリファレンス",
     "experiments": "エクスペリメント",
     "history": "履歴",
+    "environment-switcher": {
+      "title": "環境を切り替える",
+      "on": "ON",
+      "off": "OFF",
+      "more": "その他",
+      "flag-on": "この環境ではフラグはONです。",
+      "flag-off": "この環境ではフラグはOFFです。",
+      "flag-archived": "この環境ではフラグはアーカイブ済みです。",
+      "no-other-environment": "このフラグは他の環境には作成されていません。",
+      "not-available": "このフラグは他の環境では利用できません。",
+      "load-failed": "このフラグの他の環境を読み込めませんでした。"
+    },
     "when-targeting": "ターゲティングが{{state}}の時",
     "serve": "配信",
     "add-rule": "ルールを追加",
@@ -268,6 +294,11 @@
   "audit-log-title": "<b>{{username}}</b>が{{entityType}} <highlight>{{entityName}}</highlight>を{{action}}しました",
   "no-data-change": "データ変更なし",
   "audit-log-title-no-entity": "<b>{{username}}</b>が{{entityType}}を{{action}}しました",
+  "audit-log-title-holdout-feature-added": "<b>{{username}}</b>が{{entityType}} <highlight>{{entityName}}</highlight>に対象フラグを追加しました",
+  "audit-log-title-holdout-feature-removed": "<b>{{username}}</b>が{{entityType}} <highlight>{{entityName}}</highlight>から対象フラグを外しました",
+  "audit-log-title-holdout-analysis-started": "<b>{{username}}</b>が{{entityType}} <highlight>{{entityName}}</highlight>の分析期間を開始しました",
+  "audit-log-title-holdout-coverage-entry-dismissed": "<b>{{username}}</b>が{{entityType}}のカバレッジレポートの項目 <highlight>{{entityName}}</highlight>を対象外にしました",
+  "audit-log-title-holdout-coverage-entry-restored": "<b>{{username}}</b>が{{entityType}}のカバレッジレポートの項目 <highlight>{{entityName}}</highlight>を元に戻しました",
   "copy-entry-link": "エントリー詳細リンクをコピー",
   "show-entry": "エントリー詳細を表示",
   "reason": "理由",

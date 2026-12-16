@@ -13,6 +13,7 @@ import IconChecked from './customized-icons/checked.svg?react';
 import IconChevronDown from './customized-icons/chevron-down.svg?react';
 import IconChevronRight from './customized-icons/chevron-right.svg?react';
 import IconCircleDashed from './customized-icons/circle-dashed.svg?react';
+import IconClock from './customized-icons/clock.svg?react';
 import IconClose from './customized-icons/close.svg?react';
 import IconCollapse from './customized-icons/collapse.svg?react';
 import IconCopy from './customized-icons/copy.svg?react';
@@ -73,6 +74,7 @@ import IconFlagYaml from './customized-icons/yaml.svg?react';
 import IconBuilding from './sidebar-icons/building.svg?react';
 import IconDebugger from './sidebar-icons/debugger.svg?react';
 import IconFolder from './sidebar-icons/folder.svg?react';
+import IconHoldout from './sidebar-icons/holdout.svg?react';
 import IconIntegration from './sidebar-icons/integration.svg?react';
 import IconKey from './sidebar-icons/key.svg?react';
 import IconLogout from './sidebar-icons/logout.svg?react';
@@ -125,6 +127,7 @@ export {
   IconSetting,
   IconLogout,
   IconBuilding,
+  IconHoldout,
   // Customized icons
   IconAlert,
   IconExpandSquar,
@@ -150,6 +153,7 @@ export {
   IconCopy,
   IconUpload,
   IconCalendar,
+  IconClock,
   IconChevronDown,
   IconAngleDown,
   IconInfoFilled,

@@ -1,29 +1,23 @@
 import { loader } from '@monaco-editor/react';
-import * as monaco from 'monaco-editor/esm/vs/editor/editor.api.js';
-import EditorWorker from 'monaco-editor/esm/vs/editor/editor.worker.js?worker';
-import JsonWorker from 'monaco-editor/esm/vs/language/json/json.worker.js?worker';
+import * as monaco from 'monaco-editor/editor';
+import EditorWorker from 'monaco-editor/editor/editor.worker.js?worker';
+import JsonWorker from 'monaco-editor/language/json/json.worker.js?worker';
 import { describe, expect, it, vi } from 'vitest';
 import { getWorker } from './monaco-loader';
 
 // The real editor modules need a DOM; the wiring under test only needs
 // stand-ins that can be told apart.
-vi.mock('monaco-editor/esm/vs/editor/editor.api.js', () => ({
+vi.mock('monaco-editor/editor', () => ({
   editor: {},
   languages: {}
 }));
-vi.mock('monaco-editor/esm/vs/editor/edcore.main.js', () => ({}));
-vi.mock(
-  'monaco-editor/esm/vs/language/json/monaco.contribution.js',
-  () => ({})
-);
-vi.mock(
-  'monaco-editor/esm/vs/basic-languages/yaml/yaml.contribution.js',
-  () => ({})
-);
-vi.mock('monaco-editor/esm/vs/editor/editor.worker.js?worker', () => ({
+vi.mock('monaco-editor/features/register.all', () => ({}));
+vi.mock('monaco-editor/languages/features/json/register', () => ({}));
+vi.mock('monaco-editor/languages/definitions/yaml/register', () => ({}));
+vi.mock('monaco-editor/editor/editor.worker.js?worker', () => ({
   default: class EditorWorkerStub {}
 }));
-vi.mock('monaco-editor/esm/vs/language/json/json.worker.js?worker', () => ({
+vi.mock('monaco-editor/language/json/json.worker.js?worker', () => ({
   default: class JsonWorkerStub {}
 }));
 

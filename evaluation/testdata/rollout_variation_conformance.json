@@ -1,0 +1,36 @@
+{
+  "variations": [
+    {"id": "variation-a", "weight": 50000},
+    {"id": "variation-b", "weight": 50000}
+  ],
+  "cases": [
+    {
+      "desc": "Latin ü user ID is variation A",
+      "featureId": "feature-1",
+      "samplingSeed": "seed-1",
+      "userId": "jürgen",
+      "expected": "variation-a"
+    },
+    {
+      "desc": "Japanese user ID is variation B",
+      "featureId": "feature-3",
+      "samplingSeed": "seed-3",
+      "userId": "ユーザー",
+      "expected": "variation-b"
+    },
+    {
+      "desc": "emoji user ID is variation A",
+      "featureId": "feature-4",
+      "samplingSeed": "seed-4",
+      "userId": "😀",
+      "expected": "variation-a"
+    },
+    {
+      "desc": "user ID mixing ASCII and ü is variation A",
+      "featureId": "feature-2",
+      "samplingSeed": "seed-2",
+      "userId": "user-ü-123",
+      "expected": "variation-a"
+    }
+  ]
+}

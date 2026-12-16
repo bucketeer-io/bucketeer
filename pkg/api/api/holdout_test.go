@@ -17,6 +17,7 @@ package api
 import (
 	"context"
 	"errors"
+	"fmt"
 	"testing"
 	"time"
 
@@ -27,6 +28,7 @@ import (
 	"go.uber.org/zap"
 	"golang.org/x/sync/singleflight"
 	"google.golang.org/grpc"
+	"google.golang.org/protobuf/proto"
 
 	evaluation "github.com/bucketeer-io/bucketeer/v2/evaluation/go"
 	"github.com/bucketeer-io/bucketeer/v2/pkg/cache"
@@ -140,11 +142,29 @@ func TestLoadLiveHoldoutGroup(t *testing.T) {
 		redis := cachev3mock.NewMockHoldoutGroupCache(controller)
 		memory.EXPECT().Get("env-down").Return(nil, cache.ErrNotFound)
 		redis.EXPECT().Get("env-down").Return(nil, cache.ErrNotFound)
+		logger, logs := newObservedLogger()
 		fallback := func(context.Context, uint64) (*featureproto.HoldoutGroup, error) { return nil, errors.New("grpc") }
 		assert.Equal(t,
 			evaluation.UnavailableHoldoutSnapshot(),
-			loadLiveHoldoutGroup(context.Background(), memory, redis, "env-down", fallback, zap.NewNop()),
+			loadLiveHoldoutGroup(context.Background(), memory, redis, "env-down", fallback, logger),
 		)
+		require.Len(t, logs.All(), 1)
+		assert.Equal(t, "Failed to read the holdout snapshot from the feature service", logs.All()[0].Message)
+	})
+	t.Run("a caller cancellation is unavailable and is not logged", func(t *testing.T) {
+		memory := cachev3mock.NewMockHoldoutGroupCache(controller)
+		redis := cachev3mock.NewMockHoldoutGroupCache(controller)
+		memory.EXPECT().Get("env-cancel").Return(nil, cache.ErrNotFound)
+		redis.EXPECT().Get("env-cancel").Return(nil, cache.ErrNotFound)
+		logger, logs := newObservedLogger()
+		fallback := func(context.Context, uint64) (*featureproto.HoldoutGroup, error) {
+			return nil, fmt.Errorf("%w: %w", errCallerCanceled, context.Canceled)
+		}
+		assert.Equal(t,
+			evaluation.UnavailableHoldoutSnapshot(),
+			loadLiveHoldoutGroup(context.Background(), memory, redis, "env-cancel", fallback, logger),
+		)
+		assert.Empty(t, logs.All())
 	})
 }
 
@@ -323,6 +343,32 @@ func TestHoldoutServingSnapshot(t *testing.T) {
 		got, err := HoldoutServingSnapshot(context.Background(), client, "env")
 		require.NoError(t, err)
 		assert.Equal(t, live, got)
+	})
+	t.Run("the scheduled-transition failure of the serving group is left out", func(t *testing.T) {
+		failing := &featureproto.HoldoutGroup{
+			Id:        "hg",
+			Status:    featureproto.HoldoutGroup_RUNNING,
+			UpdatedAt: 30,
+			StopAt:    40,
+			Features:  []*featureproto.HoldoutGroupFeature{{Id: "row", FeatureId: "flag", HoldoutVariationId: "off"}},
+			LastScheduledTransitionFailure: &featureproto.HoldoutGroupScheduledTransitionFailure{
+				Transition:    featureproto.HoldoutGroupScheduledTransitionFailure_STOP,
+				Reason:        featureproto.HoldoutGroupScheduledTransitionFailure_INTERNAL,
+				FirstFailedAt: 41,
+				LastFailedAt:  45,
+				Count:         3,
+			},
+		}
+		// The snapshot the cacher reads from the storage for the same group.
+		stored := proto.Clone(failing).(*featureproto.HoldoutGroup)
+		stored.LastScheduledTransitionFailure = nil
+		client := featureclientmock.NewMockClient(controller)
+		client.EXPECT().ListHoldoutGroups(gomock.Any(), gomock.Any()).
+			Return(&featureproto.ListHoldoutGroupsResponse{HoldoutGroups: []*featureproto.HoldoutGroup{failing}}, nil)
+		got, err := HoldoutServingSnapshot(context.Background(), client, "env")
+		require.NoError(t, err)
+		assert.Nil(t, got.LastScheduledTransitionFailure)
+		assert.True(t, proto.Equal(stored, got), "got %v", got)
 	})
 	t.Run("no serving group keeps the newest stop revision", func(t *testing.T) {
 		client := featureclientmock.NewMockClient(controller)

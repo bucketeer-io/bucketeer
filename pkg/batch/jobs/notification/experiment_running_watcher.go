@@ -83,7 +83,12 @@ func (w *experimentRunningWatcher) Run(ctx context.Context) (lastErr error) {
 		}
 		ne, err := w.createNotificationEvent(env, experiments)
 		if err != nil {
+			w.logger.Error("Failed to create notification event",
+				zap.Error(err),
+				zap.String("environmentId", env.Id),
+			)
 			lastErr = err
+			continue
 		}
 		if err := w.sender.Send(ctx, ne); err != nil {
 			lastErr = err
@@ -151,6 +156,11 @@ func (w *experimentRunningWatcher) listExperiments(
 			EnvironmentId: environmentId,
 			Statuses: []experimentproto.Experiment_Status{
 				experimentproto.Experiment_RUNNING,
+			},
+			// The notification lists the experiments users run.
+			// An experiment whose kind is HOLDOUT is not one of them.
+			Kinds: []experimentproto.Experiment_Kind{
+				experimentproto.Experiment_KIND_EXPERIMENT,
 			},
 			Archived: wrapperspb.Bool(false),
 		})

@@ -6,14 +6,18 @@ const VariationLabel = ({
   label,
   index,
   className,
-  asChild = true
+  labelClassName,
+  asChild = true,
+  idPrefix = 'variation-label'
 }: {
   label: string;
   index: number;
   className?: string;
+  labelClassName?: string;
   asChild?: boolean;
+  idPrefix?: string;
 }) => {
-  const id = `variation-label-${index}`;
+  const id = `${idPrefix}-${index}`;
 
   return (
     <div className={cn('flex items-center gap-x-2 pl-0.5', className)}>
@@ -35,7 +39,7 @@ const VariationLabel = ({
             id={id}
             name={label}
             maxLines={1}
-            className="-mt-0.5"
+            className={cn('-mt-0.5', labelClassName)}
             haveAction={false}
           />
         }

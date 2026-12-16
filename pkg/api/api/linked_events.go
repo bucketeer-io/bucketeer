@@ -79,14 +79,17 @@ func (t LinkedEventTopics) enabled() bool {
 }
 
 // LinkedEventPublisher publishes events linked to experiments or auto ops rules to dedicated topics.
+// The internal experiments of the measured holdout groups are experiments too:
+// the evaluation events on the target flags of a group are linked to them.
 type LinkedEventPublisher struct {
-	topics                 LinkedEventTopics
-	experimentsRedisCache  cachev3.ExperimentsCache
-	autoOpsRulesRedisCache cachev3.AutoOpsRulesCache
-	experimentClient       experimentclient.Client
-	autoOpsClient          autoopsclient.Client
-	memoryCacheTTL         time.Duration
-	mu                     sync.RWMutex
+	topics                          LinkedEventTopics
+	experimentsRedisCache           cachev3.ExperimentsCache
+	autoOpsRulesRedisCache          cachev3.AutoOpsRulesCache
+	holdoutMeasuredGroupsRedisCache cachev3.HoldoutMeasuredGroupsCache
+	experimentClient                experimentclient.Client
+	autoOpsClient                   autoopsclient.Client
+	memoryCacheTTL                  time.Duration
+	mu                              sync.RWMutex
 	// Keyed by environment ID and target kind
 	targets map[string]*linkedTargets
 	// Bumped on eviction so an in-flight load does not store a stale snapshot
@@ -97,10 +100,15 @@ type LinkedEventPublisher struct {
 }
 
 type linkedTargets struct {
-	// featureID:featureVersion of experiments, or featureID:variationID of active event rate clauses
-	features  map[string]struct{}
-	goals     map[string]struct{}
-	expiresAt time.Time
+	// featureID:featureVersion of the experiments that count every evaluation of their flag version,
+	// or featureID:variationID of active event rate clauses
+	features map[string]struct{}
+	goals    map[string]struct{}
+	// The holdout rule of the experiment targets. Nil when the experiments include no internal experiment.
+	holdout *linkedHoldoutTargets
+	// The rule of the experiments bound to one strategy of their flag. Nil when the experiments include none.
+	enrollment *linkedEnrollmentTargets
+	expiresAt  time.Time
 }
 
 func (t *linkedTargets) hasFeature(key string) bool {
@@ -135,16 +143,17 @@ func NewLinkedEventPublisher(
 		return nil
 	}
 	return &LinkedEventPublisher{
-		topics:                 topics,
-		experimentsRedisCache:  cachev3.NewExperimentsCache(redisCache),
-		autoOpsRulesRedisCache: cachev3.NewAutoOpsRulesCache(redisCache, cachev3.NonPersistentAutoOpsRulesCacheTTL),
-		experimentClient:       experimentClient,
-		autoOpsClient:          autoOpsClient,
-		memoryCacheTTL:         linkedEventsMemoryCacheTTL,
-		targets:                make(map[string]*linkedTargets),
-		generations:            make(map[string]uint64),
-		now:                    time.Now,
-		logger:                 logger.Named("linked-event-publisher"),
+		topics:                          topics,
+		experimentsRedisCache:           cachev3.NewExperimentsCache(redisCache),
+		autoOpsRulesRedisCache:          cachev3.NewAutoOpsRulesCache(redisCache, cachev3.NonPersistentAutoOpsRulesCacheTTL),
+		holdoutMeasuredGroupsRedisCache: cachev3.NewHoldoutMeasuredGroupsCache(redisCache),
+		experimentClient:                experimentClient,
+		autoOpsClient:                   autoOpsClient,
+		memoryCacheTTL:                  linkedEventsMemoryCacheTTL,
+		targets:                         make(map[string]*linkedTargets),
+		generations:                     make(map[string]uint64),
+		now:                             time.Now,
+		logger:                          logger.Named("linked-event-publisher"),
 	}
 }
 
@@ -183,11 +192,14 @@ func (p *LinkedEventPublisher) Publish(
 		}
 		t, err := p.getTargets(ctx, environmentID, r.kind)
 		if err != nil {
-			p.logger.Error("Failed to load linked targets",
-				zap.Error(err),
-				zap.String("environmentId", environmentID),
-				zap.String("kind", r.kind),
-			)
+			// The caller gave up on the request, so nobody waits for the result
+			if !isCallerContextErr(err) {
+				p.logger.Error("Failed to load linked targets",
+					zap.Error(err),
+					zap.String("environmentId", environmentID),
+					zap.String("kind", r.kind),
+				)
+			}
 			if needEvaluations {
 				evaluations = failLoad(evaluations, errs)
 			}
@@ -217,43 +229,97 @@ func failLoad(messages []publisher.Message, errs map[string]error) []publisher.M
 }
 
 // linkEvaluations returns the evaluations linked to experiments (DWH) and auto ops rules (OPS).
+// An evaluation is linked to experiments by the experiment of its flag or by the holdout rule.
+// An experiment that is not bound to a strategy links every evaluation of its flag version.
+// One that is bound links the evaluations it can count, whatever their timestamp:
+// the subscriber tests the window of the experiment.
+// The auto ops rules are matched apart from both.
+// The enrollment rule and the holdout rule are applied only when the topic they decide for is configured.
 func (p *LinkedEventPublisher) linkEvaluations(
 	experiments, autoOpsRules *linkedTargets,
 	environmentID string,
 	evaluations []publisher.Message,
 ) (dwh, ops []publisher.Message) {
+	var holdoutLinked, holdoutGroupNotRead, notEnrolled float64
 	for _, m := range evaluations {
 		e := &eventproto.EvaluationEvent{}
 		if !p.unmarshalEvent(m, e, typeEvaluation, environmentID) {
 			continue
 		}
-		if experiments.hasFeature(fmt.Sprintf("%s:%d", e.FeatureId, e.FeatureVersion)) {
+		key := linkedFeatureKey(e.FeatureId, e.FeatureVersion)
+		if experiments.hasFeature(key) {
 			dwh = append(dwh, m)
+		} else if p.topics.EvaluationDWH != nil {
+			if experiments.enrollsEvaluation(key, e) {
+				dwh = append(dwh, m)
+			} else if match := experiments.matchHoldoutEvaluation(e); match != linkedHoldoutNoMatch {
+				// The holdout rule publishes the events it needs on its own
+				dwh = append(dwh, m)
+				holdoutLinked++
+				if match == linkedHoldoutUnreadMatch {
+					holdoutGroupNotRead++
+				}
+			} else if experiments.hasBoundExperiment(key) {
+				// Kept off the topic: no experiment of the flag version can
+				// count the event, and no holdout group needs it.
+				notEnrolled++
+			}
 		}
 		if autoOpsRules.hasFeature(e.FeatureId + ":" + e.VariationId) {
 			ops = append(ops, m)
 		}
 	}
+	if holdoutLinked > 0 {
+		linkedHoldoutEventCounter.WithLabelValues(typeEvaluation, codeHoldoutLinked).Add(holdoutLinked)
+	}
+	if holdoutGroupNotRead > 0 {
+		linkedHoldoutEventCounter.WithLabelValues(typeEvaluation, codeHoldoutGroupNotRead).Add(holdoutGroupNotRead)
+	}
+	if notEnrolled > 0 {
+		linkedEnrollmentEventCounter.WithLabelValues(typeEvaluation, codeEnrollmentNotEnrolled).Add(notEnrolled)
+	}
 	return dwh, ops
 }
 
 // linkGoals returns the goals linked to experiments (DWH) and auto ops rules (OPS).
+// A goal event is not linked to experiments when every experiment that has its goal is unable to count its user:
+// an experiment bound to a strategy whose audience the user is outside,
+// or the internal experiments of a holdout group that does not measure the user.
+// That test is applied only when the topic it decides for is configured.
 func (p *LinkedEventPublisher) linkGoals(
 	experiments, autoOpsRules *linkedTargets,
 	environmentID string,
 	goals []publisher.Message,
 ) (dwh, ops []publisher.Message) {
+	var holdoutOutOfRange, outOfAudience float64
 	for _, m := range goals {
 		e := &eventproto.GoalEvent{}
 		if !p.unmarshalEvent(m, e, typeGoal, environmentID) {
 			continue
 		}
 		if experiments.hasGoal(e.GoalId) {
-			dwh = append(dwh, m)
+			skip := linkedGoalNotSkipped
+			if p.topics.GoalDWH != nil {
+				skip = experiments.skipsGoal(e)
+			}
+			switch skip {
+			case linkedGoalOutOfRange:
+				holdoutOutOfRange++
+			case linkedGoalOutOfAudience:
+				outOfAudience++
+			default:
+				dwh = append(dwh, m)
+			}
 		}
 		if autoOpsRules.hasGoal(e.GoalId) {
 			ops = append(ops, m)
 		}
+	}
+	if holdoutOutOfRange > 0 {
+		linkedHoldoutEventCounter.WithLabelValues(typeGoal, codeHoldoutOutOfRange).Add(holdoutOutOfRange)
+	}
+	if outOfAudience > 0 {
+		linkedEnrollmentEventCounter.WithLabelValues(typeGoal, codeEnrollmentOutOfAudience).Add(outOfAudience)
 	}
 	return dwh, ops
 }
@@ -338,11 +404,11 @@ func (p *LinkedEventPublisher) getTargets(ctx context.Context, environmentID, ki
 		}
 		return res.Val.(*linkedTargets), nil
 	case <-ctx.Done():
-		return nil, ctx.Err()
+		return nil, fmt.Errorf("%w: %w", errCallerCanceled, ctx.Err())
 	}
 }
 
-// Evict drops the environment's targets when its experiments or auto ops rules change.
+// Evict drops the environment's targets when its experiments, auto ops rules or holdout groups change.
 func (p *LinkedEventPublisher) Evict(environmentID string) {
 	kinds := []string{linkedTargetsExperiments, linkedTargetsAutoOpsRules}
 	p.mu.Lock()
@@ -403,11 +469,18 @@ func (p *LinkedEventPublisher) buildTargets(ctx context.Context, environmentID, 
 			return nil, err
 		}
 		for _, exp := range experiments {
-			t.features[fmt.Sprintf("%s:%d", exp.FeatureId, exp.FeatureVersion)] = struct{}{}
 			for _, goalID := range exp.GoalIds {
 				t.goals[goalID] = struct{}{}
 			}
+			// No evaluation event carries the feature ID of an internal experiment, which is the ID of its group.
+			// An experiment bound to a strategy counts only some evaluations of its flag version:
+			// the enrollment rule links them.
+			if exp.Kind != experimentproto.Experiment_HOLDOUT && !experimentdomain.HasEnrollment(exp) {
+				t.features[linkedFeatureKey(exp.FeatureId, exp.FeatureVersion)] = struct{}{}
+			}
 		}
+		t.holdout = p.buildHoldoutTargets(environmentID, experiments)
+		t.enrollment = buildEnrollmentTargets(experiments)
 	case linkedTargetsAutoOpsRules:
 		rules, err := p.listAutoOpsRules(ctx, environmentID)
 		if err != nil {
@@ -428,7 +501,11 @@ func (p *LinkedEventPublisher) buildTargets(ctx context.Context, environmentID, 
 			}
 		}
 	}
-	t.expiresAt = p.now().Add(p.memoryCacheTTL)
+	ttl := p.memoryCacheTTL
+	if t.holdout != nil && t.holdout.groupsNotRead {
+		ttl = min(ttl, linkedHoldoutUnreadMemoryCacheTTL)
+	}
+	t.expiresAt = p.now().Add(ttl)
 	return t, nil
 }
 

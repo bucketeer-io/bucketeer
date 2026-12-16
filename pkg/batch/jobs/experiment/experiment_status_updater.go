@@ -19,6 +19,9 @@ import (
 	"time"
 
 	"go.uber.org/zap"
+	"google.golang.org/genproto/googleapis/rpc/errdetails"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/types/known/wrapperspb"
 
 	"github.com/bucketeer-io/bucketeer/v2/pkg/batch/jobs"
@@ -98,13 +101,22 @@ func (u *experimentStatusUpdater) updateStatus(
 	experiment *experimentproto.Experiment,
 ) error {
 	if experiment.Status == experimentproto.Experiment_WAITING {
+		// A waiting experiment whose stop time has passed never ran. Ask to
+		// stop it instead of starting it, so its rollout is never written
+		// onto the flag. The list is a snapshot: the server stops it only
+		// when the locked row is still waiting and expired, and then stores
+		// the stop as force-stopped so the analytics caches do not read an
+		// experiment that never ran.
+		if experiment.StopAt > 0 && experiment.StopAt <= time.Now().Unix() {
+			return u.updateToStopped(ctx, environmentId, experiment, experimentproto.Experiment_STOPPED)
+		}
 		if err := u.updateToRunning(ctx, environmentId, experiment); err != nil {
 			return err
 		}
 		return nil
 	}
 	if experiment.Status == experimentproto.Experiment_RUNNING {
-		if err := u.updateToStopped(ctx, environmentId, experiment); err != nil {
+		if err := u.updateToStopped(ctx, environmentId, experiment, experimentproto.Experiment_STOPPED); err != nil {
 			return err
 		}
 	}
@@ -134,6 +146,13 @@ func (u *experimentStatusUpdater) updateToRunning(
 		},
 	})
 	if err != nil {
+		if experimentStartSkipped(err) {
+			u.logger.Info("Skipped starting the experiment",
+				zap.Error(err),
+				zap.String("environmentId", environmentId),
+				zap.String("id", experiment.Id))
+			return nil
+		}
 		u.logger.Error("Failed to update status to running", zap.Error(err),
 			zap.String("environmentId", environmentId),
 			zap.String("id", experiment.Id))
@@ -142,10 +161,34 @@ func (u *experimentStatusUpdater) updateToRunning(
 	return nil
 }
 
+// experimentStartSkipped reports whether the start was rejected because the
+// flag is disabled or the experiment is archived. The experiment stays
+// waiting. A disabled flag is tried again after it is enabled. An archived
+// experiment is tried again after it is unarchived. Any other rejection is
+// a failure of the job.
+func experimentStartSkipped(err error) bool {
+	st, ok := status.FromError(err)
+	if !ok || st.Code() != codes.FailedPrecondition {
+		return false
+	}
+	for _, detail := range st.Details() {
+		info, ok := detail.(*errdetails.ErrorInfo)
+		if !ok {
+			continue
+		}
+		switch info.Metadata["messageKey"] {
+		case "ExperimentFeatureFlagDisabled", "ExperimentArchived":
+			return true
+		}
+	}
+	return false
+}
+
 func (u *experimentStatusUpdater) updateToStopped(
 	ctx context.Context,
 	environmentId string,
 	experiment *experimentproto.Experiment,
+	stopped experimentproto.Experiment_Status,
 ) error {
 	de := domain.Experiment{Experiment: experiment}
 	if err := de.Finish(); err != nil {
@@ -161,7 +204,7 @@ func (u *experimentStatusUpdater) updateToStopped(
 		EnvironmentId: environmentId,
 		Id:            experiment.Id,
 		Status: &experimentproto.UpdateExperimentRequest_UpdatedStatus{
-			Status: experimentproto.Experiment_STOPPED,
+			Status: stopped,
 		},
 	})
 	if err != nil {
@@ -187,6 +230,11 @@ func (u *experimentStatusUpdater) listExperiments(
 			Statuses: []experimentproto.Experiment_Status{
 				experimentproto.Experiment_WAITING,
 				experimentproto.Experiment_RUNNING,
+			},
+			// An experiment whose kind is HOLDOUT follows its holdout group.
+			// The holdout service changes its status, not this job.
+			Kinds: []experimentproto.Experiment_Kind{
+				experimentproto.Experiment_KIND_EXPERIMENT,
 			},
 		})
 		if err != nil {

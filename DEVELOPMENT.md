@@ -281,8 +281,17 @@ or against a cluster where the init SQL never ran).
 
 ### Create API keys
 
+The tool sends the service token, which the web gateway's public listener
+(the one the Ingress targets) will stop accepting. Reach the gRPC listener
+through a port-forward instead:
+
 ```shell
-WEB_GATEWAY_URL=web-gateway.bucketeer.test \
+kubectl port-forward svc/web 9000:9000
+```
+
+```shell
+WEB_GATEWAY_URL=localhost \
+WEB_GATEWAY_PORT=9000 \
 WEB_GATEWAY_CERT_PATH=/workspaces/bucketeer/tools/dev/cert/tls.crt \
 SERVICE_TOKEN_PATH=/workspaces/bucketeer/tools/dev/cert/service-token \
 API_KEY_NAME="e2e-test-$(date +%s)-client" \
@@ -293,7 +302,8 @@ make create-api-key
 ```
 
 ```shell
-WEB_GATEWAY_URL=web-gateway.bucketeer.test \
+WEB_GATEWAY_URL=localhost \
+WEB_GATEWAY_PORT=9000 \
 WEB_GATEWAY_CERT_PATH=/workspaces/bucketeer/tools/dev/cert/tls.crt \
 SERVICE_TOKEN_PATH=/workspaces/bucketeer/tools/dev/cert/service-token \
 API_KEY_NAME="e2e-test-$(date +%s)-server" \

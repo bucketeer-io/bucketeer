@@ -10,6 +10,7 @@ import { useTranslation } from 'i18n';
 import compact from 'lodash/compact';
 import flatMapDeep from 'lodash/flatMapDeep';
 import { setNavigationCollapsedStorage } from 'storage/navigation';
+import { getHoldoutGroupNavigationPath } from 'utils/holdout-console';
 import { cn } from 'utils/style';
 import * as IconSystem from '@icons';
 import Divider from 'components/divider';
@@ -143,7 +144,16 @@ const Navigation = ({ isCollapsed, onToggleCollapsed }: NavigationProps) => {
           label: t(`navigation.experiments`),
           icon: IconSystem.IconProton,
           href: `/${envUrlCode}${ROUTING.PAGE_PATH_EXPERIMENTS}`
-        }
+        },
+        ...(envUrlCode
+          ? [
+              {
+                label: t(`navigation.holdout-groups`),
+                icon: IconSystem.IconHoldout,
+                href: getHoldoutGroupNavigationPath(envUrlCode)
+              }
+            ]
+          : [])
       ]
     }
   ];

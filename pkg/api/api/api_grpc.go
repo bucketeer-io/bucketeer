@@ -268,6 +268,7 @@ type grpcGatewayService struct {
 	environmentAPIKeyCache      cachev3.EnvironmentAPIKeyCache
 	environmentAPIKeyRedisCache cachev3.EnvironmentAPIKeyCache
 	apiKeyLastUsedInfoCacher    sync.Map
+	maintainerAccountCache      cache.Cache
 	flightgroup                 singleflight.Group
 	metricsJobs                 chan metricsJob
 	metricsPoolWg               sync.WaitGroup
@@ -334,6 +335,7 @@ func NewGrpcGatewayService(
 		segmentUsersCache:           cachev3.NewSegmentUsersCache(inMemoryCache, options.segmentUsersMemoryCacheTTL),
 		segmentUsersRedisCache:      cachev3.NewSegmentUsersCache(redisV3Cache, 0),
 		environmentAPIKeyCache:      cachev3.NewEnvironmentAPIKeyCache(inMemoryCache, options.apiKeyMemoryCacheTTL),
+		maintainerAccountCache:      inMemoryCache,
 		environmentAPIKeyRedisCache: cachev3.NewEnvironmentAPIKeyCache(redisV3Cache, 0),
 		apiKeyLastUsedInfoCacher:    sync.Map{},
 		opts:                        &options,
@@ -942,7 +944,6 @@ func (s *grpcGatewayService) GetFeatureFlags(
 	// it during local evaluation. It is never a diff: every response carries
 	// the full list, and an empty list tells the SDK that nothing is serving.
 	servingGroups := sdkHoldoutGroups(s.liveHoldoutGroup(ctx, environmentId))
-	countHoldoutIncompatibleSDK(servingGroups, holdoutMinSDKVersions, environmentId, req.SourceId, req.SdkVersion)
 	now := time.Now()
 	if len(targetFeatures) == 0 {
 		getFeatureFlagsCounter.WithLabelValues(projectID, envAPIKey.ProjectUrlCode,
@@ -1666,7 +1667,7 @@ func (s *grpcGatewayService) getSegmentUsersBySegmentID(
 		SegmentId:     segmentID,
 		EnvironmentId: environmentId,
 	}
-	res, err := s.featureClient.ListSegmentUsers(ctx, req)
+	res, err := s.featureClient.ListSegmentUsers(ctx, req, featureclient.WithMaxSegmentUsersResponse())
 	if err != nil {
 		s.logger.Error(
 			"Failed to retrieve segment users from storage",
@@ -2049,6 +2050,7 @@ func (s *grpcGatewayService) checkRequest(
 	}
 
 	go s.cacheAPIKeyLastUsedAt(envAPIKey, time.Now().Unix())
+	s.reportMaintainerRead(ctx, envAPIKey)
 
 	return envAPIKey, nil
 }

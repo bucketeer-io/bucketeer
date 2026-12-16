@@ -532,6 +532,94 @@ func TestListFeaturesByEnvironmentMySQL(t *testing.T) {
 	}
 }
 
+func TestListFeatureEnvironmentStatesMySQL(t *testing.T) {
+	t.Parallel()
+	mockController := gomock.NewController(t)
+	defer mockController.Finish()
+
+	expectedQuery := "SELECT\n    environment_id,\n    enabled,\n    archived\nFROM\n    feature\n" +
+		" WHERE id = ? AND  environment_id IN (?, ?) AND deleted = ? \n"
+
+	patterns := []struct {
+		desc           string
+		setup          func(*featureStorage)
+		environmentIDs []string
+		expected       []*v2fs.FeatureEnvironmentState
+		expectedErr    error
+	}{
+		{
+			desc:           "success: no environment IDs does not query",
+			setup:          nil,
+			environmentIDs: nil,
+			expected:       []*v2fs.FeatureEnvironmentState{},
+			expectedErr:    nil,
+		},
+		{
+			desc: "error: query fails",
+			setup: func(s *featureStorage) {
+				s.qe.(*mock.MockClient).EXPECT().QueryContext(
+					gomock.Any(), expectedQuery, "feature-id", "env-1", "env-2", false,
+				).Return(nil, errors.New("query error"))
+			},
+			environmentIDs: []string{"env-1", "env-2"},
+			expected:       nil,
+			expectedErr:    errors.New("query error"),
+		},
+		{
+			desc: "error: scan fails",
+			setup: func(s *featureStorage) {
+				rows := mock.NewMockRows(mockController)
+				rows.EXPECT().Close().Return(nil)
+				rows.EXPECT().Next().Return(true)
+				rows.EXPECT().Scan(gomock.Any()).Return(errors.New("scan error"))
+				s.qe.(*mock.MockClient).EXPECT().QueryContext(
+					gomock.Any(), expectedQuery, "feature-id", "env-1", "env-2", false,
+				).Return(rows, nil)
+			},
+			environmentIDs: []string{"env-1", "env-2"},
+			expected:       nil,
+			expectedErr:    errors.New("scan error"),
+		},
+		{
+			desc: "success: flag exists in one of the environments",
+			setup: func(s *featureStorage) {
+				rows := mock.NewMockRows(mockController)
+				rows.EXPECT().Close().Return(nil)
+				rows.EXPECT().Next().Return(true)
+				rows.EXPECT().Scan(gomock.Any()).DoAndReturn(func(dest ...any) error {
+					*dest[0].(*string) = "env-2"
+					*dest[1].(*bool) = true
+					*dest[2].(*bool) = false
+					return nil
+				})
+				rows.EXPECT().Next().Return(false)
+				rows.EXPECT().Err().Return(nil)
+				s.qe.(*mock.MockClient).EXPECT().QueryContext(
+					gomock.Any(), expectedQuery, "feature-id", "env-1", "env-2", false,
+				).Return(rows, nil)
+			},
+			environmentIDs: []string{"env-1", "env-2"},
+			expected: []*v2fs.FeatureEnvironmentState{
+				{EnvironmentID: "env-2", Enabled: true, Archived: false},
+			},
+			expectedErr: nil,
+		},
+	}
+	for _, p := range patterns {
+		t.Run(p.desc, func(t *testing.T) {
+			storage := &featureStorage{qe: mock.NewMockClient(mockController)}
+			if p.setup != nil {
+				p.setup(storage)
+			}
+			states, err := storage.ListFeatureEnvironmentStates(
+				context.Background(), "feature-id", p.environmentIDs,
+			)
+			assert.Equal(t, p.expected, states)
+			assert.Equal(t, p.expectedErr, err)
+		})
+	}
+}
+
 func TestCountFeaturesByStatus(t *testing.T) {
 	t.Parallel()
 	mockController := gomock.NewController(t)

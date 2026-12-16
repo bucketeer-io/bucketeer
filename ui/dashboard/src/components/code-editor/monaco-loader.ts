@@ -7,12 +7,12 @@
 // language services and emit their multi-megabyte web workers even though
 // nothing ever requests them.
 import { loader } from '@monaco-editor/react';
-import 'monaco-editor/esm/vs/basic-languages/yaml/yaml.contribution.js';
-import 'monaco-editor/esm/vs/editor/edcore.main.js';
-import * as monaco from 'monaco-editor/esm/vs/editor/editor.api.js';
-import editorWorker from 'monaco-editor/esm/vs/editor/editor.worker.js?worker';
-import jsonWorker from 'monaco-editor/esm/vs/language/json/json.worker.js?worker';
-import 'monaco-editor/esm/vs/language/json/monaco.contribution.js';
+import * as monaco from 'monaco-editor/editor';
+import editorWorker from 'monaco-editor/editor/editor.worker.js?worker';
+import 'monaco-editor/features/register.all';
+import jsonWorker from 'monaco-editor/language/json/json.worker.js?worker';
+import 'monaco-editor/languages/definitions/yaml/register';
+import 'monaco-editor/languages/features/json/register';
 
 // Creates the bundled web worker for a Monaco language service.
 // Only the JSON language service needs its own worker; every other

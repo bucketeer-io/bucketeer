@@ -16,6 +16,7 @@ package processor
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net"
@@ -38,7 +39,10 @@ import (
 	"github.com/bucketeer-io/bucketeer/v2/pkg/cache"
 	cachev3 "github.com/bucketeer-io/bucketeer/v2/pkg/cache/v3"
 	cachev3mock "github.com/bucketeer-io/bucketeer/v2/pkg/cache/v3/mock"
+	domaineventdomain "github.com/bucketeer-io/bucketeer/v2/pkg/domainevent/domain"
 	experimentclientmock "github.com/bucketeer-io/bucketeer/v2/pkg/experiment/client/mock"
+	experimentdomain "github.com/bucketeer-io/bucketeer/v2/pkg/experiment/domain"
+	featureclient "github.com/bucketeer-io/bucketeer/v2/pkg/feature/client"
 	featureclientmock "github.com/bucketeer-io/bucketeer/v2/pkg/feature/client/mock"
 	"github.com/bucketeer-io/bucketeer/v2/pkg/holdout/domain"
 	v2hs "github.com/bucketeer-io/bucketeer/v2/pkg/holdout/storage/v2"
@@ -105,6 +109,7 @@ func newCacheRefresherWithMocks(t *testing.T) (*cacheRefresher, *cacheRefresherM
 		m.autoOpsRulesCache,
 		nil,
 		nil,
+		nil,
 		m.invalidationPublisher,
 		zap.NewNop(),
 	).(*cacheRefresher)
@@ -123,7 +128,7 @@ var (
 func TestNewCacheRefresherUsesWallClock(t *testing.T) {
 	t.Parallel()
 	p := NewCacheRefresher(
-		nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, zap.NewNop(),
+		nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, zap.NewNop(),
 	).(*cacheRefresher)
 	require.NotNil(t, p.now)
 	before := time.Now()
@@ -308,7 +313,11 @@ func TestCacheRefresherHandleMessage(t *testing.T) {
 			},
 			setup: func(m *cacheRefresherMocks, event *domaineventproto.Event) {
 				m.featureClient.EXPECT().
-					ListSegmentUsers(gomock.Any(), gomock.Any()).
+					ListSegmentUsers(
+						gomock.Any(),
+						gomock.Any(),
+						gomock.Eq(grpc.MaxCallRecvMsgSize(featureclient.MaxSegmentUsersResponseBytes)),
+					).
 					Return(&featureproto.ListSegmentUsersResponse{
 						Users: []*featureproto.SegmentUser{
 							{Id: "user-1", SegmentId: "segment-id-1"},
@@ -849,6 +858,7 @@ func TestCacheRefresherHoldoutGroup(t *testing.T) {
 		nil, nil, nil, nil, nil, nil, nil, nil, nil,
 		storage,
 		holdoutCache,
+		nil,
 		publisher,
 		zap.NewNop(),
 	).(*cacheRefresher)
@@ -858,6 +868,7 @@ func TestCacheRefresherHoldoutGroup(t *testing.T) {
 		EnvironmentId: "env-1",
 		EntityId:      "hg",
 		Type:          domaineventproto.Event_HOLDOUT_GROUP_STOPPED,
+		EntityData:    holdoutEntityData(t, &featureproto.HoldoutGroup{Id: "hg", EnvironmentId: "env-1"}),
 	}
 
 	t.Run("writes the snapshot then publishes the invalidation", func(t *testing.T) {
@@ -922,7 +933,7 @@ func TestCacheRefresherHoldoutEventDoesNotTouchFeatureCache(t *testing.T) {
 	refresher := NewCacheRefresher(
 		featureClient, nil, nil, nil,
 		featuresCache, nil, nil, nil, nil,
-		storage, holdoutCache,
+		storage, holdoutCache, nil,
 		publisher,
 		zap.NewNop(),
 	).(*cacheRefresher)
@@ -945,5 +956,539 @@ func TestCacheRefresherHoldoutEventDoesNotTouchFeatureCache(t *testing.T) {
 		EnvironmentId: "env-1",
 		EntityId:      "hg",
 		Type:          domaineventproto.Event_HOLDOUT_GROUP_STARTED,
+		EntityData:    holdoutEntityData(t, group),
 	}))
+}
+
+// A dismissal in the coverage report of a group, and its undo, change nothing
+// a cache holds. The refresher reads no storage, writes no cache, calls no
+// service and publishes no invalidation for them. The entity data does not
+// matter: the event of an undo has none, which the experiments check alone
+// would read as a group with internal experiments.
+func TestCacheRefresherHoldoutCoverageEventTouchesNothing(t *testing.T) {
+	t.Parallel()
+	patterns := []struct {
+		desc  string
+		event *domaineventproto.Event
+	}{
+		{
+			desc: "dismissed",
+			event: &domaineventproto.Event{
+				EntityType:    domaineventproto.Event_HOLDOUT_GROUP,
+				EnvironmentId: "env-1",
+				EntityId:      "hg",
+				Type:          domaineventproto.Event_HOLDOUT_GROUP_COVERAGE_ENTRY_DISMISSED,
+				EntityData:    `{"holdout_group_id": "hg", "feature_id": "flag", "note": "not user facing"}`,
+			},
+		},
+		{
+			desc: "restored",
+			event: &domaineventproto.Event{
+				EntityType:    domaineventproto.Event_HOLDOUT_GROUP,
+				EnvironmentId: "env-1",
+				EntityId:      "hg",
+				Type:          domaineventproto.Event_HOLDOUT_GROUP_COVERAGE_ENTRY_RESTORED,
+			},
+		},
+	}
+	for _, p := range patterns {
+		t.Run(p.desc, func(t *testing.T) {
+			t.Parallel()
+			// The mocks have no expectations: gomock fails the test when the
+			// holdout storage, a cache, the experiment service or the
+			// publisher is reached.
+			h := newHoldoutExperimentsRefresher(t)
+			require.NoError(t, h.refresher.refresh(context.Background(), p.event))
+		})
+	}
+}
+
+// holdoutEntityData encodes a group the way domainevent.NewEvent encodes the
+// entity of a HOLDOUT_GROUP event.
+func holdoutEntityData(t *testing.T, group *featureproto.HoldoutGroup) string {
+	t.Helper()
+	data, err := json.MarshalIndent(group, "", "  ")
+	require.NoError(t, err)
+	return string(data)
+}
+
+// The check reads the entity data that the holdout service puts on its
+// events, so it is tested against events built by domainevent.NewEvent.
+func TestHoldoutGroupHasExperiments(t *testing.T) {
+	t.Parallel()
+	patterns := []struct {
+		desc     string
+		group    *featureproto.HoldoutGroup
+		expected bool
+	}{
+		{
+			desc:     "no goals",
+			group:    &featureproto.HoldoutGroup{Id: "hg", Status: featureproto.HoldoutGroup_RUNNING},
+			expected: false,
+		},
+		{
+			desc:     "goals on a group that has not started",
+			group:    &featureproto.HoldoutGroup{Id: "hg", GoalIds: []string{"goal"}},
+			expected: false,
+		},
+		{
+			desc:     "experiment of the whole period",
+			group:    &featureproto.HoldoutGroup{Id: "hg", GoalIds: []string{"goal"}, ExperimentId: "e1"},
+			expected: true,
+		},
+		{
+			desc:     "experiment of the analysis period only",
+			group:    &featureproto.HoldoutGroup{Id: "hg", GoalIds: []string{"goal"}, AnalysisExperimentId: "e2"},
+			expected: true,
+		},
+	}
+	for _, p := range patterns {
+		t.Run(p.desc, func(t *testing.T) {
+			t.Parallel()
+			event, err := domaineventdomain.NewEvent(
+				&domaineventproto.Editor{Email: "admin@example.com"},
+				domaineventproto.Event_HOLDOUT_GROUP,
+				p.group.Id,
+				domaineventproto.Event_HOLDOUT_GROUP_UPDATED,
+				&domaineventproto.HoldoutGroupUpdatedEvent{Id: p.group.Id},
+				"env-1",
+				p.group,
+				p.group,
+			)
+			require.NoError(t, err)
+			assert.Equal(t, p.expected, holdoutGroupHasExperiments(event))
+		})
+	}
+
+	t.Run("entity data that cannot be read counts as having one", func(t *testing.T) {
+		t.Parallel()
+		assert.True(t, holdoutGroupHasExperiments(&domaineventproto.Event{}))
+		assert.True(t, holdoutGroupHasExperiments(&domaineventproto.Event{EntityData: "not json"}))
+	})
+}
+
+type holdoutExperimentsRefresher struct {
+	refresher        *cacheRefresher
+	storage          *holdoutmock.MockHoldoutStorage
+	holdoutCache     *cachev3mock.MockHoldoutGroupCache
+	experimentClient *experimentclientmock.MockClient
+	experimentsCache *cachev3mock.MockExperimentsCache
+	publisher        *publishermock.MockPublisher
+	// measuredGroupsCache has no default expectation: a test that does not
+	// call expectMeasuredGroups fails when the cache or ListMeasuredGroups
+	// is reached.
+	measuredGroupsCache *cachev3mock.MockHoldoutMeasuredGroupsCache
+}
+
+func newHoldoutExperimentsRefresher(t *testing.T) *holdoutExperimentsRefresher {
+	t.Helper()
+	controller := gomock.NewController(t)
+	h := &holdoutExperimentsRefresher{
+		storage:          holdoutmock.NewMockHoldoutStorage(controller),
+		holdoutCache:     cachev3mock.NewMockHoldoutGroupCache(controller),
+		experimentClient: experimentclientmock.NewMockClient(controller),
+		experimentsCache: cachev3mock.NewMockExperimentsCache(controller),
+		publisher:        publishermock.NewMockPublisher(controller),
+
+		measuredGroupsCache: cachev3mock.NewMockHoldoutMeasuredGroupsCache(controller),
+	}
+	h.refresher = NewCacheRefresher(
+		nil, h.experimentClient, nil, nil,
+		nil, nil, nil, h.experimentsCache, nil,
+		h.storage, h.holdoutCache, h.measuredGroupsCache,
+		h.publisher,
+		zap.NewNop(),
+	).(*cacheRefresher)
+	h.refresher.now = func() time.Time { return refresherFixedNow }
+	return h
+}
+
+// expectHoldoutSnapshot expects the serving snapshot of the group to be read
+// and cached, and returns the cache write.
+func (h *holdoutExperimentsRefresher) expectHoldoutSnapshot(group *featureproto.HoldoutGroup) *gomock.Call {
+	h.storage.EXPECT().GetLiveServingGroup(gomock.Any(), "env-1").
+		Return(&domain.HoldoutGroup{HoldoutGroup: group}, nil)
+	return h.holdoutCache.EXPECT().
+		PutIfNewer(group, "env-1", refresherFixedGeneration).
+		Return(true, nil)
+}
+
+// expectMeasuredGroups expects the measured groups to be read for the window
+// that ends at the refresher's clock and cached, and returns the cache write.
+func (h *holdoutExperimentsRefresher) expectMeasuredGroups(groups ...*featureproto.HoldoutGroup) *gomock.Call {
+	stored := make([]*domain.HoldoutGroup, 0, len(groups))
+	cached := &featureproto.HoldoutGroups{HoldoutGroups: make([]*featureproto.HoldoutGroup, 0, len(groups))}
+	for _, group := range groups {
+		stored = append(stored, &domain.HoldoutGroup{HoldoutGroup: group})
+		cached.HoldoutGroups = append(cached.HoldoutGroups, group)
+	}
+	h.storage.EXPECT().
+		ListMeasuredGroups(
+			gomock.Any(),
+			"env-1",
+			refresherFixedNow.Add(-experimentdomain.StoppedExperimentEventWindow).Unix(),
+		).
+		Return(stored, nil)
+	return h.measuredGroupsCache.EXPECT().
+		PutIfNewer(cached, "env-1", refresherFixedGeneration).
+		Return(true, nil)
+}
+
+func holdoutGroupEvent(t *testing.T, group *featureproto.HoldoutGroup) *domaineventproto.Event {
+	t.Helper()
+	return &domaineventproto.Event{
+		EntityType:    domaineventproto.Event_HOLDOUT_GROUP,
+		EnvironmentId: "env-1",
+		EntityId:      group.Id,
+		Type:          domaineventproto.Event_HOLDOUT_GROUP_STARTED,
+		EntityData:    holdoutEntityData(t, group),
+	}
+}
+
+// The holdout service writes the internal experiments of a group and
+// publishes no EXPERIMENT event, so a HOLDOUT_GROUP event of a group that has
+// an internal experiment refreshes the experiments cache before the
+// invalidation is published.
+func TestCacheRefresherHoldoutEventRefreshesExperiments(t *testing.T) {
+	t.Parallel()
+	internal := &experimentproto.Experiment{
+		Id:        "internal",
+		Kind:      experimentproto.Experiment_HOLDOUT,
+		FeatureId: "hg",
+		Status:    experimentproto.Experiment_RUNNING,
+	}
+	groups := map[string]*featureproto.HoldoutGroup{
+		"a group with the experiment of the whole period": {
+			Id: "hg", EnvironmentId: "env-1", GoalIds: []string{"goal"}, ExperimentId: "internal",
+		},
+		"a group with only the experiment of the analysis period": {
+			Id: "hg", EnvironmentId: "env-1", GoalIds: []string{"goal"}, AnalysisExperimentId: "internal",
+		},
+	}
+	for name, group := range groups {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			h := newHoldoutExperimentsRefresher(t)
+			holdoutPut := h.expectHoldoutSnapshot(group)
+			// The measured groups are cached before the experiments, so a
+			// reader of the internal experiment finds its group.
+			measuredPut := h.expectMeasuredGroups(group).After(holdoutPut)
+			list := h.experimentClient.EXPECT().ListExperiments(gomock.Any(), gomock.Any()).DoAndReturn(
+				func(
+					_ context.Context,
+					req *experimentproto.ListExperimentsRequest,
+					_ ...grpc.CallOption,
+				) (*experimentproto.ListExperimentsResponse, error) {
+					assert.Equal(t, "env-1", req.EnvironmentId)
+					assert.Equal(t, []experimentproto.Experiment_Status{
+						experimentproto.Experiment_RUNNING,
+						experimentproto.Experiment_STOPPED,
+					}, req.Statuses)
+					assert.False(t, req.Archived.Value)
+					// No kind filter: the internal experiments are part of the cache.
+					assert.Empty(t, req.Kinds)
+					return &experimentproto.ListExperimentsResponse{
+						Experiments: []*experimentproto.Experiment{internal},
+					}, nil
+				},
+			).After(measuredPut)
+			experimentsPut := h.experimentsCache.EXPECT().PutIfNewer(
+				&experimentproto.Experiments{Experiments: []*experimentproto.Experiment{internal}},
+				"env-1",
+				refresherFixedGeneration,
+			).Return(true, nil).After(list)
+			h.publisher.EXPECT().Publish(gomock.Any(), gomock.Any()).Return(nil).After(experimentsPut)
+			require.NoError(t, h.refresher.refresh(context.Background(), holdoutGroupEvent(t, group)))
+		})
+	}
+
+	t.Run("unreadable entity data refreshes the experiments", func(t *testing.T) {
+		t.Parallel()
+		h := newHoldoutExperimentsRefresher(t)
+		group := &featureproto.HoldoutGroup{Id: "hg", EnvironmentId: "env-1"}
+		h.expectHoldoutSnapshot(group)
+		h.expectMeasuredGroups()
+		h.experimentClient.EXPECT().ListExperiments(gomock.Any(), gomock.Any()).
+			Return(&experimentproto.ListExperimentsResponse{}, nil)
+		h.experimentsCache.EXPECT().PutIfNewer(gomock.Any(), "env-1", refresherFixedGeneration).Return(true, nil)
+		h.publisher.EXPECT().Publish(gomock.Any(), gomock.Any()).Return(nil)
+		event := holdoutGroupEvent(t, group)
+		event.EntityData = ""
+		require.NoError(t, h.refresher.refresh(context.Background(), event))
+	})
+
+	t.Run("a failed experiments read still publishes the invalidation", func(t *testing.T) {
+		t.Parallel()
+		h := newHoldoutExperimentsRefresher(t)
+		group := &featureproto.HoldoutGroup{Id: "hg", EnvironmentId: "env-1", ExperimentId: "internal"}
+		h.expectHoldoutSnapshot(group)
+		h.expectMeasuredGroups(group)
+		h.experimentClient.EXPECT().ListExperiments(gomock.Any(), gomock.Any()).
+			Return(nil, context.DeadlineExceeded)
+		// The experiments cache is not written.
+		h.publisher.EXPECT().Publish(gomock.Any(), gomock.Any()).Return(nil)
+		err := h.refresher.refresh(context.Background(), holdoutGroupEvent(t, group))
+		require.ErrorIs(t, err, context.DeadlineExceeded)
+		assert.True(t, isRepeatable(err))
+	})
+
+	t.Run("a refused experiments cache write is repeatable and still publishes", func(t *testing.T) {
+		t.Parallel()
+		h := newHoldoutExperimentsRefresher(t)
+		group := &featureproto.HoldoutGroup{Id: "hg", EnvironmentId: "env-1", ExperimentId: "internal"}
+		h.expectHoldoutSnapshot(group)
+		h.expectMeasuredGroups(group)
+		h.experimentClient.EXPECT().ListExperiments(gomock.Any(), gomock.Any()).
+			Return(&experimentproto.ListExperimentsResponse{}, nil)
+		h.experimentsCache.EXPECT().PutIfNewer(gomock.Any(), "env-1", refresherFixedGeneration).
+			Return(false, errors.New("OOM command not allowed"))
+		h.publisher.EXPECT().Publish(gomock.Any(), gomock.Any()).Return(nil)
+		err := h.refresher.refresh(context.Background(), holdoutGroupEvent(t, group))
+		require.Error(t, err)
+		assert.True(t, isRepeatable(err))
+	})
+
+	// The measured groups and the experiments are read apart from the
+	// serving snapshot, and their readers need the change too.
+	t.Run("a failed read of the serving snapshot still refreshes the measured groups and the experiments", func(t *testing.T) {
+		t.Parallel()
+		h := newHoldoutExperimentsRefresher(t)
+		group := &featureproto.HoldoutGroup{Id: "hg", EnvironmentId: "env-1", ExperimentId: "internal"}
+		h.storage.EXPECT().GetLiveServingGroup(gomock.Any(), "env-1").Return(nil, errors.New("db"))
+		barrierPut := h.holdoutCache.EXPECT().
+			PutIfNewer(evaluation.UnavailableHoldoutSnapshot(), "env-1", refresherFixedGeneration).
+			Return(true, nil)
+		measuredPut := h.expectMeasuredGroups(group).After(barrierPut)
+		h.experimentClient.EXPECT().ListExperiments(gomock.Any(), gomock.Any()).
+			Return(&experimentproto.ListExperimentsResponse{}, nil).After(measuredPut)
+		experimentsPut := h.experimentsCache.EXPECT().
+			PutIfNewer(gomock.Any(), "env-1", refresherFixedGeneration).Return(true, nil)
+		h.publisher.EXPECT().Publish(gomock.Any(), gomock.Any()).Return(nil).After(experimentsPut)
+		assert.EqualError(t, h.refresher.refresh(context.Background(), holdoutGroupEvent(t, group)), "db")
+	})
+
+	t.Run("a failed read of the serving snapshot and of the measured groups replaces both", func(t *testing.T) {
+		t.Parallel()
+		h := newHoldoutExperimentsRefresher(t)
+		group := &featureproto.HoldoutGroup{Id: "hg", EnvironmentId: "env-1", ExperimentId: "internal"}
+		h.storage.EXPECT().GetLiveServingGroup(gomock.Any(), "env-1").Return(nil, errors.New("db"))
+		h.holdoutCache.EXPECT().
+			PutIfNewer(evaluation.UnavailableHoldoutSnapshot(), "env-1", refresherFixedGeneration).
+			Return(true, nil)
+		h.storage.EXPECT().ListMeasuredGroups(gomock.Any(), "env-1", gomock.Any()).
+			Return(nil, context.DeadlineExceeded)
+		h.measuredGroupsCache.EXPECT().PutIfNewer(
+			gomock.Cond(func(groups *featureproto.HoldoutGroups) bool {
+				return groups != nil && len(groups.HoldoutGroups) == 0
+			}),
+			"env-1",
+			refresherFixedGeneration,
+		).Return(true, nil)
+		h.experimentClient.EXPECT().ListExperiments(gomock.Any(), gomock.Any()).
+			Return(&experimentproto.ListExperimentsResponse{}, nil)
+		h.experimentsCache.EXPECT().PutIfNewer(gomock.Any(), "env-1", refresherFixedGeneration).Return(true, nil)
+		h.publisher.EXPECT().Publish(gomock.Any(), gomock.Any()).Return(nil)
+		err := h.refresher.refresh(context.Background(), holdoutGroupEvent(t, group))
+		// The serving error alone would drop the event. The measurement
+		// error can be retried, so the event is redelivered.
+		require.ErrorIs(t, err, context.DeadlineExceeded)
+		assert.True(t, isRepeatable(err))
+	})
+
+	t.Run("a failed read of the measured groups still refreshes the experiments and publishes", func(t *testing.T) {
+		t.Parallel()
+		h := newHoldoutExperimentsRefresher(t)
+		group := &featureproto.HoldoutGroup{Id: "hg", EnvironmentId: "env-1", ExperimentId: "internal"}
+		h.expectHoldoutSnapshot(group)
+		h.storage.EXPECT().ListMeasuredGroups(gomock.Any(), "env-1", gomock.Any()).
+			Return(nil, context.DeadlineExceeded)
+		// The list that could not be read is replaced by an empty one at the
+		// generation of this refresh, so the list cached before the change
+		// is not read as the current one.
+		h.measuredGroupsCache.EXPECT().PutIfNewer(
+			gomock.Cond(func(groups *featureproto.HoldoutGroups) bool {
+				return groups != nil && len(groups.HoldoutGroups) == 0
+			}),
+			"env-1",
+			refresherFixedGeneration,
+		).Return(true, nil)
+		h.experimentClient.EXPECT().ListExperiments(gomock.Any(), gomock.Any()).
+			Return(&experimentproto.ListExperimentsResponse{}, nil)
+		h.experimentsCache.EXPECT().PutIfNewer(gomock.Any(), "env-1", refresherFixedGeneration).Return(true, nil)
+		h.publisher.EXPECT().Publish(gomock.Any(), gomock.Any()).Return(nil)
+		err := h.refresher.refresh(context.Background(), holdoutGroupEvent(t, group))
+		require.ErrorIs(t, err, context.DeadlineExceeded)
+		assert.True(t, isRepeatable(err))
+	})
+
+	t.Run("a dropped measured groups error does not hide a repeatable experiments error", func(t *testing.T) {
+		t.Parallel()
+		h := newHoldoutExperimentsRefresher(t)
+		group := &featureproto.HoldoutGroup{Id: "hg", EnvironmentId: "env-1", ExperimentId: "internal"}
+		h.expectHoldoutSnapshot(group)
+		h.storage.EXPECT().ListMeasuredGroups(gomock.Any(), "env-1", gomock.Any()).
+			Return(nil, errors.New("db"))
+		h.measuredGroupsCache.EXPECT().PutIfNewer(gomock.Any(), "env-1", refresherFixedGeneration).
+			Return(true, nil)
+		h.experimentClient.EXPECT().ListExperiments(gomock.Any(), gomock.Any()).
+			Return(nil, context.DeadlineExceeded)
+		h.publisher.EXPECT().Publish(gomock.Any(), gomock.Any()).Return(nil)
+		err := h.refresher.refresh(context.Background(), holdoutGroupEvent(t, group))
+		// The measured groups error alone would drop the event, and the
+		// experiments cache would keep the state from before the change.
+		require.ErrorIs(t, err, context.DeadlineExceeded)
+		assert.True(t, isRepeatable(err))
+	})
+
+	t.Run("a failed read whose empty list cannot be written is repeatable and still publishes", func(t *testing.T) {
+		t.Parallel()
+		h := newHoldoutExperimentsRefresher(t)
+		group := &featureproto.HoldoutGroup{Id: "hg", EnvironmentId: "env-1", ExperimentId: "internal"}
+		h.expectHoldoutSnapshot(group)
+		// Not repeatable by itself: the failed cache write makes it so.
+		h.storage.EXPECT().ListMeasuredGroups(gomock.Any(), "env-1", gomock.Any()).
+			Return(nil, errors.New("bad row"))
+		h.measuredGroupsCache.EXPECT().PutIfNewer(gomock.Any(), "env-1", refresherFixedGeneration).
+			Return(false, errors.New("OOM command not allowed"))
+		h.experimentClient.EXPECT().ListExperiments(gomock.Any(), gomock.Any()).
+			Return(&experimentproto.ListExperimentsResponse{}, nil)
+		h.experimentsCache.EXPECT().PutIfNewer(gomock.Any(), "env-1", refresherFixedGeneration).Return(true, nil)
+		h.publisher.EXPECT().Publish(gomock.Any(), gomock.Any()).Return(nil)
+		err := h.refresher.refresh(context.Background(), holdoutGroupEvent(t, group))
+		require.Error(t, err)
+		assert.True(t, isRepeatable(err))
+	})
+
+	t.Run("a refused measured groups cache write is repeatable and still publishes", func(t *testing.T) {
+		t.Parallel()
+		h := newHoldoutExperimentsRefresher(t)
+		group := &featureproto.HoldoutGroup{Id: "hg", EnvironmentId: "env-1", ExperimentId: "internal"}
+		h.expectHoldoutSnapshot(group)
+		h.storage.EXPECT().ListMeasuredGroups(gomock.Any(), "env-1", gomock.Any()).
+			Return([]*domain.HoldoutGroup{{HoldoutGroup: group}}, nil)
+		h.measuredGroupsCache.EXPECT().PutIfNewer(gomock.Any(), "env-1", refresherFixedGeneration).
+			Return(false, errors.New("OOM command not allowed"))
+		h.experimentClient.EXPECT().ListExperiments(gomock.Any(), gomock.Any()).
+			Return(&experimentproto.ListExperimentsResponse{}, nil)
+		h.experimentsCache.EXPECT().PutIfNewer(gomock.Any(), "env-1", refresherFixedGeneration).Return(true, nil)
+		h.publisher.EXPECT().Publish(gomock.Any(), gomock.Any()).Return(nil)
+		err := h.refresher.refresh(context.Background(), holdoutGroupEvent(t, group))
+		require.Error(t, err)
+		assert.True(t, isRepeatable(err))
+	})
+}
+
+// A group without goals has no internal experiment, and its events must not
+// reach the experiments cache or the measured groups cache: the experiment
+// client, the experiments cache, ListMeasuredGroups and the measured groups
+// cache have no expectation, so a call to any of them fails the test.
+func TestCacheRefresherHoldoutEventWithoutExperimentsLeavesExperimentsCache(t *testing.T) {
+	t.Parallel()
+	types := []domaineventproto.Event_Type{
+		domaineventproto.Event_HOLDOUT_GROUP_CREATED,
+		domaineventproto.Event_HOLDOUT_GROUP_UPDATED,
+		domaineventproto.Event_HOLDOUT_GROUP_FEATURE_ADDED,
+		domaineventproto.Event_HOLDOUT_GROUP_FEATURE_REMOVED,
+		domaineventproto.Event_HOLDOUT_GROUP_STARTED,
+		domaineventproto.Event_HOLDOUT_GROUP_ANALYSIS_STARTED,
+		domaineventproto.Event_HOLDOUT_GROUP_STOPPED,
+		domaineventproto.Event_HOLDOUT_GROUP_ARCHIVED,
+		domaineventproto.Event_HOLDOUT_GROUP_DELETED,
+	}
+	for _, eventType := range types {
+		t.Run(eventType.String(), func(t *testing.T) {
+			t.Parallel()
+			h := newHoldoutExperimentsRefresher(t)
+			group := &featureproto.HoldoutGroup{
+				Id:            "hg",
+				EnvironmentId: "env-1",
+				Status:        featureproto.HoldoutGroup_RUNNING,
+				GoalIds:       []string{},
+				Features:      []*featureproto.HoldoutGroupFeature{{FeatureId: "targeted"}},
+			}
+			holdoutPut := h.expectHoldoutSnapshot(group)
+			h.publisher.EXPECT().Publish(gomock.Any(), gomock.Any()).Return(nil).After(holdoutPut)
+			event := holdoutGroupEvent(t, group)
+			event.Type = eventType
+			require.NoError(t, h.refresher.refresh(context.Background(), event))
+		})
+	}
+}
+
+func TestHoldoutRefreshError(t *testing.T) {
+	t.Parallel()
+	dropped := errors.New("db")
+	otherDropped := errors.New("other")
+	repeatable := context.DeadlineExceeded
+	otherRepeatable := writeError(errors.New("OOM"))
+	patterns := []struct {
+		desc           string
+		serving        error
+		measuredGroups error
+		experiments    error
+		expected       error
+	}{
+		{desc: "no error"},
+		{desc: "only the serving error", serving: dropped, expected: dropped},
+		{desc: "only the measured groups error", measuredGroups: dropped, expected: dropped},
+		{desc: "only the experiments error", experiments: dropped, expected: dropped},
+		{
+			desc:           "the first repeatable error comes first",
+			serving:        repeatable,
+			measuredGroups: otherRepeatable,
+			experiments:    otherRepeatable,
+			expected:       repeatable,
+		},
+		{
+			desc:           "a repeatable serving error is kept over errors that are not",
+			serving:        repeatable,
+			measuredGroups: dropped,
+			experiments:    otherDropped,
+			expected:       repeatable,
+		},
+		{
+			desc:           "a repeatable measured groups error replaces a serving error that is not",
+			serving:        dropped,
+			measuredGroups: repeatable,
+			expected:       repeatable,
+		},
+		{
+			desc:        "a repeatable experiments error replaces a serving error that is not",
+			serving:     dropped,
+			experiments: repeatable,
+			expected:    repeatable,
+		},
+		{
+			desc:           "a repeatable experiments error replaces a measured groups error that is not",
+			measuredGroups: dropped,
+			experiments:    repeatable,
+			expected:       repeatable,
+		},
+		{
+			desc:           "a repeatable experiments error replaces two errors that are not",
+			serving:        dropped,
+			measuredGroups: otherDropped,
+			experiments:    repeatable,
+			expected:       repeatable,
+		},
+		{
+			desc:           "none is repeatable",
+			serving:        dropped,
+			measuredGroups: otherDropped,
+			experiments:    otherDropped,
+			expected:       dropped,
+		},
+		{
+			desc:           "none of the measurement errors is repeatable",
+			measuredGroups: otherDropped,
+			experiments:    dropped,
+			expected:       otherDropped,
+		},
+	}
+	for _, p := range patterns {
+		t.Run(p.desc, func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, p.expected, holdoutRefreshError(p.serving, p.measuredGroups, p.experiments))
+		})
+	}
 }

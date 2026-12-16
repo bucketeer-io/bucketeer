@@ -10,10 +10,12 @@ import { useTranslation } from 'i18n';
 import { Goal } from '@types';
 import InfoMessage from 'components/info-message';
 import ConfirmModal from 'elements/confirm-modal';
+import { useGoalHoldoutGroups } from 'elements/holdout-indicator/goal-indicators';
 import PageLayout from 'elements/page-layout';
 import DeleteGoalModal from './elements/delete-goal-modal';
 import GoalActions from './elements/goal-actions';
 import GoalConnections from './elements/goal-connections';
+import GoalHoldoutGroups from './elements/goal-holdout-groups';
 import GoalUpdateForm from './elements/goal-update-form';
 
 const PageContent = ({ goal }: { goal: Goal }) => {
@@ -70,6 +72,8 @@ const PageContent = ({ goal }: { goal: Goal }) => {
   const onUpdateGoal = async (payload: GoalUpdaterPayload) =>
     mutationState.mutate(payload);
   const connections = goal.experiments?.length || goal.autoOpsRules?.length;
+  // The holdout groups that measure the goal. The goal does not list them.
+  const holdoutGroups = useGoalHoldoutGroups(goal.id);
 
   return (
     <PageLayout.Content className="p-6 gap-y-6 overflow-auto">
@@ -79,6 +83,7 @@ const PageContent = ({ goal }: { goal: Goal }) => {
         onSubmit={onUpdateGoal}
       />
       {connections > 0 && <GoalConnections goal={goal} />}
+      {holdoutGroups.length > 0 && <GoalHoldoutGroups groups={holdoutGroups} />}
       <GoalActions
         editable={editable}
         title={

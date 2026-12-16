@@ -186,6 +186,7 @@ web:
     googleTagManagerId:
     accessTokenTTL: 5m
     refreshTokenTTL: 168h
+    maxSignInAge: 720h
   tls:
     service:
       secret: bucketeer-service-cert
@@ -212,6 +213,7 @@ web:
       redirectUrls:
         - https://localhost:9000/auth/callback
         - https://localhost:9000/v3/auth/callback
+        - http://localhost:8000/auth/callback
     demoSignIn:
       enabled: true
       email: demo@bucketeer.io
@@ -365,7 +367,6 @@ batch-server:
   cronjob:
     successfulJobsHistoryLimit: 1
     failedJobsHistoryLimit: 1
-    webGatewayAddress: https://web.default.svc.cluster.local:9003
     jobs:
       - name: experiment-status-updater
         jobId: ExperimentStatusUpdater
@@ -409,6 +410,9 @@ batch-server:
       - name: holdout-group-cacher
         jobId: HoldoutGroupCacher
         schedule: "* * * * *"
+      - name: holdout-segment-snapshot-deleter
+        jobId: HoldoutSegmentSnapshotDeleter
+        schedule: "15 3 * * *"
       - name: auto-ops-rules-cacher
         jobId: AutoOpsRulesCacher
         schedule: "* * * * *"

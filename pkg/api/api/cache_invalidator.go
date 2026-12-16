@@ -90,6 +90,12 @@ func (ci *cacheInvalidator) handleMessage(msg *puller.Message) {
 func (ci *cacheInvalidator) evict(event *domaineventproto.Event) error {
 	switch event.EntityType {
 	case domaineventproto.Event_HOLDOUT_GROUP:
+		// The linked targets hold the measured groups of the environment and
+		// its internal experiments, which change with the group and have no
+		// EXPERIMENT event of their own.
+		if ci.linkedEventPublisher != nil {
+			ci.linkedEventPublisher.Evict(event.EnvironmentId)
+		}
 		if ci.holdoutGroupCache == nil {
 			return nil
 		}

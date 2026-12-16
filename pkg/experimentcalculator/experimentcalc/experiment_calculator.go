@@ -271,6 +271,10 @@ func (e ExperimentCalculator) createExperimentResult(
 // counts. Always returns a non-nil result so the UI can render a meaningful
 // diagnostic; on a feature-fetch error or missing goal data, the result is
 // SKIPPED with an explanatory reason rather than nil.
+//
+// The feature is not fetched for an experiment that is bound to one strategy
+// of its flag, nor for the internal experiment of a holdout group: neither
+// takes its expected split from the default strategy of a flag.
 func (e ExperimentCalculator) computeExperimentSRM(
 	ctx context.Context,
 	environmentID string,
@@ -283,6 +287,15 @@ func (e ExperimentCalculator) computeExperimentSRM(
 			Threshold:  DefaultSRMThreshold,
 			SkipReason: "no goal results available to derive observed traffic split",
 		}
+	}
+	if isHoldoutExperiment(experiment) {
+		return e.computeHoldoutExperimentSRM(ctx, environmentID, experiment, goalResults)
+	}
+	// An experiment bound to one strategy of its flag holds the split it
+	// runs with. The flag is not read: it may have changed since the
+	// experiment stopped.
+	if experiment.GetEnrollment() != nil {
+		return computeEnrollmentSRM(goalResults[0].VariationResults, experiment.Enrollment, DefaultSRMThreshold)
 	}
 	feature, err := e.getFeatureForSRM(ctx, environmentID, experiment)
 	if err != nil {
@@ -312,6 +325,46 @@ func (e ExperimentCalculator) computeExperimentSRM(
 		}
 	}
 	return computeSRM(goalResults[0].VariationResults, feature, DefaultSRMThreshold)
+}
+
+// isHoldoutExperiment reports whether e is the internal experiment of a
+// holdout group.
+func isHoldoutExperiment(e *experiment.Experiment) bool {
+	return e.Kind == experiment.Experiment_HOLDOUT
+}
+
+// computeHoldoutExperimentSRM is computeExperimentSRM for the internal
+// experiment of a holdout group. The feature ID of such an experiment is the
+// ID of the group and no flag has it, so the expected split is read from the
+// group. A group that cannot be fetched gives SKIPPED, like a flag that
+// cannot be fetched.
+func (e ExperimentCalculator) computeHoldoutExperimentSRM(
+	ctx context.Context,
+	environmentID string,
+	experiment *experiment.Experiment,
+	goalResults []*eventcounter.GoalResult,
+) *eventcounter.SrmResult {
+	resp, err := e.featureClient.GetHoldoutGroup(ctx, &featureproto.GetHoldoutGroupRequest{
+		Id:            experiment.FeatureId,
+		EnvironmentId: environmentID,
+	})
+	if err != nil {
+		e.logger.Warn("SRM check: failed to fetch holdout group, marking SKIPPED",
+			log.FieldsFromIncomingContext(ctx).AddFields(
+				zap.String("environmentId", environmentID),
+				zap.String("holdoutGroupId", experiment.FeatureId),
+				zap.String("experimentId", experiment.Id),
+				zap.Error(err),
+			)...,
+		)
+		// Generic message for the same reason as in computeExperimentSRM.
+		return &eventcounter.SrmResult{
+			Status:     eventcounter.SrmResult_SKIPPED,
+			Threshold:  DefaultSRMThreshold,
+			SkipReason: "could not fetch holdout group",
+		}
+	}
+	return computeHoldoutSRM(goalResults[0].VariationResults, resp.HoldoutGroup, DefaultSRMThreshold)
 }
 
 func (e ExperimentCalculator) getFeatureForSRM(

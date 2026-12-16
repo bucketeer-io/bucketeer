@@ -143,6 +143,24 @@ func TestChangeAvatarImageURL(t *testing.T) {
 	assert.Equal(t, "newURL", a.AvatarImageUrl)
 }
 
+func TestSnapshotWithoutAvatarImage(t *testing.T) {
+	t.Parallel()
+	assert.Nil(t, SnapshotWithoutAvatarImage(nil))
+
+	account := &proto.AccountV2{
+		Email:          "email",
+		AvatarImageUrl: "avatarImageURL",
+		AvatarImage:    []byte("image"),
+		AvatarFileType: "image/jpeg",
+	}
+	snapshot := SnapshotWithoutAvatarImage(account)
+	assert.Empty(t, snapshot.AvatarImage)
+	assert.Equal(t, "email", snapshot.Email)
+	assert.Equal(t, "avatarImageURL", snapshot.AvatarImageUrl)
+	assert.Equal(t, "image/jpeg", snapshot.AvatarFileType)
+	assert.Equal(t, []byte("image"), account.AvatarImage, "the account itself keeps its avatar")
+}
+
 func TestChangeTags(t *testing.T) {
 	a := NewAccountV2(
 		"email",

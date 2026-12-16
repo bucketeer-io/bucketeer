@@ -16,18 +16,22 @@ package processor
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	"go.uber.org/mock/gomock"
 	"go.uber.org/zap"
 
+	"github.com/bucketeer-io/bucketeer/v2/pkg/cache"
 	cachemock "github.com/bucketeer-io/bucketeer/v2/pkg/cache/v3/mock"
 	ecdwh "github.com/bucketeer-io/bucketeer/v2/pkg/eventcounter/storage/v2/dwh_database"
 	ecdwhmock "github.com/bucketeer-io/bucketeer/v2/pkg/eventcounter/storage/v2/dwh_database/mock"
 	redismock "github.com/bucketeer-io/bucketeer/v2/pkg/redis/v3/mock"
+	dwhstoragemock "github.com/bucketeer-io/bucketeer/v2/pkg/subscriber/storage/dwhstorage/mock"
 	eventproto "github.com/bucketeer-io/bucketeer/v2/proto/event/client"
 	exproto "github.com/bucketeer-io/bucketeer/v2/proto/experiment"
 )
@@ -43,12 +47,12 @@ const (
 func newTestGoalEvtWriter(
 	eventStorage *ecdwhmock.MockEventStorage,
 	redisClient *redismock.MockClient,
-	cache *cachemock.MockExperimentsCache,
+	experimentsCache *cachemock.MockExperimentsCache,
 ) *goalEvtWriter {
 	return &goalEvtWriter{
 		eventStorage:            eventStorage,
 		redisClient:             redisClient,
-		cache:                   cache,
+		cache:                   experimentsCache,
 		location:                time.UTC,
 		logger:                  zap.NewNop(),
 		maxRetryGoalEventPeriod: time.Hour,
@@ -100,19 +104,20 @@ func TestLinkGoalEventByExperimentLinksWhenEvaluationIsOlder(t *testing.T) {
 		Timestamp:      now - 60,
 	}, nil)
 
-	evals, retriable, err := w.linkGoalEventByExperiment(
+	experiments := []*exproto.Experiment{newTestExperiment(now)}
+	result, err := w.linkGoalEventByExperiment(
 		context.Background(),
 		newTestGoalEvent(now),
-		testEventID,
 		testEnvironmentID,
-		"tag",
-		[]*exproto.Experiment{newTestExperiment(now)},
-		true,
+		experiments,
+		w.newGoalHoldoutGroups(testEnvironmentID, experiments),
+		nil,
 	)
-	assert.NoError(t, err)
-	assert.False(t, retriable)
-	assert.Len(t, evals, 1)
-	assert.Equal(t, "variation-a", evals[0].VariationID)
+	require.NoError(t, err)
+	assert.Empty(t, result.pending)
+	require.Len(t, result.linked, 1)
+	assert.Equal(t, "variation-a", result.linked[0].evaluation.VariationID)
+	assert.Equal(t, testEventID, result.linked[0].link.rowID(testEventID))
 }
 
 func TestLinkGoalEventByExperimentDiscardsGoalEventOlderThanEvaluation(t *testing.T) {
@@ -140,21 +145,26 @@ func TestLinkGoalEventByExperimentDiscardsGoalEventOlderThanEvaluation(t *testin
 		Timestamp:      now + 60,
 	}, nil)
 
-	evals, retriable, err := w.linkGoalEventByExperiment(
+	// Nothing is linked and nothing is pending: the caller neither writes
+	// the event nor retries it.
+	experiments := []*exproto.Experiment{newTestExperiment(now)}
+	result, err := w.linkGoalEventByExperiment(
 		context.Background(),
 		newTestGoalEvent(now),
-		testEventID,
 		testEnvironmentID,
-		"tag",
-		[]*exproto.Experiment{newTestExperiment(now)},
-		true,
+		experiments,
+		w.newGoalHoldoutGroups(testEnvironmentID, experiments),
+		nil,
 	)
-	assert.ErrorIs(t, err, ErrGoalEventOlderThanEvaluation)
-	assert.False(t, retriable)
-	assert.Nil(t, evals)
+	require.NoError(t, err)
+	assert.Empty(t, result.linked)
+	assert.Empty(t, result.pending)
 }
 
-func TestLinkGoalEventByExperimentStoresRetryMessageWhenEvaluationNotFound(t *testing.T) {
+// The linker reports a missing evaluation as a pending link and stores
+// nothing: the fresh path and the retry processor each store their own retry
+// message. No expectations are set on the Redis client.
+func TestLinkGoalEventByExperimentReportsPendingLinkWhenEvaluationNotFound(t *testing.T) {
 	t.Parallel()
 	ctrl := gomock.NewController(t)
 	defer ctrl.Finish()
@@ -162,58 +172,105 @@ func TestLinkGoalEventByExperimentStoresRetryMessageWhenEvaluationNotFound(t *te
 	now := time.Now().Unix()
 	eventStorage := ecdwhmock.NewMockEventStorage(ctrl)
 	redisClient := redismock.NewMockClient(ctrl)
+	servingCache := cachemock.NewMockHoldoutGroupCache(ctrl)
 	w := newTestGoalEvtWriter(eventStorage, redisClient, nil)
+	w.servingHoldoutCache = servingCache
 
-	// The evaluation hasn't landed in the DWH yet (e.g. pub/sub delivered the
-	// goal event first): a retry message must be stored.
 	eventStorage.EXPECT().QueryUserEvaluation(
 		gomock.Any(), testEnvironmentID, testUserID, testFeatureID, int32(1), gomock.Any(), gomock.Any(),
 	).Return(nil, ecdwh.ErrBQNoResultsFound)
-	redisClient.EXPECT().Set(gomock.Any(), gomock.Any(), gomock.Any()).Return(nil).Times(1)
+	// No holdout group is serving.
+	servingCache.EXPECT().Get(testEnvironmentID).Return(nil, cache.ErrNotFound)
 
-	evals, retriable, err := w.linkGoalEventByExperiment(
+	experiments := []*exproto.Experiment{newTestExperiment(now)}
+	result, err := w.linkGoalEventByExperiment(
 		context.Background(),
 		newTestGoalEvent(now),
-		testEventID,
 		testEnvironmentID,
-		"tag",
-		[]*exproto.Experiment{newTestExperiment(now)},
-		true,
+		experiments,
+		w.newGoalHoldoutGroups(testEnvironmentID, experiments),
+		nil,
 	)
-	assert.True(t, ecdwh.IsNoResultsFound(err))
-	assert.False(t, retriable)
-	assert.Nil(t, evals)
+	require.NoError(t, err)
+	assert.Empty(t, result.linked)
+	assert.Equal(t, []string{"experiment-1"}, result.pending)
 }
 
-func TestLinkGoalEventByExperimentDoesNotStoreRetryMessageForRetryProcessor(t *testing.T) {
+// A goal event that was just received and has no evaluation yet (for example
+// Pub/Sub delivered the goal event first) is stored for the retry processor
+// once and acknowledged.
+func TestWriteStoresRetryMessageWhenEvaluationNotFound(t *testing.T) {
 	t.Parallel()
 	ctrl := gomock.NewController(t)
 	defer ctrl.Finish()
 
 	now := time.Now().Unix()
 	eventStorage := ecdwhmock.NewMockEventStorage(ctrl)
-	// No expectations are set on the Redis client: the retry processor owns its
-	// retry message, so the linker must not overwrite it (that would reset the
-	// backoff counter).
 	redisClient := redismock.NewMockClient(ctrl)
-	w := newTestGoalEvtWriter(eventStorage, redisClient, nil)
+	experimentsCache := cachemock.NewMockExperimentsCache(ctrl)
+	servingCache := cachemock.NewMockHoldoutGroupCache(ctrl)
+	goalWriter := dwhstoragemock.NewMockGoalEventWriter(ctrl)
+	w := newTestGoalEvtWriter(eventStorage, redisClient, experimentsCache)
+	w.servingHoldoutCache = servingCache
+	w.writer = goalWriter
 
+	experimentsCache.EXPECT().Get(testEnvironmentID).Return(&exproto.Experiments{
+		Experiments: []*exproto.Experiment{newTestExperiment(now)},
+	}, nil)
 	eventStorage.EXPECT().QueryUserEvaluation(
 		gomock.Any(), testEnvironmentID, testUserID, testFeatureID, int32(1), gomock.Any(), gomock.Any(),
 	).Return(nil, ecdwh.ErrBQNoResultsFound)
+	servingCache.EXPECT().Get(testEnvironmentID).Return(nil, cache.ErrNotFound)
+	key := testEnvironmentID + ":" + retryGoalEventKeyKind + ":" + testEventID
+	redisClient.EXPECT().Set(key, gomock.Any(), gomock.Any()).DoAndReturn(
+		func(_ string, value interface{}, _ time.Duration) error {
+			var msg retryMessage
+			require.NoError(t, json.Unmarshal(value.([]byte), &msg))
+			assert.Equal(t, 0, msg.RetryCount)
+			assert.Equal(t, []string{"experiment-1"}, msg.PendingLinks)
+			assert.Empty(t, msg.FailedEvents)
+			return nil
+		},
+	).Times(1)
+	goalWriter.EXPECT().AppendRows(gomock.Any(), gomock.Len(0)).Return(nil, nil)
 
-	evals, retriable, err := w.linkGoalEventByExperiment(
-		context.Background(),
-		newTestGoalEvent(now),
-		testEventID,
-		testEnvironmentID,
-		"tag",
-		[]*exproto.Experiment{newTestExperiment(now)},
-		false,
-	)
-	assert.True(t, ecdwh.IsNoResultsFound(err))
-	assert.False(t, retriable)
-	assert.Nil(t, evals)
+	fails := w.Write(context.Background(), environmentEventDWHMap{
+		testEnvironmentID: eventDWHMap{testEventID: newTestGoalEvent(now)},
+	})
+	// The retry processor has the event, so the message is acknowledged.
+	assert.Equal(t, map[string]bool{testEventID: false}, fails)
+}
+
+// When the retry message cannot be stored, the event is delivered again.
+func TestWriteRedeliversWhenRetryMessageIsNotStored(t *testing.T) {
+	t.Parallel()
+	ctrl := gomock.NewController(t)
+	defer ctrl.Finish()
+
+	now := time.Now().Unix()
+	eventStorage := ecdwhmock.NewMockEventStorage(ctrl)
+	redisClient := redismock.NewMockClient(ctrl)
+	experimentsCache := cachemock.NewMockExperimentsCache(ctrl)
+	servingCache := cachemock.NewMockHoldoutGroupCache(ctrl)
+	goalWriter := dwhstoragemock.NewMockGoalEventWriter(ctrl)
+	w := newTestGoalEvtWriter(eventStorage, redisClient, experimentsCache)
+	w.servingHoldoutCache = servingCache
+	w.writer = goalWriter
+
+	experimentsCache.EXPECT().Get(testEnvironmentID).Return(&exproto.Experiments{
+		Experiments: []*exproto.Experiment{newTestExperiment(now)},
+	}, nil)
+	eventStorage.EXPECT().QueryUserEvaluation(
+		gomock.Any(), testEnvironmentID, testUserID, testFeatureID, int32(1), gomock.Any(), gomock.Any(),
+	).Return(nil, ecdwh.ErrBQNoResultsFound)
+	servingCache.EXPECT().Get(testEnvironmentID).Return(nil, cache.ErrNotFound)
+	redisClient.EXPECT().Set(gomock.Any(), gomock.Any(), gomock.Any()).Return(errors.New("redis is down"))
+	goalWriter.EXPECT().AppendRows(gomock.Any(), gomock.Len(0)).Return(nil, nil)
+
+	fails := w.Write(context.Background(), environmentEventDWHMap{
+		testEnvironmentID: eventDWHMap{testEventID: newTestGoalEvent(now)},
+	})
+	assert.Equal(t, map[string]bool{testEventID: true}, fails)
 }
 
 func TestHandleNewRetryDiscardsGoalEventOlderThanEvaluation(t *testing.T) {
@@ -224,10 +281,10 @@ func TestHandleNewRetryDiscardsGoalEventOlderThanEvaluation(t *testing.T) {
 	now := time.Now().Unix()
 	eventStorage := ecdwhmock.NewMockEventStorage(ctrl)
 	redisClient := redismock.NewMockClient(ctrl)
-	cache := cachemock.NewMockExperimentsCache(ctrl)
-	w := newTestGoalEvtWriter(eventStorage, redisClient, cache)
+	experimentsCache := cachemock.NewMockExperimentsCache(ctrl)
+	w := newTestGoalEvtWriter(eventStorage, redisClient, experimentsCache)
 
-	cache.EXPECT().Get(testEnvironmentID).Return(&exproto.Experiments{
+	experimentsCache.EXPECT().Get(testEnvironmentID).Return(&exproto.Experiments{
 		Experiments: []*exproto.Experiment{newTestExperiment(now)},
 	}, nil)
 	eventStorage.EXPECT().QueryUserEvaluation(
@@ -264,15 +321,18 @@ func TestHandleNewRetryRequeuesWhenEvaluationNotFound(t *testing.T) {
 	now := time.Now().Unix()
 	eventStorage := ecdwhmock.NewMockEventStorage(ctrl)
 	redisClient := redismock.NewMockClient(ctrl)
-	cache := cachemock.NewMockExperimentsCache(ctrl)
-	w := newTestGoalEvtWriter(eventStorage, redisClient, cache)
+	experimentsCache := cachemock.NewMockExperimentsCache(ctrl)
+	servingCache := cachemock.NewMockHoldoutGroupCache(ctrl)
+	w := newTestGoalEvtWriter(eventStorage, redisClient, experimentsCache)
+	w.servingHoldoutCache = servingCache
 
-	cache.EXPECT().Get(testEnvironmentID).Return(&exproto.Experiments{
+	experimentsCache.EXPECT().Get(testEnvironmentID).Return(&exproto.Experiments{
 		Experiments: []*exproto.Experiment{newTestExperiment(now)},
 	}, nil)
 	eventStorage.EXPECT().QueryUserEvaluation(
 		gomock.Any(), testEnvironmentID, testUserID, testFeatureID, int32(1), gomock.Any(), gomock.Any(),
 	).Return(nil, ecdwh.ErrBQNoResultsFound)
+	servingCache.EXPECT().Get(testEnvironmentID).Return(nil, cache.ErrNotFound)
 	// The evaluation may still land later, so the retry message must be
 	// re-stored exactly once with the incremented retry count.
 	key := testEnvironmentID + ":" + retryGoalEventKeyKind + ":" + testEventID
@@ -283,6 +343,7 @@ func TestHandleNewRetryRequeuesWhenEvaluationNotFound(t *testing.T) {
 				return errors.New("unexpected value type")
 			}
 			assert.Contains(t, string(data), `"retryCount":2`)
+			assert.Contains(t, string(data), `"pendingLinks":["experiment-1"]`)
 			return nil
 		},
 	).Times(1)

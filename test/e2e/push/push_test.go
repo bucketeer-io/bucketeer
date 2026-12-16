@@ -22,6 +22,8 @@ import (
 	"testing"
 	"time"
 
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/types/known/wrapperspb"
 
 	featureclient "github.com/bucketeer-io/bucketeer/v2/pkg/feature/client"
@@ -400,4 +402,54 @@ func newPushName(t *testing.T) string {
 		return fmt.Sprintf("%s-%s-push-name", prefixTestName, *testID)
 	}
 	return fmt.Sprintf("%s-push-name", prefixTestName)
+}
+
+func TestGetAndDeletePush(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+	pushClient := newPushClient(t)
+	defer pushClient.Close()
+
+	tag := fmt.Sprintf("%s-tag-%s", prefixTestName, newUUID(t))
+	fcmServiceAccount := fmt.Sprintf(fcmServiceAccountDummy, prefixTestName, newUUID(t))
+	createPush(ctx, t, pushClient, []byte(fcmServiceAccount), tag)
+	var created *pushproto.Push
+	for _, p := range listPushes(t, pushClient) {
+		if slices.Contains(p.Tags, tag) {
+			created = p
+			break
+		}
+	}
+	if created == nil {
+		t.Fatalf("Push not found")
+	}
+
+	getResp, err := pushClient.GetPush(ctx, &pushproto.GetPushRequest{
+		EnvironmentId: *environmentID,
+		Id:            created.Id,
+	})
+	if err != nil {
+		t.Fatal("Failed to get push:", err)
+	}
+	if getResp.Push.Id != created.Id {
+		t.Fatalf("Incorrect push ID. Expected: %s actual: %s", created.Id, getResp.Push.Id)
+	}
+	if !slices.Contains(getResp.Push.Tags, tag) {
+		t.Fatalf("Incorrect tags. Expected to contain: %s actual: %v", tag, getResp.Push.Tags)
+	}
+
+	if _, err := pushClient.DeletePush(ctx, &pushproto.DeletePushRequest{
+		Id:            created.Id,
+		EnvironmentId: *environmentID,
+	}); err != nil {
+		t.Fatal("Failed to delete push:", err)
+	}
+	_, err = pushClient.GetPush(ctx, &pushproto.GetPushRequest{
+		EnvironmentId: *environmentID,
+		Id:            created.Id,
+	})
+	if st, _ := status.FromError(err); st.Code() != codes.NotFound {
+		t.Fatalf("Expected NotFound after deleting the push, got: %v", err)
+	}
 }

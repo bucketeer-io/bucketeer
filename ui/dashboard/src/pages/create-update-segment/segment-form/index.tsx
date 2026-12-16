@@ -1,5 +1,6 @@
 import { useCallback, useMemo, useState } from 'react';
 import { FormProvider, SubmitHandler, useForm } from 'react-hook-form';
+import { Trans } from 'react-i18next';
 import { IconCloudDownloadOutlined } from 'react-icons-material-design';
 import { useNavigate } from 'react-router';
 import {
@@ -13,6 +14,7 @@ import { getCurrentEnvironment, useAuth } from 'auth';
 import { PAGE_PATH_USER_SEGMENTS } from 'constants/routing';
 import { useToast, useToggleOpen } from 'hooks';
 import useFormSchema from 'hooks/use-form-schema';
+import { useHoldoutIndicatorGroups } from 'hooks/use-holdout-indicator-groups';
 import {
   allowNavigation,
   useUnsavedLeavePage
@@ -20,6 +22,7 @@ import {
 import { useTranslation } from 'i18n';
 import { UserSegment } from '@types';
 import { covertFileToUint8ToBase64 } from 'utils/converts';
+import { findHoldoutSegmentLock } from 'utils/holdout-group';
 import { cn } from 'utils/style';
 import { IconInfoFilled } from '@icons';
 import { formSchema } from 'pages/user-segments/form-schema';
@@ -38,8 +41,10 @@ import Icon from 'components/icon';
 import Input from 'components/input';
 import { RadioGroup, RadioGroupItem } from 'components/radio';
 import TextArea from 'components/textarea';
+import { Tooltip } from 'components/tooltip';
 import Upload from 'components/upload-files';
 import DisabledButtonTooltip from 'elements/disabled-button-tooltip';
+import { HoldoutGroupLink, HoldoutNotice } from 'elements/holdout-indicator';
 import ConfirmRulesImpactModal from './confirm-rules-impact-modal';
 import SegmentRules from './segment-rules';
 
@@ -52,13 +57,28 @@ interface SegmentFormProps {
 const SegmentForm = ({
   isUpdate,
   userSegment,
-  isDisabled
+  isDisabled: isDisabledByAccess
 }: SegmentFormProps) => {
-  const { t } = useTranslation(['common', 'form', 'message', 'table']);
+  const { t } = useTranslation([
+    'common',
+    'form',
+    'message',
+    'table',
+    'holdout'
+  ]);
   const { consoleAccount } = useAuth();
   const currentEnvironment = getCurrentEnvironment(consoleAccount!);
   const navigate = useNavigate();
   const { notify, errorNotify } = useToast();
+
+  // The API rejects every update of a segment a serving holdout group
+  // references and every upload of users to it, so the form is read-only
+  // for one.
+  const { groups: holdoutGroups } = useHoldoutIndicatorGroups('ACTIVE', {
+    enabled: !!userSegment
+  });
+  const holdoutLock = findHoldoutSegmentLock(holdoutGroups, userSegment?.id);
+  const isDisabled = isDisabledByAccess || !!holdoutLock;
 
   const isDisabledUserIds = useMemo(
     () =>
@@ -251,6 +271,17 @@ const SegmentForm = ({
         className="flex flex-col size-full gap-y-6"
       >
         <div className="flex flex-col w-full gap-y-4">
+          {holdoutLock && (
+            <HoldoutNotice
+              type="warning"
+              title={t('holdout:indicators.segment.locked-title')}
+            >
+              <Trans
+                i18nKey="holdout:indicators.segment.locked"
+                components={{ group: <HoldoutGroupLink group={holdoutLock} /> }}
+              />
+            </HoldoutNotice>
+          )}
           <div className="flex flex-col w-full p-5 gap-y-5 bg-white rounded-lg shadow-card">
             <p className="typo-para-medium text-gray-700">
               {t('form:general-info')}
@@ -438,6 +469,7 @@ const SegmentForm = ({
                             <TextArea
                               placeholder={t('form:placeholder-enter-user-ids')}
                               rows={4}
+                              disabled={isDisabled}
                               onChange={e => field.onChange(e.target.value)}
                             />
                           </div>
@@ -483,18 +515,35 @@ const SegmentForm = ({
             </Button>
           }
           secondaryButton={
-            <DisabledButtonTooltip
-              hidden={!isDisabled}
-              trigger={
-                <Button
-                  type="submit"
-                  disabled={!isDirty || !isValid || isSubmitting || isDisabled}
-                  loading={isSubmitting}
-                >
-                  {t(`submit`)}
-                </Button>
-              }
-            />
+            holdoutLock && !isDisabledByAccess ? (
+              <Tooltip
+                align="end"
+                className="max-w-[300px]"
+                content={t('holdout:indicators.segment.locked-tooltip', {
+                  name: holdoutLock.name
+                })}
+                trigger={
+                  <Button type="submit" disabled>
+                    {t(`submit`)}
+                  </Button>
+                }
+              />
+            ) : (
+              <DisabledButtonTooltip
+                hidden={!isDisabledByAccess}
+                trigger={
+                  <Button
+                    type="submit"
+                    disabled={
+                      !isDirty || !isValid || isSubmitting || isDisabled
+                    }
+                    loading={isSubmitting}
+                  >
+                    {t(`submit`)}
+                  </Button>
+                }
+              />
+            )
           }
         />
       </Form>

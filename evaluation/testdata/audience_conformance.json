@@ -1,0 +1,291 @@
+{
+  "cases": [
+    {
+      "desc": "a strategy without an audience has every user in it",
+      "featureId": "feature-1",
+      "samplingSeed": "seed-1",
+      "userId": "user-96655",
+      "expected": true
+    },
+    {
+      "desc": "a percentage of 0 is not a gate",
+      "featureId": "feature-1",
+      "samplingSeed": "seed-1",
+      "userId": "user-96655",
+      "percentage": 0,
+      "expected": true
+    },
+    {
+      "desc": "a percentage of 100 is not a gate",
+      "featureId": "feature-1",
+      "samplingSeed": "seed-1",
+      "userId": "user-96655",
+      "percentage": 100,
+      "expected": true
+    },
+    {
+      "desc": "a percentage above 100 is not a gate",
+      "featureId": "feature-1",
+      "samplingSeed": "seed-1",
+      "userId": "user-96655",
+      "percentage": 150,
+      "expected": true
+    },
+    {
+      "desc": "a negative percentage is not a gate",
+      "featureId": "feature-1",
+      "samplingSeed": "seed-1",
+      "userId": "user-96655",
+      "percentage": -10,
+      "expected": true
+    },
+    {
+      "desc": "the same user is outside a gate of 99 percent",
+      "featureId": "feature-1",
+      "samplingSeed": "seed-1",
+      "userId": "user-96655",
+      "percentage": 99,
+      "expected": false
+    },
+    {
+      "desc": "1 percent: a user just below the threshold is in",
+      "featureId": "feature-1",
+      "samplingSeed": "seed-1",
+      "userId": "user-188538",
+      "percentage": 1,
+      "expected": true
+    },
+    {
+      "desc": "1 percent: a user just above the threshold is out",
+      "featureId": "feature-1",
+      "samplingSeed": "seed-1",
+      "userId": "user-12026",
+      "percentage": 1,
+      "expected": false
+    },
+    {
+      "desc": "10 percent: a user just below the threshold is in",
+      "featureId": "feature-1",
+      "samplingSeed": "seed-1",
+      "userId": "user-196747",
+      "percentage": 10,
+      "expected": true
+    },
+    {
+      "desc": "10 percent: a user just above the threshold is out",
+      "featureId": "feature-1",
+      "samplingSeed": "seed-1",
+      "userId": "user-42528",
+      "percentage": 10,
+      "expected": false
+    },
+    {
+      "desc": "50 percent: a user just below the threshold is in",
+      "featureId": "feature-1",
+      "samplingSeed": "seed-1",
+      "userId": "user-63962",
+      "percentage": 50,
+      "expected": true
+    },
+    {
+      "desc": "50 percent: a user just above the threshold is out",
+      "featureId": "feature-1",
+      "samplingSeed": "seed-1",
+      "userId": "user-108559",
+      "percentage": 50,
+      "expected": false
+    },
+    {
+      "desc": "90 percent: a user just below the threshold is in",
+      "featureId": "feature-1",
+      "samplingSeed": "seed-1",
+      "userId": "user-98019",
+      "percentage": 90,
+      "expected": true
+    },
+    {
+      "desc": "90 percent: a user just above the threshold is out",
+      "featureId": "feature-1",
+      "samplingSeed": "seed-1",
+      "userId": "user-197281",
+      "percentage": 90,
+      "expected": false
+    },
+    {
+      "desc": "99 percent: a user just below the threshold is in",
+      "featureId": "feature-1",
+      "samplingSeed": "seed-1",
+      "userId": "user-172092",
+      "percentage": 99,
+      "expected": true
+    },
+    {
+      "desc": "99 percent: a user just above the threshold is out",
+      "featureId": "feature-1",
+      "samplingSeed": "seed-1",
+      "userId": "user-36504",
+      "percentage": 99,
+      "expected": false
+    },
+    {
+      "desc": "the sampling seed is part of the hash: in with one seed",
+      "featureId": "feature-1",
+      "samplingSeed": "seed-1",
+      "userId": "user-6",
+      "percentage": 50,
+      "expected": true
+    },
+    {
+      "desc": "the sampling seed is part of the hash: out with another seed",
+      "featureId": "feature-1",
+      "samplingSeed": "seed-2",
+      "userId": "user-6",
+      "percentage": 50,
+      "expected": false
+    },
+    {
+      "desc": "the feature ID is part of the hash: out for one flag",
+      "featureId": "feature-1",
+      "samplingSeed": "seed-1",
+      "userId": "user-3",
+      "percentage": 50,
+      "expected": false
+    },
+    {
+      "desc": "the feature ID is part of the hash: in for another flag",
+      "featureId": "feature-2",
+      "samplingSeed": "seed-1",
+      "userId": "user-3",
+      "percentage": 50,
+      "expected": true
+    },
+    {
+      "desc": "an empty sampling seed: a user out",
+      "featureId": "feature-1",
+      "samplingSeed": "",
+      "userId": "user-0",
+      "percentage": 50,
+      "expected": false
+    },
+    {
+      "desc": "an empty sampling seed: a user in",
+      "featureId": "feature-1",
+      "samplingSeed": "",
+      "userId": "user-4",
+      "percentage": 50,
+      "expected": true
+    },
+    {
+      "desc": "an empty user ID is hashed like any other: out",
+      "featureId": "feature-1",
+      "samplingSeed": "seed-1",
+      "userId": "",
+      "percentage": 61,
+      "expected": false
+    },
+    {
+      "desc": "an empty user ID is hashed like any other: in",
+      "featureId": "feature-1",
+      "samplingSeed": "seed-1",
+      "userId": "",
+      "percentage": 62,
+      "expected": true
+    },
+    {
+      "desc": "user ID \"0193d6a8-7c1e-7f3a-9b55-2f4c8e1a6d07\": out",
+      "featureId": "feature-1",
+      "samplingSeed": "seed-1",
+      "userId": "0193d6a8-7c1e-7f3a-9b55-2f4c8e1a6d07",
+      "percentage": 46,
+      "expected": false
+    },
+    {
+      "desc": "user ID \"0193d6a8-7c1e-7f3a-9b55-2f4c8e1a6d07\": in",
+      "featureId": "feature-1",
+      "samplingSeed": "seed-1",
+      "userId": "0193d6a8-7c1e-7f3a-9b55-2f4c8e1a6d07",
+      "percentage": 47,
+      "expected": true
+    },
+    {
+      "desc": "user ID \"user@example.com\": out",
+      "featureId": "feature-1",
+      "samplingSeed": "seed-1",
+      "userId": "user@example.com",
+      "percentage": 62,
+      "expected": false
+    },
+    {
+      "desc": "user ID \"user@example.com\": in",
+      "featureId": "feature-1",
+      "samplingSeed": "seed-1",
+      "userId": "user@example.com",
+      "percentage": 63,
+      "expected": true
+    },
+    {
+      "desc": "user ID \"User With Spaces\": out",
+      "featureId": "feature-1",
+      "samplingSeed": "seed-1",
+      "userId": "User With Spaces",
+      "percentage": 3,
+      "expected": false
+    },
+    {
+      "desc": "user ID \"User With Spaces\": in",
+      "featureId": "feature-1",
+      "samplingSeed": "seed-1",
+      "userId": "User With Spaces",
+      "percentage": 4,
+      "expected": true
+    },
+    {
+      "desc": "user ID \"user-1-with-separators-in-it\": out",
+      "featureId": "feature-1",
+      "samplingSeed": "seed-1",
+      "userId": "user-1-with-separators-in-it",
+      "percentage": 28,
+      "expected": false
+    },
+    {
+      "desc": "user ID \"user-1-with-separators-in-it\": in",
+      "featureId": "feature-1",
+      "samplingSeed": "seed-1",
+      "userId": "user-1-with-separators-in-it",
+      "percentage": 29,
+      "expected": true
+    },
+    {
+      "desc": "Latin ü in the user ID: in at 50 percent",
+      "featureId": "f",
+      "samplingSeed": "seed",
+      "userId": "jürgen",
+      "percentage": 50,
+      "expected": true
+    },
+    {
+      "desc": "Japanese user ID: out at 30 percent",
+      "featureId": "feature-1",
+      "samplingSeed": "seed-1",
+      "userId": "ユーザー",
+      "percentage": 30,
+      "expected": false
+    },
+    {
+      "desc": "emoji user ID: in at 50 percent",
+      "featureId": "feature-1",
+      "samplingSeed": "seed-1",
+      "userId": "😀",
+      "percentage": 50,
+      "expected": true
+    },
+    {
+      "desc": "user ID mixing ASCII and ü: out at 40 percent",
+      "featureId": "feature-1",
+      "samplingSeed": "seed-1",
+      "userId": "user-ü-123",
+      "percentage": 40,
+      "expected": false
+    }
+  ]
+}

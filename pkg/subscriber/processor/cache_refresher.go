@@ -16,6 +16,7 @@ package processor
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"hash/fnv"
@@ -107,6 +108,7 @@ type cacheRefresher struct {
 	autoOpsRulesCache          cachev3.AutoOpsRulesCache
 	holdoutStorage             v2hs.HoldoutStorage
 	holdoutGroupCache          cachev3.HoldoutGroupCache
+	holdoutMeasuredGroupsCache cachev3.HoldoutMeasuredGroupsCache
 	cacheInvalidationPublisher publisher.Publisher
 	logger                     *zap.Logger
 	// now supplies the features snapshot generation; overridable in tests.
@@ -130,6 +132,7 @@ func NewCacheRefresher(
 	autoOpsRulesCache cachev3.AutoOpsRulesCache,
 	holdoutStorage v2hs.HoldoutStorage,
 	holdoutGroupCache cachev3.HoldoutGroupCache,
+	holdoutMeasuredGroupsCache cachev3.HoldoutMeasuredGroupsCache,
 	cacheInvalidationPublisher publisher.Publisher,
 	logger *zap.Logger,
 ) subscriber.PubSubProcessor {
@@ -145,6 +148,7 @@ func NewCacheRefresher(
 		autoOpsRulesCache:          autoOpsRulesCache,
 		holdoutStorage:             holdoutStorage,
 		holdoutGroupCache:          holdoutGroupCache,
+		holdoutMeasuredGroupsCache: holdoutMeasuredGroupsCache,
 		cacheInvalidationPublisher: cacheInvalidationPublisher,
 		logger:                     logger.Named("cache-refresher"),
 		now:                        time.Now,
@@ -313,9 +317,26 @@ func (c *cacheRefresher) refresh(ctx context.Context, event *domaineventproto.Ev
 	case domaineventproto.Event_AUTOOPS_RULE:
 		return c.refreshAutoOpsRules(ctx, event)
 	case domaineventproto.Event_HOLDOUT_GROUP:
+		if holdoutCoverageEvent(event.Type) {
+			return nil
+		}
 		return c.refreshHoldoutGroup(ctx, event)
 	default:
 		return nil
+	}
+}
+
+// holdoutCoverageEvent reports whether a HOLDOUT_GROUP event is a dismissal
+// in the coverage report of a group or the undo of one. Neither changes the
+// group, its targets or its internal experiments, so no cache is refreshed
+// and no invalidation is published for them.
+func holdoutCoverageEvent(t domaineventproto.Event_Type) bool {
+	switch t {
+	case domaineventproto.Event_HOLDOUT_GROUP_COVERAGE_ENTRY_DISMISSED,
+		domaineventproto.Event_HOLDOUT_GROUP_COVERAGE_ENTRY_RESTORED:
+		return true
+	default:
+		return false
 	}
 }
 
@@ -330,25 +351,18 @@ func (c *cacheRefresher) refreshHoldoutGroup(
 	defer cancel()
 	// Captured before the read so a minute-cacher snapshot cannot overwrite a newer stop.
 	generation := c.now().UnixNano()
-	snapshot, err := v2hs.ServingSnapshot(fetchCtx, c.holdoutStorage, event.EnvironmentId)
-	if err != nil {
+	snapshot, readErr := v2hs.ServingSnapshot(fetchCtx, c.holdoutStorage, event.EnvironmentId)
+	if readErr != nil {
 		// A failed read must not delete the generation marker. The unavailable
 		// snapshot written at this generation rejects the older in-flight read,
 		// and marks evaluation IDs so recovery forces a full evaluation.
-		barrier := evaluation.UnavailableHoldoutSnapshot()
-		if _, putErr := c.holdoutGroupCache.PutIfNewer(barrier, event.EnvironmentId, generation); putErr != nil {
-			return writeError(putErr)
-		}
-		if pubErr := c.publishCacheInvalidation(ctx, event); pubErr != nil {
-			return pubErr
-		}
-		return err
+		snapshot = evaluation.UnavailableHoldoutSnapshot()
 	}
 	accepted, err := c.holdoutGroupCache.PutIfNewer(snapshot, event.EnvironmentId, generation)
 	if err != nil {
 		return writeError(err)
 	}
-	if !accepted {
+	if readErr == nil && !accepted {
 		c.logger.Info("Skipped holdout redis cache write: a newer snapshot is already cached",
 			zap.String("environmentId", event.EnvironmentId),
 			zap.String("entityId", event.EntityId),
@@ -356,7 +370,98 @@ func (c *cacheRefresher) refreshHoldoutGroup(
 			zap.Int64("generation", generation),
 		)
 	}
-	return c.publishCacheInvalidation(ctx, event)
+	// The holdout service writes the internal experiments of a group together
+	// with the group and publishes no EXPERIMENT event for them, so the
+	// experiments cache is refreshed here, before the invalidation tells the
+	// gateways to read again. A group without internal experiments leaves the
+	// experiments cache alone.
+	//
+	// The same event carries the changes the readers of the internal
+	// experiments need from the group: its targets, with the time each was
+	// added and removed, and its stop. The measured groups are written
+	// first, so a reader that finds the internal experiment in the
+	// experiments cache finds its group too. A group without internal
+	// experiments is not a measured group and leaves that cache alone as
+	// well.
+	//
+	// Both are refreshed when the serving snapshot could not be read too:
+	// they are read apart from it, and their readers would otherwise keep
+	// the state from before the change.
+	var measuredGroupsErr, experimentsErr error
+	if holdoutGroupHasExperiments(event) {
+		measuredGroupsErr = c.putHoldoutMeasuredGroups(ctx, event)
+		_, experimentsErr = c.putExperiments(ctx, event)
+	}
+	if err := c.publishCacheInvalidation(ctx, event); err != nil {
+		return err
+	}
+	return holdoutRefreshError(readErr, measuredGroupsErr, experimentsErr)
+}
+
+// holdoutRefreshError returns the error of a holdout refresh whose caches
+// failed apart, from the errors in the order the caches are refreshed. It is
+// the first repeatable one, so the event is redelivered whenever a
+// redelivery can still fix one of the caches, and the first one when none is
+// repeatable.
+func holdoutRefreshError(errs ...error) error {
+	var first error
+	for _, err := range errs {
+		if err == nil {
+			continue
+		}
+		if isRepeatable(err) {
+			return err
+		}
+		if first == nil {
+			first = err
+		}
+	}
+	return first
+}
+
+func (c *cacheRefresher) putHoldoutMeasuredGroups(
+	ctx context.Context,
+	event *domaineventproto.Event,
+) error {
+	if c.holdoutMeasuredGroupsCache == nil {
+		return nil
+	}
+	fetchCtx, cancel := context.WithTimeout(ctx, cacheRefresherFetchTimeout)
+	defer cancel()
+	// Captured before reading so the batch cacher cannot overwrite a newer list
+	generation := c.now().UnixNano()
+	groups, err := v2hs.MeasuredGroups(fetchCtx, c.holdoutStorage, event.EnvironmentId, c.now())
+	if err != nil {
+		// The cached list is older than the change this event carries, for
+		// example a new target, and a reader cannot tell. The empty list
+		// written at this generation has the group of no internal
+		// experiment, so a reader reads the storage instead, and it rejects
+		// an older in-flight read.
+		barrier := &featureproto.HoldoutGroups{}
+		if _, putErr := c.holdoutMeasuredGroupsCache.PutIfNewer(barrier, event.EnvironmentId, generation); putErr != nil {
+			return writeError(putErr)
+		}
+		return err
+	}
+	if _, err := c.holdoutMeasuredGroupsCache.PutIfNewer(groups, event.EnvironmentId, generation); err != nil {
+		return writeError(err)
+	}
+	return nil
+}
+
+// holdoutGroupHasExperiments reports whether the group carried by a
+// HOLDOUT_GROUP event has an internal experiment. The IDs are never cleared
+// once set, so the current entity data is enough. An event whose entity data
+// cannot be read is treated as having one.
+func holdoutGroupHasExperiments(event *domaineventproto.Event) bool {
+	var group struct {
+		ExperimentID         string `json:"experiment_id"`
+		AnalysisExperimentID string `json:"analysis_experiment_id"`
+	}
+	if err := json.Unmarshal([]byte(event.EntityData), &group); err != nil {
+		return true
+	}
+	return group.ExperimentID != "" || group.AnalysisExperimentID != ""
 }
 
 func (c *cacheRefresher) refreshFeatures(
@@ -464,10 +569,14 @@ func (c *cacheRefresher) refreshSegmentUsers(
 	}
 	fetchCtx, cancel := context.WithTimeout(ctx, cacheRefresherFetchTimeout)
 	defer cancel()
-	listResp, err := c.featureClient.ListSegmentUsers(fetchCtx, &featureproto.ListSegmentUsersRequest{
-		SegmentId:     event.EntityId,
-		EnvironmentId: event.EnvironmentId,
-	})
+	listResp, err := c.featureClient.ListSegmentUsers(
+		fetchCtx,
+		&featureproto.ListSegmentUsersRequest{
+			SegmentId:     event.EntityId,
+			EnvironmentId: event.EnvironmentId,
+		},
+		featureclient.WithMaxSegmentUsersResponse(),
+	)
 	if err != nil {
 		return err
 	}
@@ -565,6 +674,26 @@ func (c *cacheRefresher) refreshExperiments(
 	ctx context.Context,
 	event *domaineventproto.Event,
 ) error {
+	count, err := c.putExperiments(ctx, event)
+	if err != nil {
+		return err
+	}
+	c.logger.Debug("Refreshed experiments redis cache",
+		zap.String("environmentId", event.EnvironmentId),
+		zap.String("entityId", event.EntityId),
+		zap.String("type", event.Type.String()),
+		zap.Int("experimentsCount", count),
+	)
+	return c.publishCacheInvalidation(ctx, event)
+}
+
+// putExperiments reads the experiments of the event's environment that the
+// analytics pipeline uses and writes them to the experiments cache. It
+// returns how many it read.
+func (c *cacheRefresher) putExperiments(
+	ctx context.Context,
+	event *domaineventproto.Event,
+) (int, error) {
 	fetchCtx, cancel := context.WithTimeout(ctx, cacheRefresherFetchTimeout)
 	defer cancel()
 	// Captured before reading so the batch cacher cannot overwrite a newer snapshot
@@ -580,19 +709,13 @@ func (c *cacheRefresher) refreshExperiments(
 		Archived: &wrapperspb.BoolValue{Value: false},
 	})
 	if err != nil {
-		return err
+		return 0, err
 	}
 	experiments := &experimentproto.Experiments{Experiments: resp.Experiments}
 	if _, err := c.experimentsCache.PutIfNewer(experiments, event.EnvironmentId, generation); err != nil {
-		return writeError(err)
+		return 0, writeError(err)
 	}
-	c.logger.Debug("Refreshed experiments redis cache",
-		zap.String("environmentId", event.EnvironmentId),
-		zap.String("entityId", event.EntityId),
-		zap.String("type", event.Type.String()),
-		zap.Int("experimentsCount", len(experiments.Experiments)),
-	)
-	return c.publishCacheInvalidation(ctx, event)
+	return len(experiments.Experiments), nil
 }
 
 // refreshAutoOpsRules rebuilds the auto-ops-rules L2 cache for the

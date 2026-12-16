@@ -17,6 +17,7 @@ package sender
 
 import (
 	"context"
+	"errors"
 
 	"go.uber.org/zap"
 	"google.golang.org/protobuf/encoding/protojson"
@@ -133,6 +134,16 @@ func (s *sender) Send(ctx context.Context, notificationEvent *senderproto.Notifi
 			subscription.Recipient,
 			subscription.Recipient.Language,
 		); err != nil {
+			if errors.Is(err, notifier.ErrInvalidRecipient) {
+				// A broken recipient must not fail delivery for the other subscriptions
+				// or the callers (e.g. batch jobs); it needs to be fixed by the subscription owner.
+				s.logger.Warn("Skipped notification to an invalid recipient", zap.Error(err),
+					zap.String("environmentId", notificationEvent.EnvironmentId),
+					zap.String("subscriptionId", subscription.Id),
+					zap.String("subscriptionName", subscription.Name),
+				)
+				continue
+			}
 			s.logger.Error("Failed to send notification", zap.Error(err),
 				zap.String("environmentId", notificationEvent.EnvironmentId),
 			)

@@ -9,9 +9,15 @@ import {
   PAGE_PATH_FEATURE_AUTOOPS,
   PAGE_PATH_FEATURES
 } from 'constants/routing';
+import { useHoldoutConfirmationGroups } from 'hooks/use-holdout-indicator-groups';
 import { useTranslation } from 'i18n';
 import { isNil } from 'lodash';
 import { Feature, FeatureRuleStrategy } from '@types';
+import {
+  findHoldoutFlagTarget,
+  getHoldoutFlagDisableWarning,
+  isFlagDisableConfirmationWaiting
+} from 'utils/holdout-group';
 import { IconArrowUpDown, IconInfo, IconToastWarning, IconWatch } from '@icons';
 import { TargetingSchema } from 'pages/feature-flag-details/targeting/form-schema';
 import {
@@ -33,6 +39,10 @@ import DialogModal from 'components/modal/dialog';
 import { RadioGroup, RadioGroupItem } from 'components/radio';
 import TextArea from 'components/textarea';
 import { Tooltip } from 'components/tooltip';
+import {
+  HoldoutFlagDisableUnknown,
+  HoldoutFlagDisableWarning
+} from 'elements/holdout-indicator/flag-indicators';
 import DiscardChangeItems from '../discard-change-items';
 import {
   CustomRuleDiscardItem,
@@ -53,6 +63,8 @@ export type ConfirmationRequiredModalProps = {
   isOpen: boolean;
   isShowScheduleSelect?: boolean;
   isShowRolloutWarning?: boolean;
+  // Whether the change being confirmed turns an enabled flag off.
+  isDisablingFlag?: boolean;
   onSegmentRuleDeleted?: () => DiscardChangesStateData[];
   onSegmentRuleChannge?: (
     index: number,
@@ -84,6 +96,7 @@ const ConfirmationRequiredModal = ({
   isOpen,
   isShowScheduleSelect,
   isShowRolloutWarning,
+  isDisablingFlag,
   onSegmentRuleDeleted,
   onSegmentRuleChannge,
   onSegmentRuleReorder,
@@ -108,6 +121,26 @@ const ConfirmationRequiredModal = ({
   const hasRolloutRunning = !!rolloutCollection?.progressiveRollouts?.find(
     item => ['WAITING', 'RUNNING'].includes(item.status)
   );
+
+  // Turning a flag off does not reach the users a holdout group holds out of
+  // it. The confirmation reads the groups when it opens, so the warning is
+  // about the groups as they are now, and it is not submitted before that
+  // read has ended.
+  const {
+    groups: holdoutGroups,
+    isChecking: isCheckingHoldout,
+    hasFailed: hasHoldoutReadFailed
+  } = useHoldoutConfirmationGroups({ enabled: !!isDisablingFlag });
+  const holdoutTarget = findHoldoutFlagTarget(holdoutGroups, feature.id);
+  const holdoutDisableWarning = getHoldoutFlagDisableWarning({
+    isDisabling: !!isDisablingFlag,
+    target: holdoutTarget,
+    hasReadFailed: hasHoldoutReadFailed
+  });
+  const isWaitingForHoldout = isFlagDisableConfirmationWaiting({
+    isDisabling: !!isDisablingFlag,
+    isChecking: isCheckingHoldout
+  });
 
   const individualChange = useMemo(
     () =>
@@ -259,6 +292,9 @@ const ConfirmationRequiredModal = ({
   const isShowSchedule = watch('scheduleType') === SCHEDULE_TYPE_SCHEDULE;
 
   const handleOnSubmit = async (values: ConfirmRequiredValues) => {
+    // The submit button is disabled meanwhile; this covers a submit that
+    // does not come from the button.
+    if (isWaitingForHoldout) return;
     await onSubmit(values);
   };
 
@@ -627,14 +663,30 @@ const ConfirmationRequiredModal = ({
                     </p>
                   </div>
                 )}
+                {holdoutDisableWarning === 'UNKNOWN' && (
+                  <HoldoutFlagDisableUnknown className="mt-5" />
+                )}
+                {holdoutDisableWarning &&
+                  holdoutDisableWarning !== 'UNKNOWN' &&
+                  holdoutTarget && (
+                    <HoldoutFlagDisableWarning
+                      feature={feature}
+                      target={holdoutTarget}
+                      className="mt-5"
+                    />
+                  )}
               </div>
             </div>
             <ButtonBar
               secondaryButton={
                 <Button
                   type="submit"
-                  loading={isSubmitting}
-                  disabled={(isRequireComment && !isDirty) || !isValid}
+                  loading={isSubmitting || isWaitingForHoldout}
+                  disabled={
+                    (isRequireComment && !isDirty) ||
+                    !isValid ||
+                    isWaitingForHoldout
+                  }
                 >
                   {t(`submit`)}
                 </Button>

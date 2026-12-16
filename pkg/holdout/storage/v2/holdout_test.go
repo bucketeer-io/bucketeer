@@ -51,3 +51,32 @@ func TestNormalizeGoalIDs(t *testing.T) {
 	assert.Equal(t, []string{}, NormalizeGoalIDs(nil))
 	assert.Equal(t, []string{"g"}, NormalizeGoalIDs([]string{"g"}))
 }
+
+func TestCoverageOffset(t *testing.T) {
+	t.Parallel()
+	patterns := []struct {
+		cursor   string
+		expected int
+		invalid  bool
+	}{
+		{cursor: "", expected: 0},
+		{cursor: "0", expected: 0},
+		{cursor: "100", expected: 100},
+		{cursor: "-1", invalid: true},
+		{cursor: "next", invalid: true},
+		{cursor: "1.5", invalid: true},
+	}
+	for _, p := range patterns {
+		t.Run(p.cursor, func(t *testing.T) {
+			t.Parallel()
+			offset, err := CoverageOffset(p.cursor)
+			if p.invalid {
+				assert.ErrorIs(t, err, ErrInvalidCursor)
+				assert.Zero(t, offset)
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, p.expected, offset)
+		})
+	}
+}

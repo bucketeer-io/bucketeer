@@ -77,6 +77,18 @@ const (
 	serverShutDownTimeout  = 30 * time.Second
 	grpcStopTimeout        = 5 * time.Second
 	featuresRefetchTimeout = 5 * time.Second
+
+	// getSegmentUsersMethod is the gRPC method behind /get_segment_users.
+	getSegmentUsersMethod = "/bucketeer.gateway.Gateway/GetSegmentUsers"
+	// maxGetSegmentUsersRESTResponseBytes is the size of the largest
+	// GetSegmentUsers response that /get_segment_users returns. The response
+	// holds the users of every segment the SDK needs. 32MiB is about 329,000
+	// users with 6-character IDs and about 115,000 with IDs of the maximum
+	// length of 100 characters. Encoding the response as JSON takes several
+	// times its size in memory for each request, so the limit is lower than
+	// the one for reading a segment from the feature service
+	// (featureclient.MaxSegmentUsersResponseBytes).
+	maxGetSegmentUsersRESTResponseBytes = 32 * 1024 * 1024
 )
 
 type server struct {
@@ -175,11 +187,11 @@ func RegisterCommand(r cli.CommandRegistry, p cli.ParentCommand) cli.Command {
 		project:         cmd.Flag("project", "GCP Project id to use for PubSub.").Required().String(),
 		operationalDatabaseType: cmd.Flag("storage-type", "Operational database type (mysql, postgres).").
 			Default("mysql").String(),
-		mysqlUser:      cmd.Flag("mysql-user", "MySQL user.").Required().String(),
-		mysqlPass:      cmd.Flag("mysql-pass", "MySQL password.").Required().String(),
-		mysqlHost:      cmd.Flag("mysql-host", "MySQL host.").Required().String(),
-		mysqlPort:      cmd.Flag("mysql-port", "MySQL port.").Required().Int(),
-		mysqlDBName:    cmd.Flag("mysql-db-name", "MySQL database name.").Required().String(),
+		mysqlUser:      cmd.Flag("mysql-user", "MySQL user. Required when storage-type=mysql.").String(),
+		mysqlPass:      cmd.Flag("mysql-pass", "MySQL password.").String(),
+		mysqlHost:      cmd.Flag("mysql-host", "MySQL host. Required when storage-type=mysql.").String(),
+		mysqlPort:      cmd.Flag("mysql-port", "MySQL port. Required when storage-type=mysql.").Int(),
+		mysqlDBName:    cmd.Flag("mysql-db-name", "MySQL database name. Required when storage-type=mysql.").String(),
 		postgresUser:   cmd.Flag("postgres-user", "PostgreSQL user.").String(),
 		postgresPass:   cmd.Flag("postgres-pass", "PostgreSQL password.").String(),
 		postgresHost:   cmd.Flag("postgres-host", "PostgreSQL host.").String(),
@@ -783,10 +795,7 @@ func (s *server) Run(ctx context.Context, metrics metrics.Metrics, logger *zap.L
 		invalidatorCleanup = cleanup
 	}
 
-	mysqlClient, err := s.createMySQLClient(ctx, registerer, logger)
-	if err != nil {
-		return err
-	}
+	var mysqlClient mysql.Client
 	var postgresClient postgres.Client
 	var accountStorage v2as.AccountStorage
 	if *s.operationalDatabaseType == "postgres" {
@@ -799,6 +808,13 @@ func (s *server) Run(ctx context.Context, metrics metrics.Metrics, logger *zap.L
 		}
 		accountStorage = accountpostgres.NewAccountStorage(postgresClient)
 	} else {
+		if *s.mysqlUser == "" || *s.mysqlHost == "" || *s.mysqlPort == 0 || *s.mysqlDBName == "" {
+			return fmt.Errorf("mysql-user, mysql-host, mysql-port, and mysql-db-name are required when storage-type=mysql")
+		}
+		mysqlClient, err = s.createMySQLClient(ctx, registerer, logger)
+		if err != nil {
+			return err
+		}
 		accountStorage = accountmysql.NewAccountStorage(mysqlClient)
 	}
 
@@ -886,6 +902,7 @@ func (s *server) Run(ctx context.Context, metrics metrics.Metrics, logger *zap.L
 		gateway.WithMetrics(registerer),
 		gateway.WithCertPath(*s.certPath),
 		gateway.WithKeyPath(*s.keyPath),
+		gateway.WithMethodMaxResponseBytes(getSegmentUsersMethod, maxGetSegmentUsersRESTResponseBytes),
 	)
 	if err != nil {
 		return fmt.Errorf("failed to create API gateway: %w", err)
@@ -1016,6 +1033,9 @@ func (s *server) Run(ctx context.Context, metrics metrics.Metrics, logger *zap.L
 		go eventCounterClient.Close()
 		go environmentClient.Close()
 		go redisV3Client.Close()
+		if mysqlClient != nil {
+			go mysqlClient.Close()
+		}
 		if postgresClient != nil {
 			go postgresClient.Close()
 		}

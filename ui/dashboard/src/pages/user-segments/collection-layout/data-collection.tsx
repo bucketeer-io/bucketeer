@@ -5,14 +5,17 @@ import {
   IconEditOutlined
 } from 'react-icons-material-design';
 import type { ColumnDef } from '@tanstack/react-table';
+import { useHoldoutIndicatorGroups } from 'hooks/use-holdout-indicator-groups';
 import { useTranslation } from 'i18n';
 import compact from 'lodash/compact';
 import { UserSegment } from '@types';
 import { useFormatDateTime } from 'utils/date-time';
+import { findHoldoutSegmentLock } from 'utils/holdout-group';
 import { cn } from 'utils/style';
 import Spinner from 'components/spinner';
 import DateTooltip from 'elements/date-tooltip';
 import DisabledPopoverTooltip from 'elements/disabled-popover-tooltip';
+import { HoldoutBadge } from 'elements/holdout-indicator';
 import NameWithTooltip from 'elements/name-with-tooltip';
 import { UserSegmentsActionsType } from '../types';
 
@@ -23,8 +26,23 @@ export const useColumns = ({
   segmentUploading: UserSegment | null;
   onActionHandler: (value: UserSegment, type: UserSegmentsActionsType) => void;
 }): ColumnDef<UserSegment>[] => {
-  const { t } = useTranslation(['common', 'table']);
+  const { t } = useTranslation(['common', 'table', 'holdout']);
   const formatDateTime = useFormatDateTime();
+
+  // The API rejects every change of a segment a serving holdout group
+  // references, so its edit and delete actions are not offered.
+  const { groups: holdoutGroups } = useHoldoutIndicatorGroups('ACTIVE');
+  const getHoldoutLockTooltip = useCallback(
+    (segment: UserSegment) => {
+      const lockedBy = findHoldoutSegmentLock(holdoutGroups, segment.id);
+      return lockedBy
+        ? t('holdout:indicators.segment.locked-tooltip', {
+            name: lockedBy.name
+          })
+        : '';
+    },
+    [holdoutGroups, t]
+  );
 
   const getUploadingStatus = useCallback(
     (segment: UserSegment) => {
@@ -43,6 +61,7 @@ export const useColumns = ({
         const segment = row.original;
         const { id, name } = segment;
         const isUploading = getUploadingStatus(segment);
+        const holdoutLockTooltip = getHoldoutLockTooltip(segment);
 
         return (
           <div
@@ -56,6 +75,9 @@ export const useColumns = ({
               content={<NameWithTooltip.Content content={name} id={id} />}
               trigger={<NameWithTooltip.Trigger id={id} name={name} />}
             />
+            {holdoutLockTooltip && (
+              <HoldoutBadge tooltip={holdoutLockTooltip} />
+            )}
             {isUploading && <Spinner />}
           </div>
         );
@@ -172,6 +194,7 @@ export const useColumns = ({
       enableSorting: false,
       cell: ({ row }) => {
         const segment = row.original;
+        const holdoutLockTooltip = getHoldoutLockTooltip(segment);
 
         return (
           <DisabledPopoverTooltip
@@ -185,12 +208,16 @@ export const useColumns = ({
               !getUploadingStatus(segment) && {
                 label: `${t('table:popover.edit-segment')}`,
                 icon: IconEditOutlined,
-                value: 'EDIT'
+                value: 'EDIT',
+                disabled: !!holdoutLockTooltip,
+                tooltip: holdoutLockTooltip
               },
               {
                 label: `${t('table:popover.delete-segment')}`,
                 icon: IconDeleteOutlined,
-                value: 'DELETE'
+                value: 'DELETE',
+                disabled: !!holdoutLockTooltip,
+                tooltip: holdoutLockTooltip
               }
             ])}
             onClick={value =>

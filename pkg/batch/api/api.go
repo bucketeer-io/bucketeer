@@ -54,6 +54,7 @@ type batchService struct {
 	evaluationDailyCountBackfiller jobs.Job
 	holdoutGroupStatusUpdater      jobs.Job
 	holdoutGroupCacher             jobs.Job
+	holdoutSegmentSnapshotDeleter  jobs.Job
 	logger                         *zap.Logger
 }
 
@@ -66,7 +67,8 @@ func NewBatchService(
 	experimentCacher, autoOpsRulesCacher, tagDeleter,
 	featureAutoArchiver, scheduledFlagChangeExecutor,
 	monthlySummarizer, evaluationDailyCountBackfiller,
-	holdoutGroupStatusUpdater, holdoutGroupCacher jobs.Job,
+	holdoutGroupStatusUpdater, holdoutGroupCacher,
+	holdoutSegmentSnapshotDeleter jobs.Job,
 	logger *zap.Logger,
 ) *batchService {
 	return &batchService{
@@ -90,6 +92,7 @@ func NewBatchService(
 		evaluationDailyCountBackfiller: evaluationDailyCountBackfiller,
 		holdoutGroupStatusUpdater:      holdoutGroupStatusUpdater,
 		holdoutGroupCacher:             holdoutGroupCacher,
+		holdoutSegmentSnapshotDeleter:  holdoutSegmentSnapshotDeleter,
 		logger:                         logger.Named("batch-service"),
 	}
 }
@@ -141,6 +144,8 @@ func (s *batchService) ExecuteBatchJob(
 		err = s.holdoutGroupStatusUpdater.Run(ctx)
 	case batch.BatchJob_HoldoutGroupCacher:
 		err = s.holdoutGroupCacher.Run(ctx)
+	case batch.BatchJob_HoldoutSegmentSnapshotDeleter:
+		err = s.holdoutSegmentSnapshotDeleter.Run(ctx)
 	default:
 		s.logger.Error("Unknown job",
 			log.FieldsFromIncomingContext(ctx).AddFields(

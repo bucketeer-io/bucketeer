@@ -167,6 +167,18 @@ func TestCreateAndListAutoOpsRule(t *testing.T) {
 	if oerc.ActionType != autoopsproto.ActionType_DISABLE {
 		t.Fatalf("different action type, expected: %v, actual: %v", "gid", oerc.ActionType)
 	}
+	// No event has been counted for the new rule yet, so the list is empty.
+	countsResp, err := autoOpsClient.ListOpsCounts(ctx, &autoopsproto.ListOpsCountsRequest{
+		EnvironmentId:  *environmentID,
+		AutoOpsRuleIds: []string{actual.Id},
+		PageSize:       10,
+	})
+	if err != nil {
+		t.Fatal("failed to list ops counts:", err)
+	}
+	if len(countsResp.OpsCounts) != 0 {
+		t.Fatalf("unexpected ops counts for a new rule: %v", countsResp.OpsCounts)
+	}
 }
 
 func TestCreateAndListAutoOpsRuleForMultiSchedule(t *testing.T) {

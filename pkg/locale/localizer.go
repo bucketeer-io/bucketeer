@@ -108,6 +108,7 @@ const (
 	ScheduledFlagChange          = "ScheduledFlagChange"
 	HoldoutGroup                 = "HoldoutGroup"
 	HoldoutGroupAnalysis         = "HoldoutGroupAnalysis"
+	HoldoutGroupCoverageEntry    = "HoldoutGroupCoverageEntry"
 	// error sentence
 	RequiredFieldTemplate = "RequiredField"
 	InternalServerError   = "InternalServerError"
@@ -173,6 +174,8 @@ const (
 	FailedTemplate                 = "Failed"
 	SkippedTemplate                = "Skipped"
 	AppliedNowTemplate             = "AppliedNow"
+	DismissedTemplate              = "Dismissed"
+	RestoredTemplate               = "Restored"
 )
 
 // subscription notifications

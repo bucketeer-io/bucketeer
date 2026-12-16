@@ -1,0 +1,104 @@
+name: security-notify
+description: >-
+  Posts to Slack, with @here, when a pull request from the security-fix
+  action is closed without merging, and when a security-fix run fails.
+
+# Runs on `pull_request` with types [closed]. The job needs no permissions.
+# Opened and merged fixes are not announced: they merge on their own, and the
+# weekly summary of the security-fix action lists them.
+#
+# The message is built from the header lines the bot writes at the top of the
+# pull request body. They are only read on the bot's own pull requests.
+#
+# With fix-run-failed, it instead reports that the security-fix run failed.
+# Use it in a job that needs the security-fix job and runs on failure().
+inputs:
+  slack-webhook-url:
+    description: "Incoming webhook for the messages"
+    required: true
+  bot-login:
+    description: "Login of the GitHub App that opens the pull requests"
+    default: "bucketeer-release-bot[bot]"
+  fix-run-failed:
+    description: "Report that this security-fix run failed, instead of a pull request event"
+    default: "false"
+
+runs:
+  using: composite
+  steps:
+    - name: Slack notification of the failed run
+      if: ${{ inputs.fix-run-failed == 'true' }}
+      uses: slackapi/slack-github-action@91efab103c0de0a537f72a35f6b8cda0ee76bf0a # v2.1.1
+      with:
+        webhook: ${{ inputs.slack-webhook-url }}
+        webhook-type: incoming-webhook
+        payload: |
+          text: "<!here>"
+          attachments:
+            - title: "${{ github.repository }}: security fix bot could not complete"
+              title_link: "${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+              color: "danger"
+    - name: Build the message
+      id: message
+      if: >-
+        ${{ inputs.fix-run-failed != 'true' &&
+            github.event.pull_request.user.login == inputs.bot-login &&
+            github.event.pull_request.head.repo.full_name == github.repository &&
+            startsWith(github.event.pull_request.body, 'Security-Fix:') &&
+            github.event.action == 'closed' &&
+            !github.event.pull_request.merged }}
+      shell: bash
+      env:
+        BODY: ${{ github.event.pull_request.body }}
+        TITLE: ${{ github.event.pull_request.title }}
+        URL: ${{ github.event.pull_request.html_url }}
+        SENDER: ${{ github.event.sender.login }}
+        REPOSITORY: ${{ github.repository }}
+        SECURITY_TAB: ${{ github.server_url }}/${{ github.repository }}/security/code-scanning
+      run: |
+        set -euo pipefail
+        # Only the header, up to the first blank line, is read.
+        header=$(printf '%s\n' "$BODY" | tr -d '\r' | sed '/^$/q')
+        field() { printf '%s\n' "$header" | sed -n "s/^$1: //p"; }
+        ecosystem=$(field Ecosystem | head -n 1)
+        package=$(field Package | head -n 1)
+        from=$(field From | head -n 1)
+        to=$(field To | head -n 1)
+        advisories=$(field Advisory | paste -sd ',' - | sed 's/,/, /g')
+        directories=$(field Directory | sed 's#^\.$#/#; s#^\([^/]\)#/\1#; s#.*#`&`#' | paste -sd ',' - | sed 's/,/, /g')
+        images=$(field Image | sed 's#^\([^ ]*\)#`\1`#' | paste -sd ',' - | sed 's/,/, /g')
+
+        if [ "$ecosystem" = "Go" ]; then
+          change="*Go:* ${from} → ${to} (every go.mod and Dockerfile)"
+        elif [ -n "$ecosystem" ] && [ -n "$package" ]; then
+          change="*${ecosystem}:* \`${package}\` ${from} → ${to}"
+        else
+          # A pull request opened before these header lines existed.
+          change="$TITLE"
+        fi
+
+        title="${REPOSITORY}: security fix closed without merging"
+        color="danger"
+        mention="<!here>"
+        outcome="*Closed by:* @${SENDER}. The vulnerability is still open: ${SECURITY_TAB}"
+
+        lines=("$change")
+        [ -n "$advisories" ] && lines+=("*Advisories:* ${advisories}")
+        [ -n "$directories" ] && lines+=("*Directories:* ${directories}")
+        [ -n "$images" ] && lines+=("*Images:* ${images}")
+        lines+=("$outcome" "*Pull request:* ${URL}")
+        text=$(printf '%s\n' "${lines[@]}")
+
+        jq -n \
+          --arg mention "$mention" --arg title "$title" --arg link "$URL" \
+          --arg color "$color" --arg text "$text" \
+          '{text: $mention, attachments: [{title: $title, title_link: $link, color: $color, text: $text, mrkdwn_in: ["text"]}]}' \
+          > "$RUNNER_TEMP/slack.json"
+        echo "send=true" >> "$GITHUB_OUTPUT"
+    - name: Slack notification
+      if: ${{ steps.message.outputs.send == 'true' }}
+      uses: slackapi/slack-github-action@91efab103c0de0a537f72a35f6b8cda0ee76bf0a # v2.1.1
+      with:
+        webhook: ${{ inputs.slack-webhook-url }}
+        webhook-type: incoming-webhook
+        payload-file-path: ${{ runner.temp }}/slack.json

@@ -1,4 +1,4 @@
-TAG=v0.0.10
+TAG=v0.0.11
 IMAGE=ghcr.io/bucketeer-io/bucketeer-delete-e2e-data-mysql
 
 .PHONY: deps

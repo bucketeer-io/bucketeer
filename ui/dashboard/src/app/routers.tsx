@@ -1,5 +1,6 @@
 import { RouteObject, useRoutes } from 'react-router';
 import { ID_CLONE, ID_NEW } from 'constants/routing';
+import CreateExperimentPage from 'pages/create-experiment';
 import CreateFlagPage from 'pages/create-flag';
 import CreateUpdateSegmentPage from 'pages/create-update-segment';
 import ExperimentDetailsPage from 'pages/experiment-details';
@@ -8,6 +9,8 @@ import FeatureFlagDetailsPage from 'pages/feature-flag-details';
 import FeatureFlagsPage from 'pages/feature-flags';
 import GoalDetailsPage from 'pages/goal-details';
 import GoalsPage from 'pages/goals';
+import HoldoutGroupDetailsPage from 'pages/holdout-group-details';
+import HoldoutGroupsPage from 'pages/holdout-groups';
 import MembersPage from 'pages/members';
 import OrganizationDetailPage from 'pages/organization-details';
 import OrganizationsPage from 'pages/organizations';
@@ -31,9 +34,16 @@ export const projectsRoutes: RouteObject[] = [
 
 export const experimentsRoutes: RouteObject[] = [
   { index: true, element: <ExperimentsPage /> },
-  { path: 'new', element: <ExperimentsPage /> },
+  { path: ID_NEW, element: <CreateExperimentPage /> },
   { path: ':experimentId', element: <ExperimentsPage /> },
   { path: ':experimentId/:tab', element: <ExperimentDetailsPage /> }
+];
+
+export const holdoutsRoutes: RouteObject[] = [
+  { index: true, element: <HoldoutGroupsPage /> },
+  { path: ID_NEW, element: <HoldoutGroupsPage /> },
+  { path: ':holdoutGroupId', element: <HoldoutGroupDetailsPage /> },
+  { path: ':holdoutGroupId/:tab', element: <HoldoutGroupDetailsPage /> }
 ];
 
 export const goalsRoutes: RouteObject[] = [
@@ -64,6 +74,7 @@ export const memberRoutes: RouteObject[] = [
 export const OrganizationsRoot = () => useRoutes(organizationsRoutes);
 export const ProjectsRoot = () => useRoutes(projectsRoutes);
 export const ExperimentsRoot = () => useRoutes(experimentsRoutes);
+export const HoldoutsRoot = () => useRoutes(holdoutsRoutes);
 export const GoalsRoot = () => useRoutes(goalsRoutes);
 export const FeatureFlagsRoot = () => useRoutes(featureFlagsRoutes);
 export const UserSegmentsRoot = () => useRoutes(userSegmentsRoutes);

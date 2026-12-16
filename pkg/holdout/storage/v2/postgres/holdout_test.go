@@ -16,6 +16,7 @@ package postgres
 
 import (
 	"context"
+	"errors"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -330,6 +331,113 @@ func TestEnvironmentLockAndSeed(t *testing.T) {
 		seed, err := storage.GetEnvironmentSamplingSeed(context.Background(), "env")
 		require.NoError(t, err)
 		assert.Equal(t, "seed", seed)
+	})
+}
+
+func TestCreateSegmentUserSnapshot(t *testing.T) {
+	t.Parallel()
+	controller := gomock.NewController(t)
+
+	t.Run("copies the included users in one statement and returns the count", func(t *testing.T) {
+		storage := newHoldoutStorageWithMock(t, controller)
+		result := mock.NewMockResult(controller)
+		result.EXPECT().RowsAffected().Return(int64(3), nil)
+		storage.qe.(*mock.MockQueryExecer).EXPECT().ExecContext(
+			gomock.Any(),
+			insertHoldoutGroupSegmentUsersSQL,
+			"hg", "seg", "env", int32(proto.SegmentUser_INCLUDED),
+		).Return(result, nil)
+		count, err := storage.CreateSegmentUserSnapshot(context.Background(), "hg", "seg", "env")
+		require.NoError(t, err)
+		assert.Equal(t, int64(3), count)
+	})
+	t.Run("statement error", func(t *testing.T) {
+		storage := newHoldoutStorageWithMock(t, controller)
+		storage.qe.(*mock.MockQueryExecer).EXPECT().ExecContext(
+			gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(),
+		).Return(nil, errors.New("db"))
+		count, err := storage.CreateSegmentUserSnapshot(context.Background(), "hg", "seg", "env")
+		assert.EqualError(t, err, "db")
+		assert.Zero(t, count)
+	})
+}
+
+func TestCountSegmentUsers(t *testing.T) {
+	t.Parallel()
+	controller := gomock.NewController(t)
+
+	t.Run("counts the included users up to the limit", func(t *testing.T) {
+		storage := newHoldoutStorageWithMock(t, controller)
+		row := mock.NewMockRow(controller)
+		row.EXPECT().Scan(gomock.Any()).DoAndReturn(func(dest ...any) error {
+			*(dest[0].(*int64)) = 3
+			return nil
+		})
+		storage.qe.(*mock.MockQueryExecer).EXPECT().QueryRowContext(
+			gomock.Any(),
+			countSegmentUsersSQL,
+			"seg", "env", int32(proto.SegmentUser_INCLUDED), int64(101),
+		).Return(row)
+		count, err := storage.CountSegmentUsers(context.Background(), "seg", "env", 101)
+		require.NoError(t, err)
+		assert.Equal(t, int64(3), count)
+	})
+	t.Run("statement error", func(t *testing.T) {
+		storage := newHoldoutStorageWithMock(t, controller)
+		row := mock.NewMockRow(controller)
+		row.EXPECT().Scan(gomock.Any()).Return(errors.New("db"))
+		storage.qe.(*mock.MockQueryExecer).EXPECT().QueryRowContext(
+			gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(),
+		).Return(row)
+		count, err := storage.CountSegmentUsers(context.Background(), "seg", "env", 101)
+		assert.EqualError(t, err, "db")
+		assert.Zero(t, count)
+	})
+}
+
+func TestIsInSegmentUserSnapshot(t *testing.T) {
+	t.Parallel()
+	controller := gomock.NewController(t)
+
+	t.Run("the user is in the snapshot", func(t *testing.T) {
+		storage := newHoldoutStorageWithMock(t, controller)
+		row := mock.NewMockRow(controller)
+		row.EXPECT().Scan(gomock.Any()).DoAndReturn(func(dest ...any) error {
+			*(dest[0].(*int)) = 1
+			return nil
+		})
+		storage.qe.(*mock.MockQueryExecer).EXPECT().QueryRowContext(
+			gomock.Any(),
+			selectHoldoutGroupSegmentUserSQL,
+			"hg", "env", "user",
+		).Return(row)
+		found, err := storage.IsInSegmentUserSnapshot(context.Background(), "hg", "env", "user")
+		require.NoError(t, err)
+		assert.True(t, found)
+	})
+	t.Run("no row: the user is not in the snapshot, or the group has no rows", func(t *testing.T) {
+		storage := newHoldoutStorageWithMock(t, controller)
+		row := mock.NewMockRow(controller)
+		row.EXPECT().Scan(gomock.Any()).Return(postgres.ErrNoRows)
+		storage.qe.(*mock.MockQueryExecer).EXPECT().QueryRowContext(
+			gomock.Any(),
+			selectHoldoutGroupSegmentUserSQL,
+			"hg", "env", "user",
+		).Return(row)
+		found, err := storage.IsInSegmentUserSnapshot(context.Background(), "hg", "env", "user")
+		require.NoError(t, err)
+		assert.False(t, found)
+	})
+	t.Run("statement error", func(t *testing.T) {
+		storage := newHoldoutStorageWithMock(t, controller)
+		row := mock.NewMockRow(controller)
+		row.EXPECT().Scan(gomock.Any()).Return(errors.New("db"))
+		storage.qe.(*mock.MockQueryExecer).EXPECT().QueryRowContext(
+			gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(),
+		).Return(row)
+		found, err := storage.IsInSegmentUserSnapshot(context.Background(), "hg", "env", "user")
+		assert.EqualError(t, err, "db")
+		assert.False(t, found)
 	})
 }
 

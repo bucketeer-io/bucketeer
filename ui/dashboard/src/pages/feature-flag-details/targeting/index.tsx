@@ -1,15 +1,21 @@
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { FormProvider, useFieldArray, useForm } from 'react-hook-form';
+import { Link } from 'react-router';
 import { featureUpdater } from '@api/features';
 import { yupResolver } from '@hookform/resolvers/yup';
-import { updateFeatureCache } from '@queries/feature-details';
+import { useQueryExperiments } from '@queries/experiments';
+import {
+  FEATURE_QUERY_KEY,
+  updateFeatureCache
+} from '@queries/feature-details';
 import { useQueryFeatures } from '@queries/features';
 import { useQueryRollouts } from '@queries/rollouts';
 import { useCreateScheduledFlagChange } from '@queries/scheduled-flag-changes';
 import { useQueryClient } from '@tanstack/react-query';
 import { getCurrentEnvironment, useAuth } from 'auth';
 import { SCHEDULED_FLAG_CHANGES_ENABLED } from 'configs';
-import { useToast, useToggleOpen } from 'hooks';
+import { PAGE_PATH_EXPERIMENTS } from 'constants/routing';
+import { useRefreshAtStatusChange, useToast, useToggleOpen } from 'hooks';
 import useOptions from 'hooks/use-options';
 import { useUnsavedLeavePage } from 'hooks/use-unsaved-leave-page';
 import { useUserSegmentsLoader } from 'hooks/use-user-segments-loading-more';
@@ -26,6 +32,7 @@ import {
   ScheduledChangePayload
 } from '@types';
 import { isEmpty, isNotEmpty } from 'utils/data-type';
+import { experimentsInStatus } from 'utils/experiment-enrollment';
 import { checkFieldDirty } from 'utils/function';
 import { IconDebugger } from '@icons';
 import { AddDebuggerFormType } from 'pages/debugger/form-schema';
@@ -33,6 +40,7 @@ import Button from 'components/button';
 import { ButtonBar } from 'components/button-bar';
 import Form from 'components/form';
 import Icon from 'components/icon';
+import InfoMessage from 'components/info-message';
 import { Tooltip } from 'components/tooltip';
 import DisabledButtonTooltip from 'elements/disabled-button-tooltip';
 import PageLayout from 'elements/page-layout';
@@ -50,6 +58,11 @@ import TargetingDebuggerResults from './debugger/results';
 import DefaultRule from './default-rule';
 import { EvaluationFlow, FLOW_LABELS, FlowStep } from './evaluation-flow';
 import FlagOffDescription from './flag-off-description';
+import {
+  fetchedFlagVersion,
+  flagRefreshBlocksSave,
+  FlagRefresh
+} from './flag-refresh';
 import FlagSwitch from './flag-switch';
 import { formSchema, TargetingSchema } from './form-schema';
 import IndividualRule from './individual-rule';
@@ -156,6 +169,88 @@ const TargetingPage = ({
       ['WAITING', 'RUNNING'].includes(item.status)
     ) || [];
 
+  // Archived experiments are included because an archived waiting experiment
+  // still holds its rule.
+  const { data: experimentCollection, refetch: refetchExperiments } =
+    useQueryExperiments({
+      params: {
+        cursor: String(0),
+        environmentId: currentEnvironment.id,
+        featureId: feature.id,
+        statuses: ['WAITING', 'RUNNING'],
+        kinds: ['KIND_EXPERIMENT']
+      }
+    });
+
+  // An experiment can start or stop in another window, which changes what
+  // this page lets the user edit and can rewrite the bound rule of the flag.
+  // The experiment list can return first. Save and the confirm dialog stay
+  // closed until the flag refresh has succeeded and the form is on that
+  // version. A failed refresh keeps them closed until the next focus.
+  const [flagRefresh, setFlagRefresh] = useState<FlagRefresh>('done');
+  const [refreshedVersion, setRefreshedVersion] = useState<number | null>(null);
+  const flagRefreshRef = useRef<FlagRefresh>('done');
+  const refreshedVersionRef = useRef<number | null>(null);
+  const latestRefresh = useRef(0);
+  const rememberFlagRefresh = useCallback(
+    (refresh: FlagRefresh, version: number | null) => {
+      flagRefreshRef.current = refresh;
+      refreshedVersionRef.current = version;
+      setFlagRefresh(refresh);
+      setRefreshedVersion(version);
+    },
+    []
+  );
+  const refreshFromOtherWindows = useCallback(() => {
+    refetchExperiments({ cancelRefetch: false });
+    const refresh = ++latestRefresh.current;
+    rememberFlagRefresh('pending', refreshedVersionRef.current);
+    onCloseConfirmModal();
+    queryClient
+      .refetchQueries(
+        { queryKey: [FEATURE_QUERY_KEY], type: 'active' },
+        { throwOnError: true }
+      )
+      .then(() => {
+        if (refresh !== latestRefresh.current) return;
+        const version = fetchedFlagVersion(
+          queryClient.getQueriesData({ queryKey: [FEATURE_QUERY_KEY] }),
+          feature.id,
+          currentEnvironment.id
+        );
+        if (version === null) {
+          rememberFlagRefresh('failed', refreshedVersionRef.current);
+          return;
+        }
+        rememberFlagRefresh('done', version);
+      })
+      .catch(() => {
+        if (refresh !== latestRefresh.current) return;
+        rememberFlagRefresh('failed', refreshedVersionRef.current);
+      });
+  }, [
+    refetchExperiments,
+    queryClient,
+    feature.id,
+    currentEnvironment.id,
+    onCloseConfirmModal,
+    rememberFlagRefresh
+  ]);
+  useEffect(() => {
+    window.addEventListener('focus', refreshFromOtherWindows);
+    return () => window.removeEventListener('focus', refreshFromOtherWindows);
+  }, [refreshFromOtherWindows]);
+  // Starting or stopping also happens on time, with this window in front.
+  useRefreshAtStatusChange(
+    experimentCollection?.experiments,
+    refreshFromOtherWindows
+  );
+  const enrollmentExperiments = experimentCollection?.experiments;
+  const runningExperiments = experimentsInStatus(
+    experimentCollection?.experiments,
+    'RUNNING'
+  );
+
   const features = useMemo(() => collection?.features || [], [collection]);
 
   const activeFeatures = useMemo(
@@ -182,6 +277,31 @@ const TargetingPage = ({
   useUnsavedLeavePage({
     isShow: isDirty && !isSubmitting
   });
+
+  // Save sends the default strategy whole, so edits made on an older version
+  // of the flag would overwrite what changed since.
+  const [loadedVersion, setLoadedVersion] = useState(feature.version);
+  const flagChanged = feature.version !== loadedVersion;
+  // The form is reconciled when loadedVersion reaches the version the focus
+  // refresh fetched. Until then Save still holds the previous split.
+  const flagRefreshing =
+    flagRefreshBlocksSave(flagRefresh, refreshedVersion, loadedVersion) ||
+    flagRefreshBlocksSave(
+      flagRefreshRef.current,
+      refreshedVersionRef.current,
+      loadedVersion
+    );
+  const loadLatestFlag = useCallback(() => {
+    reset(handleCreateDefaultValues(feature));
+    setTrackedFeature(cloneDeep(feature));
+    setIsShowRules(feature.enabled);
+    setLoadedVersion(feature.version);
+  }, [feature, reset]);
+  useEffect(() => {
+    if (!flagChanged) return;
+    onCloseConfirmModal();
+    if (!isDirty) loadLatestFlag();
+  }, [flagChanged, isDirty, loadLatestFlag, onCloseConfirmModal]);
 
   const enabledWatch = watch('enabled');
   const prerequisitesWatch = [...(watch('prerequisites') || [])];
@@ -713,7 +833,12 @@ const TargetingPage = ({
       values: TargetingSchema,
       additionalValues?: ConfirmRequiredValues
     ) => {
-      if (editable) {
+      const refreshBlocksSave = flagRefreshBlocksSave(
+        flagRefreshRef.current,
+        refreshedVersionRef.current,
+        loadedVersion
+      );
+      if (editable && !flagChanged && !flagRefreshing && !refreshBlocksSave) {
         try {
           const {
             enabled,
@@ -789,6 +914,7 @@ const TargetingPage = ({
               );
               reset(handleCreateDefaultValues(updatedFeature));
               setTrackedFeature(cloneDeep(updatedFeature));
+              setLoadedVersion(updatedFeature.version);
               onCloseConfirmModal();
             }
           }
@@ -797,7 +923,15 @@ const TargetingPage = ({
         }
       }
     },
-    [feature, currentEnvironment, editable, buildSchedulePayload]
+    [
+      feature,
+      currentEnvironment,
+      editable,
+      flagChanged,
+      flagRefreshing,
+      loadedVersion,
+      buildSchedulePayload
+    ]
   );
 
   return (
@@ -822,6 +956,48 @@ const TargetingPage = ({
                 />
               )}
             </div>
+          )}
+          {flagChanged && (
+            <InfoMessage
+              className="mb-4"
+              typeOfIcon="warning"
+              isToggleable={false}
+              title={t('form:targeting.flag-updated')}
+              description={
+                <span className="flex flex-col items-start gap-y-2">
+                  {t('form:targeting.flag-updated-desc')}
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    size="sm"
+                    onClick={loadLatestFlag}
+                  >
+                    {t('form:targeting.load-latest')}
+                  </Button>
+                </span>
+              }
+            />
+          )}
+          {runningExperiments.length > 0 && (
+            <InfoMessage
+              className="mb-4"
+              title={t('form:experiments.targeting-running')}
+              description={t('form:experiments.targeting-running-desc')}
+              linkElements={runningExperiments.map(item => (
+                <li
+                  key={item.id}
+                  className="typo-para-small text-primary-500 underline w-fit max-w-full truncate"
+                >
+                  <Link
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    to={`/${currentEnvironment.urlCode}${PAGE_PATH_EXPERIMENTS}/${item.id}/results`}
+                  >
+                    {item.name}
+                  </Link>
+                </li>
+              ))}
+            />
           )}
           <EvaluationFlow muted={!enabledWatch}>
             <FlowStep kind="start" align="center">
@@ -897,6 +1073,7 @@ const TargetingPage = ({
                     <TargetSegmentRule
                       feature={feature}
                       features={activeFeatures}
+                      enrollmentExperiments={enrollmentExperiments}
                       segmentRules={segmentRules}
                       isDisableAddPrerequisite={prerequisitesWatch?.length > 0}
                       isDisableAddIndividualRules={individualRules?.length > 0}
@@ -936,6 +1113,7 @@ const TargetingPage = ({
                   urlCode={currentEnvironment.urlCode}
                   feature={feature}
                   waitingRunningRollouts={waitingRunningRollouts}
+                  enrollmentExperiments={enrollmentExperiments}
                   handleDiscardChanges={handleDiscardChanges}
                   handleCheckEdit={checkEditRule}
                 />
@@ -973,11 +1151,30 @@ const TargetingPage = ({
             }
             secondaryButton={
               <DisabledButtonTooltip
-                hidden={editable}
+                hidden={
+                  editable &&
+                  runningExperiments.length === 0 &&
+                  !flagChanged &&
+                  !flagRefreshing
+                }
+                {...(editable && runningExperiments.length > 0
+                  ? { content: t('form:experiments.targeting-running-desc') }
+                  : editable && flagChanged
+                    ? { content: t('form:targeting.flag-updated-desc') }
+                    : editable && flagRefreshing
+                      ? { content: t('form:targeting.flag-refreshing') }
+                      : {})}
                 trigger={
                   <Button
                     type="button"
-                    disabled={!isDirty || !isValid || !editable}
+                    disabled={
+                      !isDirty ||
+                      !isValid ||
+                      !editable ||
+                      runningExperiments.length > 0 ||
+                      flagChanged ||
+                      flagRefreshing
+                    }
                     onClick={onOpenConfirmModal}
                   >
                     {t('save-with-comment')}
@@ -993,6 +1190,7 @@ const TargetingPage = ({
           feature={feature}
           activeFeatures={activeFeatures}
           targetingRule={getValues()}
+          isDisablingFlag={feature.enabled && !getValues().enabled}
           isOpen={isOpenConfirmModal}
           isShowScheduleSelect={SCHEDULED_FLAG_CHANGES_ENABLED}
           onSegmentRuleChannge={handleSegmentRuleChangeDiscard}

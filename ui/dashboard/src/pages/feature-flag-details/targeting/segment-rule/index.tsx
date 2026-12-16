@@ -18,7 +18,8 @@ import {
 } from '@dnd-kit/sortable';
 import { useQueryAttributeKeys } from '@queries/attribute-keys';
 import { getCurrentEnvironment, useAuth } from 'auth';
-import { Feature } from '@types';
+import { Experiment, Feature } from '@types';
+import { enrollmentExperimentForRule } from 'utils/experiment-enrollment';
 import AddRule from '../add-rule';
 import { FLOW_LABELS, FlowStep } from '../evaluation-flow';
 import { RuleSchema, TargetingSchema } from '../form-schema';
@@ -33,6 +34,7 @@ interface Props {
   feature: Feature;
   features: Feature[];
   segmentRules: RuleSchemaFields[];
+  enrollmentExperiments?: Experiment[];
   isDisableAddIndividualRules: boolean;
   isDisableAddPrerequisite: boolean;
   /**
@@ -53,6 +55,7 @@ const TargetSegmentRule = ({
   feature,
   features,
   segmentRules,
+  enrollmentExperiments,
   isDisableAddIndividualRules,
   isDisableAddPrerequisite,
   hasIndividualRules = false,
@@ -179,6 +182,10 @@ const TargetSegmentRule = ({
                     segment={segment}
                     segmentIndex={segmentIndex}
                     ghostHeight={activeDragHeight}
+                    enrollmentExperiment={enrollmentExperimentForRule(
+                      enrollmentExperiments,
+                      segment.id
+                    )}
                     {...sharedCardProps}
                   />
                 </FlowStep>

@@ -22,6 +22,10 @@ export interface DataTableProps<TData, TValue> {
   emptyCollection?: ReactElement;
   isLoading?: boolean;
   onRowClick?: (data: TData) => void;
+  // The sorting the headers show. When it is given, the table keeps no sorting
+  // of its own: a click on a header only reports the sorting it asks for
+  // through `onSortingChange`, and the headers change when this value does.
+  sorting?: SortingState;
   onSortingChange?: (v: SortingState) => void;
 }
 
@@ -33,19 +37,21 @@ export const DataTable = <TData, TValue>({
   emptyCollection,
   isLoading,
   onRowClick,
+  sorting: givenSorting,
   onSortingChange
 }: DataTableProps<TData, TValue>) => {
-  const [sorting, setSorting] = useState<SortingState>([]);
+  const [ownSorting, setOwnSorting] = useState<SortingState>([]);
+  const sorting = givenSorting ?? ownSorting;
 
   const onSortingChangeHandler = useCallback(
     (updater: Updater<SortingState>) => {
       const newSorting =
         typeof updater === 'function' ? updater(sorting) : updater;
 
-      setSorting(newSorting);
+      if (!givenSorting) setOwnSorting(newSorting);
       if (data.length > 0) onSortingChange?.(newSorting);
     },
-    [sorting, onSortingChange]
+    [sorting, givenSorting, data.length, onSortingChange]
   );
 
   const table = useReactTable({

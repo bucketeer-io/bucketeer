@@ -52,6 +52,7 @@ import (
 type options struct {
 	accessTokenTTL    time.Duration
 	refreshTokenTTL   time.Duration
+	maxSignInAge      time.Duration
 	emailFilter       *regexp.Regexp
 	logger            *zap.Logger
 	isDemoSiteEnabled bool
@@ -65,6 +66,7 @@ type options struct {
 var defaultOptions = options{
 	accessTokenTTL:    10 * time.Minute,
 	refreshTokenTTL:   7 * 24 * time.Hour,
+	maxSignInAge:      30 * 24 * time.Hour,
 	logger:            zap.NewNop(),
 	isDemoSiteEnabled: false,
 }
@@ -80,6 +82,12 @@ func WithAccessTokenTTL(ttl time.Duration) Option {
 func WithRefreshTokenTTL(ttl time.Duration) Option {
 	return func(opts *options) {
 		opts.refreshTokenTTL = ttl
+	}
+}
+
+func WithMaxSignInAge(age time.Duration) Option {
+	return func(opts *options) {
+		opts.maxSignInAge = age
 	}
 }
 
@@ -285,7 +293,7 @@ func (s *authService) ExchangeToken(
 	}
 	isSystemAdmin := s.hasSystemAdminOrganization(organizations)
 
-	token, err := s.generateToken(ctx, userInfo.Email, isSystemAdmin)
+	token, err := s.generateToken(ctx, userInfo.Email, isSystemAdmin, time.Now())
 	if err != nil {
 		s.logger.Error("Failed to generate token",
 			zap.Error(err),
@@ -323,6 +331,9 @@ func (s *authService) RefreshToken(
 		}
 		return nil, statusUnauthenticated.Err()
 	}
+	if err := s.checkSignInAge(ctx, refreshToken.AuthTime, refreshToken.Email); err != nil {
+		return nil, err
+	}
 	organizations, err := s.getOrganizationsByEmail(ctx, refreshToken.Email)
 	if err != nil {
 		s.logger.Error("Failed to get organizations by email",
@@ -344,7 +355,7 @@ func (s *authService) RefreshToken(
 	}
 	isSystemAdmin := s.hasSystemAdminOrganization(organizations)
 
-	newToken, err := s.generateToken(ctx, refreshToken.Email, isSystemAdmin)
+	newToken, err := s.generateToken(ctx, refreshToken.Email, isSystemAdmin, refreshToken.AuthTime)
 	if err != nil {
 		s.logger.Error(
 			"Failed to generate token",
@@ -373,6 +384,9 @@ func (s *authService) SwitchOrganization(
 		)
 		return nil, statusUnauthenticated.Err()
 	}
+	if err := s.checkSignInAge(ctx, accessToken.AuthTime, accessToken.Email); err != nil {
+		return nil, err
+	}
 
 	// Get the organizations that the user belongs to
 	organizations, err := s.getOrganizationsByEmail(ctx, accessToken.Email)
@@ -394,7 +408,7 @@ func (s *authService) SwitchOrganization(
 				zap.String("organizationID", newOrganizationID),
 			)
 		}
-		token, err := s.generateToken(ctx, accessToken.Email, isSystemAdmin)
+		token, err := s.generateToken(ctx, accessToken.Email, isSystemAdmin, accessToken.AuthTime)
 		if err != nil {
 			return nil, err
 		}
@@ -424,7 +438,7 @@ func (s *authService) SwitchOrganization(
 		return nil, statusUnauthenticated.Err()
 	}
 
-	newToken, err := s.generateToken(ctx, accessToken.Email, isSystemAdmin)
+	newToken, err := s.generateToken(ctx, accessToken.Email, isSystemAdmin, accessToken.AuthTime)
 	if err != nil {
 		return nil, err
 	}
@@ -564,9 +578,19 @@ func (s *authService) updateUserInfoForOrganizations(
 			}
 
 			if len(avatarBytes) > 0 {
-				updateReq.Avatar = &acproto.UpdateAccountV2Request_AccountV2Avatar{
-					AvatarImage:    avatarBytes,
-					AvatarFileType: "image/png",
+				avatar, fileType, err := domain.DownscaleAvatar(avatarBytes)
+				if err != nil {
+					s.logger.Error(
+						"Failed to downscale avatar image",
+						zap.Error(err),
+						zap.String("avatarUrl", userInfo.Avatar),
+						zap.Int("avatarBytes", len(avatarBytes)),
+					)
+				} else {
+					updateReq.Avatar = &acproto.UpdateAccountV2Request_AccountV2Avatar{
+						AvatarImage:    avatar,
+						AvatarFileType: fileType,
+					}
 				}
 			}
 
@@ -582,6 +606,9 @@ func (s *authService) updateUserInfoForOrganizations(
 		}
 	}
 }
+
+// maxAvatarDownloadBytes caps the profile picture read before it is downscaled.
+const maxAvatarDownloadBytes = 5 * 1024 * 1024
 
 func (s *authService) downloadAvatar(ctx context.Context, url string) ([]byte, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
@@ -603,10 +630,13 @@ func (s *authService) downloadAvatar(ctx context.Context, url string) ([]byte, e
 		return nil, fmt.Errorf("failed to download avatar: status code %d", resp.StatusCode)
 	}
 
-	// Read response body into byte slice
+	// Read one byte past the limit to tell an oversized image apart.
 	var buf bytes.Buffer
-	if _, err := io.Copy(&buf, resp.Body); err != nil {
+	if _, err := io.Copy(&buf, io.LimitReader(resp.Body, maxAvatarDownloadBytes+1)); err != nil {
 		return nil, err
+	}
+	if buf.Len() > maxAvatarDownloadBytes {
+		return nil, fmt.Errorf("failed to download avatar: larger than %d bytes", maxAvatarDownloadBytes)
 	}
 
 	return buf.Bytes(), nil
@@ -616,6 +646,7 @@ func (s *authService) generateToken(
 	ctx context.Context,
 	userEmail string,
 	isSystemAdmin bool,
+	authTime time.Time,
 ) (*authproto.Token, error) {
 	if err := s.checkEmail(userEmail); err != nil {
 		s.logger.Error(
@@ -629,10 +660,12 @@ func (s *authService) generateToken(
 	timeNow := time.Now()
 	accessToken := &token.AccessToken{
 		Issuer:        s.issuer,
+		Subject:       userEmail,
 		Audience:      s.audience,
 		Expiry:        timeNow.Add(s.opts.accessTokenTTL),
 		IssuedAt:      timeNow,
 		Email:         userEmail,
+		AuthTime:      authTime,
 		IsSystemAdmin: isSystemAdmin,
 	}
 
@@ -650,6 +683,7 @@ func (s *authService) generateToken(
 		Email:    userEmail,
 		Expiry:   timeNow.Add(s.opts.refreshTokenTTL),
 		IssuedAt: timeNow,
+		AuthTime: authTime,
 	}
 
 	signedRefreshToken, err := s.signer.SignRefreshToken(refreshToken)
@@ -667,6 +701,25 @@ func (s *authService) generateToken(
 		TokenType:    "Bearer",
 		Expiry:       timeNow.Add(s.opts.accessTokenTTL).Unix(),
 	}, nil
+}
+
+func (s *authService) checkSignInAge(ctx context.Context, authTime time.Time, email string) error {
+	if authTime.IsZero() {
+		s.logger.Info("Token has no auth_time",
+			log.FieldsFromIncomingContext(ctx).AddFields(zap.String("email", email))...,
+		)
+		return statusUnauthenticated.Err()
+	}
+	if time.Since(authTime) <= s.opts.maxSignInAge {
+		return nil
+	}
+	s.logger.Info("Sign-in is older than the maximum sign-in age",
+		log.FieldsFromIncomingContext(ctx).AddFields(
+			zap.String("email", email),
+			zap.Time("authTime", authTime),
+		)...,
+	)
+	return statusUnauthenticated.Err()
 }
 
 func (s *authService) checkEmail(email string) error {

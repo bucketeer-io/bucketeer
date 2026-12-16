@@ -284,6 +284,8 @@ message Event {
     HOLDOUT_GROUP_STOPPED = 2106;
     HOLDOUT_GROUP_ARCHIVED = 2107;
     HOLDOUT_GROUP_DELETED = 2108;
+    HOLDOUT_GROUP_COVERAGE_ENTRY_DISMISSED = 2109;
+    HOLDOUT_GROUP_COVERAGE_ENTRY_RESTORED = 2110;
   }
   string id = 1;
   int64 timestamp = 2;
@@ -1530,6 +1532,17 @@ message HoldoutGroupArchivedEvent {
 
 message HoldoutGroupDeletedEvent {
   string id = 1;
+}
+
+message HoldoutGroupCoverageEntryDismissedEvent {
+  string id = 1;
+  string feature_id = 2;
+  string note = 3;
+}
+
+message HoldoutGroupCoverageEntryRestoredEvent {
+  string id = 1;
+  string feature_id = 2;
 }
 
 // When user clicks "Apply Now" to execute immediately

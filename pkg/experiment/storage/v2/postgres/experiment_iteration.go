@@ -1,0 +1,68 @@
+// Copyright 2026 The Bucketeer Authors.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+package postgres
+
+import (
+	"context"
+	_ "embed"
+
+	v2es "github.com/bucketeer-io/bucketeer/v2/pkg/experiment/storage/v2"
+	proto "github.com/bucketeer-io/bucketeer/v2/proto/experiment"
+)
+
+var (
+	//go:embed sql/iteration/select_iterations.sql
+	selectIterationsSQL string
+)
+
+func (s *experimentStorage) ListExperimentIterations(
+	ctx context.Context,
+	experimentID, environmentID string,
+) ([]*proto.ExperimentIteration, error) {
+	rows, err := s.qe.QueryContext(ctx, selectIterationsSQL, experimentID, environmentID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	iterations := []*proto.ExperimentIteration{}
+	for rows.Next() {
+		it := &proto.ExperimentIteration{}
+		var status int32
+		if err := rows.Scan(
+			&it.Id,
+			&it.ExperimentId,
+			&it.Sequence,
+			&it.FeatureVersion,
+			v2es.SnapshotJSONScanner{Val: &it.FeatureSnapshot},
+			v2es.EnrollmentJSONScanner{Val: &it.Enrollment},
+			&it.ResetSamplingSeed,
+			&status,
+			&it.StartAt,
+			&it.StopAt,
+			&it.StoppedAt,
+			&it.CreatedBy,
+			&it.CreatedAt,
+			&it.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		it.Status = proto.Experiment_Status(status)
+		iterations = append(iterations, it)
+	}
+	if rows.Err() != nil {
+		return nil, rows.Err()
+	}
+	return iterations, nil
+}

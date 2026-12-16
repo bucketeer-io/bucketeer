@@ -20,7 +20,6 @@ import (
 	"fmt"
 	"sync"
 
-	"github.com/blang/semver"
 	"go.uber.org/zap"
 	"golang.org/x/sync/singleflight"
 	"google.golang.org/protobuf/types/known/wrapperspb"
@@ -29,7 +28,6 @@ import (
 	"github.com/bucketeer-io/bucketeer/v2/pkg/cache"
 	cachev3 "github.com/bucketeer-io/bucketeer/v2/pkg/cache/v3"
 	featureclient "github.com/bucketeer-io/bucketeer/v2/pkg/feature/client"
-	eventproto "github.com/bucketeer-io/bucketeer/v2/proto/event/client"
 	featureproto "github.com/bucketeer-io/bucketeer/v2/proto/feature"
 )
 
@@ -142,7 +140,10 @@ func loadLiveHoldoutGroup(
 			}
 			group, err = fallback(ctx, epoch)
 			if err != nil {
-				if logger != nil {
+				// Client disconnects are identified by isCallerContextErr, the
+				// same check the rest of the gateway uses before it writes an
+				// error log. The snapshot is still unavailable for this request.
+				if logger != nil && !isCallerContextErr(err) {
 					logger.Error("Failed to read the holdout snapshot from the feature service",
 						zap.Error(err),
 						zap.String("environmentId", environmentID),
@@ -231,57 +232,6 @@ func sdkHoldoutGroups(group *featureproto.HoldoutGroup) []*featureproto.HoldoutG
 	}}
 }
 
-// holdoutMinSDKVersions lists, per source, the first SDK release that applies
-// the holdout_groups of a GetFeatureFlags response.
-//
-// It is empty because no released SDK does yet. A source that is not listed
-// is reported as incompatible, which is also right for a wrapper such as an
-// OpenFeature provider: it reports its own version, so it needs its own
-// entry. Add an entry when an SDK release ships holdout support.
-var holdoutMinSDKVersions = map[eventproto.SourceId]semver.Version{}
-
-// holdoutCapableSDK reports whether the SDK applies holdout groups when it
-// evaluates locally. A version that cannot be parsed is not capable.
-func holdoutCapableSDK(
-	minVersions map[eventproto.SourceId]semver.Version,
-	sourceID eventproto.SourceId,
-	sdkVersion string,
-) bool {
-	minVersion, ok := minVersions[sourceID]
-	if !ok {
-		return false
-	}
-	version, err := semver.ParseTolerant(sdkVersion)
-	if err != nil {
-		return false
-	}
-	return version.GTE(minVersion)
-}
-
-// countHoldoutIncompatibleSDK counts a GetFeatureFlags request from an SDK
-// that ignores holdout_groups while a serving group has targets. Such an SDK
-// serves the normal variation to held-out users (RFC 0048 §4.3.2). The
-// request is still answered in full.
-func countHoldoutIncompatibleSDK(
-	groups []*featureproto.HoldoutGroup,
-	minVersions map[eventproto.SourceId]semver.Version,
-	environmentID string,
-	sourceID eventproto.SourceId,
-	sdkVersion string,
-) {
-	targeted := false
-	for _, group := range groups {
-		if group != nil && len(group.Features) > 0 {
-			targeted = true
-			break
-		}
-	}
-	if !targeted || holdoutCapableSDK(minVersions, sourceID, sdkVersion) {
-		return
-	}
-	holdoutIncompatibleSDKCounter.WithLabelValues(environmentID, sourceID.String(), sdkVersion).Inc()
-}
-
 func (s *gatewayService) liveHoldoutGroup(ctx context.Context, environmentID string) *featureproto.HoldoutGroup {
 	return loadLiveHoldoutGroup(
 		ctx, s.holdoutGroupCache, s.holdoutGroupRedisCache, environmentID,
@@ -358,7 +308,11 @@ func HoldoutServingSnapshot(
 		return nil, err
 	}
 	if len(live.HoldoutGroups) > 0 {
-		return live.HoldoutGroups[0], nil
+		group := live.HoldoutGroups[0]
+		// The feature service adds the last scheduled-transition failure to
+		// the groups it returns. The serving snapshot does not have it.
+		group.LastScheduledTransitionFailure = nil
+		return group, nil
 	}
 	stopped, err := client.ListHoldoutGroups(ctx, &featureproto.ListHoldoutGroupsRequest{
 		EnvironmentId:  environmentID,

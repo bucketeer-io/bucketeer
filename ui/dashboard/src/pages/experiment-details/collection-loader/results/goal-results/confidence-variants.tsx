@@ -21,7 +21,9 @@ const ConfidenceVariants = ({
   bestVariations: BestVariation[];
   variations: FeatureVariation[];
   safeToStop: boolean;
-  onOpenRolloutVariant: () => void;
+  // Undefined for a result that has nothing to roll out: the status says
+  // that the evidence is enough instead of offering the rollout.
+  onOpenRolloutVariant?: () => void;
 }) => {
   const { t } = useTranslation(['table']);
   const bestVariation = useMemo(
@@ -60,7 +62,11 @@ const ConfidenceVariants = ({
         {safeToStop ? (
           <span className="flex items-center gap-x-2 typo-head-bold-small text-primary-500 whitespace-nowrap">
             <Icon icon={IconExperiment} color="primary-500" size={'sm'} />
-            {t('results.status-safe')}
+            {t(
+              onOpenRolloutVariant
+                ? 'results.status-safe'
+                : 'results.holdout.status-safe'
+            )}
           </span>
         ) : (
           <Tooltip
@@ -151,38 +157,44 @@ const ConfidenceVariants = ({
       </div>
 
       {/* ── Rollout CTA — shrink-0 keeps it fixed regardless of left width ── */}
-      <div className="shrink-0">
-        {safeToStop ? (
-          <Button
-            variant={'text'}
-            onClick={onOpenRolloutVariant}
-            className="typo-para-small"
-          >
-            <Icon icon={IconOperationArrow} color="primary-500" size={'sm'} />
-            {t('results.rollout-variant')}
-          </Button>
-        ) : (
-          <Tooltip
-            content={
-              <p className="typo-para-small text-white max-w-xs">
-                {t('results.rollout-not-safe-tooltip', {
-                  percent: getPercentage(bestVariation?.probability)
-                })}
-              </p>
-            }
-            trigger={
-              <Button
-                variant={'text'}
-                aria-disabled="true"
-                className="typo-para-small text-gray-500 cursor-not-allowed hover:text-gray-500"
-              >
-                <Icon icon={IconOperationArrow} color="gray-600" size={'sm'} />
-                {t('results.rollout-variant')}
-              </Button>
-            }
-          />
-        )}
-      </div>
+      {onOpenRolloutVariant && (
+        <div className="shrink-0">
+          {safeToStop ? (
+            <Button
+              variant={'text'}
+              onClick={onOpenRolloutVariant}
+              className="typo-para-small"
+            >
+              <Icon icon={IconOperationArrow} color="primary-500" size={'sm'} />
+              {t('results.rollout-variant')}
+            </Button>
+          ) : (
+            <Tooltip
+              content={
+                <p className="typo-para-small text-white max-w-xs">
+                  {t('results.rollout-not-safe-tooltip', {
+                    percent: getPercentage(bestVariation?.probability)
+                  })}
+                </p>
+              }
+              trigger={
+                <Button
+                  variant={'text'}
+                  aria-disabled="true"
+                  className="typo-para-small text-gray-500 cursor-not-allowed hover:text-gray-500"
+                >
+                  <Icon
+                    icon={IconOperationArrow}
+                    color="gray-600"
+                    size={'sm'}
+                  />
+                  {t('results.rollout-variant')}
+                </Button>
+              }
+            />
+          )}
+        </div>
+      )}
     </div>
   );
 };

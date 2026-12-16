@@ -68,6 +68,13 @@ type ListFeaturesFilteredByExperimentParams struct {
 	HasExperiment bool
 }
 
+// FeatureEnvironmentState is the state of a feature flag in one environment.
+type FeatureEnvironmentState struct {
+	EnvironmentID string
+	Enabled       bool
+	Archived      bool
+}
+
 type FeatureStorage interface {
 	CreateFeature(ctx context.Context, feature *domain.Feature, environmentID string) error
 	UpdateFeature(ctx context.Context, feature *domain.Feature, environmentID string) error
@@ -92,6 +99,14 @@ type FeatureStorage interface {
 	// ListFeaturesByEnvironment lists all non-deleted features for a specific environment.
 	// This is more efficient than ListAllEnvironmentFeatures when only one environment is needed.
 	ListFeaturesByEnvironment(ctx context.Context, environmentID string) ([]*proto.Feature, error)
+	// ListFeatureEnvironmentStates returns the state of the flag in each of the
+	// given environments where it exists and is not deleted. It returns no rows
+	// when environmentIDs is empty.
+	ListFeatureEnvironmentStates(
+		ctx context.Context,
+		id string,
+		environmentIDs []string,
+	) ([]*FeatureEnvironmentState, error)
 	ListAllEnvironmentFeatures(
 		ctx context.Context,
 	) ([]*proto.EnvironmentFeature, error)

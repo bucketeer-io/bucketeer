@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { IconCloseRound } from 'react-icons-material-design';
-import { useNavigate } from 'react-router';
+import { useLocation, useNavigate } from 'react-router';
 import * as Popover from '@radix-ui/react-popover';
 import {
   getCurrentEnvironment,
@@ -192,12 +192,23 @@ const MyProjects = ({ isCollapsed }: { isCollapsed?: boolean }) => {
     [environments]
   );
 
+  // The environment can change without going through this menu, for example
+  // from the environment switcher on the flag details page. Such a change
+  // writes the storage and navigates, so the environment is read again on
+  // every navigation to keep the menu showing the one in use.
+  useLocation();
+  const currentEnvironment = consoleAccount
+    ? getCurrentEnvironment(consoleAccount)
+    : undefined;
+  const currentEnvironmentId = currentEnvironment?.id;
+  const currentProjectId = currentEnvironment?.projectId;
+
   useEffect(() => {
     if (consoleAccount) {
       const timerId = setTimeout(() => handleInitLoadData(), 50);
       return () => clearTimeout(timerId);
     }
-  }, [consoleAccount, navigate]);
+  }, [consoleAccount, navigate, currentEnvironmentId, currentProjectId]);
 
   return (
     <Popover.Root onOpenChange={handleOpenSelectMenu} open={isShowProjectsList}>

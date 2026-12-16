@@ -1,8 +1,10 @@
+import { useEffect } from 'react';
 import { useParams } from 'react-router';
 import { useQueryExperimentResultDetails } from '@queries/experiment-result';
 import { useQueryFeature } from '@queries/feature-details';
 import { getCurrentEnvironment, useAuth } from 'auth';
 import { Experiment } from '@types';
+import { HoldoutExperimentNotice } from 'elements/holdout-indicator/experiment-indicators';
 import { ExperimentDetailsTab } from '../page-content';
 import Results from './results';
 import ExperimentSettings from './settings';
@@ -34,14 +36,24 @@ const CollectionLoader = ({
 
   const experimentResult = experimentResultCollection?.experimentResult;
 
-  const { data: featureResultCollection, isError: featureError } =
-    useQueryFeature({
-      params: {
-        environmentId: currentEnvironment.id,
-        id: experiment.featureId
-      }
-    });
+  const {
+    data: featureResultCollection,
+    isError: featureError,
+    refetch: refetchFeature
+  } = useQueryFeature({
+    params: {
+      environmentId: currentEnvironment.id,
+      id: experiment.featureId
+    }
+  });
   const feature = featureResultCollection?.feature;
+
+  // The flag can change in another window while the experiment waits.
+  useEffect(() => {
+    const onFocus = () => refetchFeature({ cancelRefetch: false });
+    window.addEventListener('focus', onFocus);
+    return () => window.removeEventListener('focus', onFocus);
+  }, [refetchFeature]);
 
   const isErrorState = isError || !experimentResult || featureError;
   const shouldShowLoading = isLoading || (isRefetching && !isError);
@@ -51,7 +63,9 @@ const CollectionLoader = ({
       <ExperimentState
         experiment={experiment}
         experimentResult={experimentResult}
+        feature={feature}
       />
+      <HoldoutExperimentNotice experiment={experiment} />
       {currentTab === 'results' && (
         <Results
           isLoading={shouldShowLoading}
@@ -62,7 +76,11 @@ const CollectionLoader = ({
         />
       )}
       {currentTab === 'settings' && (
-        <ExperimentSettings experiment={experiment} />
+        <ExperimentSettings
+          experiment={experiment}
+          feature={feature}
+          featureError={featureError}
+        />
       )}
     </div>
   );

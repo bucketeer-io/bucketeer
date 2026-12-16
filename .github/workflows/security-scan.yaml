@@ -1,0 +1,52 @@
+name: security-scan
+
+# Full dependency scan of the default branch. The scan itself lives in
+# security-scan-shared.yaml, which the other bucketeer-io repositories call
+# too; see that file for what it scans. It only posts to Slack when the scan
+# itself is broken; security-fix.yaml reports the findings.
+#
+# Pull requests are gated by pr-dependency-review instead, which only looks at
+# what the pull request itself changes. This workflow reports everything else.
+on:
+  schedule:
+    - cron: "0 1 * * *" # 10:00 JST, every day
+  push:
+    branches:
+      - main
+    # The daily run covers everything else, so a push only triggers a scan
+    # when it can change the result for a reason other than a new advisory.
+    paths:
+      - "**/go.mod"
+      - "**/go.sum"
+      - "**/yarn.lock"
+      - "**/package-lock.json"
+      - ".trivyignore"
+      - "osv-scanner.toml"
+      - ".github/workflows/security-scan.yaml"
+      - ".github/workflows/security-scan-shared.yaml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A newer scan cancels an older one, but never the scheduled scan: the
+# security-fix workflow skips a cancelled scan, and the scheduled one is the
+# only scan that sends the daily problems and the Monday summary.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ github.event_name == 'schedule' && 'schedule' || 'other' }}
+  cancel-in-progress: true
+
+jobs:
+  scan:
+    uses: ./.github/workflows/security-scan-shared.yaml
+    permissions:
+      actions: read
+      contents: read
+      security-events: write
+    with:
+      # The hack tools replace bucketeer/v2 with ../../, and their go.mod is
+      # only brought in line with the root module when the image is built
+      # (make deps). Tidying first makes the scan cover what the image ships.
+      tidy-submodules: true
+    secrets:
+      slack-webhook-url: ${{ secrets.SLACK_WEBHOOK_URL_DEV_OPS_CI }}

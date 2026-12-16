@@ -129,6 +129,34 @@
         {"featureId": "parent", "variationId": "hold", "reason": "HOLDOUT", "holdoutGroupId": "hg-hash"},
         {"featureId": "child", "variationId": "on", "reason": "DEFAULT", "holdoutGroupId": ""}
       ]
+    },
+    {
+      "desc": "Latin ü user ID is outside the holdout arc",
+      "userId": "jürgen",
+      "group": {"id": "hg-utf8-latin", "assignmentType": "HASH", "bucketStart": 0, "percentage": 50, "targets": [{"featureId": "flag", "variationId": "hold"}]},
+      "features": [{"id": "flag", "enabled": true, "offVariation": "off", "variations": ["off", "hold", "on"], "defaultVariation": "on"}],
+      "expected": [{"featureId": "flag", "variationId": "on", "reason": "DEFAULT", "holdoutGroupId": ""}]
+    },
+    {
+      "desc": "Japanese user ID is inside the holdout arc",
+      "userId": "ユーザー",
+      "group": {"id": "hg-utf8-ja", "assignmentType": "HASH", "bucketStart": 0, "percentage": 95, "targets": [{"featureId": "flag", "variationId": "hold"}]},
+      "features": [{"id": "flag", "enabled": true, "offVariation": "off", "variations": ["off", "hold", "on"], "defaultVariation": "on"}],
+      "expected": [{"featureId": "flag", "variationId": "hold", "reason": "HOLDOUT", "holdoutGroupId": "hg-utf8-ja"}]
+    },
+    {
+      "desc": "emoji user ID is inside the holdout arc",
+      "userId": "😀",
+      "group": {"id": "hg-utf8-emoji", "assignmentType": "HASH", "bucketStart": 0, "percentage": 90, "targets": [{"featureId": "flag", "variationId": "hold"}]},
+      "features": [{"id": "flag", "enabled": true, "offVariation": "off", "variations": ["off", "hold", "on"], "defaultVariation": "on"}],
+      "expected": [{"featureId": "flag", "variationId": "hold", "reason": "HOLDOUT", "holdoutGroupId": "hg-utf8-emoji"}]
+    },
+    {
+      "desc": "user ID mixing ASCII and ü is outside the holdout arc",
+      "userId": "user-ü-123",
+      "group": {"id": "hg-utf8-mix", "assignmentType": "HASH", "bucketStart": 0, "percentage": 50, "targets": [{"featureId": "flag", "variationId": "hold"}]},
+      "features": [{"id": "flag", "enabled": true, "offVariation": "off", "variations": ["off", "hold", "on"], "defaultVariation": "on"}],
+      "expected": [{"featureId": "flag", "variationId": "on", "reason": "DEFAULT", "holdoutGroupId": ""}]
     }
   ]
 }
