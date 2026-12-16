@@ -73,8 +73,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 45
     # Runs that open pull requests share one group so two never push at once.
+    # A dry run opens nothing, so it gets a group of its own and cannot take
+    # the place of a waiting run that does.
     concurrency:
-      group: security-fix
+      group: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run && format('security-fix-dry-run-{0}', github.run_id) || 'security-fix' }}
       cancel-in-progress: false
     permissions:
       contents: read
