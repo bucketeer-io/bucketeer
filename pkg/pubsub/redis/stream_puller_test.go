@@ -543,6 +543,9 @@ type racingClient struct {
 	armed atomic.Bool
 	mu    sync.Mutex
 	reads []time.Time
+	// lostAt and readsAtLoss record when the race fired.
+	lostAt      time.Time
+	readsAtLoss int
 }
 
 func (c *racingClient) Exists(key string) (int64, error) {
@@ -551,6 +554,9 @@ func (c *racingClient) Exists(key string) (int64, error) {
 		if err := c.Client.XGroupCreateMkStream(key, c.group, "0"); err != nil {
 			return 0, err
 		}
+		c.mu.Lock()
+		c.lostAt, c.readsAtLoss = time.Now(), len(c.reads)
+		c.mu.Unlock()
 		return 0, nil
 	}
 	return c.Client.Exists(key)
@@ -592,20 +598,19 @@ func TestStreamPullerBacksOffWhenAnotherConsumerRecreatesGroup(t *testing.T) {
 
 	client.armed.Store(true)
 	require.NoError(t, base.XGroupDestroy(ctx, key, pullerTestGroup))
-	require.Eventually(t, func() bool { return !client.armed.Load() }, pullerTestTimeout, 5*time.Millisecond,
-		"the puller did not look the group up again")
-	lookup := time.Now()
-	readsAtLookup := client.readCount()
-
-	// With nothing created the next read waits for the backoff.
-	time.Sleep(defaultBackoff / 2)
-	assert.Equal(t, readsAtLookup, client.readCount(), "puller read again without backing off")
-	require.Eventually(t, func() bool { return client.readCount() > readsAtLookup },
+	// nextRead returns how long after the lost race the puller read again.
+	nextRead := func() (time.Duration, bool) {
+		client.mu.Lock()
+		defer client.mu.Unlock()
+		if client.lostAt.IsZero() || len(client.reads) <= client.readsAtLoss {
+			return 0, false
+		}
+		return client.reads[client.readsAtLoss].Sub(client.lostAt), true
+	}
+	require.Eventually(t, func() bool { _, ok := nextRead(); return ok },
 		pullerTestTimeout, 10*time.Millisecond, "puller never read again")
-	client.mu.Lock()
-	next := client.reads[readsAtLookup]
-	client.mu.Unlock()
-	assert.GreaterOrEqual(t, next.Sub(lookup), defaultBackoff-100*time.Millisecond)
+	wait, _ := nextRead()
+	assert.GreaterOrEqual(t, wait, defaultBackoff, "puller read again without backing off")
 
 	cancel()
 	select {
