@@ -139,6 +139,17 @@ func replacement(pr pullRequest, needed []bump, openAlerts map[string]bool) (bum
 	return bump{}, false
 }
 
+// reservedByOther returns an image of item that another replacement already
+// moves. Two predecessors of the same replacement share its images.
+func reservedByOther(item bump, reserved map[string]string) string {
+	for _, image := range item.images {
+		if branch, ok := reserved[image]; ok && branch != item.branch() {
+			return image
+		}
+	}
+	return ""
+}
+
 // replacementsFirst moves the replacements of closed pull requests to the
 // front, so the run limit never skips one after its predecessor is closed.
 func replacementsFirst(bumps []bump, replacements map[string]bool) []bump {
@@ -206,7 +217,32 @@ func refreshOwn(root, repo string, author commitAuthor, prs, own []pullRequest, 
 		item bump
 	}
 	var keep []kept
+	closeFor := func(pr pullRequest, reason string) bool {
+		if !apply {
+			fmt.Printf("would close #%d: %s\n", pr.Number, reason)
+		} else if err := closeFix(repo, pr); err != nil {
+			result.failures++
+			fmt.Printf("failed to close #%d: %s\n", pr.Number, err)
+			return false
+		} else {
+			fmt.Printf("closed #%d: %s\n", pr.Number, reason)
+		}
+		result.closed = append(result.closed, pr)
+		return true
+	}
+	// Fixes whose advisories are gone are closed first, so their image tags
+	// are free for the replacements. A new alert that needs the same version
+	// elsewhere then opens on its own.
+	type replaced struct {
+		pr   pullRequest
+		item bump
+	}
+	var candidates []replaced
 	for _, pr := range own {
+		if resolved(pr, openAlerts) {
+			closeFor(pr, baseBranch+" no longer needs it")
+			continue
+		}
 		if item, ok := neededFor(pr, needed); ok {
 			if !covers(item, pr, openAlerts) {
 				fmt.Printf("keep #%d: the plan for %s no longer covers all of it\n", pr.Number, baseBranch)
@@ -215,33 +251,44 @@ func refreshOwn(root, repo string, author commitAuthor, prs, own []pullRequest, 
 			keep = append(keep, kept{pr, item})
 			continue
 		}
-		reason := baseBranch + " no longer needs it"
-		replacedBy := ""
-		if !resolved(pr, openAlerts) {
-			item, ok := replacement(pr, needed, openAlerts)
-			if !ok {
-				fmt.Printf("keep #%d: cannot tell whether %s still needs it\n", pr.Number, baseBranch)
-				continue
-			}
-			if len(result.replacements) >= max {
-				fmt.Printf("keep #%d: its replacement %s is past the run limit of %d\n", pr.Number, item.title(), max)
-				continue
-			}
-			replacedBy = item.branch()
-			reason = "replaced by " + item.title()
-		}
-		if !apply {
-			fmt.Printf("would close #%d: %s\n", pr.Number, reason)
-		} else if err := closeFix(repo, pr); err != nil {
-			result.failures++
-			fmt.Printf("failed to close #%d: %s\n", pr.Number, err)
+		item, ok := replacement(pr, needed, openAlerts)
+		if !ok {
+			fmt.Printf("keep #%d: cannot tell whether %s still needs it\n", pr.Number, baseBranch)
 			continue
-		} else {
-			fmt.Printf("closed #%d: %s\n", pr.Number, reason)
 		}
-		result.closed = append(result.closed, pr)
-		if replacedBy != "" {
-			result.replacements[replacedBy] = true
+		candidates = append(candidates, replaced{pr, item})
+	}
+	// A replacement has to be able to open in this run: within the run limit,
+	// and with no helper image tag held by a pull request it does not replace
+	// or by another replacement.
+	reserved := map[string]string{}
+	for _, c := range candidates {
+		pr, item, branch := c.pr, c.item, c.item.branch()
+		if !result.replacements[branch] && len(result.replacements) >= max {
+			fmt.Printf("keep #%d: its replacement %s is past the run limit of %d\n", pr.Number, item.title(), max)
+			continue
+		}
+		others := result.closed
+		for _, sibling := range candidates {
+			if sibling.item.branch() == branch {
+				others = append(others, sibling.pr)
+			}
+		}
+		held, _ := imagesHeld(withoutPRs(prs, others))
+		if conflict := imageConflict(item, held); conflict != "" {
+			fmt.Printf("keep #%d: the %s image tag of its replacement already has an open bump\n", pr.Number, conflict)
+			continue
+		}
+		if conflict := reservedByOther(item, reserved); conflict != "" {
+			fmt.Printf("keep #%d: another replacement already moves the %s image tag\n", pr.Number, conflict)
+			continue
+		}
+		if !closeFor(pr, "replaced by "+item.title()) {
+			continue
+		}
+		result.replacements[branch] = true
+		for _, image := range item.images {
+			reserved[image] = branch
 		}
 	}
 	for _, k := range keep {

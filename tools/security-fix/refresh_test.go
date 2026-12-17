@@ -220,3 +220,59 @@ func TestRefreshClosesForReplacementsWithinTheRunLimit(t *testing.T) {
 		t.Fatalf("replacements = %v", result.replacements)
 	}
 }
+
+func TestRefreshClosesAResolvedFixBeforeMatchingIt(t *testing.T) {
+	fakeCommands(t)
+	needed := []bump{{ecosystem: "go", name: "golang.org/x/net", target: mustVersion(t, "1.0.1"), directories: []string{"hack/other"}, vulnIDs: []string{"GO-2026-0002"}}}
+	prs := []pullRequest{{Number: 1, HeadRefName: needed[0].branch(), Body: "Security-Fix: patch\nAdvisory: GO-2026-0001\nDirectory: .\n"}}
+	result := refreshOwn(t.TempDir(), "o/r", commitAuthor{}, prs, prs, needed, map[string]bool{"GO-2026-0002": true}, false, 5, map[string]version{}, func(bump) {})
+	if len(result.closed) != 1 {
+		t.Fatalf("closed = %+v", result.closed)
+	}
+}
+
+func TestRefreshReplacementSharedByTwoFixes(t *testing.T) {
+	fakeCommands(t)
+	body := "Security-Fix: patch\nAdvisory: GO-2026-0001\nDirectory: .\nImage: hack/tool v1.0.0\n"
+	needed := []bump{{ecosystem: "go", name: "golang.org/x/net", target: mustVersion(t, "1.0.2"), directories: []string{"."}, vulnIDs: []string{"GO-2026-0001"}, images: []string{"hack/tool"}}}
+	prs := []pullRequest{
+		{Number: 1, HeadRefName: branchName("go", "golang.org/x/net", mustVersion(t, "1.0.0")), Body: body},
+		{Number: 2, HeadRefName: branchName("go", "golang.org/x/net", mustVersion(t, "1.0.1")), Body: body},
+	}
+	result := refreshOwn(t.TempDir(), "o/r", commitAuthor{}, prs, prs, needed, map[string]bool{"GO-2026-0001": true}, false, 1, map[string]version{}, func(bump) {})
+	if len(result.closed) != 2 || len(result.replacements) != 1 {
+		t.Fatalf("closed = %+v, replacements = %v", result.closed, result.replacements)
+	}
+}
+
+func TestRefreshKeepsAFixWhoseReplacementCannotOpen(t *testing.T) {
+	fakeCommands(t)
+	fix := func(name string) string {
+		return "Security-Fix: patch\nAdvisory: GO-" + name + "\nDirectory: .\nImage: hack/tool v1.0.0\n"
+	}
+	plan := func(name string) bump {
+		return bump{ecosystem: "go", name: name, target: mustVersion(t, "1.0.1"), directories: []string{"."}, vulnIDs: []string{"GO-" + name}, images: []string{"hack/tool"}}
+	}
+	open := map[string]bool{"GO-a": true, "GO-b": true}
+	pr := func(number int, name string) pullRequest {
+		return pullRequest{Number: number, HeadRefName: branchName("go", name, mustVersion(t, "1.0.0")), Body: fix(name)}
+	}
+
+	// Another open pull request holds the image tag.
+	holder := pullRequest{Number: 9, HeadRefName: "dependabot/x", Body: "Image: hack/tool v1.0.0\n"}
+	prs := []pullRequest{pr(1, "a"), holder}
+	result := refreshOwn(t.TempDir(), "o/r", commitAuthor{}, prs, prs[:1], []bump{plan("a")}, open, false, 5, map[string]version{}, func(bump) {})
+	if len(result.closed) != 0 {
+		t.Fatalf("closed with the tag held: %+v", result.closed)
+	}
+
+	// Two replacements move the same image tag: only the first goes ahead.
+	// The second fix does not hold the tag yet; its replacement needs it.
+	second := pr(2, "b")
+	second.Body = strings.Replace(second.Body, "Image: hack/tool v1.0.0\n", "", 1)
+	prs = []pullRequest{pr(1, "a"), second}
+	result = refreshOwn(t.TempDir(), "o/r", commitAuthor{}, prs, prs, []bump{plan("a"), plan("b")}, open, false, 5, map[string]version{}, func(bump) {})
+	if len(result.closed) != 1 || result.closed[0].Number != 1 {
+		t.Fatalf("closed with competing replacements: %+v", result.closed)
+	}
+}
