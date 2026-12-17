@@ -2,6 +2,7 @@ package main
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -138,15 +139,22 @@ func TestNeedsRebuild(t *testing.T) {
 // fakeCommands puts gh and git on PATH that only log their arguments. gh
 // fails to close a pull request and reports every pull request as clean.
 func fakeCommands(t *testing.T) string {
+	return fakeTools(t, "gh", "git")
+}
+
+// fakeTools puts the named commands on PATH, logging their arguments. gh
+// fails to close a pull request and reports the mergeable state in
+// FAKE_STATE, clean by default.
+func fakeTools(t *testing.T, names ...string) string {
 	t.Helper()
 	dir := t.TempDir()
 	log := filepath.Join(dir, "calls.log")
 	script := "#!/bin/sh\nprintf '%s %s\\n' \"$(basename \"$0\")\" \"$*\" >> \"$FAKE_LOG\"\n" +
 		"case \"$(basename \"$0\") $*\" in\n" +
 		"  'gh pr close'*) exit 1 ;;\n" +
-		"  'gh api'*) echo '{\"mergeable_state\":\"clean\"}' ;;\n" +
+		"  'gh api'*) echo \"{\\\"mergeable_state\\\":\\\"${FAKE_STATE:-clean}\\\"}\" ;;\n" +
 		"esac\n"
-	for _, name := range []string{"gh", "git"} {
+	for _, name := range names {
 		if err := os.WriteFile(filepath.Join(dir, name), []byte(script), 0o755); err != nil {
 			t.Fatal(err)
 		}
@@ -268,5 +276,71 @@ func TestReservedConflict(t *testing.T) {
 	plan, _ := takeImagePlan([]bump{other, replacement}, 5, reservedFor)
 	if len(plan) != 1 || plan[0].name != "a" {
 		t.Fatalf("plan = %+v", plan)
+	}
+}
+
+func TestRefreshKeepsTheBranchWhenTheLeaseIsRejected(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip(err)
+	}
+	log := fakeTools(t, "gh")
+	t.Setenv("FAKE_STATE", "dirty")
+	remote := filepath.Join(t.TempDir(), "remote.git")
+	root := t.TempDir()
+	git := func(dir string, args ...string) string {
+		t.Helper()
+		cmd := exec.Command("git", args...)
+		cmd.Dir = dir
+		cmd.Env = append(os.Environ(),
+			"GIT_AUTHOR_NAME=test", "GIT_AUTHOR_EMAIL=test@example.com",
+			"GIT_COMMITTER_NAME=test", "GIT_COMMITTER_EMAIL=test@example.com",
+		)
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %s: %s", strings.Join(args, " "), out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	write := func(name, text string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(root, name), []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	git("", "init", "--bare", "--initial-branch=main", remote)
+	git(root, "init", "--initial-branch=main")
+	git(root, "remote", "add", "origin", remote)
+	write("Dockerfile", "FROM golang:1.26.12-alpine\n")
+	git(root, "add", "Dockerfile")
+	git(root, "commit", "-m", "init")
+	git(root, "push", "--set-upstream", "origin", "main")
+	stale := git(root, "rev-parse", "HEAD")
+
+	// Someone pushes to the fix branch after the pull request was read.
+	branch := branchName("stdlib", "stdlib", mustVersion(t, "1.26.13"))
+	git(root, "checkout", "-b", branch)
+	write("NOTES", "a commit the bot must not lose\n")
+	git(root, "add", "NOTES")
+	git(root, "commit", "-m", "someone else's commit")
+	git(root, "push", "origin", branch)
+	theirs := git(root, "rev-parse", "HEAD")
+	git(root, "checkout", "main")
+
+	needed := []bump{{ecosystem: "stdlib", name: "stdlib", current: mustVersion(t, "1.26.12"), target: mustVersion(t, "1.26.13"), directories: []string{"."}, vulnIDs: []string{"GO-2026-0001"}}}
+	prs := []pullRequest{{Number: 1, HeadRefName: branch, HeadSHA: stale, Body: "Security-Fix: patch\nAdvisory: GO-2026-0001\nDirectory: .\n"}}
+	claimed := 0
+	result := refreshOwn(root, "o/r", commitAuthor{name: "bot", email: "bot@example.com"}, prs, prs, needed, map[string]bool{"GO-2026-0001": true}, true, map[string]version{}, func(bump) { claimed++ })
+	if result.failures != 1 || len(result.closed) != 0 || claimed != 0 {
+		t.Fatalf("failures %d, closed %+v, claimed %d", result.failures, result.closed, claimed)
+	}
+	if got := strings.Fields(git(root, "ls-remote", "origin", "refs/heads/"+branch)); len(got) == 0 || got[0] != theirs {
+		t.Fatalf("the branch moved: %v, want %s", got, theirs)
+	}
+	calls, err := os.ReadFile(log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(calls), "gh pr close") || strings.Contains(string(calls), "gh pr edit") {
+		t.Fatalf("the pull request was changed:\n%s", calls)
 	}
 }
