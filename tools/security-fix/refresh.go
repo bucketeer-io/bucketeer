@@ -18,15 +18,27 @@ import (
 
 var commitSHA = regexp.MustCompile(`^[0-9a-f]{40}$`)
 
-// ownFixes are the open fix pull requests this bot opened against base. Fixes
-// for another base branch are left to the runs that scan it.
-func ownFixes(prs []pullRequest, bot, base string) []pullRequest {
+// onBase keeps the pull requests into base. One into another branch neither
+// covers a fix nor holds an image tag for this one, and its fixes are left to
+// the runs that scan that branch.
+func onBase(prs []pullRequest, base string) []pullRequest {
+	var out []pullRequest
+	for _, pr := range prs {
+		if pr.BaseRefName == base {
+			out = append(out, pr)
+		}
+	}
+	return out
+}
+
+// ownFixes are the open fix pull requests this bot opened.
+func ownFixes(prs []pullRequest, bot string) []pullRequest {
 	if bot == "" {
 		return nil
 	}
 	var out []pullRequest
 	for _, pr := range prs {
-		if pr.Author == bot && pr.Number > 0 && pr.BaseRefName == base && strings.HasPrefix(pr.Body, "Security-Fix:") && strings.HasPrefix(pr.HeadRefName, "security-fix/") {
+		if pr.Author == bot && pr.Number > 0 && strings.HasPrefix(pr.Body, "Security-Fix:") && strings.HasPrefix(pr.HeadRefName, "security-fix/") {
 			out = append(out, pr)
 		}
 	}
@@ -68,8 +80,10 @@ func needsRebuild(state string) bool {
 
 // refreshOwn rebuilds the bot's fixes that cannot merge and closes the ones
 // no longer needed. It returns the number of failures and the closed pull
-// requests; a dry run returns those it would close.
-func refreshOwn(root, repo string, author commitAuthor, own []pullRequest, needed []bump, apply bool, floors map[string]version, claim func(bump)) (int, []pullRequest) {
+// requests; a dry run returns those it would close. The title and body of a
+// rebuilt pull request are updated in prs too, since its Image lines are
+// what reserve helper image tags when new fixes are planned.
+func refreshOwn(root, repo string, author commitAuthor, prs, own []pullRequest, needed []bump, apply bool, floors map[string]version, claim func(bump)) (int, []pullRequest) {
 	failures := 0
 	var closed []pullRequest
 	for _, pr := range own {
@@ -102,6 +116,13 @@ func refreshOwn(root, repo string, author commitAuthor, own []pullRequest, neede
 			claim(item)
 			continue
 		}
+		// Another fix that retags the same helper image goes first. Publishing
+		// the image once for both would leave one of the fixes out of it.
+		held, _ := imagesHeld(withoutPRs(prs, append([]pullRequest{pr}, closed...)))
+		if conflict := imageConflict(item, held); conflict != "" {
+			fmt.Printf("wait #%d: the %s image tag already has an open bump\n", pr.Number, conflict)
+			continue
+		}
 		changed, err := republish(root, repo, author, pr, &item, floors)
 		if err != nil {
 			failures++
@@ -119,6 +140,11 @@ func refreshOwn(root, repo string, author commitAuthor, own []pullRequest, neede
 			}
 			closed = append(closed, pr)
 			continue
+		}
+		for i := range prs {
+			if prs[i].Number == pr.Number {
+				prs[i].Title, prs[i].Body = item.title(), item.body()
+			}
 		}
 		claim(item)
 	}

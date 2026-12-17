@@ -10,11 +10,14 @@ func TestOwnFixes(t *testing.T) {
 		{Number: 4, Author: "someone", Body: "Security-Fix: copied", HeadRefName: "security-fix/x-1.0.0", BaseRefName: "main"},
 		{Number: 5, Author: "bot[bot]", Body: "Security-Fix: yes", HeadRefName: "security-fix/x-1.0.0", BaseRefName: "release-1.0"},
 	}
-	own := ownFixes(prs, "bot[bot]", "main")
+	if got := onBase(prs, "main"); len(got) != 2 || got[0].Number != 1 || got[1].Number != 4 {
+		t.Fatalf("onBase = %+v", got)
+	}
+	own := ownFixes(onBase(prs, "main"), "bot[bot]")
 	if len(own) != 1 || own[0].Number != 1 {
 		t.Fatalf("own = %+v", own)
 	}
-	if got := ownFixes(prs, "", "main"); got != nil {
+	if got := ownFixes(prs, ""); got != nil {
 		t.Fatalf("no bot name: %+v", got)
 	}
 	others := withoutPRs(prs, own)

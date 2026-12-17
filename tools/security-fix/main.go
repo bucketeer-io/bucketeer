@@ -84,8 +84,8 @@ func main() {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
-	prs = trustedPRs(prs, repo, trustedAuthors(author.name))
-	own := ownFixes(prs, author.name, baseBranch)
+	prs = onBase(trustedPRs(prs, repo, trustedAuthors(author.name)), baseBranch)
+	own := ownFixes(prs, author.name)
 	if *apply {
 		if err := run(root, nil, "git", "fetch", "--depth=1", "origin", "+refs/heads/"+baseBranch+":refs/remotes/origin/"+baseBranch); err != nil {
 			fmt.Fprintln(os.Stderr, err)
@@ -126,7 +126,7 @@ func main() {
 	// still waiting for a helper image tag counts as needed.
 	needed, _ := groupBumps(planned, withoutPRs(prs, own))
 	needed = withImages(root, needed)
-	failures, closed := refreshOwn(root, repo, author, own, needed, *apply, floors, claim)
+	failures, closed := refreshOwn(root, repo, author, prs, own, needed, *apply, floors, claim)
 	if *apply {
 		if err := resetWorktree(root); err != nil {
 			fmt.Fprintln(os.Stderr, err)
