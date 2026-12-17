@@ -17,6 +17,7 @@ package experimentcalc
 
 import (
 	"context"
+	"errors"
 	"net"
 	"net/http/httptest"
 	"strings"
@@ -792,6 +793,63 @@ func TestRunDoesNotWriteResultWhenSamplingFails(t *testing.T) {
 		},
 	})
 	assert.ErrorIs(t, err, errFailedToSample)
+}
+
+func TestRunStoresEachIterationResult(t *testing.T) {
+	t.Parallel()
+	errStorage := errors.New("storage error")
+	now := time.Now().Unix()
+	exp := &experimentproto.Experiment{
+		Id:      "exp-1",
+		StartAt: now - 7200,
+		StopAt:  now + 3600,
+		Iterations: []*experimentproto.ExperimentIteration{
+			{Id: "exp-1", StartAt: now - 7200, StoppedAt: now - 3600},
+			{Id: "it-2", StartAt: now - 3600, StopAt: now + 3600},
+		},
+	}
+	patterns := []struct {
+		desc        string
+		failFirst   bool
+		expectedErr error
+	}{
+		{desc: "success: every run is stored with its own id"},
+		{desc: "failed run does not stop the next", failFirst: true, expectedErr: errStorage},
+	}
+	for _, p := range patterns {
+		t.Run(p.desc, func(t *testing.T) {
+			t.Parallel()
+			mockController := gomock.NewController(t)
+			registerer := metricsmock.NewMockRegisterer(mockController)
+			registerer.EXPECT().MustRegister(gomock.Any()).Return().AnyTimes()
+			storage := storagemock.NewMockExperimentResultStorage(mockController)
+			var stored []string
+			storage.EXPECT().UpdateExperimentResult(gomock.Any(), "env-1", gomock.Any()).DoAndReturn(
+				func(_ context.Context, _ string, r *domain.ExperimentResult) error {
+					assert.Equal(t, "exp-1", r.ExperimentId)
+					stored = append(stored, r.Id)
+					if p.failFirst && len(stored) == 1 {
+						return errStorage
+					}
+					return nil
+				}).Times(2)
+			calc := NewExperimentCalculator(
+				nil,
+				stanModelID,
+				envclient.NewMockClient(mockController),
+				ecclient.NewMockClient(mockController),
+				experimentclient.NewMockClient(mockController),
+				featureclient.NewMockClient(mockController),
+				storage,
+				registerer,
+				jpLocation,
+				zap.NewNop(),
+			)
+			err := calc.Run(context.Background(), &domain.ExperimentCalculatorReq{EnvironmentId: "env-1", Experiment: exp})
+			assert.Equal(t, p.expectedErr, err)
+			assert.Equal(t, []string{"exp-1", "it-2"}, stored)
+		})
+	}
 }
 
 func TestIterationRuns(t *testing.T) {
