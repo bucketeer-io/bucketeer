@@ -126,7 +126,8 @@ func main() {
 	// still waiting for a helper image tag counts as needed.
 	needed, _ := groupBumps(planned, withoutPRs(prs, own))
 	needed = withImages(root, needed)
-	failures, closed := refreshOwn(root, repo, author, prs, own, needed, openAlerts, *apply, floors, claim)
+	refreshed := refreshOwn(root, repo, author, prs, own, needed, openAlerts, *apply, *max, floors, claim)
+	failures := refreshed.failures
 	if *apply {
 		if err := resetWorktree(root); err != nil {
 			fmt.Fprintln(os.Stderr, err)
@@ -135,9 +136,10 @@ func main() {
 	}
 	// Planned after the cleanup, so the pull requests closed above no longer
 	// count as open fixes.
-	prs = withoutPRs(prs, closed)
+	prs = withoutPRs(prs, refreshed.closed)
 	bumps, skipped := groupBumps(planned, prs)
 	bumps, waiting := releaseImageTags(root, bumps, prs)
+	bumps = replacementsFirst(bumps, refreshed.replacements)
 	for _, note := range append(skipped, waiting...) {
 		fmt.Println(note)
 	}

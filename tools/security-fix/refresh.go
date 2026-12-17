@@ -78,14 +78,10 @@ func needsRebuild(state string) bool {
 	return state == "dirty" || state == "behind"
 }
 
-// obsolete tells whether a fix the plan no longer has can be closed: a
-// planned fix replaces it, or none of its advisories is still an open alert.
-// A fix the planner could not evaluate, for example on a pseudo-version,
-// still has an open alert and stays open.
-func obsolete(pr pullRequest, needed []bump, openAlerts map[string]bool) bool {
-	if replacedBy(pr, needed) {
-		return true
-	}
+// resolved tells whether none of the advisories of the fix is still an open
+// alert, so the base branch already has the fix. A fix the planner could not
+// evaluate, for example on a pseudo-version, still has an open alert.
+func resolved(pr pullRequest, openAlerts map[string]bool) bool {
 	ids := headerValues(pr.Body, "Advisory")
 	if len(ids) == 0 {
 		return false
@@ -98,16 +94,29 @@ func obsolete(pr pullRequest, needed []bump, openAlerts map[string]bool) bool {
 	return true
 }
 
-// replacedBy tells whether a planned fix makes everything this one does: the
-// same package to a newer version, in every directory and for every advisory
-// of its header. Closing it then lets the replacement open, which a helper
-// image tag it reserves would otherwise block.
-func replacedBy(pr pullRequest, needed []bump) bool {
+// covers tells whether a planned fix still makes everything the pull request
+// does: every directory of its header, and every advisory of its header that
+// is still an open alert. Rebuilding or replacing it with less would drop a
+// fix that is still needed.
+func covers(item bump, pr pullRequest, openAlerts map[string]bool) bool {
 	directories := headerValues(pr.Body, "Directory")
-	advisories := headerValues(pr.Body, "Advisory")
-	if len(directories) == 0 || len(advisories) == 0 {
+	if len(directories) == 0 || !containsAll(item.directories, directories) {
 		return false
 	}
+	var open []string
+	for _, id := range headerValues(pr.Body, "Advisory") {
+		if openAlerts[id] {
+			open = append(open, id)
+		}
+	}
+	return containsAll(item.vulnIDs, open)
+}
+
+// replacement finds a planned fix that replaces the pull request: the same
+// package to a newer version, on the same release line for Go itself, that
+// covers it. Closing it then lets the replacement open, which a helper image
+// tag it reserves would otherwise block.
+func replacement(pr pullRequest, needed []bump, openAlerts map[string]bool) (bump, bool) {
 	for _, item := range needed {
 		prefix := strings.TrimSuffix(item.branch(), item.target.String())
 		rest, ok := strings.CutPrefix(pr.HeadRefName, prefix)
@@ -118,11 +127,33 @@ func replacedBy(pr pullRequest, needed []bump) bool {
 		if !isVersion || !target.less(item.target) {
 			continue
 		}
-		if containsAll(item.directories, directories) && containsAll(item.vulnIDs, advisories) {
-			return true
+		// updateGoImages only moves a Dockerfile on the release line of the
+		// target, so a newer line leaves the older one vulnerable.
+		if item.ecosystem == "stdlib" && (target.major != item.target.major || target.minor != item.target.minor) {
+			continue
+		}
+		if covers(item, pr, openAlerts) {
+			return item, true
 		}
 	}
-	return false
+	return bump{}, false
+}
+
+// replacementsFirst moves the replacements of closed pull requests to the
+// front, so the run limit never skips one after its predecessor is closed.
+func replacementsFirst(bumps []bump, replacements map[string]bool) []bump {
+	out := make([]bump, 0, len(bumps))
+	for _, item := range bumps {
+		if replacements[item.branch()] {
+			out = append(out, item)
+		}
+	}
+	for _, item := range bumps {
+		if !replacements[item.branch()] {
+			out = append(out, item)
+		}
+	}
+	return out
 }
 
 func containsAll(set, values []string) bool {
@@ -153,15 +184,23 @@ func headerValues(body, key string) []string {
 	return values
 }
 
+type refreshResult struct {
+	failures int
+	// closed are the pull requests closed, or that a dry run would close.
+	closed []pullRequest
+	// replacements are the branches of the planned fixes that replace a
+	// closed pull request.
+	replacements map[string]bool
+}
+
 // refreshOwn closes the bot's fixes that are no longer needed, then rebuilds
 // the ones that cannot merge. Closing goes first so the image tags of a
-// closed fix are free for the rebuilds. It returns the number of failures and
-// the closed pull requests; a dry run returns those it would close. The title
-// and body of a rebuilt pull request are updated in prs too, since its Image
-// lines are what reserve helper image tags when new fixes are planned.
-func refreshOwn(root, repo string, author commitAuthor, prs, own []pullRequest, needed []bump, openAlerts map[string]bool, apply bool, floors map[string]version, claim func(bump)) (int, []pullRequest) {
-	failures := 0
-	var closed []pullRequest
+// closed fix are free for the rebuilds. A fix is closed for a replacement
+// only while the replacements fit in max, the run limit. The title and body
+// of a rebuilt pull request are updated in prs too, since its Image lines
+// are what reserve helper image tags when new fixes are planned.
+func refreshOwn(root, repo string, author commitAuthor, prs, own []pullRequest, needed []bump, openAlerts map[string]bool, apply bool, max int, floors map[string]version, claim func(bump)) refreshResult {
+	result := refreshResult{replacements: map[string]bool{}}
 	type kept struct {
 		pr   pullRequest
 		item bump
@@ -169,24 +208,41 @@ func refreshOwn(root, repo string, author commitAuthor, prs, own []pullRequest, 
 	var keep []kept
 	for _, pr := range own {
 		if item, ok := neededFor(pr, needed); ok {
+			if !covers(item, pr, openAlerts) {
+				fmt.Printf("keep #%d: the plan for %s no longer covers all of it\n", pr.Number, baseBranch)
+				continue
+			}
 			keep = append(keep, kept{pr, item})
 			continue
 		}
-		if !obsolete(pr, needed, openAlerts) {
-			fmt.Printf("keep #%d: cannot tell whether %s still needs it\n", pr.Number, baseBranch)
-			continue
+		reason := baseBranch + " no longer needs it"
+		replacedBy := ""
+		if !resolved(pr, openAlerts) {
+			item, ok := replacement(pr, needed, openAlerts)
+			if !ok {
+				fmt.Printf("keep #%d: cannot tell whether %s still needs it\n", pr.Number, baseBranch)
+				continue
+			}
+			if len(result.replacements) >= max {
+				fmt.Printf("keep #%d: its replacement %s is past the run limit of %d\n", pr.Number, item.title(), max)
+				continue
+			}
+			replacedBy = item.branch()
+			reason = "replaced by " + item.title()
 		}
 		if !apply {
-			fmt.Printf("would close #%d: %s no longer needs it\n", pr.Number, baseBranch)
-			closed = append(closed, pr)
-			continue
-		}
-		if err := closeFix(repo, pr); err != nil {
-			failures++
+			fmt.Printf("would close #%d: %s\n", pr.Number, reason)
+		} else if err := closeFix(repo, pr); err != nil {
+			result.failures++
 			fmt.Printf("failed to close #%d: %s\n", pr.Number, err)
 			continue
+		} else {
+			fmt.Printf("closed #%d: %s\n", pr.Number, reason)
 		}
-		closed = append(closed, pr)
+		result.closed = append(result.closed, pr)
+		if replacedBy != "" {
+			result.replacements[replacedBy] = true
+		}
 	}
 	for _, k := range keep {
 		pr, item := k.pr, k.item
@@ -196,7 +252,7 @@ func refreshOwn(root, repo string, author commitAuthor, prs, own []pullRequest, 
 		}
 		state, err := mergeState(repo, pr.Number)
 		if err != nil {
-			failures++
+			result.failures++
 			fmt.Printf("failed to read #%d: %s\n", pr.Number, err)
 			continue
 		}
@@ -206,14 +262,14 @@ func refreshOwn(root, repo string, author commitAuthor, prs, own []pullRequest, 
 		}
 		// Another fix that retags the same helper image goes first. Publishing
 		// the image once for both would leave one of the fixes out of it.
-		held, _ := imagesHeld(withoutPRs(prs, append([]pullRequest{pr}, closed...)))
+		held, _ := imagesHeld(withoutPRs(prs, append([]pullRequest{pr}, result.closed...)))
 		if conflict := imageConflict(item, held); conflict != "" {
 			fmt.Printf("wait #%d: the %s image tag already has an open bump\n", pr.Number, conflict)
 			continue
 		}
 		pushed, err := republish(root, repo, author, pr, &item, floors)
 		if err != nil {
-			failures++
+			result.failures++
 			fmt.Printf("failed to rebuild #%d: %s\n", pr.Number, err)
 			if resetErr := resetWorktree(root); resetErr != nil {
 				fmt.Printf("could not reset the worktree: %s\n", resetErr)
@@ -224,11 +280,11 @@ func refreshOwn(root, repo string, author commitAuthor, prs, own []pullRequest, 
 				continue
 			}
 			if err := closeFix(repo, pr); err != nil {
-				failures++
+				result.failures++
 				fmt.Printf("failed to close #%d: %s\n", pr.Number, err)
 				continue
 			}
-			closed = append(closed, pr)
+			result.closed = append(result.closed, pr)
 			continue
 		}
 		// The branch now retags these images even when the body edit failed.
@@ -239,7 +295,7 @@ func refreshOwn(root, repo string, author commitAuthor, prs, own []pullRequest, 
 		}
 		claim(item)
 	}
-	return failures, closed
+	return result
 }
 
 // mergeState reads mergeable_state. GitHub computes it in the background
@@ -318,6 +374,5 @@ func closeFix(repo string, pr pullRequest) error {
 	if err := run("", nil, "gh", "pr", "close", strconv.Itoa(pr.Number), "--repo", repo, "--delete-branch", "--comment", comment); err != nil {
 		return err
 	}
-	fmt.Printf("closed #%d: %s no longer needs it\n", pr.Number, baseBranch)
 	return nil
 }
