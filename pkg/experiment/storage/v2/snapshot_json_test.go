@@ -58,3 +58,36 @@ func TestSnapshotJSONScanner(t *testing.T) {
 		})
 	}
 }
+
+func TestSnapshotJSONValue(t *testing.T) {
+	t.Parallel()
+	patterns := []struct {
+		desc     string
+		snapshot *proto.FeatureSnapshot
+	}{
+		{desc: "no snapshot is NULL", snapshot: nil},
+		{
+			desc: "a snapshot",
+			snapshot: &proto.FeatureSnapshot{
+				Variations:   []*featureproto.Variation{{Id: "v1", Value: "a"}, {Id: "v2", Value: "b"}},
+				Rules:        []*featureproto.Rule{{Id: "rule-1"}},
+				SamplingSeed: "seed",
+			},
+		},
+	}
+	for _, p := range patterns {
+		t.Run(p.desc, func(t *testing.T) {
+			t.Parallel()
+			value, err := SnapshotJSON{Val: p.snapshot}.Value()
+			require.NoError(t, err)
+			var actual *proto.FeatureSnapshot
+			require.NoError(t, SnapshotJSONScanner{Val: &actual}.Scan(value))
+			if p.snapshot == nil {
+				assert.Nil(t, value)
+				assert.Nil(t, actual)
+				return
+			}
+			assert.True(t, goproto.Equal(p.snapshot, actual))
+		})
+	}
+}

@@ -528,7 +528,10 @@ func (s *experimentService) UpdateExperiment(
 			return err
 		}
 		experimentPb = updated.Experiment
-		return s.experimentStorage.UpdateExperiment(ctxWithTx, updated, req.EnvironmentId)
+		if err := s.experimentStorage.UpdateExperiment(ctxWithTx, updated, req.EnvironmentId); err != nil {
+			return err
+		}
+		return s.syncIterationOnUpdate(ctxWithTx, experiment, updated, req.EnvironmentId)
 	})
 	if err != nil {
 		if errors.Is(err, v2es.ErrExperimentNotFound) || errors.Is(err, v2es.ErrExperimentUnexpectedAffectedRows) {

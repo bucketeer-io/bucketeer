@@ -733,6 +733,7 @@ func TestUpdateExperimentEndsAWaitingExperimentWithoutRunning(t *testing.T) {
 		Status:  experimentproto.Experiment_WAITING,
 	}}, nil)
 	var stored *domain.Experiment
+	service.experimentStorage.(*storagemock.MockExperimentStorage).EXPECT().ListExperimentIterations(gomock.Any(), gomock.Any(), gomock.Any()).Return(nil, nil)
 	service.experimentStorage.(*storagemock.MockExperimentStorage).EXPECT().UpdateExperiment(
 		gomock.Any(), gomock.Any(), "ns0",
 	).DoAndReturn(func(_ context.Context, e *domain.Experiment, _ string) error {
@@ -801,6 +802,7 @@ func TestUpdateExperimentStopsAnExperimentThatStartedAfterTheList(t *testing.T) 
 		Status:  experimentproto.Experiment_RUNNING,
 	}}, nil)
 	var stored *domain.Experiment
+	service.experimentStorage.(*storagemock.MockExperimentStorage).EXPECT().ListExperimentIterations(gomock.Any(), gomock.Any(), gomock.Any()).Return(nil, nil)
 	service.experimentStorage.(*storagemock.MockExperimentStorage).EXPECT().UpdateExperiment(
 		gomock.Any(), gomock.Any(), "ns0",
 	).DoAndReturn(func(_ context.Context, e *domain.Experiment, _ string) error {
@@ -1031,6 +1033,7 @@ func TestUpdateExperimentPublishesBothEventsWhenOneFails(t *testing.T) {
 			service.featureStorage.(*featurestoragemock.MockFeatureStorage).EXPECT().UpdateFeature(
 				gomock.Any(), gomock.Any(), "ns0",
 			).Return(nil)
+			service.experimentStorage.(*storagemock.MockExperimentStorage).EXPECT().ListExperimentIterations(gomock.Any(), gomock.Any(), gomock.Any()).Return(nil, nil)
 			service.experimentStorage.(*storagemock.MockExperimentStorage).EXPECT().UpdateExperiment(
 				gomock.Any(), gomock.Any(), "ns0",
 			).Return(nil)

@@ -23,9 +23,43 @@ import (
 )
 
 var (
+	//go:embed sql/iteration/update_iteration.sql
+	updateIterationSQL string
 	//go:embed sql/iteration/select_iterations.sql
 	selectIterationsSQL string
 )
+
+func (s *experimentStorage) UpdateExperimentIteration(
+	ctx context.Context,
+	it *proto.ExperimentIteration,
+	environmentID string,
+) error {
+	result, err := s.qe.ExecContext(
+		ctx,
+		updateIterationSQL,
+		it.FeatureVersion,
+		v2es.SnapshotJSON{Val: it.FeatureSnapshot},
+		v2es.EnrollmentJSON{Val: it.Enrollment},
+		int32(it.Status),
+		it.StartAt,
+		it.StopAt,
+		it.StoppedAt,
+		it.UpdatedAt,
+		it.Id,
+		environmentID,
+	)
+	if err != nil {
+		return err
+	}
+	rows, err := result.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if rows != 1 {
+		return v2es.ErrExperimentUnexpectedAffectedRows
+	}
+	return nil
+}
 
 func (s *experimentStorage) ListExperimentIterations(
 	ctx context.Context,
