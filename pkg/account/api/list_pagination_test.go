@@ -87,13 +87,10 @@ func TestListAPIKeysPaginationValidation(t *testing.T) {
 			mockController := gomock.NewController(t)
 			defer mockController.Finish()
 
-			ctx := createContextWithDefaultToken(t, false)
+			ctx := createContextWithDefaultEditor(t, false)
 			ctx = metadata.NewIncomingContext(ctx, metadata.MD{})
 
 			service := createAccountService(t, mockController, nil)
-			service.accountStorage.(*accstoragemock.MockAccountStorage).EXPECT().
-				GetAccountV2(gomock.Any(), "bucketeer@example.com", "org0").
-				Return(listScopeAccount(accountproto.AccountV2_Role_Organization_ADMIN), nil).AnyTimes()
 
 			var listed *v2as.ListAPIKeysParams
 			if tc.wantErr == nil {
@@ -136,13 +133,10 @@ func TestListAccountsV2PaginationValidation(t *testing.T) {
 			mockController := gomock.NewController(t)
 			defer mockController.Finish()
 
-			ctx := createContextWithDefaultToken(t, false)
+			ctx := createContextWithDefaultEditor(t, false)
 			ctx = metadata.NewIncomingContext(ctx, metadata.MD{})
 
 			service := createAccountService(t, mockController, nil)
-			service.accountStorage.(*accstoragemock.MockAccountStorage).EXPECT().
-				GetAccountV2(gomock.Any(), "bucketeer@example.com", "org0").
-				Return(listScopeAccount(accountproto.AccountV2_Role_Organization_ADMIN), nil).AnyTimes()
 
 			var listed *v2as.ListAccountsV2Params
 			if tc.wantErr == nil {

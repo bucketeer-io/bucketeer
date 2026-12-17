@@ -42,12 +42,6 @@ func TestCreateAPIKeyMySQL(t *testing.T) {
 	mockController := gomock.NewController(t)
 	defer mockController.Finish()
 
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	ctx = metadata.NewIncomingContext(ctx, metadata.MD{
-		"accept-language": []string{"ja"},
-	})
-
 	patterns := []struct {
 		desc          string
 		setup         func(*AccountService)
@@ -56,17 +50,7 @@ func TestCreateAPIKeyMySQL(t *testing.T) {
 		expectedErr   error
 	}{
 		{
-			desc: "errMissingAPIKeyName",
-			setup: func(s *AccountService) {
-				s.accountStorage.(*accstoragemock.MockAccountStorage).EXPECT().GetAccountV2ByEnvironmentID(
-					gomock.Any(), gomock.Any(), gomock.Any(),
-				).Return(&domain.AccountV2{
-					AccountV2: &accountproto.AccountV2{
-						Email:            "bucketeer@bucketeer.io",
-						OrganizationRole: accountproto.AccountV2_Role_Organization_ADMIN,
-					},
-				}, nil)
-			},
+			desc:          "errMissingAPIKeyName",
 			isSystemAdmin: true,
 			req: &accountproto.CreateAPIKeyRequest{
 				Name: "",
@@ -76,14 +60,6 @@ func TestCreateAPIKeyMySQL(t *testing.T) {
 		{
 			desc: "errInternal",
 			setup: func(s *AccountService) {
-				s.accountStorage.(*accstoragemock.MockAccountStorage).EXPECT().GetAccountV2ByEnvironmentID(
-					gomock.Any(), gomock.Any(), gomock.Any(),
-				).Return(&domain.AccountV2{
-					AccountV2: &accountproto.AccountV2{
-						Email:            "bucketeer@bucketeer.io",
-						OrganizationRole: accountproto.AccountV2_Role_Organization_ADMIN,
-					},
-				}, nil)
 				s.dbClient.(*dbmock.MockClient).EXPECT().RunInTransactionV2(
 					gomock.Any(), gomock.Any(),
 				).Return(pkgErr.NewErrorInternal(pkgErr.AccountPackageName, "internal"))
@@ -98,14 +74,6 @@ func TestCreateAPIKeyMySQL(t *testing.T) {
 		{
 			desc: "success",
 			setup: func(s *AccountService) {
-				s.accountStorage.(*accstoragemock.MockAccountStorage).EXPECT().GetAccountV2ByEnvironmentID(
-					gomock.Any(), gomock.Any(), gomock.Any(),
-				).Return(&domain.AccountV2{
-					AccountV2: &accountproto.AccountV2{
-						Email:            "bucketeer@bucketeer.io",
-						OrganizationRole: accountproto.AccountV2_Role_Organization_ADMIN,
-					},
-				}, nil)
 				s.accountStorage.(*accstoragemock.MockAccountStorage).EXPECT().CreateAPIKey(
 					gomock.Any(), gomock.Any(), gomock.Any(),
 				).Do(func(_ context.Context, k *domain.APIKey, _ string) {
@@ -137,7 +105,9 @@ func TestCreateAPIKeyMySQL(t *testing.T) {
 	}
 	for _, p := range patterns {
 		t.Run(p.desc, func(t *testing.T) {
-			ctx = setToken(ctx, p.isSystemAdmin)
+			ctx := metadata.NewIncomingContext(createContextWithDefaultEditor(t, p.isSystemAdmin), metadata.MD{
+				"accept-language": []string{"ja"},
+			})
 			service := createAccountService(t, mockController, nil)
 			if p.setup != nil {
 				p.setup(service)
@@ -168,7 +138,7 @@ func TestGetAPIKeyMySQL(t *testing.T) {
 	}{
 		{
 			desc:    "errMissingAPIKeyID",
-			context: createContextWithDefaultToken(t, true),
+			context: createContextWithDefaultEditor(t, true),
 			req:     &accountproto.GetAPIKeyRequest{Id: ""},
 			getExpectedErr: func() error {
 				return statusMissingAPIKeyID.Err()
@@ -176,7 +146,7 @@ func TestGetAPIKeyMySQL(t *testing.T) {
 		},
 		{
 			desc:    "errNotFound",
-			context: createContextWithDefaultToken(t, true),
+			context: createContextWithDefaultEditor(t, true),
 			setup: func(s *AccountService) {
 				s.accountStorage.(*accstoragemock.MockAccountStorage).EXPECT().GetAPIKey(
 					gomock.Any(), gomock.Any(), gomock.Any(),
@@ -189,7 +159,7 @@ func TestGetAPIKeyMySQL(t *testing.T) {
 		},
 		{
 			desc:    "success",
-			context: createContextWithDefaultToken(t, true),
+			context: createContextWithDefaultEditor(t, true),
 			setup: func(s *AccountService) {
 				s.accountStorage.(*accstoragemock.MockAccountStorage).EXPECT().GetAPIKey(
 					gomock.Any(), gomock.Any(), gomock.Any(),
@@ -206,7 +176,7 @@ func TestGetAPIKeyMySQL(t *testing.T) {
 		},
 		{
 			desc:    "success obfuscates API key",
-			context: createContextWithDefaultToken(t, true),
+			context: createContextWithDefaultEditor(t, true),
 			setup: func(s *AccountService) {
 				s.accountStorage.(*accstoragemock.MockAccountStorage).EXPECT().GetAPIKey(
 					gomock.Any(), gomock.Any(), gomock.Any(),
@@ -225,7 +195,7 @@ func TestGetAPIKeyMySQL(t *testing.T) {
 		},
 		{
 			desc:    "success short API key returned as-is",
-			context: createContextWithDefaultToken(t, true),
+			context: createContextWithDefaultEditor(t, true),
 			setup: func(s *AccountService) {
 				s.accountStorage.(*accstoragemock.MockAccountStorage).EXPECT().GetAPIKey(
 					gomock.Any(), gomock.Any(), gomock.Any(),
@@ -241,61 +211,6 @@ func TestGetAPIKeyMySQL(t *testing.T) {
 				return nil
 			},
 			expectedObfuscatedKey: "short",
-		},
-		{
-			desc:    "success with viewer account",
-			context: createContextWithDefaultToken(t, false),
-			setup: func(s *AccountService) {
-				s.accountStorage.(*accstoragemock.MockAccountStorage).EXPECT().GetAccountV2ByEnvironmentID(
-					gomock.Any(), gomock.Any(), gomock.Any(),
-				).Return(&domain.AccountV2{
-					AccountV2: &accountproto.AccountV2{
-						Email:            "email",
-						OrganizationRole: accountproto.AccountV2_Role_Organization_MEMBER,
-						EnvironmentRoles: []*accountproto.AccountV2_EnvironmentRole{
-							{
-								EnvironmentId: "ns0",
-								Role:          accountproto.AccountV2_Role_Environment_VIEWER,
-							},
-						},
-					},
-				}, nil).AnyTimes()
-				s.accountStorage.(*accstoragemock.MockAccountStorage).EXPECT().GetAPIKey(
-					gomock.Any(), gomock.Any(), gomock.Any(),
-				).Return(&domain.APIKey{
-					APIKey: &accountproto.APIKey{
-						Id: "id",
-					},
-				}, nil)
-			},
-			req: &accountproto.GetAPIKeyRequest{Id: "id", EnvironmentId: "ns0"},
-			getExpectedErr: func() error {
-				return nil
-			},
-		},
-		{
-			desc:    "errPermissionDenied",
-			context: createContextWithDefaultToken(t, false),
-			setup: func(s *AccountService) {
-				s.accountStorage.(*accstoragemock.MockAccountStorage).EXPECT().GetAccountV2ByEnvironmentID(
-					gomock.Any(), gomock.Any(), gomock.Any(),
-				).Return(&domain.AccountV2{
-					AccountV2: &accountproto.AccountV2{
-						Email:            "email",
-						OrganizationRole: accountproto.AccountV2_Role_Organization_UNASSIGNED,
-						EnvironmentRoles: []*accountproto.AccountV2_EnvironmentRole{
-							{
-								EnvironmentId: "ns0",
-								Role:          accountproto.AccountV2_Role_Environment_UNASSIGNED,
-							},
-						},
-					},
-				}, nil).AnyTimes()
-			},
-			req: &accountproto.GetAPIKeyRequest{Id: "id", EnvironmentId: "ns0"},
-			getExpectedErr: func() error {
-				return statusPermissionDenied.Err()
-			},
 		},
 	}
 	for _, p := range patterns {
@@ -395,11 +310,9 @@ func TestGetEnvironmentAPIKeyMySQL(t *testing.T) {
 	}
 	for _, p := range patterns {
 		t.Run(p.desc, func(t *testing.T) {
-			ctx := context.Background()
-			ctx = metadata.NewIncomingContext(ctx, metadata.MD{
+			ctx := metadata.NewIncomingContext(createContextWithDefaultEditor(t, true), metadata.MD{
 				"accept-language": []string{"ja"},
 			})
-			ctx = setToken(ctx, true)
 			service := createAccountService(t, mockController, nil)
 			if p.setup != nil {
 				p.setup(service)
@@ -431,7 +344,7 @@ func TestListAPIKeysMySQL(t *testing.T) {
 	}{
 		{
 			desc:    "errInvalidCursor",
-			context: createContextWithDefaultToken(t, true),
+			context: createContextWithDefaultEditor(t, true),
 			input: &accountproto.ListAPIKeysRequest{
 				EnvironmentIds: []string{"ns0"},
 				OrganizationId: "org0",
@@ -444,7 +357,7 @@ func TestListAPIKeysMySQL(t *testing.T) {
 		},
 		{
 			desc:    "errInternal",
-			context: createContextWithDefaultToken(t, true),
+			context: createContextWithDefaultEditor(t, true),
 			setup: func(s *AccountService) {
 				s.accountStorage.(*accstoragemock.MockAccountStorage).EXPECT().ListAPIKeys(
 					gomock.Any(), gomock.Any(),
@@ -460,36 +373,8 @@ func TestListAPIKeysMySQL(t *testing.T) {
 			},
 		},
 		{
-			desc:    "errPermissionDenied",
-			context: createContextWithDefaultToken(t, false),
-			setup: func(s *AccountService) {
-				s.accountStorage.(*accstoragemock.MockAccountStorage).EXPECT().GetAccountV2(
-					gomock.Any(), gomock.Any(), gomock.Any(),
-				).Return(&domain.AccountV2{
-					AccountV2: &accountproto.AccountV2{
-						Email:            "email",
-						OrganizationRole: accountproto.AccountV2_Role_Organization_UNASSIGNED,
-						EnvironmentRoles: []*accountproto.AccountV2_EnvironmentRole{
-							{
-								EnvironmentId: "ns0",
-								Role:          accountproto.AccountV2_Role_Environment_UNASSIGNED,
-							},
-						},
-					},
-				}, nil).AnyTimes()
-			},
-			input: &accountproto.ListAPIKeysRequest{
-				EnvironmentIds: []string{"ns0"},
-				OrganizationId: "org0",
-			},
-			expected: nil,
-			getExpectedErr: func() error {
-				return statusPermissionDenied.Err()
-			},
-		},
-		{
 			desc:    "success",
-			context: createContextWithDefaultToken(t, true),
+			context: createContextWithDefaultEditor(t, true),
 			setup: func(s *AccountService) {
 				s.accountStorage.(*accstoragemock.MockAccountStorage).EXPECT().ListAPIKeys(
 					gomock.Any(), gomock.Any(),
@@ -507,22 +392,8 @@ func TestListAPIKeysMySQL(t *testing.T) {
 		},
 		{
 			desc:    "success with admin account",
-			context: createContextWithDefaultToken(t, false),
+			context: createContextWithDefaultEditor(t, false),
 			setup: func(s *AccountService) {
-				s.accountStorage.(*accstoragemock.MockAccountStorage).EXPECT().GetAccountV2(
-					gomock.Any(), gomock.Any(), gomock.Any(),
-				).Return(&domain.AccountV2{
-					AccountV2: &accountproto.AccountV2{
-						Email:            "email",
-						OrganizationRole: accountproto.AccountV2_Role_Organization_ADMIN,
-						EnvironmentRoles: []*accountproto.AccountV2_EnvironmentRole{
-							{
-								EnvironmentId: "ns0",
-								Role:          accountproto.AccountV2_Role_Environment_VIEWER,
-							},
-						},
-					},
-				}, nil).AnyTimes()
 				s.accountStorage.(*accstoragemock.MockAccountStorage).EXPECT().ListAPIKeys(
 					gomock.Any(), gomock.Any(),
 				).Return([]*accountproto.APIKey{}, 0, int64(0), nil)
@@ -538,7 +409,7 @@ func TestListAPIKeysMySQL(t *testing.T) {
 		},
 		{
 			desc:    "success obfuscates API keys in list",
-			context: createContextWithDefaultToken(t, true),
+			context: createContextWithDefaultEditor(t, true),
 			setup: func(s *AccountService) {
 				s.accountStorage.(*accstoragemock.MockAccountStorage).EXPECT().ListAPIKeys(
 					gomock.Any(), gomock.Any(),
@@ -594,16 +465,8 @@ func TestCreateAPIKeyDomainEvent(t *testing.T) {
 	mockController := gomock.NewController(t)
 	defer mockController.Finish()
 
-	ctx := setToken(context.Background(), true)
+	ctx := createContextWithDefaultEditor(t, true)
 	service := createAccountService(t, mockController, nil)
-	service.accountStorage.(*accstoragemock.MockAccountStorage).EXPECT().GetAccountV2ByEnvironmentID(
-		gomock.Any(), gomock.Any(), gomock.Any(),
-	).Return(&domain.AccountV2{
-		AccountV2: &accountproto.AccountV2{
-			Email:            "bucketeer@bucketeer.io",
-			OrganizationRole: accountproto.AccountV2_Role_Organization_ADMIN,
-		},
-	}, nil)
 	service.accountStorage.(*accstoragemock.MockAccountStorage).EXPECT().CreateAPIKey(
 		gomock.Any(), gomock.Any(), gomock.Any(),
 	).Return(nil)
@@ -647,16 +510,8 @@ func TestUpdateAPIKeyDomainEvent(t *testing.T) {
 
 	rawAPIKey := "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
 
-	ctx := setToken(context.Background(), true)
+	ctx := createContextWithDefaultEditor(t, true)
 	service := createAccountService(t, mockController, nil)
-	service.accountStorage.(*accstoragemock.MockAccountStorage).EXPECT().GetAccountV2ByEnvironmentID(
-		gomock.Any(), gomock.Any(), gomock.Any(),
-	).Return(&domain.AccountV2{
-		AccountV2: &accountproto.AccountV2{
-			Email:            "bucketeer@bucketeer.io",
-			OrganizationRole: accountproto.AccountV2_Role_Organization_ADMIN,
-		},
-	}, nil)
 	service.accountStorage.(*accstoragemock.MockAccountStorage).EXPECT().GetAPIKey(
 		gomock.Any(), gomock.Any(), gomock.Any(),
 	).Return(&domain.APIKey{
