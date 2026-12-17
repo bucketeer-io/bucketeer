@@ -44,19 +44,42 @@ func TestNeededFor(t *testing.T) {
 }
 
 func TestObsolete(t *testing.T) {
-	body := "Security-Fix: patch\r\nAdvisories: 1\r\nAdvisory: GO-2026-0001\r\n\r\n## Summary\nAdvisory: GO-2026-9999\n"
+	body := "Security-Fix: patch\r\nAdvisories: 1\r\nAdvisory: GO-2026-0001\r\nDirectory: .\r\nDirectory: hack/tool\r\n\r\n## Summary\nAdvisory: GO-2026-9999\n"
 	pr := pullRequest{HeadRefName: branchName("go", "golang.org/x/net", mustVersion(t, "0.39.0")), Body: body}
-	if ids := headerAdvisories(body); len(ids) != 1 || ids[0] != "GO-2026-0001" {
-		t.Fatalf("headerAdvisories = %v", ids)
+	open := map[string]bool{"GO-2026-0001": true}
+	if ids := headerValues(body, "Advisory"); len(ids) != 1 || ids[0] != "GO-2026-0001" {
+		t.Fatalf("headerValues = %v", ids)
 	}
-	if obsolete(pr, map[string]bool{"GO-2026-0001": true}) {
+	if obsolete(pr, nil, open) {
 		t.Fatal("a fix whose advisory is still open is obsolete")
 	}
-	if !obsolete(pr, map[string]bool{"GO-2026-9999": true}) {
+	if !obsolete(pr, nil, map[string]bool{"GO-2026-9999": true}) {
 		t.Fatal("a fix whose advisories are all closed is not obsolete")
 	}
-	if obsolete(pullRequest{HeadRefName: pr.HeadRefName}, nil) {
+	if obsolete(pullRequest{HeadRefName: pr.HeadRefName}, nil, nil) {
 		t.Fatal("a fix without advisories is obsolete")
+	}
+
+	planned := func(target string, directories, ids []string) []bump {
+		return []bump{{ecosystem: "go", name: "golang.org/x/net", target: mustVersion(t, target), directories: directories, vulnIDs: ids}}
+	}
+	all := []string{".", "hack/tool"}
+	if !obsolete(pr, planned("0.40.0", all, []string{"GO-2026-0001", "GO-2026-0002"}), open) {
+		t.Fatal("a fix a newer one fully covers is not obsolete")
+	}
+	if obsolete(pr, planned("0.40.0", []string{"hack/tool"}, []string{"GO-2026-0001"}), open) {
+		t.Fatal("a newer fix missing a directory replaces it")
+	}
+	if obsolete(pr, planned("0.40.0", all, []string{"GO-2026-0002"}), open) {
+		t.Fatal("a newer fix missing an advisory replaces it")
+	}
+	if obsolete(pr, planned("0.38.0", all, []string{"GO-2026-0001"}), open) {
+		t.Fatal("a fix to an older version replaces it")
+	}
+	other := []bump{{ecosystem: "go", name: "golang.org/x/net-extra", target: mustVersion(t, "0.40.0"), directories: all, vulnIDs: []string{"GO-2026-0001"}}}
+	extra := pullRequest{HeadRefName: branchName("go", "golang.org/x/net-extra-tools", mustVersion(t, "0.39.0")), Body: body}
+	if obsolete(extra, other, open) {
+		t.Fatal("a package whose name starts with another package's is replaced")
 	}
 }
 

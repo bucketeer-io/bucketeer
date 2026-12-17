@@ -78,12 +78,15 @@ func needsRebuild(state string) bool {
 	return state == "dirty" || state == "behind"
 }
 
-// obsolete tells whether a fix the plan no longer has can be closed: none of
-// its advisories is still an open alert. A fix the planner could not
-// evaluate, for example on a pseudo-version, still has an open alert and
-// stays open. So does a fix a newer target replaces, until that one merges.
-func obsolete(pr pullRequest, openAlerts map[string]bool) bool {
-	ids := headerAdvisories(pr.Body)
+// obsolete tells whether a fix the plan no longer has can be closed: a
+// planned fix replaces it, or none of its advisories is still an open alert.
+// A fix the planner could not evaluate, for example on a pseudo-version,
+// still has an open alert and stays open.
+func obsolete(pr pullRequest, needed []bump, openAlerts map[string]bool) bool {
+	if replacedBy(pr, needed) {
+		return true
+	}
+	ids := headerValues(pr.Body, "Advisory")
 	if len(ids) == 0 {
 		return false
 	}
@@ -95,19 +98,59 @@ func obsolete(pr pullRequest, openAlerts map[string]bool) bool {
 	return true
 }
 
-// headerAdvisories reads the Advisory lines of the header the bot writes at
-// the top of the body, up to the first blank line.
-func headerAdvisories(body string) []string {
-	var ids []string
+// replacedBy tells whether a planned fix makes everything this one does: the
+// same package to a newer version, in every directory and for every advisory
+// of its header. Closing it then lets the replacement open, which a helper
+// image tag it reserves would otherwise block.
+func replacedBy(pr pullRequest, needed []bump) bool {
+	directories := headerValues(pr.Body, "Directory")
+	advisories := headerValues(pr.Body, "Advisory")
+	if len(directories) == 0 || len(advisories) == 0 {
+		return false
+	}
+	for _, item := range needed {
+		prefix := strings.TrimSuffix(item.branch(), item.target.String())
+		rest, ok := strings.CutPrefix(pr.HeadRefName, prefix)
+		if !ok {
+			continue
+		}
+		target, isVersion := parseVersion(rest)
+		if !isVersion || !target.less(item.target) {
+			continue
+		}
+		if containsAll(item.directories, directories) && containsAll(item.vulnIDs, advisories) {
+			return true
+		}
+	}
+	return false
+}
+
+func containsAll(set, values []string) bool {
+	has := map[string]bool{}
+	for _, value := range set {
+		has[value] = true
+	}
+	for _, value := range values {
+		if !has[value] {
+			return false
+		}
+	}
+	return true
+}
+
+// headerValues reads the lines with key of the header the bot writes at the
+// top of the body, up to the first blank line.
+func headerValues(body, key string) []string {
+	var values []string
 	for _, line := range strings.Split(strings.ReplaceAll(body, "\r", ""), "\n") {
 		if line == "" {
 			break
 		}
-		if id, ok := strings.CutPrefix(line, "Advisory: "); ok && id != "" {
-			ids = append(ids, id)
+		if value, ok := strings.CutPrefix(line, key+": "); ok && value != "" {
+			values = append(values, value)
 		}
 	}
-	return ids
+	return values
 }
 
 // refreshOwn closes the bot's fixes that are no longer needed, then rebuilds
@@ -129,7 +172,7 @@ func refreshOwn(root, repo string, author commitAuthor, prs, own []pullRequest, 
 			keep = append(keep, kept{pr, item})
 			continue
 		}
-		if !obsolete(pr, openAlerts) {
+		if !obsolete(pr, needed, openAlerts) {
 			fmt.Printf("keep #%d: cannot tell whether %s still needs it\n", pr.Number, baseBranch)
 			continue
 		}
@@ -266,11 +309,12 @@ func republish(root, repo string, author commitAuthor, pr pullRequest, item *bum
 	return true, nil
 }
 
-// closeFix closes a fix the base branch no longer needs because it already
-// has the fixed version. The notify action does not post when the bot itself
-// closes the pull request.
+// closeFix closes a fix the base branch no longer needs: it already has the
+// fixed version, or a planned fix to a newer version covers the same
+// directories and advisories. The notify action does not post when the bot
+// itself closes the pull request.
 func closeFix(repo string, pr pullRequest) error {
-	comment := fmt.Sprintf("Closing: `%s` no longer needs this fix. It already has the fixed version: the advisories are no longer open alerts, or rebuilding the fix changes nothing.", baseBranch)
+	comment := fmt.Sprintf("Closing: `%s` no longer needs this fix. It already has the fixed version, or a fix to a newer version covers the same directories and advisories.", baseBranch)
 	if err := run("", nil, "gh", "pr", "close", strconv.Itoa(pr.Number), "--repo", repo, "--delete-branch", "--comment", comment); err != nil {
 		return err
 	}
