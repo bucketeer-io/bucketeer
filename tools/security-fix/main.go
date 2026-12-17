@@ -141,10 +141,10 @@ func main() {
 	prs = withoutPRs(prs, refreshed.closed)
 	reservedFor := map[string]string{}
 	var replaced []pullRequest
-	for branch, predecessors := range refreshed.predecessors {
+	for key, predecessors := range refreshed.predecessors {
 		held, _ := imagesHeld(predecessors)
 		for image := range held {
-			reservedFor[image] = branch
+			reservedFor[image] = key
 		}
 		replaced = append(replaced, predecessors...)
 	}
@@ -171,7 +171,7 @@ func main() {
 		}
 		for _, item := range plan {
 			fmt.Printf("would open %s %s\n", item.action, item.title())
-			for _, pr := range refreshed.predecessors[item.branch()] {
+			for _, pr := range refreshed.predecessors[item.key()] {
 				closeFix(repo, pr, false, "replaced by "+item.title())
 			}
 		}
@@ -209,7 +209,7 @@ func main() {
 		opened++
 		// Closed only now that the replacement is open. One that fails to
 		// close is retried next run, against the replacement's header.
-		for _, pr := range refreshed.predecessors[item.branch()] {
+		for _, pr := range refreshed.predecessors[item.key()] {
 			if !closeFix(repo, pr, true, "replaced by "+item.title()) {
 				failures++
 			}

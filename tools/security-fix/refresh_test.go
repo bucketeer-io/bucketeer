@@ -116,7 +116,7 @@ func TestReplacementsFirst(t *testing.T) {
 		{ecosystem: "go", name: "b", target: mustVersion(t, "1.0.0")},
 		{ecosystem: "go", name: "c", target: mustVersion(t, "1.0.0")},
 	}
-	got := replacementsFirst(bumps, map[string][]pullRequest{bumps[2].branch(): {{Number: 1}}})
+	got := replacementsFirst(bumps, map[string][]pullRequest{bumps[2].key(): {{Number: 1}}})
 	if got[0].name != "c" || got[1].name != "a" || got[2].name != "b" {
 		t.Fatalf("order = %s %s %s", got[0].name, got[1].name, got[2].name)
 	}
@@ -234,7 +234,7 @@ func TestRefreshLeavesReplacedFixesOpenUntilTheReplacementOpens(t *testing.T) {
 	if len(result.closed) != 0 || result.failures != 0 {
 		t.Fatalf("closed = %+v, failures = %d", result.closed, result.failures)
 	}
-	if got := result.predecessors[needed[0].branch()]; len(got) != 2 {
+	if got := result.predecessors[needed[0].key()]; len(got) != 2 {
 		t.Fatalf("predecessors = %+v", result.predecessors)
 	}
 	if calls, err := os.ReadFile(log); err == nil && strings.Contains(string(calls), "pr close") {
@@ -267,7 +267,7 @@ func TestRefreshClosesAFixAnOpenReplacementCovers(t *testing.T) {
 func TestReservedConflict(t *testing.T) {
 	replacement := bump{ecosystem: "go", name: "a", target: mustVersion(t, "1.0.1"), images: []string{"hack/tool"}}
 	other := bump{ecosystem: "go", name: "b", target: mustVersion(t, "1.0.1"), images: []string{"hack/tool"}}
-	reservedFor := map[string]string{"hack/tool": replacement.branch()}
+	reservedFor := map[string]string{"hack/tool": replacement.key()}
 	if got := reservedConflict(replacement, reservedFor); got != "" {
 		t.Fatalf("the replacement conflicts with its own reservation: %s", got)
 	}
@@ -364,5 +364,34 @@ func TestPackagesWithTheSameBranchSlug(t *testing.T) {
 	scopedPR := pullRequest{HeadRefName: older.HeadRefName, Body: strings.Replace(header, "Package: babel-core", "Package: @babel/core", 1)}
 	if _, ok := replacement(scopedPR, []bump{scoped}, open); !ok {
 		t.Fatal("a newer @babel/core does not replace @babel/core")
+	}
+}
+
+func TestRefreshTellsApartPackagesWithTheSameBranch(t *testing.T) {
+	fakeCommands(t)
+	open := map[string]bool{"GHSA-1": true}
+	plan := func(name string) bump {
+		return bump{ecosystem: "yarn", name: name, target: mustVersion(t, "7.0.1"), directories: []string{"."}, vulnIDs: []string{"GHSA-1"}}
+	}
+	header := func(name string) string {
+		return "Security-Fix: patch\nEcosystem: npm\nPackage: " + name + "\nAdvisory: GHSA-1\nDirectory: .\n"
+	}
+	predecessor := pullRequest{Number: 1, HeadRefName: branchName("yarn", "babel-core", mustVersion(t, "7.0.0")), Body: header("babel-core")}
+
+	// Both packages are planned to the same version: only babel-core's plan
+	// gets the predecessor.
+	prs := []pullRequest{predecessor}
+	result := refreshOwn(t.TempDir(), "o/r", commitAuthor{}, prs, prs, []bump{plan("@babel/core"), plan("babel-core")}, open, false, map[string]version{}, func(bump) {})
+	if len(result.predecessors) != 1 || len(result.predecessors[plan("babel-core").key()]) != 1 {
+		t.Fatalf("predecessors = %+v", result.predecessors)
+	}
+
+	// The open pull request on the shared branch is for @babel/core, so it
+	// does not replace babel-core.
+	scoped := pullRequest{Number: 2, HeadRefName: plan("babel-core").branch(), Body: header("@babel/core")}
+	prs = []pullRequest{predecessor, scoped}
+	result = refreshOwn(t.TempDir(), "o/r", commitAuthor{}, prs, prs, []bump{plan("babel-core")}, open, false, map[string]version{}, func(bump) {})
+	if len(result.closed) != 0 {
+		t.Fatalf("closed for another package's pull request: %+v", result.closed)
 	}
 }

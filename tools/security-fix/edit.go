@@ -126,11 +126,11 @@ func withImages(root string, bumps []bump) []bump {
 }
 
 // reservedConflict returns an image of item that reservedFor keeps for
-// another branch: the image tags of fixes that stay open until their
-// replacement opens.
+// another fix, by its key: the image tags of fixes that stay open until
+// their replacement opens.
 func reservedConflict(item bump, reservedFor map[string]string) string {
 	for _, image := range item.images {
-		if branch, ok := reservedFor[image]; ok && branch != item.branch() {
+		if key, ok := reservedFor[image]; ok && key != item.key() {
 			return image
 		}
 	}

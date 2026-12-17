@@ -74,6 +74,12 @@ func neededFor(pr pullRequest, needed []bump) (bump, bool) {
 // samePackage checks the Ecosystem and Package lines of the pull request's
 // header against item. Branch names are not enough: @babel/core and
 // babel-core have the same one.
+// key identifies a planned fix. Unlike its branch name, it tells apart
+// packages whose names give the same branch.
+func (b bump) key() string {
+	return b.ecosystem + " " + b.name + " " + b.target.String()
+}
+
 func samePackage(pr pullRequest, item bump) bool {
 	ecosystems := headerValues(pr.Body, "Ecosystem")
 	packages := headerValues(pr.Body, "Package")
@@ -160,12 +166,12 @@ func headerCovers(open, pr pullRequest, openAlerts map[string]bool) bool {
 func replacementsFirst(bumps []bump, predecessors map[string][]pullRequest) []bump {
 	out := make([]bump, 0, len(bumps))
 	for _, item := range bumps {
-		if len(predecessors[item.branch()]) > 0 {
+		if len(predecessors[item.key()]) > 0 {
 			out = append(out, item)
 		}
 	}
 	for _, item := range bumps {
-		if len(predecessors[item.branch()]) == 0 {
+		if len(predecessors[item.key()]) == 0 {
 			out = append(out, item)
 		}
 	}
@@ -204,8 +210,8 @@ type refreshResult struct {
 	failures int
 	// closed are the pull requests closed, or that a dry run would close.
 	closed []pullRequest
-	// predecessors are the fixes a planned fix replaces, by the branch of
-	// that fix. They are closed only once it opens.
+	// predecessors are the fixes a planned fix replaces, by the key of that
+	// fix. They are closed only once it opens.
 	predecessors map[string][]pullRequest
 }
 
@@ -252,7 +258,7 @@ func refreshOwn(root, repo string, author commitAuthor, prs, own []pullRequest, 
 		// The replacement can already be open, when an earlier run opened it
 		// but could not close this one. Its own header has to cover this fix.
 		if open, ok := byBranch[item.branch()]; ok {
-			if !headerCovers(open, pr, openAlerts) {
+			if !samePackage(open, item) || !headerCovers(open, pr, openAlerts) {
 				fmt.Printf("keep #%d: its replacement #%d does not cover all of it\n", pr.Number, open.Number)
 				continue
 			}
@@ -263,7 +269,7 @@ func refreshOwn(root, repo string, author commitAuthor, prs, own []pullRequest, 
 			}
 			continue
 		}
-		result.predecessors[item.branch()] = append(result.predecessors[item.branch()], pr)
+		result.predecessors[item.key()] = append(result.predecessors[item.key()], pr)
 	}
 	for _, k := range keep {
 		pr, item := k.pr, k.item
