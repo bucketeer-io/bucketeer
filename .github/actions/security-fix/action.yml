@@ -9,6 +9,12 @@ description: >-
 # the alerts. The pull requests are opened with the app token, so the built-in
 # token needs nothing else.
 #
+# Fixes all change go.mod, go.sum or a lockfile, so merging one leaves the
+# others conflicting or behind. Each run rebuilds the bot's own fixes that
+# are, force-pushing them on the current base branch, and closes the ones the
+# base branch no longer needs. Merging a fix changes a manifest, so the push
+# scan that follows starts this run and the next fix is rebuilt.
+#
 # Slack (see report.sh for the messages):
 #   - after a scheduled scan, a message with @here only when something needs a
 #     person: a new finding the bot cannot fix, or a fix still open after a day;

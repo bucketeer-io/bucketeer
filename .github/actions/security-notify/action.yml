@@ -5,7 +5,8 @@ description: >-
 
 # Runs on `pull_request` with types [closed]. The job needs no permissions.
 # Opened and merged fixes are not announced: they merge on their own, and the
-# weekly summary of the security-fix action lists them.
+# weekly summary of the security-fix action lists them. Neither are fixes the
+# bot closes itself because the base branch no longer needs them.
 #
 # The message is built from the header lines the bot writes at the top of the
 # pull request body. They are only read on the bot's own pull requests.
@@ -46,7 +47,8 @@ runs:
             github.event.pull_request.head.repo.full_name == github.repository &&
             startsWith(github.event.pull_request.body, 'Security-Fix:') &&
             github.event.action == 'closed' &&
-            !github.event.pull_request.merged }}
+            !github.event.pull_request.merged &&
+            github.event.sender.login != inputs.bot-login }}
       shell: bash
       env:
         BODY: ${{ github.event.pull_request.body }}

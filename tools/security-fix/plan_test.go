@@ -628,7 +628,7 @@ func TestImageTagBumpsAreSerialized(t *testing.T) {
 	if len(notes) != 0 || len(ready) != 4 {
 		t.Fatalf("held none: ready=%d notes=%v", len(ready), notes)
 	}
-	plan, waiting := takeImagePlan(ready, 5)
+	plan, waiting := takeImagePlan(ready, 5, nil)
 	if len(plan) != 3 || len(waiting) != 1 || plan[0].name != "github.com/a/a" || plan[1].name != "js-yaml" || plan[2].name != "github.com/c/c" {
 		t.Fatalf("plan=%v waiting=%v", plan, waiting)
 	}

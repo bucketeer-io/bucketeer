@@ -107,8 +107,7 @@ func releaseImageTags(root string, bumps []bump, prs []pullRequest) ([]bump, []s
 	held, _ := imagesHeld(prs)
 	var ready []bump
 	var notes []string
-	for _, item := range bumps {
-		item.images = taggedImages(root, item)
+	for _, item := range withImages(root, bumps) {
 		if conflict := imageConflict(item, held); conflict != "" {
 			notes = append(notes, fmt.Sprintf("skip %s %s: the %s image tag already has an open bump", item.name, item.target, conflict))
 			continue
@@ -116,6 +115,26 @@ func releaseImageTags(root string, bumps []bump, prs []pullRequest) ([]bump, []s
 		ready = append(ready, item)
 	}
 	return ready, notes
+}
+
+// withImages fills in the helper images each bump retags.
+func withImages(root string, bumps []bump) []bump {
+	for i := range bumps {
+		bumps[i].images = taggedImages(root, bumps[i])
+	}
+	return bumps
+}
+
+// reservedConflict returns an image of item that reservedFor keeps for
+// another fix, by its key: the image tags of fixes that stay open until
+// their replacement opens.
+func reservedConflict(item bump, reservedFor map[string]string) string {
+	for _, image := range item.images {
+		if key, ok := reservedFor[image]; ok && key != item.key() {
+			return image
+		}
+	}
+	return ""
 }
 
 func imageConflict(item bump, claimed map[string]bool) string {
@@ -136,7 +155,8 @@ func claimImages(claimed map[string]bool, images []string) {
 // takeImagePlan is the dry-run view: it assumes every bump opens, so only the
 // first bump for an image is shown. The apply loop claims a tag only after
 // the pull request exists and then tries the bump that was waiting.
-func takeImagePlan(bumps []bump, max int) ([]bump, []string) {
+// reservedFor is passed to reservedConflict.
+func takeImagePlan(bumps []bump, max int, reservedFor map[string]string) ([]bump, []string) {
 	claimed := map[string]bool{}
 	var ready []bump
 	var notes []string
@@ -145,7 +165,11 @@ func takeImagePlan(bumps []bump, max int) ([]bump, []string) {
 			notes = append(notes, fmt.Sprintf("skip %s %s: the run limit is %d", item.name, item.target, max))
 			continue
 		}
-		if conflict := imageConflict(item, claimed); conflict != "" {
+		conflict := imageConflict(item, claimed)
+		if conflict == "" {
+			conflict = reservedConflict(item, reservedFor)
+		}
+		if conflict != "" {
 			notes = append(notes, fmt.Sprintf("skip %s %s: the %s image tag already has an open bump", item.name, item.target, conflict))
 			continue
 		}
