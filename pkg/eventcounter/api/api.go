@@ -24,6 +24,8 @@ import (
 
 	"go.uber.org/zap"
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/types/known/wrapperspb"
 
 	accountclient "github.com/bucketeer-io/bucketeer/v2/pkg/account/client"
@@ -766,7 +768,14 @@ func (s *eventCounterService) GetExperimentResult(
 	if req.ExperimentId == "" {
 		return nil, statusExperimentIDRequired.Err()
 	}
-	result, err := s.experimentResultStorage.GetExperimentResult(ctx, req.ExperimentId, req.EnvironmentId)
+	resultID, err := s.experimentResultID(ctx, req)
+	if err != nil {
+		return nil, err
+	}
+	result, err := s.experimentResultStorage.GetExperimentResult(ctx, resultID, req.EnvironmentId)
+	if err == nil && result.ExperimentId != req.ExperimentId {
+		err = operationaldatabase.ErrExperimentResultNotFound
+	}
 	if err != nil {
 		if errors.Is(err, operationaldatabase.ErrExperimentResultNotFound) {
 			return nil, statusExperimentResultNotFound.Err()
@@ -784,6 +793,39 @@ func (s *eventCounterService) GetExperimentResult(
 	return &ecproto.GetExperimentResultResponse{
 		ExperimentResult: result.ExperimentResult,
 	}, nil
+}
+
+// experimentResultID returns the requested iteration, or else the latest one.
+// Iteration 1 has the experiment ID, as do experiments without iterations.
+func (s *eventCounterService) experimentResultID(
+	ctx context.Context,
+	req *ecproto.GetExperimentResultRequest,
+) (string, error) {
+	if req.IterationId != "" {
+		return req.IterationId, nil
+	}
+	resp, err := s.experimentClient.ListExperimentIterations(ctx, &experimentproto.ListExperimentIterationsRequest{
+		Id:            req.ExperimentId,
+		EnvironmentId: req.EnvironmentId,
+	})
+	if err != nil {
+		if status.Code(err) == codes.NotFound {
+			return "", statusExperimentResultNotFound.Err()
+		}
+		s.logger.Error(
+			"Failed to list experiment iterations",
+			log.FieldsFromIncomingContext(ctx).AddFields(
+				zap.Error(err),
+				zap.String("environmentId", req.EnvironmentId),
+				zap.String("experimentId", req.ExperimentId),
+			)...,
+		)
+		return "", api.NewGRPCStatus(err).Err()
+	}
+	if n := len(resp.Iterations); n > 0 {
+		return resp.Iterations[n-1].Id, nil
+	}
+	return req.ExperimentId, nil
 }
 
 func (s *eventCounterService) ListExperimentResults(
