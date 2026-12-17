@@ -7,5 +7,6 @@ JOIN (
     FROM feature_last_used_info
     GROUP BY feature_id, environment_id
 ) flui ON f.id = flui.feature_id AND f.environment_id = flui.environment_id
-SET f.last_used_at = GREATEST(f.last_used_at, flui.last_used_at);
+SET f.last_used_at = flui.last_used_at
+WHERE f.last_used_at < flui.last_used_at;
 DROP TABLE IF EXISTS `feature_last_used_info`;
