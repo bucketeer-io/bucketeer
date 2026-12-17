@@ -78,15 +78,15 @@ func needsRebuild(state string) bool {
 	return state == "dirty" || state == "behind"
 }
 
-// obsolete tells whether a fix the plan no longer has can be closed: a newer
-// fix for the same package replaces it, or none of its advisories is still an
-// open alert. A fix the planner could not evaluate, for example on a
-// pseudo-version, has neither and stays open.
+// obsolete tells whether a fix the plan no longer has can be closed: a fix to
+// a newer version of the same package replaces it, or none of its advisories
+// is still an open alert. A fix the planner could not evaluate, for example
+// on a pseudo-version, has neither and stays open.
 func obsolete(pr pullRequest, needed []bump, openAlerts map[string]bool) bool {
 	for _, item := range needed {
 		prefix := strings.TrimSuffix(item.branch(), item.target.String())
 		if rest, ok := strings.CutPrefix(pr.HeadRefName, prefix); ok {
-			if _, isVersion := parseVersion(rest); isVersion {
+			if target, isVersion := parseVersion(rest); isVersion && target.less(item.target) {
 				return true
 			}
 		}

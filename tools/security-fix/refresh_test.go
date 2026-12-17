@@ -1,6 +1,11 @@
 package main
 
-import "testing"
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
 
 func TestOwnFixes(t *testing.T) {
 	prs := []pullRequest{
@@ -52,6 +57,10 @@ func TestObsolete(t *testing.T) {
 	if obsolete(pullRequest{HeadRefName: branchName("go", "golang.org/x/net-extra-tools", mustVersion(t, "1.0.0")), Body: body}, []bump{other}, map[string]bool{"GO-2026-0001": true}) {
 		t.Fatal("a package whose name starts with another package's is obsolete")
 	}
+	plannedOlder := bump{ecosystem: "go", name: "golang.org/x/net", target: mustVersion(t, "0.38.0")}
+	if obsolete(older, []bump{plannedOlder}, map[string]bool{"GO-2026-0001": true}) {
+		t.Fatal("a fix to a newer version than the plan is obsolete")
+	}
 	if obsolete(older, nil, map[string]bool{"GO-2026-0001": true}) {
 		t.Fatal("a fix whose advisory is still open is obsolete")
 	}
@@ -75,5 +84,70 @@ func TestNeedsRebuild(t *testing.T) {
 		if got := needsRebuild(state); got != want {
 			t.Errorf("%s: got %v", state, got)
 		}
+	}
+}
+
+// fakeCommands puts gh and git on PATH that only log their arguments. gh
+// fails to close a pull request and reports every pull request as clean.
+func fakeCommands(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	log := filepath.Join(dir, "calls.log")
+	script := "#!/bin/sh\nprintf '%s %s\\n' \"$(basename \"$0\")\" \"$*\" >> \"$FAKE_LOG\"\n" +
+		"case \"$(basename \"$0\") $*\" in\n" +
+		"  'gh pr close'*) exit 1 ;;\n" +
+		"  'gh api'*) echo '{\"mergeable_state\":\"clean\"}' ;;\n" +
+		"esac\n"
+	for _, name := range []string{"gh", "git"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(script), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Setenv("FAKE_LOG", log)
+	return log
+}
+
+func refreshFixture(t *testing.T) ([]pullRequest, []bump) {
+	needed := []bump{{ecosystem: "go", name: "golang.org/x/net", target: mustVersion(t, "0.40.0")}}
+	prs := []pullRequest{
+		{Number: 1, HeadRefName: needed[0].branch(), HeadSHA: strings.Repeat("a", 40)},
+		{Number: 2, HeadRefName: branchName("go", "golang.org/x/text", mustVersion(t, "0.30.0")), HeadSHA: strings.Repeat("b", 40),
+			Body: "Security-Fix: patch\nAdvisory: GO-2026-0002\nImage: hack/tool v1.0.0\n"},
+	}
+	return prs, needed
+}
+
+func TestRefreshDryRunChangesNothing(t *testing.T) {
+	log := fakeCommands(t)
+	prs, needed := refreshFixture(t)
+	claimed := 0
+	failures, closed := refreshOwn(t.TempDir(), "o/r", commitAuthor{}, prs, prs, needed, nil, false, map[string]version{}, func(bump) { claimed++ })
+	if failures != 0 || len(closed) != 1 || closed[0].Number != 2 {
+		t.Fatalf("failures %d, closed %+v", failures, closed)
+	}
+	if _, err := os.Stat(log); !os.IsNotExist(err) {
+		calls, _ := os.ReadFile(log)
+		t.Fatalf("a dry run ran commands:\n%s", calls)
+	}
+}
+
+func TestRefreshKeepsAFixItFailedToClose(t *testing.T) {
+	log := fakeCommands(t)
+	prs, needed := refreshFixture(t)
+	claimed := 0
+	failures, closed := refreshOwn(t.TempDir(), "o/r", commitAuthor{}, prs, prs, needed, nil, true, map[string]version{}, func(bump) { claimed++ })
+	if failures != 1 || len(closed) != 0 {
+		t.Fatalf("failures %d, closed %+v", failures, closed)
+	}
+	if claimed != 1 {
+		t.Fatalf("the clean fix was claimed %d times", claimed)
+	}
+	calls, err := os.ReadFile(log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(calls), "gh pr close 2 ") || strings.Contains(string(calls), "git ") {
+		t.Fatalf("unexpected commands:\n%s", calls)
 	}
 }
