@@ -78,30 +78,83 @@ func needsRebuild(state string) bool {
 	return state == "dirty" || state == "behind"
 }
 
-// refreshOwn rebuilds the bot's fixes that cannot merge and closes the ones
-// no longer needed. It returns the number of failures and the closed pull
-// requests; a dry run returns those it would close. The title and body of a
-// rebuilt pull request are updated in prs too, since its Image lines are
-// what reserve helper image tags when new fixes are planned.
-func refreshOwn(root, repo string, author commitAuthor, prs, own []pullRequest, needed []bump, apply bool, floors map[string]version, claim func(bump)) (int, []pullRequest) {
+// obsolete tells whether a fix the plan no longer has can be closed: a newer
+// fix for the same package replaces it, or none of its advisories is still an
+// open alert. A fix the planner could not evaluate, for example on a
+// pseudo-version, has neither and stays open.
+func obsolete(pr pullRequest, needed []bump, openAlerts map[string]bool) bool {
+	for _, item := range needed {
+		prefix := strings.TrimSuffix(item.branch(), item.target.String())
+		if rest, ok := strings.CutPrefix(pr.HeadRefName, prefix); ok {
+			if _, isVersion := parseVersion(rest); isVersion {
+				return true
+			}
+		}
+	}
+	ids := headerAdvisories(pr.Body)
+	if len(ids) == 0 {
+		return false
+	}
+	for _, id := range ids {
+		if openAlerts[id] {
+			return false
+		}
+	}
+	return true
+}
+
+// headerAdvisories reads the Advisory lines of the header the bot writes at
+// the top of the body, up to the first blank line.
+func headerAdvisories(body string) []string {
+	var ids []string
+	for _, line := range strings.Split(strings.ReplaceAll(body, "\r", ""), "\n") {
+		if line == "" {
+			break
+		}
+		if id, ok := strings.CutPrefix(line, "Advisory: "); ok && id != "" {
+			ids = append(ids, id)
+		}
+	}
+	return ids
+}
+
+// refreshOwn closes the bot's fixes that are no longer needed, then rebuilds
+// the ones that cannot merge. Closing goes first so the image tags of a
+// closed fix are free for the rebuilds. It returns the number of failures and
+// the closed pull requests; a dry run returns those it would close. The title
+// and body of a rebuilt pull request are updated in prs too, since its Image
+// lines are what reserve helper image tags when new fixes are planned.
+func refreshOwn(root, repo string, author commitAuthor, prs, own []pullRequest, needed []bump, openAlerts map[string]bool, apply bool, floors map[string]version, claim func(bump)) (int, []pullRequest) {
 	failures := 0
 	var closed []pullRequest
+	type kept struct {
+		pr   pullRequest
+		item bump
+	}
+	var keep []kept
 	for _, pr := range own {
-		item, ok := neededFor(pr, needed)
-		if !ok {
-			if !apply {
-				fmt.Printf("would close #%d: %s no longer needs it\n", pr.Number, baseBranch)
-				closed = append(closed, pr)
-				continue
-			}
-			if err := closeFix(repo, pr); err != nil {
-				failures++
-				fmt.Printf("failed to close #%d: %s\n", pr.Number, err)
-				continue
-			}
+		if item, ok := neededFor(pr, needed); ok {
+			keep = append(keep, kept{pr, item})
+			continue
+		}
+		if !obsolete(pr, needed, openAlerts) {
+			fmt.Printf("keep #%d: cannot tell whether %s still needs it\n", pr.Number, baseBranch)
+			continue
+		}
+		if !apply {
+			fmt.Printf("would close #%d: %s no longer needs it\n", pr.Number, baseBranch)
 			closed = append(closed, pr)
 			continue
 		}
+		if err := closeFix(repo, pr); err != nil {
+			failures++
+			fmt.Printf("failed to close #%d: %s\n", pr.Number, err)
+			continue
+		}
+		closed = append(closed, pr)
+	}
+	for _, k := range keep {
+		pr, item := k.pr, k.item
 		if !apply {
 			fmt.Printf("would rebuild #%d if it conflicts with %s\n", pr.Number, baseBranch)
 			continue
@@ -123,16 +176,18 @@ func refreshOwn(root, repo string, author commitAuthor, prs, own []pullRequest, 
 			fmt.Printf("wait #%d: the %s image tag already has an open bump\n", pr.Number, conflict)
 			continue
 		}
-		changed, err := republish(root, repo, author, pr, &item, floors)
+		pushed, err := republish(root, repo, author, pr, &item, floors)
 		if err != nil {
 			failures++
 			fmt.Printf("failed to rebuild #%d: %s\n", pr.Number, err)
 			if resetErr := resetWorktree(root); resetErr != nil {
 				fmt.Printf("could not reset the worktree: %s\n", resetErr)
 			}
-			continue
 		}
-		if !changed {
+		if !pushed {
+			if err != nil {
+				continue
+			}
 			if err := closeFix(repo, pr); err != nil {
 				failures++
 				fmt.Printf("failed to close #%d: %s\n", pr.Number, err)
@@ -141,6 +196,7 @@ func refreshOwn(root, repo string, author commitAuthor, prs, own []pullRequest, 
 			closed = append(closed, pr)
 			continue
 		}
+		// The branch now retags these images even when the body edit failed.
 		for i := range prs {
 			if prs[i].Number == pr.Number {
 				prs[i].Title, prs[i].Body = item.title(), item.body()
@@ -178,8 +234,9 @@ func mergeState(repo string, number int) (string, error) {
 }
 
 // republish rebuilds the fix on the current base branch and replaces the
-// pull request's branch with it. It returns false when the base branch
-// already has the change.
+// pull request's branch with it. It returns whether the branch was pushed,
+// which is false when the base branch already has the change, and true with
+// an error when only the title and body edit failed.
 func republish(root, repo string, author commitAuthor, pr pullRequest, item *bump, floors map[string]version) (bool, error) {
 	if !commitSHA.MatchString(pr.HeadSHA) {
 		return false, fmt.Errorf("unexpected head commit %q", pr.HeadSHA)
@@ -211,7 +268,7 @@ func republish(root, repo string, author commitAuthor, pr pullRequest, item *bum
 		return false, err
 	}
 	if err := run(root, nil, "gh", "pr", "edit", strconv.Itoa(pr.Number), "--repo", repo, "--title", item.title(), "--body", item.body()); err != nil {
-		return false, err
+		return true, err
 	}
 	fmt.Printf("rebuilt #%d on %s\n", pr.Number, baseBranch)
 	return true, nil

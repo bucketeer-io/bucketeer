@@ -38,6 +38,31 @@ func TestNeededFor(t *testing.T) {
 	}
 }
 
+func TestObsolete(t *testing.T) {
+	newer := bump{ecosystem: "go", name: "golang.org/x/net", target: mustVersion(t, "0.40.0")}
+	body := "Security-Fix: patch\r\nAdvisories: 1\r\nAdvisory: GO-2026-0001\r\n\r\n## Summary\nAdvisory: GO-2026-9999\n"
+	older := pullRequest{HeadRefName: branchName("go", "golang.org/x/net", mustVersion(t, "0.39.0")), Body: body}
+	if ids := headerAdvisories(body); len(ids) != 1 || ids[0] != "GO-2026-0001" {
+		t.Fatalf("headerAdvisories = %v", ids)
+	}
+	if !obsolete(older, []bump{newer}, map[string]bool{"GO-2026-0001": true}) {
+		t.Fatal("a fix replaced by a newer target is not obsolete")
+	}
+	other := bump{ecosystem: "go", name: "golang.org/x/net-extra", target: mustVersion(t, "0.40.0")}
+	if obsolete(pullRequest{HeadRefName: branchName("go", "golang.org/x/net-extra-tools", mustVersion(t, "1.0.0")), Body: body}, []bump{other}, map[string]bool{"GO-2026-0001": true}) {
+		t.Fatal("a package whose name starts with another package's is obsolete")
+	}
+	if obsolete(older, nil, map[string]bool{"GO-2026-0001": true}) {
+		t.Fatal("a fix whose advisory is still open is obsolete")
+	}
+	if !obsolete(older, nil, map[string]bool{"GO-2026-9999": true}) {
+		t.Fatal("a fix whose advisories are all closed is not obsolete")
+	}
+	if obsolete(pullRequest{HeadRefName: older.HeadRefName}, nil, nil) {
+		t.Fatal("a fix without advisories is obsolete")
+	}
+}
+
 func TestNeedsRebuild(t *testing.T) {
 	for state, want := range map[string]bool{
 		"dirty":    true,

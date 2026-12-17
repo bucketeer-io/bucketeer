@@ -97,7 +97,7 @@ func main() {
 		}
 	}
 
-	planned, notes, found, err := collect(root, repo, alertToken, time.Now(), *newWithin)
+	planned, openAlerts, notes, found, err := collect(root, repo, alertToken, time.Now(), *newWithin)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
@@ -126,7 +126,7 @@ func main() {
 	// still waiting for a helper image tag counts as needed.
 	needed, _ := groupBumps(planned, withoutPRs(prs, own))
 	needed = withImages(root, needed)
-	failures, closed := refreshOwn(root, repo, author, prs, own, needed, *apply, floors, claim)
+	failures, closed := refreshOwn(root, repo, author, prs, own, needed, openAlerts, *apply, floors, claim)
 	if *apply {
 		if err := resetWorktree(root); err != nil {
 			fmt.Fprintln(os.Stderr, err)
@@ -198,8 +198,9 @@ func exitOnFailures(failures int) {
 }
 
 // collect reads the open alerts and plans the version each finding needs,
-// before open pull requests are taken into account.
-func collect(root, repo, alertToken string, now time.Time, newWithin time.Duration) ([]raw, []string, report, error) {
+// before open pull requests are taken into account. It also returns the ids
+// of every open alert.
+func collect(root, repo, alertToken string, now time.Time, newWithin time.Duration) ([]raw, map[string]bool, []string, report, error) {
 	ignored := map[string]bool{}
 	if text, err := os.ReadFile(filepath.Join(root, ".trivyignore")); err == nil {
 		for _, id := range ignoreID.FindAllString(string(text), -1) {
@@ -213,7 +214,13 @@ func collect(root, repo, alertToken string, now time.Time, newWithin time.Durati
 	var found report
 	alerts, err := loadAlerts(repo, alertToken)
 	if err != nil {
-		return nil, nil, found, err
+		return nil, nil, nil, found, err
+	}
+	openAlerts := map[string]bool{}
+	for _, alert := range alerts {
+		if alert.Rule.ID != "" {
+			openAlerts[alert.Rule.ID] = true
+		}
 	}
 	for _, alert := range alerts {
 		tool := strings.ToLower(alert.Tool.Name)
@@ -251,7 +258,7 @@ func collect(root, repo, alertToken string, now time.Time, newWithin time.Durati
 			if !ok {
 				advisory, err = loadOSV(vulnID)
 				if err != nil {
-					return nil, nil, found, err
+					return nil, nil, nil, found, err
 				}
 				advisories[vulnID] = advisory
 			}
@@ -272,7 +279,7 @@ func collect(root, repo, alertToken string, now time.Time, newWithin time.Durati
 			notes = append(notes, note)
 		}
 	}
-	return consolidate(raws), notes, found, nil
+	return consolidate(raws), openAlerts, notes, found, nil
 }
 
 // report is what the Slack messages are built from: how many findings are
