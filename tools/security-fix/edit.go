@@ -107,8 +107,7 @@ func releaseImageTags(root string, bumps []bump, prs []pullRequest) ([]bump, []s
 	held, _ := imagesHeld(prs)
 	var ready []bump
 	var notes []string
-	for _, item := range bumps {
-		item.images = taggedImages(root, item)
+	for _, item := range withImages(root, bumps) {
 		if conflict := imageConflict(item, held); conflict != "" {
 			notes = append(notes, fmt.Sprintf("skip %s %s: the %s image tag already has an open bump", item.name, item.target, conflict))
 			continue
@@ -116,6 +115,14 @@ func releaseImageTags(root string, bumps []bump, prs []pullRequest) ([]bump, []s
 		ready = append(ready, item)
 	}
 	return ready, notes
+}
+
+// withImages fills in the helper images each bump retags.
+func withImages(root string, bumps []bump) []bump {
+	for i := range bumps {
+		bumps[i].images = taggedImages(root, bumps[i])
+	}
+	return bumps
 }
 
 func imageConflict(item bump, claimed map[string]bool) string {

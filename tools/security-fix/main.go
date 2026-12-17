@@ -85,7 +85,7 @@ func main() {
 		os.Exit(1)
 	}
 	prs = trustedPRs(prs, repo, trustedAuthors(author.name))
-	own := ownFixes(prs, author.name)
+	own := ownFixes(prs, author.name, baseBranch)
 	if *apply {
 		if err := run(root, nil, "git", "fetch", "--depth=1", "origin", "+refs/heads/"+baseBranch+":refs/remotes/origin/"+baseBranch); err != nil {
 			fmt.Fprintln(os.Stderr, err)
@@ -97,7 +97,7 @@ func main() {
 		}
 	}
 
-	bumps, needed, notes, found, err := collect(root, repo, alertToken, prs, own, time.Now(), *newWithin)
+	planned, notes, found, err := collect(root, repo, alertToken, time.Now(), *newWithin)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
@@ -122,7 +122,25 @@ func main() {
 			}
 		}
 	}
-	failures := refreshOwn(root, repo, author, own, needed, *apply, floors, claim)
+	// The bot's own fixes are checked against the plan without them, so a fix
+	// still waiting for a helper image tag counts as needed.
+	needed, _ := groupBumps(planned, withoutPRs(prs, own))
+	needed = withImages(root, needed)
+	failures, closed := refreshOwn(root, repo, author, own, needed, *apply, floors, claim)
+	if *apply {
+		if err := resetWorktree(root); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+	}
+	// Planned after the cleanup, so a fix that replaces a closed one opens in
+	// this run.
+	prs = withoutPRs(prs, closed)
+	bumps, skipped := groupBumps(planned, prs)
+	bumps, waiting := releaseImageTags(root, bumps, prs)
+	for _, note := range append(skipped, waiting...) {
+		fmt.Println(note)
+	}
 	if len(bumps) == 0 {
 		fmt.Println("nothing to open")
 		exitOnFailures(failures)
@@ -179,10 +197,9 @@ func exitOnFailures(failures int) {
 	}
 }
 
-// collect plans the bumps to open, leaving out those an open pull request
-// already makes. needed is the same plan without the bot's own pull requests
-// in the way, which is what those pull requests are checked against.
-func collect(root, repo, alertToken string, prs, own []pullRequest, now time.Time, newWithin time.Duration) ([]bump, []bump, []string, report, error) {
+// collect reads the open alerts and plans the version each finding needs,
+// before open pull requests are taken into account.
+func collect(root, repo, alertToken string, now time.Time, newWithin time.Duration) ([]raw, []string, report, error) {
 	ignored := map[string]bool{}
 	if text, err := os.ReadFile(filepath.Join(root, ".trivyignore")); err == nil {
 		for _, id := range ignoreID.FindAllString(string(text), -1) {
@@ -196,7 +213,7 @@ func collect(root, repo, alertToken string, prs, own []pullRequest, now time.Tim
 	var found report
 	alerts, err := loadAlerts(repo, alertToken)
 	if err != nil {
-		return nil, nil, nil, found, err
+		return nil, nil, found, err
 	}
 	for _, alert := range alerts {
 		tool := strings.ToLower(alert.Tool.Name)
@@ -234,7 +251,7 @@ func collect(root, repo, alertToken string, prs, own []pullRequest, now time.Tim
 			if !ok {
 				advisory, err = loadOSV(vulnID)
 				if err != nil {
-					return nil, nil, nil, found, err
+					return nil, nil, found, err
 				}
 				advisories[vulnID] = advisory
 			}
@@ -255,13 +272,7 @@ func collect(root, repo, alertToken string, prs, own []pullRequest, now time.Tim
 			notes = append(notes, note)
 		}
 	}
-	planned := consolidate(raws)
-	bumps, skipped := groupBumps(planned, prs)
-	bumps, waiting := releaseImageTags(root, bumps, prs)
-	others := withoutPRs(prs, own)
-	needed, _ := groupBumps(planned, others)
-	needed, _ = releaseImageTags(root, needed, others)
-	return bumps, needed, append(append(notes, skipped...), waiting...), found, nil
+	return consolidate(raws), notes, found, nil
 }
 
 // report is what the Slack messages are built from: how many findings are
@@ -444,6 +455,7 @@ type pullRequest struct {
 	Body        string `json:"body"`
 	HeadRefName string `json:"headRefName"`
 	HeadSHA     string `json:"headSha"`
+	BaseRefName string `json:"baseRefName"`
 	Author      string `json:"author"`
 	HeadRepo    string `json:"headRepo"`
 }
@@ -485,7 +497,7 @@ func openPRTexts(repo, token string) ([]pullRequest, error) {
 	for _, item := range listed {
 		prs = append(prs, pullRequest{
 			Number: item.Number, Title: item.Title, Body: jsonString(item.Body),
-			HeadRefName: item.Head.Ref, HeadSHA: item.Head.SHA,
+			HeadRefName: item.Head.Ref, HeadSHA: item.Head.SHA, BaseRefName: item.Base.Ref,
 			Author: item.User.Login, HeadRepo: item.Head.Repo.FullName,
 		})
 	}
@@ -506,6 +518,9 @@ type apiPull struct {
 			FullName string `json:"full_name"`
 		} `json:"repo"`
 	} `json:"head"`
+	Base struct {
+		Ref string `json:"ref"`
+	} `json:"base"`
 }
 
 func jsonString(raw json.RawMessage) string {

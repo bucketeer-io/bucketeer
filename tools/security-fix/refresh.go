@@ -18,14 +18,15 @@ import (
 
 var commitSHA = regexp.MustCompile(`^[0-9a-f]{40}$`)
 
-// ownFixes are the open fix pull requests this bot opened.
-func ownFixes(prs []pullRequest, bot string) []pullRequest {
+// ownFixes are the open fix pull requests this bot opened against base. Fixes
+// for another base branch are left to the runs that scan it.
+func ownFixes(prs []pullRequest, bot, base string) []pullRequest {
 	if bot == "" {
 		return nil
 	}
 	var out []pullRequest
 	for _, pr := range prs {
-		if pr.Author == bot && pr.Number > 0 && strings.HasPrefix(pr.Body, "Security-Fix:") && strings.HasPrefix(pr.HeadRefName, "security-fix/") {
+		if pr.Author == bot && pr.Number > 0 && pr.BaseRefName == base && strings.HasPrefix(pr.Body, "Security-Fix:") && strings.HasPrefix(pr.HeadRefName, "security-fix/") {
 			out = append(out, pr)
 		}
 	}
@@ -65,19 +66,26 @@ func needsRebuild(state string) bool {
 	return state == "dirty" || state == "behind"
 }
 
-func refreshOwn(root, repo string, author commitAuthor, own []pullRequest, needed []bump, apply bool, floors map[string]version, claim func(bump)) int {
+// refreshOwn rebuilds the bot's fixes that cannot merge and closes the ones
+// no longer needed. It returns the number of failures and the closed pull
+// requests; a dry run returns those it would close.
+func refreshOwn(root, repo string, author commitAuthor, own []pullRequest, needed []bump, apply bool, floors map[string]version, claim func(bump)) (int, []pullRequest) {
 	failures := 0
+	var closed []pullRequest
 	for _, pr := range own {
 		item, ok := neededFor(pr, needed)
 		if !ok {
 			if !apply {
 				fmt.Printf("would close #%d: %s no longer needs it\n", pr.Number, baseBranch)
+				closed = append(closed, pr)
 				continue
 			}
 			if err := closeFix(repo, pr); err != nil {
 				failures++
 				fmt.Printf("failed to close #%d: %s\n", pr.Number, err)
+				continue
 			}
+			closed = append(closed, pr)
 			continue
 		}
 		if !apply {
@@ -107,18 +115,21 @@ func refreshOwn(root, repo string, author commitAuthor, own []pullRequest, neede
 			if err := closeFix(repo, pr); err != nil {
 				failures++
 				fmt.Printf("failed to close #%d: %s\n", pr.Number, err)
+				continue
 			}
+			closed = append(closed, pr)
 			continue
 		}
 		claim(item)
 	}
-	return failures
+	return failures, closed
 }
 
 // mergeState reads mergeable_state. GitHub computes it in the background
-// after the base branch moves and reports "unknown" until then.
+// after the base branch moves and reports "unknown" until then. Still unknown
+// after the retries is an error, so the run fails instead of leaving a
+// conflicting fix until the next scan.
 func mergeState(repo string, number int) (string, error) {
-	state := "unknown"
 	for attempt := 0; attempt < 5; attempt++ {
 		if attempt > 0 {
 			time.Sleep(3 * time.Second)
@@ -133,12 +144,11 @@ func mergeState(repo string, number int) (string, error) {
 		if err := json.Unmarshal(payload, &pull); err != nil {
 			return "", err
 		}
-		state = pull.MergeableState
-		if state != "unknown" {
-			break
+		if pull.MergeableState != "unknown" {
+			return pull.MergeableState, nil
 		}
 	}
-	return state, nil
+	return "", fmt.Errorf("GitHub has not computed whether #%d can merge", number)
 }
 
 // republish rebuilds the fix on the current base branch and replaces the

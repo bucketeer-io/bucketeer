@@ -4,20 +4,21 @@ import "testing"
 
 func TestOwnFixes(t *testing.T) {
 	prs := []pullRequest{
-		{Number: 1, Author: "bot[bot]", Body: "Security-Fix: yes", HeadRefName: "security-fix/x-1.0.0"},
+		{Number: 1, Author: "bot[bot]", Body: "Security-Fix: yes", HeadRefName: "security-fix/x-1.0.0", BaseRefName: "main"},
 		{Number: 2, Author: "dependabot[bot]", Body: "Bumps x", HeadRefName: "dependabot/go_modules/x-1.0.0"},
 		{Number: 3, Author: "bot[bot]", Body: "Release 1.0.0", HeadRefName: "release-please--branches--main"},
-		{Number: 4, Author: "someone", Body: "Security-Fix: copied", HeadRefName: "security-fix/x-1.0.0"},
+		{Number: 4, Author: "someone", Body: "Security-Fix: copied", HeadRefName: "security-fix/x-1.0.0", BaseRefName: "main"},
+		{Number: 5, Author: "bot[bot]", Body: "Security-Fix: yes", HeadRefName: "security-fix/x-1.0.0", BaseRefName: "release-1.0"},
 	}
-	own := ownFixes(prs, "bot[bot]")
+	own := ownFixes(prs, "bot[bot]", "main")
 	if len(own) != 1 || own[0].Number != 1 {
 		t.Fatalf("own = %+v", own)
 	}
-	if got := ownFixes(prs, ""); got != nil {
+	if got := ownFixes(prs, "", "main"); got != nil {
 		t.Fatalf("no bot name: %+v", got)
 	}
 	others := withoutPRs(prs, own)
-	if len(others) != 3 || others[0].Number != 2 {
+	if len(others) != 4 || others[0].Number != 2 {
 		t.Fatalf("others = %+v", others)
 	}
 }
