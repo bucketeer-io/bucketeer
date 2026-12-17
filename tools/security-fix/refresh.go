@@ -1,0 +1,194 @@
+package main
+
+import (
+	"encoding/json"
+	"fmt"
+	"regexp"
+	"strconv"
+	"strings"
+	"time"
+)
+
+// The bot's fix pull requests all change go.mod, go.sum or a lockfile, so
+// merging one usually leaves the others conflicting with the base branch, or
+// behind it where branch protection wants it up to date. Git cannot resolve
+// those conflicts, so like Dependabot the bot rebuilds the fix on the current
+// base branch instead. Merging a fix changes a manifest, which starts a scan
+// and then this run, so the next fix is refreshed right after each merge.
+
+var commitSHA = regexp.MustCompile(`^[0-9a-f]{40}$`)
+
+// ownFixes are the open fix pull requests this bot opened.
+func ownFixes(prs []pullRequest, bot string) []pullRequest {
+	if bot == "" {
+		return nil
+	}
+	var out []pullRequest
+	for _, pr := range prs {
+		if pr.Author == bot && pr.Number > 0 && strings.HasPrefix(pr.Body, "Security-Fix:") && strings.HasPrefix(pr.HeadRefName, "security-fix/") {
+			out = append(out, pr)
+		}
+	}
+	return out
+}
+
+func withoutPRs(prs, drop []pullRequest) []pullRequest {
+	dropped := map[int]bool{}
+	for _, pr := range drop {
+		dropped[pr.Number] = true
+	}
+	var out []pullRequest
+	for _, pr := range prs {
+		if pr.Number == 0 || !dropped[pr.Number] {
+			out = append(out, pr)
+		}
+	}
+	return out
+}
+
+// neededFor finds the bump a pull request makes among the bumps the base
+// branch still needs. The branch name holds the package and the target, so a
+// pull request whose fix was replaced by a newer target has no match.
+func neededFor(pr pullRequest, needed []bump) (bump, bool) {
+	for _, item := range needed {
+		if item.branch() == pr.HeadRefName {
+			return item, true
+		}
+	}
+	return bump{}, false
+}
+
+// needsRebuild is true for GitHub's mergeable_state values of a pull request
+// that cannot merge as it is: dirty (conflicts) and behind (branch
+// protection wants it up to date).
+func needsRebuild(state string) bool {
+	return state == "dirty" || state == "behind"
+}
+
+func refreshOwn(root, repo string, author commitAuthor, own []pullRequest, needed []bump, apply bool, floors map[string]version, claim func(bump)) int {
+	failures := 0
+	for _, pr := range own {
+		item, ok := neededFor(pr, needed)
+		if !ok {
+			if !apply {
+				fmt.Printf("would close #%d: %s no longer needs it\n", pr.Number, baseBranch)
+				continue
+			}
+			if err := closeFix(repo, pr); err != nil {
+				failures++
+				fmt.Printf("failed to close #%d: %s\n", pr.Number, err)
+			}
+			continue
+		}
+		if !apply {
+			fmt.Printf("would rebuild #%d if it conflicts with %s\n", pr.Number, baseBranch)
+			continue
+		}
+		state, err := mergeState(repo, pr.Number)
+		if err != nil {
+			failures++
+			fmt.Printf("failed to read #%d: %s\n", pr.Number, err)
+			continue
+		}
+		if !needsRebuild(state) {
+			claim(item)
+			continue
+		}
+		changed, err := republish(root, repo, author, pr, &item, floors)
+		if err != nil {
+			failures++
+			fmt.Printf("failed to rebuild #%d: %s\n", pr.Number, err)
+			if resetErr := resetWorktree(root); resetErr != nil {
+				fmt.Printf("could not reset the worktree: %s\n", resetErr)
+			}
+			continue
+		}
+		if !changed {
+			if err := closeFix(repo, pr); err != nil {
+				failures++
+				fmt.Printf("failed to close #%d: %s\n", pr.Number, err)
+			}
+			continue
+		}
+		claim(item)
+	}
+	return failures
+}
+
+// mergeState reads mergeable_state. GitHub computes it in the background
+// after the base branch moves and reports "unknown" until then.
+func mergeState(repo string, number int) (string, error) {
+	state := "unknown"
+	for attempt := 0; attempt < 5; attempt++ {
+		if attempt > 0 {
+			time.Sleep(3 * time.Second)
+		}
+		payload, err := ghJSON("", "api", "repos/"+repo+"/pulls/"+strconv.Itoa(number))
+		if err != nil {
+			return "", err
+		}
+		var pull struct {
+			MergeableState string `json:"mergeable_state"`
+		}
+		if err := json.Unmarshal(payload, &pull); err != nil {
+			return "", err
+		}
+		state = pull.MergeableState
+		if state != "unknown" {
+			break
+		}
+	}
+	return state, nil
+}
+
+// republish rebuilds the fix on the current base branch and replaces the
+// pull request's branch with it. It returns false when the base branch
+// already has the change.
+func republish(root, repo string, author commitAuthor, pr pullRequest, item *bump, floors map[string]version) (bool, error) {
+	if !commitSHA.MatchString(pr.HeadSHA) {
+		return false, fmt.Errorf("unexpected head commit %q", pr.HeadSHA)
+	}
+	if err := resetWorktree(root); err != nil {
+		return false, err
+	}
+	if err := applyBump(root, item, floors); err != nil {
+		return false, err
+	}
+	status, err := gitText(root, "status", "--porcelain")
+	if err != nil {
+		return false, err
+	}
+	if strings.TrimSpace(status) == "" {
+		return false, nil
+	}
+	branch := item.branch()
+	if err := run(root, nil, "git", "checkout", "-B", branch); err != nil {
+		return false, err
+	}
+	if err := run(root, nil, "git", "-c", "user.name="+author.name, "-c", "user.email="+author.email, "commit", "-am", item.title()); err != nil {
+		return false, err
+	}
+	// The branch is only replaced while it is still where the pull request was
+	// read, so a commit someone pushed in between is not lost.
+	lease := "--force-with-lease=refs/heads/" + branch + ":" + pr.HeadSHA
+	if err := run(root, nil, "git", "push", lease, "origin", "HEAD:refs/heads/"+branch); err != nil {
+		return false, err
+	}
+	if err := run(root, nil, "gh", "pr", "edit", strconv.Itoa(pr.Number), "--repo", repo, "--title", item.title(), "--body", item.body()); err != nil {
+		return false, err
+	}
+	fmt.Printf("rebuilt #%d on %s\n", pr.Number, baseBranch)
+	return true, nil
+}
+
+// closeFix closes a fix the base branch no longer needs: it already has the
+// fixed version, or a newer fix replaces this one. The notify action does not
+// post when the bot itself closes the pull request.
+func closeFix(repo string, pr pullRequest) error {
+	comment := fmt.Sprintf("Closing: `%s` no longer needs this fix. It already has the fixed version, or a newer fix replaces this one.", baseBranch)
+	if err := run("", nil, "gh", "pr", "close", strconv.Itoa(pr.Number), "--repo", repo, "--delete-branch", "--comment", comment); err != nil {
+		return err
+	}
+	fmt.Printf("closed #%d: %s no longer needs it\n", pr.Number, baseBranch)
+	return nil
+}
