@@ -126,7 +126,7 @@ func main() {
 	// still waiting for a helper image tag counts as needed.
 	needed, _ := groupBumps(planned, withoutPRs(prs, own))
 	needed = withImages(root, needed)
-	refreshed := refreshOwn(root, repo, author, prs, own, needed, openAlerts, *apply, *max, floors, claim)
+	refreshed := refreshOwn(root, repo, author, prs, own, needed, openAlerts, *apply, floors, claim)
 	failures := refreshed.failures
 	if *apply {
 		if err := resetWorktree(root); err != nil {
@@ -135,11 +135,23 @@ func main() {
 		}
 	}
 	// Planned after the cleanup, so the pull requests closed above no longer
-	// count as open fixes.
+	// count as open fixes. Fixes a planned fix replaces are left out too, but
+	// they stay open, and their image tags reserved for that fix, until it
+	// opens.
 	prs = withoutPRs(prs, refreshed.closed)
-	bumps, skipped := groupBumps(planned, prs)
-	bumps, waiting := releaseImageTags(root, bumps, prs)
-	bumps = replacementsFirst(bumps, refreshed.replacements)
+	reservedFor := map[string]string{}
+	var replaced []pullRequest
+	for branch, predecessors := range refreshed.predecessors {
+		held, _ := imagesHeld(predecessors)
+		for image := range held {
+			reservedFor[image] = branch
+		}
+		replaced = append(replaced, predecessors...)
+	}
+	planning := withoutPRs(prs, replaced)
+	bumps, skipped := groupBumps(planned, planning)
+	bumps, waiting := releaseImageTags(root, bumps, planning)
+	bumps = replacementsFirst(bumps, refreshed.predecessors)
 	for _, note := range append(skipped, waiting...) {
 		fmt.Println(note)
 	}
@@ -149,7 +161,7 @@ func main() {
 		return
 	}
 	if !*apply {
-		plan, extra := takeImagePlan(bumps, *max)
+		plan, extra := takeImagePlan(bumps, *max, reservedFor)
 		for _, note := range extra {
 			fmt.Println(note)
 		}
@@ -159,6 +171,9 @@ func main() {
 		}
 		for _, item := range plan {
 			fmt.Printf("would open %s %s\n", item.action, item.title())
+			for _, pr := range refreshed.predecessors[item.branch()] {
+				closeFix(repo, pr, false, "replaced by "+item.title())
+			}
 		}
 		return
 	}
@@ -170,7 +185,11 @@ func main() {
 		}
 		// Claimed only after a pull request is opened. A rejected bump leaves
 		// the tag free, and the next bump for that image is tried in this run.
-		if conflict := imageConflict(item, claimed); conflict != "" {
+		conflict := imageConflict(item, claimed)
+		if conflict == "" {
+			conflict = reservedConflict(item, reservedFor)
+		}
+		if conflict != "" {
 			fmt.Printf("skip %s %s: the %s image tag already has an open bump\n", item.name, item.target, conflict)
 			continue
 		}
@@ -188,6 +207,13 @@ func main() {
 		}
 		claim(item)
 		opened++
+		// Closed only now that the replacement is open. One that fails to
+		// close is retried next run, against the replacement's header.
+		for _, pr := range refreshed.predecessors[item.branch()] {
+			if !closeFix(repo, pr, true, "replaced by "+item.title()) {
+				failures++
+			}
+		}
 	}
 	exitOnFailures(failures)
 }

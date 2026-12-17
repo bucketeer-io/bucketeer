@@ -139,28 +139,23 @@ func replacement(pr pullRequest, needed []bump, openAlerts map[string]bool) (bum
 	return bump{}, false
 }
 
-// reservedByOther returns an image of item that another replacement already
-// moves. Two predecessors of the same replacement share its images.
-func reservedByOther(item bump, reserved map[string]string) string {
-	for _, image := range item.images {
-		if branch, ok := reserved[image]; ok && branch != item.branch() {
-			return image
-		}
-	}
-	return ""
+// headerCovers tells whether an open fix's header covers every directory
+// and every still open advisory of the header of pr.
+func headerCovers(open, pr pullRequest, openAlerts map[string]bool) bool {
+	return covers(bump{directories: headerValues(open.Body, "Directory"), vulnIDs: headerValues(open.Body, "Advisory")}, pr, openAlerts)
 }
 
-// replacementsFirst moves the replacements of closed pull requests to the
-// front, so the run limit never skips one after its predecessor is closed.
-func replacementsFirst(bumps []bump, replacements map[string]bool) []bump {
+// replacementsFirst moves the fixes that replace open pull requests to the
+// front, so the run limit does not hold them back behind new fixes.
+func replacementsFirst(bumps []bump, predecessors map[string][]pullRequest) []bump {
 	out := make([]bump, 0, len(bumps))
 	for _, item := range bumps {
-		if replacements[item.branch()] {
+		if len(predecessors[item.branch()]) > 0 {
 			out = append(out, item)
 		}
 	}
 	for _, item := range bumps {
-		if !replacements[item.branch()] {
+		if len(predecessors[item.branch()]) == 0 {
 			out = append(out, item)
 		}
 	}
@@ -199,48 +194,36 @@ type refreshResult struct {
 	failures int
 	// closed are the pull requests closed, or that a dry run would close.
 	closed []pullRequest
-	// replacements are the branches of the planned fixes that replace a
-	// closed pull request.
-	replacements map[string]bool
+	// predecessors are the fixes a planned fix replaces, by the branch of
+	// that fix. They are closed only once it opens.
+	predecessors map[string][]pullRequest
 }
 
 // refreshOwn closes the bot's fixes that are no longer needed, then rebuilds
 // the ones that cannot merge. Closing goes first so the image tags of a
-// closed fix are free for the rebuilds. A fix is closed for a replacement
-// only while the replacements fit in max, the run limit. The title and body
-// of a rebuilt pull request are updated in prs too, since its Image lines
-// are what reserve helper image tags when new fixes are planned.
-func refreshOwn(root, repo string, author commitAuthor, prs, own []pullRequest, needed []bump, openAlerts map[string]bool, apply bool, max int, floors map[string]version, claim func(bump)) refreshResult {
-	result := refreshResult{replacements: map[string]bool{}}
+// closed fix are free for the rebuilds. The title and body of a rebuilt pull
+// request are updated in prs too, since its Image lines are what reserve
+// helper image tags when new fixes are planned.
+func refreshOwn(root, repo string, author commitAuthor, prs, own []pullRequest, needed []bump, openAlerts map[string]bool, apply bool, floors map[string]version, claim func(bump)) refreshResult {
+	result := refreshResult{predecessors: map[string][]pullRequest{}}
 	type kept struct {
 		pr   pullRequest
 		item bump
 	}
 	var keep []kept
-	closeFor := func(pr pullRequest, reason string) bool {
-		if !apply {
-			fmt.Printf("would close #%d: %s\n", pr.Number, reason)
-		} else if err := closeFix(repo, pr); err != nil {
-			result.failures++
-			fmt.Printf("failed to close #%d: %s\n", pr.Number, err)
-			return false
-		} else {
-			fmt.Printf("closed #%d: %s\n", pr.Number, reason)
-		}
-		result.closed = append(result.closed, pr)
-		return true
-	}
-	// Fixes whose advisories are gone are closed first, so their image tags
-	// are free for the replacements. A new alert that needs the same version
-	// elsewhere then opens on its own.
-	type replaced struct {
-		pr   pullRequest
-		item bump
-	}
-	var candidates []replaced
+	byBranch := map[string]pullRequest{}
 	for _, pr := range own {
+		byBranch[pr.HeadRefName] = pr
+	}
+	for _, pr := range own {
+		// Checked first: a fix whose advisories are gone is closed even when
+		// a new alert needs the same version, which then opens on its own.
 		if resolved(pr, openAlerts) {
-			closeFor(pr, baseBranch+" no longer needs it")
+			if closeFix(repo, pr, apply, baseBranch+" no longer needs it") {
+				result.closed = append(result.closed, pr)
+			} else {
+				result.failures++
+			}
 			continue
 		}
 		if item, ok := neededFor(pr, needed); ok {
@@ -256,40 +239,21 @@ func refreshOwn(root, repo string, author commitAuthor, prs, own []pullRequest, 
 			fmt.Printf("keep #%d: cannot tell whether %s still needs it\n", pr.Number, baseBranch)
 			continue
 		}
-		candidates = append(candidates, replaced{pr, item})
-	}
-	// A replacement has to be able to open in this run: within the run limit,
-	// and with no helper image tag held by a pull request it does not replace
-	// or by another replacement.
-	reserved := map[string]string{}
-	for _, c := range candidates {
-		pr, item, branch := c.pr, c.item, c.item.branch()
-		if !result.replacements[branch] && len(result.replacements) >= max {
-			fmt.Printf("keep #%d: its replacement %s is past the run limit of %d\n", pr.Number, item.title(), max)
-			continue
-		}
-		others := result.closed
-		for _, sibling := range candidates {
-			if sibling.item.branch() == branch {
-				others = append(others, sibling.pr)
+		// The replacement can already be open, when an earlier run opened it
+		// but could not close this one. Its own header has to cover this fix.
+		if open, ok := byBranch[item.branch()]; ok {
+			if !headerCovers(open, pr, openAlerts) {
+				fmt.Printf("keep #%d: its replacement #%d does not cover all of it\n", pr.Number, open.Number)
+				continue
 			}
-		}
-		held, _ := imagesHeld(withoutPRs(prs, others))
-		if conflict := imageConflict(item, held); conflict != "" {
-			fmt.Printf("keep #%d: the %s image tag of its replacement already has an open bump\n", pr.Number, conflict)
+			if closeFix(repo, pr, apply, fmt.Sprintf("replaced by #%d", open.Number)) {
+				result.closed = append(result.closed, pr)
+			} else {
+				result.failures++
+			}
 			continue
 		}
-		if conflict := reservedByOther(item, reserved); conflict != "" {
-			fmt.Printf("keep #%d: another replacement already moves the %s image tag\n", pr.Number, conflict)
-			continue
-		}
-		if !closeFor(pr, "replaced by "+item.title()) {
-			continue
-		}
-		result.replacements[branch] = true
-		for _, image := range item.images {
-			reserved[image] = branch
-		}
+		result.predecessors[item.branch()] = append(result.predecessors[item.branch()], pr)
 	}
 	for _, k := range keep {
 		pr, item := k.pr, k.item
@@ -326,9 +290,8 @@ func refreshOwn(root, repo string, author commitAuthor, prs, own []pullRequest, 
 			if err != nil {
 				continue
 			}
-			if err := closeFix(repo, pr); err != nil {
+			if !closeFix(repo, pr, true, baseBranch+" already has it") {
 				result.failures++
-				fmt.Printf("failed to close #%d: %s\n", pr.Number, err)
 				continue
 			}
 			result.closed = append(result.closed, pr)
@@ -412,14 +375,19 @@ func republish(root, repo string, author commitAuthor, pr pullRequest, item *bum
 	return true, nil
 }
 
-// closeFix closes a fix the base branch no longer needs: it already has the
-// fixed version, or a planned fix to a newer version covers the same
-// directories and advisories. The notify action does not post when the bot
-// itself closes the pull request.
-func closeFix(repo string, pr pullRequest) error {
+// closeFix closes a fix the base branch no longer needs, with reason in the
+// log, and reports whether it worked; a dry run only logs it. The notify
+// action does not post when the bot itself closes the pull request.
+func closeFix(repo string, pr pullRequest, apply bool, reason string) bool {
+	if !apply {
+		fmt.Printf("would close #%d: %s\n", pr.Number, reason)
+		return true
+	}
 	comment := fmt.Sprintf("Closing: `%s` no longer needs this fix. It already has the fixed version, or a fix to a newer version covers the same directories and advisories.", baseBranch)
 	if err := run("", nil, "gh", "pr", "close", strconv.Itoa(pr.Number), "--repo", repo, "--delete-branch", "--comment", comment); err != nil {
-		return err
+		fmt.Printf("failed to close #%d: %s\n", pr.Number, err)
+		return false
 	}
-	return nil
+	fmt.Printf("closed #%d: %s\n", pr.Number, reason)
+	return true
 }

@@ -125,6 +125,18 @@ func withImages(root string, bumps []bump) []bump {
 	return bumps
 }
 
+// reservedConflict returns an image of item that reservedFor keeps for
+// another branch: the image tags of fixes that stay open until their
+// replacement opens.
+func reservedConflict(item bump, reservedFor map[string]string) string {
+	for _, image := range item.images {
+		if branch, ok := reservedFor[image]; ok && branch != item.branch() {
+			return image
+		}
+	}
+	return ""
+}
+
 func imageConflict(item bump, claimed map[string]bool) string {
 	for _, image := range item.images {
 		if claimed[image] {
@@ -143,7 +155,8 @@ func claimImages(claimed map[string]bool, images []string) {
 // takeImagePlan is the dry-run view: it assumes every bump opens, so only the
 // first bump for an image is shown. The apply loop claims a tag only after
 // the pull request exists and then tries the bump that was waiting.
-func takeImagePlan(bumps []bump, max int) ([]bump, []string) {
+// reservedFor is passed to reservedConflict.
+func takeImagePlan(bumps []bump, max int, reservedFor map[string]string) ([]bump, []string) {
 	claimed := map[string]bool{}
 	var ready []bump
 	var notes []string
@@ -152,7 +165,11 @@ func takeImagePlan(bumps []bump, max int) ([]bump, []string) {
 			notes = append(notes, fmt.Sprintf("skip %s %s: the run limit is %d", item.name, item.target, max))
 			continue
 		}
-		if conflict := imageConflict(item, claimed); conflict != "" {
+		conflict := imageConflict(item, claimed)
+		if conflict == "" {
+			conflict = reservedConflict(item, reservedFor)
+		}
+		if conflict != "" {
 			notes = append(notes, fmt.Sprintf("skip %s %s: the %s image tag already has an open bump", item.name, item.target, conflict))
 			continue
 		}
