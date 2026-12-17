@@ -34,7 +34,7 @@ func TestOwnFixes(t *testing.T) {
 
 func TestNeededFor(t *testing.T) {
 	needed := []bump{{ecosystem: "go", name: "golang.org/x/net", target: mustVersion(t, "0.40.0")}}
-	same := pullRequest{HeadRefName: needed[0].branch()}
+	same := pullRequest{HeadRefName: needed[0].branch(), Body: "Security-Fix: patch\nEcosystem: Go module\nPackage: golang.org/x/net\n"}
 	if item, ok := neededFor(same, needed); !ok || item.name != "golang.org/x/net" {
 		t.Fatalf("same target: %+v %v", item, ok)
 	}
@@ -45,7 +45,7 @@ func TestNeededFor(t *testing.T) {
 }
 
 func TestResolvedCoversAndReplacement(t *testing.T) {
-	body := "Security-Fix: patch\r\nAdvisories: 1\r\nAdvisory: GO-2026-0001\r\nDirectory: .\r\nDirectory: hack/tool\r\n\r\n## Summary\nAdvisory: GO-2026-9999\n"
+	body := "Security-Fix: patch\r\nAdvisories: 1\r\nEcosystem: Go module\r\nPackage: golang.org/x/net\r\nAdvisory: GO-2026-0001\r\nDirectory: .\r\nDirectory: hack/tool\r\n\r\n## Summary\nAdvisory: GO-2026-9999\n"
 	pr := pullRequest{HeadRefName: branchName("go", "golang.org/x/net", mustVersion(t, "0.39.0")), Body: body}
 	open := map[string]bool{"GO-2026-0001": true}
 	if ids := headerValues(body, "Advisory"); len(ids) != 1 || ids[0] != "GO-2026-0001" {
@@ -97,7 +97,8 @@ func TestResolvedCoversAndReplacement(t *testing.T) {
 		t.Fatal("a package whose name starts with another package's is replaced")
 	}
 
-	goPR := pullRequest{HeadRefName: branchName("stdlib", "stdlib", mustVersion(t, "1.26.13")), Body: body}
+	goBody := strings.Replace(body, "Ecosystem: Go module\r\nPackage: golang.org/x/net", "Ecosystem: Go\r\nPackage: go", 1)
+	goPR := pullRequest{HeadRefName: branchName("stdlib", "stdlib", mustVersion(t, "1.26.13")), Body: goBody}
 	goPlan := func(target string) bump {
 		return bump{ecosystem: "stdlib", name: "stdlib", target: mustVersion(t, target), directories: all, vulnIDs: []string{"GO-2026-0001"}}
 	}
@@ -168,7 +169,7 @@ func refreshFixture(t *testing.T) ([]pullRequest, []bump) {
 	needed := []bump{{ecosystem: "go", name: "golang.org/x/net", target: mustVersion(t, "0.40.0"), directories: []string{"."}, vulnIDs: []string{"GO-2026-0001"}}}
 	prs := []pullRequest{
 		{Number: 1, HeadRefName: needed[0].branch(), HeadSHA: strings.Repeat("a", 40),
-			Body: "Security-Fix: patch\nAdvisory: GO-2026-0001\nDirectory: .\n"},
+			Body: "Security-Fix: patch\nEcosystem: Go module\nPackage: golang.org/x/net\nAdvisory: GO-2026-0001\nDirectory: .\n"},
 		{Number: 2, HeadRefName: branchName("go", "golang.org/x/text", mustVersion(t, "0.30.0")), HeadSHA: strings.Repeat("b", 40),
 			Body: "Security-Fix: patch\nAdvisory: GO-2026-0002\nImage: hack/tool v1.0.0\n"},
 	}
@@ -223,7 +224,7 @@ func TestRefreshClosesAResolvedFixBeforeMatchingIt(t *testing.T) {
 
 func TestRefreshLeavesReplacedFixesOpenUntilTheReplacementOpens(t *testing.T) {
 	log := fakeCommands(t)
-	body := "Security-Fix: patch\nAdvisory: GO-2026-0001\nDirectory: .\nImage: hack/tool v1.0.0\n"
+	body := "Security-Fix: patch\nEcosystem: Go module\nPackage: golang.org/x/net\nAdvisory: GO-2026-0001\nDirectory: .\nImage: hack/tool v1.0.0\n"
 	needed := []bump{{ecosystem: "go", name: "golang.org/x/net", target: mustVersion(t, "1.0.2"), directories: []string{"."}, vulnIDs: []string{"GO-2026-0001"}, images: []string{"hack/tool"}}}
 	prs := []pullRequest{
 		{Number: 1, HeadRefName: branchName("go", "golang.org/x/net", mustVersion(t, "1.0.0")), Body: body},
@@ -243,7 +244,7 @@ func TestRefreshLeavesReplacedFixesOpenUntilTheReplacementOpens(t *testing.T) {
 
 func TestRefreshClosesAFixAnOpenReplacementCovers(t *testing.T) {
 	fakeCommands(t)
-	old := "Security-Fix: patch\nAdvisory: GO-2026-0001\nDirectory: .\nDirectory: hack/tool\n"
+	old := "Security-Fix: patch\nEcosystem: Go module\nPackage: golang.org/x/net\nAdvisory: GO-2026-0001\nDirectory: .\nDirectory: hack/tool\n"
 	needed := []bump{{ecosystem: "go", name: "golang.org/x/net", target: mustVersion(t, "1.0.1"), directories: []string{".", "hack/tool"}, vulnIDs: []string{"GO-2026-0001"}}}
 	predecessor := pullRequest{Number: 1, HeadRefName: branchName("go", "golang.org/x/net", mustVersion(t, "1.0.0")), Body: old}
 	open := map[string]bool{"GO-2026-0001": true}
@@ -327,7 +328,7 @@ func TestRefreshKeepsTheBranchWhenTheLeaseIsRejected(t *testing.T) {
 	git(root, "checkout", "main")
 
 	needed := []bump{{ecosystem: "stdlib", name: "stdlib", current: mustVersion(t, "1.26.12"), target: mustVersion(t, "1.26.13"), directories: []string{"."}, vulnIDs: []string{"GO-2026-0001"}}}
-	prs := []pullRequest{{Number: 1, HeadRefName: branch, HeadSHA: stale, Body: "Security-Fix: patch\nAdvisory: GO-2026-0001\nDirectory: .\n"}}
+	prs := []pullRequest{{Number: 1, HeadRefName: branch, HeadSHA: stale, Body: "Security-Fix: patch\nEcosystem: Go\nPackage: go\nAdvisory: GO-2026-0001\nDirectory: .\n"}}
 	claimed := 0
 	result := refreshOwn(root, "o/r", commitAuthor{name: "bot", email: "bot@example.com"}, prs, prs, needed, map[string]bool{"GO-2026-0001": true}, true, map[string]version{}, func(bump) { claimed++ })
 	if result.failures != 1 || len(result.closed) != 0 || claimed != 0 {
@@ -342,5 +343,26 @@ func TestRefreshKeepsTheBranchWhenTheLeaseIsRejected(t *testing.T) {
 	}
 	if strings.Contains(string(calls), "gh pr close") || strings.Contains(string(calls), "gh pr edit") {
 		t.Fatalf("the pull request was changed:\n%s", calls)
+	}
+}
+
+func TestPackagesWithTheSameBranchSlug(t *testing.T) {
+	open := map[string]bool{"GHSA-1": true}
+	scoped := bump{ecosystem: "yarn", name: "@babel/core", target: mustVersion(t, "7.0.1"), directories: []string{"."}, vulnIDs: []string{"GHSA-1"}}
+	header := "Security-Fix: patch\nEcosystem: npm\nPackage: babel-core\nAdvisory: GHSA-1\nDirectory: .\n"
+	if branchName("yarn", "babel-core", scoped.target) != scoped.branch() {
+		t.Fatal("the slugs no longer collide; this test is moot")
+	}
+	sameBranch := pullRequest{HeadRefName: scoped.branch(), Body: header}
+	if _, ok := neededFor(sameBranch, []bump{scoped}); ok {
+		t.Fatal("babel-core matches the plan for @babel/core")
+	}
+	older := pullRequest{HeadRefName: branchName("yarn", "babel-core", mustVersion(t, "7.0.0")), Body: header}
+	if _, ok := replacement(older, []bump{scoped}, open); ok {
+		t.Fatal("@babel/core replaces babel-core")
+	}
+	scopedPR := pullRequest{HeadRefName: older.HeadRefName, Body: strings.Replace(header, "Package: babel-core", "Package: @babel/core", 1)}
+	if _, ok := replacement(scopedPR, []bump{scoped}, open); !ok {
+		t.Fatal("a newer @babel/core does not replace @babel/core")
 	}
 }

@@ -64,11 +64,21 @@ func withoutPRs(prs, drop []pullRequest) []pullRequest {
 // pull request whose fix was replaced by a newer target has no match.
 func neededFor(pr pullRequest, needed []bump) (bump, bool) {
 	for _, item := range needed {
-		if item.branch() == pr.HeadRefName {
+		if item.branch() == pr.HeadRefName && samePackage(pr, item) {
 			return item, true
 		}
 	}
 	return bump{}, false
+}
+
+// samePackage checks the Ecosystem and Package lines of the pull request's
+// header against item. Branch names are not enough: @babel/core and
+// babel-core have the same one.
+func samePackage(pr pullRequest, item bump) bool {
+	ecosystems := headerValues(pr.Body, "Ecosystem")
+	packages := headerValues(pr.Body, "Package")
+	return len(ecosystems) == 1 && len(packages) == 1 &&
+		ecosystems[0] == item.ecosystemLabel() && packages[0] == item.packageLabel()
 }
 
 // needsRebuild is true for GitHub's mergeable_state values of a pull request
@@ -124,7 +134,7 @@ func replacement(pr pullRequest, needed []bump, openAlerts map[string]bool) (bum
 			continue
 		}
 		target, isVersion := parseVersion(rest)
-		if !isVersion || !target.less(item.target) {
+		if !isVersion || !target.less(item.target) || !samePackage(pr, item) {
 			continue
 		}
 		// updateGoImages only moves a Dockerfile on the release line of the
