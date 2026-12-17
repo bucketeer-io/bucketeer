@@ -133,8 +133,8 @@ func main() {
 			os.Exit(1)
 		}
 	}
-	// Planned after the cleanup, so a fix that replaces a closed one opens in
-	// this run.
+	// Planned after the cleanup, so the pull requests closed above no longer
+	// count as open fixes.
 	prs = withoutPRs(prs, closed)
 	bumps, skipped := groupBumps(planned, prs)
 	bumps, waiting := releaseImageTags(root, bumps, prs)

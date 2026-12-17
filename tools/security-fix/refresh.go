@@ -78,19 +78,11 @@ func needsRebuild(state string) bool {
 	return state == "dirty" || state == "behind"
 }
 
-// obsolete tells whether a fix the plan no longer has can be closed: a fix to
-// a newer version of the same package replaces it, or none of its advisories
-// is still an open alert. A fix the planner could not evaluate, for example
-// on a pseudo-version, has neither and stays open.
-func obsolete(pr pullRequest, needed []bump, openAlerts map[string]bool) bool {
-	for _, item := range needed {
-		prefix := strings.TrimSuffix(item.branch(), item.target.String())
-		if rest, ok := strings.CutPrefix(pr.HeadRefName, prefix); ok {
-			if target, isVersion := parseVersion(rest); isVersion && target.less(item.target) {
-				return true
-			}
-		}
-	}
+// obsolete tells whether a fix the plan no longer has can be closed: none of
+// its advisories is still an open alert. A fix the planner could not
+// evaluate, for example on a pseudo-version, still has an open alert and
+// stays open. So does a fix a newer target replaces, until that one merges.
+func obsolete(pr pullRequest, openAlerts map[string]bool) bool {
 	ids := headerAdvisories(pr.Body)
 	if len(ids) == 0 {
 		return false
@@ -137,7 +129,7 @@ func refreshOwn(root, repo string, author commitAuthor, prs, own []pullRequest, 
 			keep = append(keep, kept{pr, item})
 			continue
 		}
-		if !obsolete(pr, needed, openAlerts) {
+		if !obsolete(pr, openAlerts) {
 			fmt.Printf("keep #%d: cannot tell whether %s still needs it\n", pr.Number, baseBranch)
 			continue
 		}
@@ -274,11 +266,11 @@ func republish(root, repo string, author commitAuthor, pr pullRequest, item *bum
 	return true, nil
 }
 
-// closeFix closes a fix the base branch no longer needs: it already has the
-// fixed version, or a newer fix replaces this one. The notify action does not
-// post when the bot itself closes the pull request.
+// closeFix closes a fix the base branch no longer needs because it already
+// has the fixed version. The notify action does not post when the bot itself
+// closes the pull request.
 func closeFix(repo string, pr pullRequest) error {
-	comment := fmt.Sprintf("Closing: `%s` no longer needs this fix. It already has the fixed version, or a newer fix replaces this one.", baseBranch)
+	comment := fmt.Sprintf("Closing: `%s` no longer needs this fix. It already has the fixed version: the advisories are no longer open alerts, or rebuilding the fix changes nothing.", baseBranch)
 	if err := run("", nil, "gh", "pr", "close", strconv.Itoa(pr.Number), "--repo", repo, "--delete-branch", "--comment", comment); err != nil {
 		return err
 	}
