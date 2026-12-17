@@ -2,12 +2,31 @@ name: security-fix
 description: >-
   Turns the open Trivy and govulncheck alerts of the repository into pull
   requests, one per dependency, opened by a GitHub App so they start CI.
-  Supports Go modules, the Go version, and yarn 1 lockfiles; other findings
-  are skipped with a note.
+  Supports Go modules, the Go version, and yarn 1 lockfiles. Posts to Slack
+  only when a person is needed, plus a weekly summary.
 
 # The job needs `security-events: read` for the built-in token, which reads
 # the alerts. The pull requests are opened with the app token, so the built-in
 # token needs nothing else.
+#
+# Fixes all change go.mod, go.sum or a lockfile, so merging one leaves the
+# others conflicting or behind. Each run rebuilds the bot's own fixes that
+# are, force-pushing them on the current base branch, and closes the ones the
+# base branch no longer needs. Merging a fix changes a manifest, so the push
+# scan that follows starts this run and the next fix is rebuilt.
+#
+# Slack (see report.sh for the messages):
+#   - after a scheduled scan, a message with @here only when something needs a
+#     person: a new finding the bot cannot fix, or a fix still open after a day;
+#   - on the summary day (Monday by default), the summary of the last week,
+#     when the scan succeeded.
+# Scans started by a push post nothing.
+#
+# Run it in two jobs. The job that opens pull requests sets `report: none`
+# and a concurrency group, so two runs never push at once. A second job,
+# outside that group, sets `dry-run: "true"` and does the Slack posting:
+# GitHub keeps one waiting run per group and cancels it for a newer one,
+# which would otherwise drop that day's messages.
 #
 # A failure is reported by a separate job that runs security-notify with
 # fix-run-failed, so a checkout failure or a timeout is reported too.
@@ -25,6 +44,20 @@ inputs:
   base-branch:
     description: "Branch that is scanned and that the pull requests target"
     default: ${{ github.event.repository.default_branch }}
+  slack-webhook-url:
+    description: "Incoming webhook for the daily problems and the weekly summary"
+    required: true
+  report:
+    description: >-
+      Which Slack messages to send: auto (daily problems after a scheduled
+      scan, plus the summary on the summary day), daily, weekly, both, or none
+    default: "auto"
+  summary-day:
+    description: "Day of the week, in JST, of the summary: 1 (Monday) to 7 (Sunday)"
+    default: "1"
+  scan-run-url:
+    description: "Scan run linked from each pull request"
+    default: ${{ github.event.workflow_run.html_url }}
   dry-run:
     description: "Print the pull requests that would be opened, without opening them"
     default: "false"
@@ -94,9 +127,64 @@ runs:
         GOTOOLCHAIN: auto
         DRY_RUN: ${{ inputs.dry-run }}
         ROOT: ${{ github.workspace }}/${{ inputs.path }}
+        SCAN_RUN_URL: ${{ inputs.scan-run-url }}
       run: |
+        apply=-apply
         if [ "$DRY_RUN" = "true" ]; then
-          go run . -root "$ROOT"
-        else
-          go run . -root "$ROOT" -apply
+          apply=
         fi
+        go run . -root "$ROOT" -report "$RUNNER_TEMP/security-report.json" $apply
+    - name: Build the Slack messages
+      id: report
+      if: ${{ !cancelled() }}
+      shell: bash
+      env:
+        REPORT: ${{ inputs.report }}
+        SUMMARY_DAY: ${{ inputs.summary-day }}
+        EVENT: ${{ github.event_name }}
+        SCAN_EVENT: ${{ github.event.workflow_run.event }}
+        SCAN_CONCLUSION: ${{ github.event.workflow_run.conclusion }}
+        REPORT_FILE: ${{ runner.temp }}/security-report.json
+        OUT_DIR: ${{ runner.temp }}/security-slack
+        REPOSITORY: ${{ github.repository }}
+        BOT_LOGIN: ${{ steps.author.outputs.name }}
+        BASE_BRANCH: ${{ inputs.base-branch }}
+        SERVER_URL: ${{ github.server_url }}
+        GH_TOKEN: ${{ steps.app-token.outputs.token }}
+      run: |
+        # The fixer did not get as far as reading the alerts.
+        if [ ! -f "$REPORT_FILE" ]; then
+          exit 0
+        fi
+        mode="$REPORT"
+        if [ "$mode" = "auto" ]; then
+          mode=none
+          if [ "$EVENT" = "workflow_run" ] && [ "$SCAN_EVENT" = "schedule" ]; then
+            mode=daily
+            # A failed scan already posted its own message, and its findings
+            # may be incomplete, so it gets no "no vulnerabilities" summary.
+            if [ "$SCAN_CONCLUSION" = "success" ] && [ "$(TZ=Asia/Tokyo date +%u)" = "$SUMMARY_DAY" ]; then
+              mode=both
+            fi
+          fi
+        fi
+        case "$mode" in
+          none) exit 0 ;;
+          daily|weekly|both) ;;
+          *) echo "::error::unknown report mode: $mode"; exit 1 ;;
+        esac
+        MODE="$mode" "$GITHUB_ACTION_PATH/report.sh"
+    - name: Slack message for problems
+      if: ${{ !cancelled() && steps.report.outputs.daily == 'true' }}
+      uses: slackapi/slack-github-action@91efab103c0de0a537f72a35f6b8cda0ee76bf0a # v2.1.1
+      with:
+        webhook: ${{ inputs.slack-webhook-url }}
+        webhook-type: incoming-webhook
+        payload-file-path: ${{ runner.temp }}/security-slack/daily.json
+    - name: Slack weekly summary
+      if: ${{ !cancelled() && steps.report.outputs.weekly == 'true' }}
+      uses: slackapi/slack-github-action@91efab103c0de0a537f72a35f6b8cda0ee76bf0a # v2.1.1
+      with:
+        webhook: ${{ inputs.slack-webhook-url }}
+        webhook-type: incoming-webhook
+        payload-file-path: ${{ runner.temp }}/security-slack/weekly.json

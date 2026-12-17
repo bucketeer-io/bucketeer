@@ -107,8 +107,7 @@ func releaseImageTags(root string, bumps []bump, prs []pullRequest) ([]bump, []s
 	held, _ := imagesHeld(prs)
 	var ready []bump
 	var notes []string
-	for _, item := range bumps {
-		item.images = taggedImages(root, item)
+	for _, item := range withImages(root, bumps) {
 		if conflict := imageConflict(item, held); conflict != "" {
 			notes = append(notes, fmt.Sprintf("skip %s %s: the %s image tag already has an open bump", item.name, item.target, conflict))
 			continue
@@ -116,6 +115,26 @@ func releaseImageTags(root string, bumps []bump, prs []pullRequest) ([]bump, []s
 		ready = append(ready, item)
 	}
 	return ready, notes
+}
+
+// withImages fills in the helper images each bump retags.
+func withImages(root string, bumps []bump) []bump {
+	for i := range bumps {
+		bumps[i].images = taggedImages(root, bumps[i])
+	}
+	return bumps
+}
+
+// reservedConflict returns an image of item that reservedFor keeps for
+// another fix, by its key: the image tags of fixes that stay open until
+// their replacement opens.
+func reservedConflict(item bump, reservedFor map[string]string) string {
+	for _, image := range item.images {
+		if key, ok := reservedFor[image]; ok && key != item.key() {
+			return image
+		}
+	}
+	return ""
 }
 
 func imageConflict(item bump, claimed map[string]bool) string {
@@ -136,7 +155,8 @@ func claimImages(claimed map[string]bool, images []string) {
 // takeImagePlan is the dry-run view: it assumes every bump opens, so only the
 // first bump for an image is shown. The apply loop claims a tag only after
 // the pull request exists and then tries the bump that was waiting.
-func takeImagePlan(bumps []bump, max int) ([]bump, []string) {
+// reservedFor is passed to reservedConflict.
+func takeImagePlan(bumps []bump, max int, reservedFor map[string]string) ([]bump, []string) {
 	claimed := map[string]bool{}
 	var ready []bump
 	var notes []string
@@ -145,7 +165,11 @@ func takeImagePlan(bumps []bump, max int) ([]bump, []string) {
 			notes = append(notes, fmt.Sprintf("skip %s %s: the run limit is %d", item.name, item.target, max))
 			continue
 		}
-		if conflict := imageConflict(item, claimed); conflict != "" {
+		conflict := imageConflict(item, claimed)
+		if conflict == "" {
+			conflict = reservedConflict(item, reservedFor)
+		}
+		if conflict != "" {
 			notes = append(notes, fmt.Sprintf("skip %s %s: the %s image tag already has an open bump", item.name, item.target, conflict))
 			continue
 		}
@@ -360,11 +384,11 @@ func rawsFromTrivy(message, path, vulnID string, versions map[string]map[string]
 	}
 	pkg, installedText, fixedText, ok := parseTrivy(message)
 	if !ok {
-		return nil, "skip " + vulnID + ": the alert has no package or fixed version"
+		return nil, attentionPrefix + vulnID + ": the alert has no package or fixed version"
 	}
 	fixes := parseFixedList(fixedText)
 	if len(fixes) == 0 {
-		return nil, "skip " + vulnID + ": fixed version " + fixedText + " is not a release"
+		return nil, attentionPrefix + vulnID + ": fixed version " + fixedText + " is not a release"
 	}
 	if strings.HasSuffix(path, "go.mod") {
 		name := pkg
@@ -375,31 +399,38 @@ func rawsFromTrivy(message, path, vulnID string, versions map[string]map[string]
 			return nil, "skip " + name + ": held until HashiCorp signing credentials are rotated"
 		}
 		if name != "stdlib" && !modulePath.MatchString(name) {
-			return nil, "skip " + vulnID + ": unexpected module path " + name
+			return nil, attentionPrefix + vulnID + ": unexpected module path " + name
 		}
+		ecosystem, installed, toolchain := "go", inDirectory(versions[name], alertDirectory(path)), false
 		if name == "stdlib" {
 			// One Go version is shared by every module and Dockerfile.
-			return candidates("stdlib", name, versions[name], fixes, vulnID, true), ""
+			ecosystem, installed, toolchain = "stdlib", versions[name], true
 		}
-		return candidates("go", name, inDirectory(versions[name], alertDirectory(path)), fixes, vulnID, false), ""
+		// Trivy found the package in this go.mod, so a missing version is one
+		// readGoMods could not parse, such as a pseudo-version or "go 1.26".
+		if _, ok := versions[name][alertDirectory(path)]; !ok {
+			return nil, attentionPrefix + name + " " + installedText + ": " + reasonNoRelease
+		}
+		found := candidates(ecosystem, name, installed, fixes, vulnID, toolchain)
+		return found, policyNote(name, installedText, installed, fixes, toolchain, len(found) > 0)
 	}
 	if strings.HasSuffix(path, "yarn.lock") {
 		if !npmName.MatchString(pkg) {
-			return nil, "skip " + vulnID + ": unexpected npm package " + pkg
+			return nil, attentionPrefix + vulnID + ": unexpected npm package " + pkg
 		}
 		directory := filepath.ToSlash(filepath.Dir(path))
 		manifestPath := filepath.Join(root, filepath.FromSlash(directory), "package.json")
 		data, err := os.ReadFile(manifestPath)
 		if err != nil {
-			return nil, "skip " + vulnID + ": " + directory + " has no package.json"
+			return nil, attentionPrefix + vulnID + ": " + directory + " has no package.json"
 		}
 		var manifest map[string]any
 		if err := json.Unmarshal(data, &manifest); err != nil {
-			return nil, "skip " + vulnID + ": " + directory + " has no package.json"
+			return nil, attentionPrefix + vulnID + ": " + directory + "/package.json cannot be read"
 		}
 		installed, ok := parseVersion(installedText)
 		if !ok {
-			return nil, "skip " + vulnID + ": installed version " + installedText + " is not a release"
+			return nil, attentionPrefix + vulnID + ": installed version " + installedText + " is not a release"
 		}
 		lock, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(path)))
 		if err != nil {
@@ -408,7 +439,7 @@ func rawsFromTrivy(message, path, vulnID string, versions map[string]map[string]
 		// The fix is applied with yarn 1 commands, which would rewrite a
 		// lockfile from yarn 2 or later in the old format.
 		if berryLock(string(lock)) {
-			return nil, "skip " + vulnID + ": " + path + " is from yarn 2 or later, which is not supported"
+			return nil, attentionPrefix + vulnID + ": " + path + " is from yarn 2 or later, which the bot does not update"
 		}
 		if !lockHasVersion(string(lock), pkg, installed) {
 			return nil, "skip " + vulnID + ": installed version " + installed.String() + " is not in " + path
@@ -420,12 +451,9 @@ func rawsFromTrivy(message, path, vulnID string, versions map[string]map[string]
 			return nil, "skip " + vulnID + ": " + pkg + " is a dev dependency"
 		}
 		found := candidates("yarn", pkg, map[string]version{directory: installed}, fixes, vulnID, false)
-		if len(found) == 0 {
-			return nil, "skip " + pkg + " " + installed.String() + ": already at the fixed version, or the bump is out of policy"
-		}
-		return found, ""
+		return found, policyNote(pkg, installedText, map[string]version{directory: installed}, fixes, false, len(found) > 0)
 	}
-	return nil, "skip " + vulnID + ": " + path + " is not a go.mod or a yarn.lock"
+	return nil, attentionPrefix + vulnID + ": the bot only updates go.mod and yarn 1 lockfiles, not " + path
 }
 
 type osvAdvisory struct {
@@ -473,7 +501,7 @@ func rawsFromGovulncheck(message, path, vulnID string, advisory osvAdvisory, ver
 		return nil, "skip " + vulnID + ": the vulnerable function is not called"
 	}
 	if !strings.HasSuffix(path, "go.mod") {
-		return nil, "skip " + vulnID + ": the alert is not on a go.mod"
+		return nil, attentionPrefix + vulnID + ": the alert is not on a go.mod"
 	}
 	if ignored[vulnID] {
 		return nil, "skip " + vulnID + ": accepted exception"
@@ -491,7 +519,7 @@ func rawsFromGovulncheck(message, path, vulnID string, advisory osvAdvisory, ver
 	}
 	imports := calledPackages(message)
 	if len(imports) == 0 {
-		return nil, "skip " + vulnID + ": the alert does not name the vulnerable package"
+		return nil, attentionPrefix + vulnID + ": the alert does not name the vulnerable package"
 	}
 	chosen := map[string]bool{}
 	for _, pkg := range imports {
@@ -500,10 +528,10 @@ func rawsFromGovulncheck(message, path, vulnID string, advisory osvAdvisory, ver
 		}
 	}
 	if len(chosen) == 0 {
-		return nil, "skip " + vulnID + ": no affected module matches the called package"
+		return nil, attentionPrefix + vulnID + ": no affected module matches the called package"
 	}
 	var raws []raw
-	var notes []string
+	var notes, reasons []string
 	for _, module := range sortedKeys(chosen) {
 		if heldModule(module) {
 			notes = append(notes, "skip "+module+": held until HashiCorp signing credentials are rotated")
@@ -515,13 +543,46 @@ func rawsFromGovulncheck(message, path, vulnID string, advisory osvAdvisory, ver
 			ecosystem = "stdlib"
 			installed = versions[module]
 		}
-		found := candidates(ecosystem, module, installed, fixedVersions(advisory, module), vulnID, module == "stdlib")
-		if len(found) == 0 {
-			notes = append(notes, "skip "+module+" for "+vulnID+": already fixed, or the bump is out of policy")
+		fixes := fixedVersions(advisory, module)
+		// govulncheck saw the module called from this go.mod, so a missing
+		// version is one readGoMods could not parse, such as a pseudo-version.
+		if _, ok := versions[module][alertDirectory(path)]; !ok {
+			reasons = append(reasons, module+": "+reasonNoRelease)
+			continue
+		}
+		found := candidates(ecosystem, module, installed, fixes, vulnID, module == "stdlib")
+		if reason, directories := blockedDirectories(installed, fixes, module == "stdlib"); reason != "" {
+			if len(found) > 0 {
+				reason = inDirectories(reason, directories)
+			}
+			reasons = append(reasons, module+": "+reason)
+		} else if len(found) == 0 {
+			notes = append(notes, "skip "+module+" for "+vulnID+": already fixed")
 		}
 		raws = append(raws, found...)
 	}
-	return raws, strings.Join(notes, "; ")
+	// A module that needs a person is reported even when another module of
+	// the same advisory gets a fix.
+	if len(reasons) > 0 {
+		return raws, attentionPrefix + vulnID + ": " + strings.Join(reasons, "; ")
+	}
+	return raws, strings.Join(append(notes, reasons...), "; ")
+}
+
+// policyNote reports an installed version a person has to bump, even next to
+// fixes the bot opens. Without one, it explains a finding with no fix: the
+// installed version is already fixed.
+func policyNote(name, installedText string, installed map[string]version, fixes []version, toolchain, opened bool) string {
+	if reason, directories := blockedDirectories(installed, fixes, toolchain); reason != "" {
+		if opened {
+			reason = inDirectories(reason, directories)
+		}
+		return attentionPrefix + name + " " + installedText + ": " + reason
+	}
+	if opened {
+		return ""
+	}
+	return "skip " + name + " " + installedText + ": already at the fixed version"
 }
 
 func berryLock(lock string) bool {

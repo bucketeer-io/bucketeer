@@ -843,6 +843,7 @@ func TestUpdateExperimentScheduleCheck(t *testing.T) {
 	// expectWrite expects the experiment to be written, after the calls, and
 	// its event published.
 	expectWrite := func(s *experimentService, after ...*gomock.Call) {
+		s.experimentStorage.(*storagemock.MockExperimentStorage).EXPECT().ListExperimentIterations(gomock.Any(), gomock.Any(), gomock.Any()).Return(nil, nil)
 		write := s.experimentStorage.(*storagemock.MockExperimentStorage).EXPECT().UpdateExperiment(
 			gomock.Any(), gomock.Any(), gomock.Any(),
 		).Return(nil)
@@ -1177,6 +1178,7 @@ func TestUpdateExperimentRecordsComment(t *testing.T) {
 				Status:    experimentproto.Experiment_RUNNING,
 			}}, nil)
 			var stored *domain.Experiment
+			s.experimentStorage.(*storagemock.MockExperimentStorage).EXPECT().ListExperimentIterations(gomock.Any(), gomock.Any(), gomock.Any()).Return(nil, nil)
 			s.experimentStorage.(*storagemock.MockExperimentStorage).EXPECT().UpdateExperiment(
 				gomock.Any(), gomock.Any(), gomock.Any(),
 			).DoAndReturn(func(_ context.Context, e *domain.Experiment, _ string) error {

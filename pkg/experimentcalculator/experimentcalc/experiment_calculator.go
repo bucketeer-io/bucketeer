@@ -26,6 +26,7 @@ import (
 	"github.com/go-gota/gota/dataframe"
 	"go.uber.org/zap"
 
+	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/wrapperspb"
 
 	envclient "github.com/bucketeer-io/bucketeer/v2/pkg/environment/client"
@@ -97,6 +98,79 @@ func NewExperimentCalculator(
 }
 
 func (e ExperimentCalculator) Run(ctx context.Context, request *domain.ExperimentCalculatorReq) error {
+	// Each run is independent, so a failed one does not stop the others.
+	var firstErr error
+	for _, run := range iterationRuns(request.Experiment, time.Now().In(e.location).Unix()) {
+		if err := e.runOne(ctx, request.EnvironmentId, run); err != nil && firstErr == nil {
+			firstErr = err
+		}
+	}
+	return firstErr
+}
+
+// iterationLateEventWindow is how long a stopped iteration is still calculated,
+// so late events are counted.
+const iterationLateEventWindow = 2 * day
+
+type iterationRun struct {
+	experiment *experiment.Experiment
+	resultID   string
+}
+
+// iterationRuns returns the experiment itself, then one run per later
+// iteration with its period and flag version. Iteration 1 shares the
+// experiment ID, so its result is the experiment's.
+// The experiment run is temporary, until the dashboard reads iteration results.
+func iterationRuns(exp *experiment.Experiment, now int64) []iterationRun {
+	runs := []iterationRun{{experiment: exp, resultID: exp.Id}}
+	for _, it := range exp.Iterations {
+		if it.Id == exp.Id {
+			continue
+		}
+		stopAt := it.StopAt
+		if it.StoppedAt > 0 {
+			if it.StoppedAt < now-iterationLateEventWindow {
+				continue
+			}
+			stopAt = it.StoppedAt
+		}
+		c := proto.Clone(exp).(*experiment.Experiment)
+		c.StartAt = it.StartAt
+		c.StopAt = stopAt
+		c.FeatureVersion = it.FeatureVersion
+		c.Enrollment = it.Enrollment
+		if it.FeatureSnapshot != nil {
+			c.Variations = iterationArms(it)
+		}
+		runs = append(runs, iterationRun{experiment: c, resultID: it.Id})
+	}
+	return runs
+}
+
+// iterationArms returns the variations of the iteration's flag snapshot,
+// only those its enrollment rollout serves when it has one.
+func iterationArms(it *experiment.ExperimentIteration) []*featureproto.Variation {
+	rollout := it.GetEnrollment().GetRolloutStrategy()
+	if rollout == nil {
+		return it.FeatureSnapshot.Variations
+	}
+	served := make(map[string]bool)
+	for _, v := range rollout.Variations {
+		if v.Weight > 0 {
+			served[v.Variation] = true
+		}
+	}
+	var arms []*featureproto.Variation
+	for _, v := range it.FeatureSnapshot.Variations {
+		if served[v.Id] {
+			arms = append(arms, v)
+		}
+	}
+	return arms
+}
+
+func (e ExperimentCalculator) runOne(ctx context.Context, environmentID string, run iterationRun) error {
+	request := &domain.ExperimentCalculatorReq{EnvironmentId: environmentID, Experiment: run.experiment}
 	startTime := time.Now()
 	experimentResult, calculationErr := e.createExperimentResult(ctx, request.EnvironmentId, request.Experiment)
 	if calculationErr != nil {
@@ -109,6 +183,7 @@ func (e ExperimentCalculator) Run(ctx context.Context, request *domain.Experimen
 		)
 		return calculationErr
 	}
+	experimentResult.Id = run.resultID
 	if err := e.experimentResultStorage.
 		UpdateExperimentResult(ctx, request.EnvironmentId, &domain.ExperimentResult{
 			ExperimentResult: experimentResult,

@@ -1,18 +1,12 @@
 name: security-notify
 description: >-
-  Posts to Slack when a pull request from the security-fix action needs
-  review, is merged, or is closed without merging, and when a security-fix
-  run fails.
+  Posts to Slack, with @here, when a pull request from the security-fix
+  action is closed without merging, and when a security-fix run fails.
 
-# Runs on `pull_request` with types [opened, closed]. The job needs no
-# permissions.
-#
-#   - opened, and the fix needs a minor release: a person has to merge it,
-#     so the message mentions @here;
-#   - merged: what changed and who merged it, without a mention;
-#   - closed without merging: the vulnerability is still open, so the
-#     message mentions @here.
-# A patch fix that opens is not announced, because it merges on its own.
+# Runs on `pull_request` with types [closed]. The job needs no permissions.
+# Opened and merged fixes are not announced: they merge on their own, and the
+# weekly summary of the security-fix action lists them. Neither are fixes the
+# bot closes itself because the base branch no longer needs them.
 #
 # The message is built from the header lines the bot writes at the top of the
 # pull request body. They are only read on the bot's own pull requests.
@@ -40,7 +34,7 @@ runs:
         webhook: ${{ inputs.slack-webhook-url }}
         webhook-type: incoming-webhook
         payload: |
-          text: ""
+          text: "<!here>"
           attachments:
             - title: "${{ github.repository }}: security fix bot could not complete"
               title_link: "${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
@@ -52,17 +46,14 @@ runs:
             github.event.pull_request.user.login == inputs.bot-login &&
             github.event.pull_request.head.repo.full_name == github.repository &&
             startsWith(github.event.pull_request.body, 'Security-Fix:') &&
-            (github.event.action == 'closed' ||
-             (github.event.action == 'opened' && startsWith(github.event.pull_request.body, 'Security-Fix: minor'))) }}
+            github.event.action == 'closed' &&
+            !github.event.pull_request.merged &&
+            github.event.sender.login != inputs.bot-login }}
       shell: bash
       env:
-        ACTION: ${{ github.event.action }}
-        MERGED: ${{ github.event.pull_request.merged }}
         BODY: ${{ github.event.pull_request.body }}
         TITLE: ${{ github.event.pull_request.title }}
         URL: ${{ github.event.pull_request.html_url }}
-        AUTHOR: ${{ github.event.pull_request.user.login }}
-        MERGED_BY: ${{ github.event.pull_request.merged_by.login }}
         SENDER: ${{ github.event.sender.login }}
         REPOSITORY: ${{ github.repository }}
         SECURITY_TAB: ${{ github.server_url }}/${{ github.repository }}/security/code-scanning
@@ -71,7 +62,6 @@ runs:
         # Only the header, up to the first blank line, is read.
         header=$(printf '%s\n' "$BODY" | tr -d '\r' | sed '/^$/q')
         field() { printf '%s\n' "$header" | sed -n "s/^$1: //p"; }
-        kind=$(printf '%s\n' "$header" | sed -n '1s/^Security-Fix: //p')
         ecosystem=$(field Ecosystem | head -n 1)
         package=$(field Package | head -n 1)
         from=$(field From | head -n 1)
@@ -89,39 +79,13 @@ runs:
           change="$TITLE"
         fi
 
-        if [ "$kind" = "patch" ]; then
-          reason="the fix is a patch release"
-        else
-          reason="the fix needs a minor release"
-        fi
-
-        mention=""
-        if [ "$ACTION" = "opened" ]; then
-          title="${REPOSITORY}: security fix needs review"
-          color="warning"
-          mention="<!here>"
-          outcome="*Needs review:* ${reason}, so a person has to merge it"
-        elif [ "$MERGED" = "true" ]; then
-          title="${REPOSITORY}: security fix merged"
-          color="good"
-          if [ "$MERGED_BY" = "$AUTHOR" ]; then
-            outcome="*Merged:* automatically, because ${reason}"
-          elif [ "$kind" = "minor" ]; then
-            outcome="*Merged:* by @${MERGED_BY}, because the fix needed a minor release"
-          else
-            outcome="*Merged:* by @${MERGED_BY}"
-          fi
-        else
-          title="${REPOSITORY}: security fix closed without merging"
-          color="danger"
-          mention="<!here>"
-          outcome="*Closed by:* @${SENDER}. The vulnerability is still open: ${SECURITY_TAB}"
-        fi
+        title="${REPOSITORY}: security fix closed without merging"
+        color="danger"
+        mention="<!here>"
+        outcome="*Closed by:* @${SENDER}. The vulnerability is still open: ${SECURITY_TAB}"
 
         lines=("$change")
-        advisories_label="Advisories"
-        [ "$MERGED" = "true" ] && advisories_label="Fixed"
-        [ -n "$advisories" ] && lines+=("*${advisories_label}:* ${advisories}")
+        [ -n "$advisories" ] && lines+=("*Advisories:* ${advisories}")
         [ -n "$directories" ] && lines+=("*Directories:* ${directories}")
         [ -n "$images" ] && lines+=("*Images:* ${images}")
         lines+=("$outcome" "*Pull request:* ${URL}")

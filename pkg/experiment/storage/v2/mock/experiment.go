@@ -161,3 +161,17 @@ func (mr *MockExperimentStorageMockRecorder) UpdateExperiment(ctx, e, environmen
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "UpdateExperiment", reflect.TypeOf((*MockExperimentStorage)(nil).UpdateExperiment), ctx, e, environmentId)
 }
+
+// UpdateExperimentIteration mocks base method.
+func (m *MockExperimentStorage) UpdateExperimentIteration(ctx context.Context, it *experiment.ExperimentIteration, environmentID string) error {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "UpdateExperimentIteration", ctx, it, environmentID)
+	ret0, _ := ret[0].(error)
+	return ret0
+}
+
+// UpdateExperimentIteration indicates an expected call of UpdateExperimentIteration.
+func (mr *MockExperimentStorageMockRecorder) UpdateExperimentIteration(ctx, it, environmentID any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "UpdateExperimentIteration", reflect.TypeOf((*MockExperimentStorage)(nil).UpdateExperimentIteration), ctx, it, environmentID)
+}

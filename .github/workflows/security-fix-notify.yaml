@@ -1,10 +1,10 @@
 name: security-fix notify
 
-# Slack messages for the pull requests the security-fix workflow opens. See
-# .github/actions/security-notify for when it posts and what it says.
+# Slack message, with @here, when a pull request the security-fix workflow
+# opened is closed without merging. See .github/actions/security-notify.
 on:
   pull_request:
-    types: [opened, closed]
+    types: [closed]
 
 permissions: {}
 

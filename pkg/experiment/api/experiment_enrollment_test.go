@@ -822,6 +822,7 @@ func TestUpdateExperimentPeriodOverlap(t *testing.T) {
 		expectFlagLock(s, "fid", "ns0")
 	}
 	expectUpdated := func(s *experimentService, stored **domain.Experiment) {
+		s.experimentStorage.(*storagemock.MockExperimentStorage).EXPECT().ListExperimentIterations(gomock.Any(), gomock.Any(), gomock.Any()).Return(nil, nil)
 		s.experimentStorage.(*storagemock.MockExperimentStorage).EXPECT().UpdateExperiment(
 			gomock.Any(), gomock.Any(), "ns0",
 		).DoAndReturn(func(_ context.Context, e *domain.Experiment, _ string) error {

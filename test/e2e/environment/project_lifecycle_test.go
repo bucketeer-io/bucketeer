@@ -77,8 +77,6 @@ func TestConvertTrialProject(t *testing.T) {
 	c := newEnvironmentClient(t, *orgOwnerDefaultAccessTokenPath)
 	defer c.Close()
 	id := lifecycleProjectID(t)
-	waitForNextSecond(getProject(ctx, t, c, id).UpdatedAt)
-
 	if _, err := c.ConvertTrialProject(ctx, &environmentproto.ConvertTrialProjectRequest{Id: id}); err != nil {
 		t.Fatal(err)
 	}
@@ -93,12 +91,6 @@ func TestConvertTrialOrganization(t *testing.T) {
 	c := newEnvironmentClient(t, *sysAdminAccessTokenPath)
 	defer c.Close()
 	id := defaultOrganizationID
-	before, err := c.GetOrganization(ctx, &environmentproto.GetOrganizationRequest{Id: id})
-	if err != nil {
-		t.Fatal(err)
-	}
-	waitForNextSecond(before.Organization.UpdatedAt)
-
 	if _, err := c.ConvertTrialOrganization(ctx, &environmentproto.ConvertTrialOrganizationRequest{Id: id}); err != nil {
 		t.Fatal(err)
 	}
@@ -262,16 +254,6 @@ func findProjectID(ctx context.Context, c environmentclient.Client) (string, err
 		}
 	}
 	return "", nil
-}
-
-// waitForNextSecond returns once the clock has passed the given update time.
-// Converting a trial that is already converted changes nothing but updated_at,
-// and an update within the same second changes no row, which the API reports
-// as not found (#3159).
-func waitForNextSecond(updatedAt int64) {
-	if wait := time.Until(time.Unix(updatedAt+1, 0)); wait > 0 {
-		time.Sleep(wait)
-	}
 }
 
 func getProject(
