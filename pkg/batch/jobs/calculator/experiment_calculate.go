@@ -30,6 +30,7 @@ import (
 	environmentclient "github.com/bucketeer-io/bucketeer/v2/pkg/environment/client"
 	ecclient "github.com/bucketeer-io/bucketeer/v2/pkg/eventcounter/client"
 	experimentclient "github.com/bucketeer-io/bucketeer/v2/pkg/experiment/client"
+	v2es "github.com/bucketeer-io/bucketeer/v2/pkg/experiment/storage/v2"
 	"github.com/bucketeer-io/bucketeer/v2/pkg/experimentcalculator/domain"
 	"github.com/bucketeer-io/bucketeer/v2/pkg/experimentcalculator/experimentcalc"
 	"github.com/bucketeer-io/bucketeer/v2/pkg/experimentcalculator/stan"
@@ -47,6 +48,7 @@ const (
 type experimentCalculate struct {
 	environmentClient environmentclient.Client
 	experimentClient  experimentclient.Client
+	experimentStorage v2es.ExperimentStorage
 	calculator        *experimentcalc.ExperimentCalculator
 	experimentLock    *ExperimentLock
 	location          *time.Location
@@ -63,6 +65,7 @@ func NewExperimentCalculate(
 	ecClient ecclient.Client,
 	featureClient featureclient.Client,
 	experimentResultStorage v2ecs.ExperimentResultStorage,
+	experimentStorage v2es.ExperimentStorage,
 	experimentLock *ExperimentLock,
 	location *time.Location,
 	opts ...jobs.Option,
@@ -89,6 +92,7 @@ func NewExperimentCalculate(
 	return &experimentCalculate{
 		environmentClient: environmentClient,
 		experimentClient:  experimentClient,
+		experimentStorage: experimentStorage,
 		calculator:        calculator,
 		experimentLock:    experimentLock,
 		location:          location,
@@ -300,12 +304,5 @@ func (e *experimentCalculate) listIterations(
 	ctx context.Context,
 	environmentID, experimentID string,
 ) ([]*experiment.ExperimentIteration, error) {
-	resp, err := e.experimentClient.ListExperimentIterations(ctx, &experiment.ListExperimentIterationsRequest{
-		Id:            experimentID,
-		EnvironmentId: environmentID,
-	})
-	if err != nil {
-		return nil, err
-	}
-	return resp.Iterations, nil
+	return e.experimentStorage.ListExperimentIterations(ctx, experimentID, environmentID)
 }
