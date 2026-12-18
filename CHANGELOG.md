@@ -1,5 +1,46 @@
 # Changelog
 
+## [2.6.0](https://github.com/bucketeer-io/bucketeer/compare/v2.5.0...v2.6.0) (2026-12-18)
+
+
+### Features
+
+* allow flag updates between experiment iterations ([#3174](https://github.com/bucketeer-io/bucketeer/issues/3174)) ([2a95ffe](https://github.com/bucketeer-io/bucketeer/commit/2a95ffe35e4911cc0b324267ef4919288f9cf199))
+* **api:** report the public API reads that would be denied as the maintainer ([#3031](https://github.com/bucketeer-io/bucketeer/issues/3031)) ([ca807bd](https://github.com/bucketeer-io/bucketeer/commit/ca807bd88ddb82a222af1ee7bafe42f17a47aafa))
+* **experiment:** add experiment_iteration table and backfill existing experiments ([#3139](https://github.com/bucketeer-io/bucketeer/issues/3139)) ([c3a46aa](https://github.com/bucketeer-io/bucketeer/commit/c3a46aafec9a9fdd84c84e27f339bd481bc1648e))
+* **experiment:** add list experiment iterations API ([#3149](https://github.com/bucketeer-io/bucketeer/issues/3149)) ([503b720](https://github.com/bucketeer-io/bucketeer/commit/503b720681c5999489673606ddf5d10fb388fc98))
+* **experiment:** add proto definitions for experiment iterations ([#3138](https://github.com/bucketeer-io/bucketeer/issues/3138)) ([30a700e](https://github.com/bucketeer-io/bucketeer/commit/30a700e6db0df924bacc2c3d01552ff1d3316839))
+* **experiment:** add start experiment iteration API ([#3167](https://github.com/bucketeer-io/bucketeer/issues/3167)) ([1895d6d](https://github.com/bucketeer-io/bucketeer/commit/1895d6d0821513f5cc5e2502b21a13fc1375b84c))
+* **experiment:** add stop experiment iteration API ([#3168](https://github.com/bucketeer-io/bucketeer/issues/3168)) ([d81fe9c](https://github.com/bucketeer-io/bucketeer/commit/d81fe9c320df7d3450f69e6f5b5de9eaa66c6191))
+* **experiment:** calculate and read results per iteration ([#3170](https://github.com/bucketeer-io/bucketeer/issues/3170)) ([e362c18](https://github.com/bucketeer-io/bucketeer/commit/e362c18763c603ff0106225b6a0918a0a018958b))
+* **migration:** add environment_id indexes to the environment-scoped tables ([#3172](https://github.com/bucketeer-io/bucketeer/issues/3172)) ([cf64110](https://github.com/bucketeer-io/bucketeer/commit/cf64110a2182d82193afcd77e1637350e5675dad))
+
+
+### Bug Fixes
+
+* **account:** downscale uploaded avatars, cap their size, and keep them out of audit logs ([#3146](https://github.com/bucketeer-io/bucketeer/issues/3146)) ([1d276e7](https://github.com/bucketeer-io/bucketeer/commit/1d276e775a754871d47658e6e0820a6ce2872b14))
+* **api:** do not cancel metrics event publish on client disconnect ([#3147](https://github.com/bucketeer-io/bucketeer/issues/3147)) ([5915c2c](https://github.com/bucketeer-io/bucketeer/commit/5915c2c645a2c71828b5e1919c4daeb4af308af8))
+* **auditlog:** send each editor's avatar once per audit log list page ([#3134](https://github.com/bucketeer-io/bucketeer/issues/3134)) ([821fc95](https://github.com/bucketeer-io/bucketeer/commit/821fc95084a01ec79d787c9efe427a1d6390c66b))
+* show a clear message when experiment periods overlap ([#3143](https://github.com/bucketeer-io/bucketeer/issues/3143)) ([25850f5](https://github.com/bucketeer-io/bucketeer/commit/25850f5bb42235e908ece949d9312dda1ed4b59c))
+* **storage:** count matched rows as affected rows on MySQL ([#3160](https://github.com/bucketeer-io/bucketeer/issues/3160)) ([77da61b](https://github.com/bucketeer-io/bucketeer/commit/77da61b440f791d222a6bcf17dd08af86980d27d))
+* **subscription:** skip invalid slack webhook recipients in notification sender ([#3148](https://github.com/bucketeer-io/bucketeer/issues/3148)) ([928908b](https://github.com/bucketeer-io/bucketeer/commit/928908be0b2348e646953d65d14896faf5a148fc))
+
+
+### Miscellaneous
+
+* **feature:** drop the feature_last_used_info table ([#2988](https://github.com/bucketeer-io/bucketeer/issues/2988)) ([407b5a6](https://github.com/bucketeer-io/bucketeer/commit/407b5a6638b53a6c126cda75e5d7184334f685f7))
+* **feature:** expose last_used_at on Feature and deprecate last_used_info ([#2989](https://github.com/bucketeer-io/bucketeer/issues/2989)) ([c97e36b](https://github.com/bucketeer-io/bucketeer/commit/c97e36b12e4942fbadb4e48a62952824b63db7e0))
+* move the in-cluster service token callers off the public listener ([#3102](https://github.com/bucketeer-io/bucketeer/issues/3102)) ([c562f4b](https://github.com/bucketeer-io/bucketeer/commit/c562f4b13a7a3ae84064fbecf0ba3a2ca1902f80))
+
+
+### Build System
+
+* bump Go to 1.26.12 and golang.org/x/net to v0.64.0 for security fixes ([#3152](https://github.com/bucketeer-io/bucketeer/issues/3152)) ([e3b0851](https://github.com/bucketeer-io/bucketeer/commit/e3b08519217b44a3a6d397f2384a5e0ce3ce4ece))
+* **deps:** bump the dependencies group across 1 directory with 10 updates ([#3155](https://github.com/bucketeer-io/bucketeer/issues/3155)) ([a6f6884](https://github.com/bucketeer-io/bucketeer/commit/a6f6884e913ba626b6ff21631a601c35c68a0a08))
+* **deps:** bump the dependencies group across 1 directory with 25 updates ([#3163](https://github.com/bucketeer-io/bucketeer/issues/3163)) ([0b9a73b](https://github.com/bucketeer-io/bucketeer/commit/0b9a73b15f47e462a502b7129136b5f823f665e2))
+* **deps:** bump the dependencies group with 2 updates ([#3161](https://github.com/bucketeer-io/bucketeer/issues/3161)) ([21885cd](https://github.com/bucketeer-io/bucketeer/commit/21885cdec67bd5aab5064b1c447d568c989851bb))
+* **deps:** upgrade prometheus to v0.311.3 and klauspost/compress to v1.20.2 ([#3153](https://github.com/bucketeer-io/bucketeer/issues/3153)) ([8228daf](https://github.com/bucketeer-io/bucketeer/commit/8228daf538906c8e0cec1b065402c13420161cc7))
+
 ## [2.5.0](https://github.com/bucketeer-io/bucketeer/compare/v2.4.0...v2.5.0) (2026-12-11)
 
 
