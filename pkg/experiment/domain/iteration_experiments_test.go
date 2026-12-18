@@ -15,6 +15,7 @@
 package domain
 
 import (
+	"math"
 	"testing"
 	"time"
 
@@ -67,6 +68,20 @@ func TestIterationsAsExperiments(t *testing.T) {
 			iterations: []*experimentproto.ExperimentIteration{
 				stopped(1, 1, nowSec-5*day, nowSec-day),
 				running(2, 3, nowSec-day),
+			},
+			expected: []expectedExperiment{
+				{3, nowSec - day, nowSec + day},
+				{1, nowSec - 5*day, nowSec - day},
+			},
+		},
+		{
+			desc: "a running iteration with MaxInt64 as its stopped time ends at its stop time",
+			iterations: []*experimentproto.ExperimentIteration{
+				stopped(1, 1, nowSec-5*day, nowSec-day),
+				{
+					Sequence: 2, FeatureVersion: 3, Status: experimentproto.Experiment_RUNNING,
+					StartAt: nowSec - day, StopAt: nowSec + day, StoppedAt: math.MaxInt64,
+				},
 			},
 			expected: []expectedExperiment{
 				{3, nowSec - day, nowSec + day},

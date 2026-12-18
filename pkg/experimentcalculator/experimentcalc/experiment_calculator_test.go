@@ -18,6 +18,7 @@ package experimentcalc
 import (
 	"context"
 	"errors"
+	"math"
 	"net"
 	"net/http/httptest"
 	"strings"
@@ -889,6 +890,13 @@ func TestIterationRuns(t *testing.T) {
 				{Id: "it-2", StartAt: now - 5, StopAt: 2_000_000, FeatureVersion: 3},
 			},
 			expected: []run{{"it-2", now - 5, 2_000_000, 3}},
+		},
+		{
+			desc: "a running iteration with MaxInt64 as its stopped time ends at its stop time",
+			iterations: []*experimentproto.ExperimentIteration{
+				{Id: "exp-1", StartAt: 100, StopAt: 2_000_000, StoppedAt: math.MaxInt64, FeatureVersion: 3},
+			},
+			expected: []run{{"exp-1", 100, 2_000_000, 3}},
 		},
 	}
 	for _, p := range patterns {

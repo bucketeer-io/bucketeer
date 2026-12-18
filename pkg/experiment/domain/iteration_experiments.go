@@ -36,11 +36,12 @@ func IterationsAsExperiments(exp *experimentproto.Experiment, now time.Time) []*
 	for i := len(exp.Iterations) - 1; i >= 0; i-- {
 		it := exp.Iterations[i]
 		stopAt := it.StopAt
+		// A running iteration may carry MaxInt64 as its stopped time.
 		if it.StoppedAt > 0 {
-			if it.StoppedAt < oldest {
+			stopAt = min(it.StopAt, it.StoppedAt)
+			if stopAt < oldest {
 				continue
 			}
-			stopAt = it.StoppedAt
 		}
 		if sameAsExperiment(exp, it, stopAt) {
 			result = append(result, exp)

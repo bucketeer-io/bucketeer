@@ -127,11 +127,12 @@ func iterationRuns(exp *experiment.Experiment, now int64) []iterationRun {
 	var runs []iterationRun
 	for _, it := range exp.Iterations {
 		stopAt := it.StopAt
+		// A running iteration may carry MaxInt64 as its stopped time.
 		if it.StoppedAt > 0 {
-			if it.StoppedAt < now-iterationLateEventWindow {
+			stopAt = min(it.StopAt, it.StoppedAt)
+			if stopAt < now-iterationLateEventWindow {
 				continue
 			}
-			stopAt = it.StoppedAt
 		}
 		c := proto.Clone(exp).(*experiment.Experiment)
 		c.StartAt = it.StartAt
