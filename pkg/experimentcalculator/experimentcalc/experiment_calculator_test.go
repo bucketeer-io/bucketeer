@@ -805,7 +805,7 @@ func TestRunStoresEachIterationResult(t *testing.T) {
 		StartAt: now - 7200,
 		StopAt:  now + 3600,
 		Iterations: []*experimentproto.ExperimentIteration{
-			{Id: "exp-1", StartAt: now - 7200, StoppedAt: now - 3600},
+			{Id: "exp-1", StartAt: now - 7200, StopAt: now + 3600, StoppedAt: now - 3600},
 			{Id: "it-2", StartAt: now - 3600, StopAt: now + 3600},
 		},
 	}
