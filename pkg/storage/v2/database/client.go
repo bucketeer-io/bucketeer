@@ -22,7 +22,6 @@ package database
 
 import (
 	"context"
-	"database/sql"
 
 	"github.com/bucketeer-io/bucketeer/v2/pkg/storage/v2/mysql"
 	"github.com/bucketeer-io/bucketeer/v2/pkg/storage/v2/postgres"
@@ -31,8 +30,6 @@ import (
 // Client is the unified transactional surface (see RFC: polymorphic database storage).
 type Client interface {
 	RunInTransactionV2(ctx context.Context, f func(ctx context.Context) error) error
-	// RunInTransactionV2WithOptions runs f in a transaction started with opts, such as an isolation level.
-	RunInTransactionV2WithOptions(ctx context.Context, opts *sql.TxOptions, f func(ctx context.Context) error) error
 	Close() error
 }
 
@@ -58,16 +55,6 @@ func (a *mysqlStorageClientAdapter) RunInTransactionV2(
 	})
 }
 
-func (a *mysqlStorageClientAdapter) RunInTransactionV2WithOptions(
-	ctx context.Context,
-	opts *sql.TxOptions,
-	f func(ctx context.Context) error,
-) error {
-	return a.inner.RunInTransactionV2WithOptions(ctx, opts, func(ctx context.Context, _ mysql.Transaction) error {
-		return f(ctx)
-	})
-}
-
 type postgresStorageClientAdapter struct {
 	inner postgres.Client
 }
@@ -86,16 +73,6 @@ func (a *postgresStorageClientAdapter) RunInTransactionV2(
 	f func(ctx context.Context) error,
 ) error {
 	return a.inner.RunInTransactionV2(ctx, func(ctx context.Context, _ postgres.Transaction) error {
-		return f(ctx)
-	})
-}
-
-func (a *postgresStorageClientAdapter) RunInTransactionV2WithOptions(
-	ctx context.Context,
-	opts *sql.TxOptions,
-	f func(ctx context.Context) error,
-) error {
-	return a.inner.RunInTransactionV2WithOptions(ctx, opts, func(ctx context.Context, _ postgres.Transaction) error {
 		return f(ctx)
 	})
 }

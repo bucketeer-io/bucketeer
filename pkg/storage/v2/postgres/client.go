@@ -95,12 +95,6 @@ type QueryExecer interface {
 type Client interface {
 	QueryExecer
 	RunInTransactionV2(ctx context.Context, f func(ctx context.Context, tx Transaction) error) error
-	// RunInTransactionV2WithOptions runs f in a transaction started with opts, such as an isolation level.
-	RunInTransactionV2WithOptions(
-		ctx context.Context,
-		opts *sql.TxOptions,
-		f func(ctx context.Context, tx Transaction) error,
-	) error
 	Close() error
 }
 
@@ -272,15 +266,7 @@ func (c *client) Close() error {
 func (c *client) RunInTransactionV2(
 	ctx context.Context,
 	f func(ctx context.Context, ctxWithTx Transaction) error) error {
-	return c.RunInTransactionV2WithOptions(ctx, nil, f)
-}
-
-func (c *client) RunInTransactionV2WithOptions(
-	ctx context.Context,
-	opts *sql.TxOptions,
-	f func(ctx context.Context, ctxWithTx Transaction) error,
-) error {
-	stx, err := c.db.BeginTx(ctx, opts)
+	stx, err := c.db.BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("client: begin tx: %w", err)
 	}

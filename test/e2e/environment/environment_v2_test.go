@@ -463,6 +463,11 @@ func TestCreateDeleteEnvironmentV2(t *testing.T) {
 		Id:            createExpResp.Experiment.Id,
 	})
 	assertNotFound(t, err, "experiment")
+	_, err = adminExpc.ListExperimentIterations(ctx, &experimentproto.ListExperimentIterationsRequest{
+		EnvironmentId: envID,
+		Id:            createExpResp.Experiment.Id,
+	})
+	assertNotFound(t, err, "experiment iterations")
 
 	// 5.7 verify API key is deleted
 	_, err = adminAccountc.GetAPIKey(ctx, &accountproto.GetAPIKeyRequest{

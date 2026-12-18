@@ -30,14 +30,13 @@ const (
 	segmentUsersMaxSize = int64(100)
 )
 
-var errScanNotSupported = errors.New("cache: key scan is not supported by this cache implementation")
+var errGetAllNotSupported = errors.New("cache: GetAll is not supported by this cache implementation")
 
 type SegmentUsersCache interface {
 	Get(segmentID, environmentId string) (*featureproto.SegmentUsers, error)
 	GetAll(environmentId string) ([]*featureproto.SegmentUsers, error)
 	Put(segmentUsers *featureproto.SegmentUsers, environmentId string) error
 	Evict(segmentID, environmentId string) error
-	EvictAll(environmentId string) error
 }
 
 type segmentUsersCache struct {
@@ -70,14 +69,11 @@ func (c *segmentUsersCache) Get(segmentID, environmentId string) (*featureproto.
 func (c *segmentUsersCache) GetAll(environmentId string) ([]*featureproto.SegmentUsers, error) {
 	multiCache, ok := c.cache.(cache.MultiGetCache)
 	if !ok {
-		return nil, errScanNotSupported
+		return nil, errGetAllNotSupported
 	}
 	keys, err := c.scan(multiCache, environmentId)
 	if err != nil {
 		return nil, err
-	}
-	if len(keys) == 0 {
-		return []*featureproto.SegmentUsers{}, nil
 	}
 	users, err := multiCache.GetMulti(keys, false)
 	if err != nil {
@@ -119,25 +115,6 @@ func (c *segmentUsersCache) scan(multiCache cache.MultiGetCache, environmentId s
 
 func (c *segmentUsersCache) Evict(segmentID, environmentId string) error {
 	return evictKey(c.cache, c.key(segmentID, environmentId))
-}
-
-// EvictAll removes the cached users of every segment in the environment.
-func (c *segmentUsersCache) EvictAll(environmentId string) error {
-	multiCache, ok := c.cache.(cache.MultiGetCache)
-	if !ok {
-		return errScanNotSupported
-	}
-	keys, err := c.scan(multiCache, environmentId)
-	if err != nil {
-		return err
-	}
-	var errs []error
-	for _, key := range keys {
-		if err := evictKey(c.cache, key); err != nil {
-			errs = append(errs, err)
-		}
-	}
-	return errors.Join(errs...)
 }
 
 func (c *segmentUsersCache) key(segmentID, environmentId string) string {

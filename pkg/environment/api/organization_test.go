@@ -2,7 +2,6 @@ package api
 
 import (
 	"context"
-	"database/sql"
 	"strings"
 	"testing"
 	"time"
@@ -1515,9 +1514,9 @@ func TestEnvironmentService_DeleteOrganizationData(t *testing.T) {
 						CountEnvTargetEntitiesInOrganization(gomock.Any(), gomock.Any(), gomock.Any()).
 						Return(int64(0), nil)
 				}
-				s.dbClient.(*dbmock.MockClient).EXPECT().RunInTransactionV2WithOptions(
-					gomock.Any(), deletionTxOptions, gomock.Any(),
-				).DoAndReturn(func(ctx context.Context, _ *sql.TxOptions, fn func(ctx context.Context) error) error {
+				s.dbClient.(*dbmock.MockClient).EXPECT().RunInTransactionV2(
+					gomock.Any(), gomock.Any(),
+				).DoAndReturn(func(ctx context.Context, fn func(ctx context.Context) error) error {
 					return fn(ctx)
 				})
 			},
@@ -1604,9 +1603,9 @@ func TestEnvironmentService_DeleteOrganizationData(t *testing.T) {
 				s.orgStorage.(*storagemock.MockOrganizationStorage).EXPECT().
 					DeleteOrganizations(gomock.Any(), gomock.Any()).
 					Return(nil)
-				s.dbClient.(*dbmock.MockClient).EXPECT().RunInTransactionV2WithOptions(
-					gomock.Any(), deletionTxOptions, gomock.Any(),
-				).DoAndReturn(func(ctx context.Context, _ *sql.TxOptions, fn func(ctx context.Context) error) error {
+				s.dbClient.(*dbmock.MockClient).EXPECT().RunInTransactionV2(
+					gomock.Any(), gomock.Any(),
+				).DoAndReturn(func(ctx context.Context, fn func(ctx context.Context) error) error {
 					return fn(ctx)
 				})
 				s.publisher.(*publishermock.MockPublisher).EXPECT().
@@ -1699,9 +1698,9 @@ func TestEnvironmentService_DeleteOrganizationData(t *testing.T) {
 				s.orgStorage.(*storagemock.MockOrganizationStorage).EXPECT().
 					DeleteOrganizations(gomock.Any(), gomock.Any()).
 					Return(nil)
-				s.dbClient.(*dbmock.MockClient).EXPECT().RunInTransactionV2WithOptions(
-					gomock.Any(), deletionTxOptions, gomock.Any(),
-				).DoAndReturn(func(ctx context.Context, _ *sql.TxOptions, fn func(ctx context.Context) error) error {
+				s.dbClient.(*dbmock.MockClient).EXPECT().RunInTransactionV2(
+					gomock.Any(), gomock.Any(),
+				).DoAndReturn(func(ctx context.Context, fn func(ctx context.Context) error) error {
 					return fn(ctx)
 				})
 				s.publisher.(*publishermock.MockPublisher).EXPECT().
@@ -1795,9 +1794,9 @@ func TestEnvironmentService_DeleteOrganizationData(t *testing.T) {
 						CountEnvTargetEntitiesInOrganization(gomock.Any(), gomock.Any(), gomock.Any()).
 						Return(int64(0), nil)
 				}
-				s.dbClient.(*dbmock.MockClient).EXPECT().RunInTransactionV2WithOptions(
-					gomock.Any(), deletionTxOptions, gomock.Any(),
-				).DoAndReturn(func(ctx context.Context, _ *sql.TxOptions, fn func(ctx context.Context) error) error {
+				s.dbClient.(*dbmock.MockClient).EXPECT().RunInTransactionV2(
+					gomock.Any(), gomock.Any(),
+				).DoAndReturn(func(ctx context.Context, fn func(ctx context.Context) error) error {
 					return fn(ctx)
 				})
 			},
@@ -1858,9 +1857,9 @@ func TestEnvironmentService_DeleteOrganizationData(t *testing.T) {
 						CountEnvTargetEntitiesInOrganization(gomock.Any(), gomock.Any(), gomock.Any()).
 						Return(int64(0), nil)
 				}
-				s.dbClient.(*dbmock.MockClient).EXPECT().RunInTransactionV2WithOptions(
-					gomock.Any(), deletionTxOptions, gomock.Any(),
-				).DoAndReturn(func(ctx context.Context, _ *sql.TxOptions, fn func(ctx context.Context) error) error {
+				s.dbClient.(*dbmock.MockClient).EXPECT().RunInTransactionV2(
+					gomock.Any(), gomock.Any(),
+				).DoAndReturn(func(ctx context.Context, fn func(ctx context.Context) error) error {
 					return fn(ctx)
 				})
 			},

@@ -54,6 +54,7 @@ var TargetTablesInEnvironment = map[string]bool{
 	"segment_user":                     true,
 	"segment":                          true,
 	"goal":                             true,
+	"experiment_iteration":             true,
 	"experiment":                       true,
 	"tag":                              true,
 	"ops_progressive_rollout":          true,

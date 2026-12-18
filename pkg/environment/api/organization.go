@@ -16,7 +16,6 @@ package api
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"regexp"
 	"strconv"
@@ -56,6 +55,7 @@ var (
 		"segment_user",
 		"segment",
 		"goal",
+		"experiment_iteration",
 		"experiment",
 		"tag",
 		"ops_progressive_rollout",
@@ -75,9 +75,6 @@ var (
 		"account_v2",
 		"team",
 	}
-	// The target tables have no index on environment_id, so the deletes scan them.
-	// READ COMMITTED keeps the scan from locking the rows of the other environments.
-	deletionTxOptions = &sql.TxOptions{Isolation: sql.LevelReadCommitted}
 )
 
 func (s *EnvironmentService) GetOrganization(
@@ -1243,16 +1240,8 @@ func (s *EnvironmentService) DeleteOrganizationData(
 		}
 	}
 
-	var cacheEntries []sdkCacheEntries
-	if !req.DryRun {
-		cacheEntries, err = s.collectSDKCacheEntries(ctx, environmentIDs)
-		if err != nil {
-			return nil, api.NewGRPCStatus(err).Err()
-		}
-	}
-
 	deletionSummary := make([]*environmentproto.OrganizationDeletionSummary, 0, len(organizationIDs))
-	err = s.dbClient.RunInTransactionV2WithOptions(ctx, deletionTxOptions, func(ctxWithTx context.Context) error {
+	err = s.dbClient.RunInTransactionV2(ctx, func(ctxWithTx context.Context) error {
 		// 2. Count all target entities in the organizations
 		for _, orgID := range organizationIDs {
 			targetInOrg, err := s.countTargetDeletionEntitiesInOrganizations(ctxWithTx, orgID)
@@ -1343,7 +1332,6 @@ func (s *EnvironmentService) DeleteOrganizationData(
 		return nil, api.NewGRPCStatus(err).Err()
 	}
 	if !req.DryRun {
-		s.evictSDKCaches(cacheEntries)
 		// 8. send audit log event for organization deletion
 		for _, summary := range deletionSummary {
 			event, err := domainevent.NewAdminEvent(
