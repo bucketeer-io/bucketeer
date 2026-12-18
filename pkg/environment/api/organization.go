@@ -1240,6 +1240,14 @@ func (s *EnvironmentService) DeleteOrganizationData(
 		}
 	}
 
+	var cacheEntries []sdkCacheEntries
+	if !req.DryRun {
+		cacheEntries, err = s.collectSDKCacheEntries(ctx, environmentIDs)
+		if err != nil {
+			return nil, api.NewGRPCStatus(err).Err()
+		}
+	}
+
 	deletionSummary := make([]*environmentproto.OrganizationDeletionSummary, 0, len(organizationIDs))
 	err = s.dbClient.RunInTransactionV2(ctx, func(ctxWithTx context.Context) error {
 		// 2. Count all target entities in the organizations
@@ -1332,6 +1340,7 @@ func (s *EnvironmentService) DeleteOrganizationData(
 		return nil, api.NewGRPCStatus(err).Err()
 	}
 	if !req.DryRun {
+		s.evictSDKCaches(cacheEntries)
 		// 8. send audit log event for organization deletion
 		for _, summary := range deletionSummary {
 			event, err := domainevent.NewAdminEvent(
