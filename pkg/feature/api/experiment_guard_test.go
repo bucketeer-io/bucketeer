@@ -69,6 +69,23 @@ func TestCheckExperimentFlagLock(t *testing.T) {
 	deleted := &experimentproto.Experiment{
 		Id: "deleted-id", Name: "deleted", Deleted: true, Status: experimentproto.Experiment_RUNNING,
 	}
+	paused := &experimentproto.Experiment{
+		Id: "paused-id", Name: "paused", Status: experimentproto.Experiment_RUNNING,
+		Variations: []*featureproto.Variation{{Id: "variation-a"}, {Id: "variation-b"}},
+		Enrollment: &experimentproto.Enrollment{RuleId: "rule-id"},
+	}
+	unmigrated := &experimentproto.Experiment{
+		Id: "unmigrated-id", Name: "unmigrated", Status: experimentproto.Experiment_RUNNING,
+	}
+	iterations := map[string][]*experimentproto.ExperimentIteration{
+		"running-id": {
+			{Sequence: 1, Status: experimentproto.Experiment_FORCE_STOPPED},
+			{Sequence: 2, Status: experimentproto.Experiment_RUNNING},
+		},
+		"paused-id": {
+			{Sequence: 1, Status: experimentproto.Experiment_FORCE_STOPPED},
+		},
+	}
 
 	cases := []struct {
 		name        string
@@ -83,6 +100,51 @@ func TestCheckExperimentFlagLock(t *testing.T) {
 			req:         &featureproto.UpdateFeatureRequest{Name: wrapperspb.String("renamed")},
 			want:        experimentUpdateRejected(running),
 			wantKey:     "HasRunningExperiment",
+		},
+		{
+			name:        "a running experiment without iterations rejects any update",
+			experiments: []*experimentproto.Experiment{unmigrated},
+			req:         &featureproto.UpdateFeatureRequest{Name: wrapperspb.String("renamed")},
+			want:        experimentUpdateRejected(unmigrated),
+			wantKey:     "HasRunningExperiment",
+		},
+		{
+			name:        "a running experiment between iterations allows an update",
+			experiments: []*experimentproto.Experiment{paused},
+			req: &featureproto.UpdateFeatureRequest{
+				Name: wrapperspb.String("renamed"),
+				RuleChanges: []*featureproto.RuleChange{{
+					ChangeType: featureproto.ChangeType_UPDATE,
+					Rule:       &featureproto.Rule{Id: "rule-id"},
+				}},
+			},
+		},
+		{
+			name:        "a running experiment between iterations rejects archiving the flag",
+			experiments: []*experimentproto.Experiment{paused},
+			req:         &featureproto.UpdateFeatureRequest{Archived: wrapperspb.Bool(true)},
+			want:        experimentArchiveRejected(paused),
+			wantKey:     "WaitingExperimentBlocksArchive",
+		},
+		{
+			name:        "a running experiment between iterations rejects deleting its rule",
+			experiments: []*experimentproto.Experiment{paused},
+			req: &featureproto.UpdateFeatureRequest{RuleChanges: []*featureproto.RuleChange{{
+				ChangeType: featureproto.ChangeType_DELETE,
+				Rule:       &featureproto.Rule{Id: "rule-id"},
+			}}},
+			want:    experimentRuleDeletionRejected(paused),
+			wantKey: "WaitingExperimentBlocksRuleDeletion",
+		},
+		{
+			name:        "a running experiment between iterations rejects deleting a variation it uses",
+			experiments: []*experimentproto.Experiment{paused},
+			req: &featureproto.UpdateFeatureRequest{VariationChanges: []*featureproto.VariationChange{{
+				ChangeType: featureproto.ChangeType_DELETE,
+				Variation:  &featureproto.Variation{Id: "variation-b"},
+			}}},
+			want:    experimentVariationDeletionRejected(paused, "variation-b"),
+			wantKey: "VariationInUseByExperimentError",
 		},
 		{
 			name:        "a waiting experiment allows a change that does not remove what it uses",
@@ -165,6 +227,11 @@ func TestCheckExperimentFlagLock(t *testing.T) {
 			storage.EXPECT().ListExperiments(gomock.Any(), gomock.Any()).Return(
 				tc.experiments, len(tc.experiments), int64(len(tc.experiments)), nil,
 			)
+			storage.EXPECT().ListExperimentIterations(gomock.Any(), gomock.Any(), "ns0").DoAndReturn(
+				func(_ context.Context, id, _ string) ([]*experimentproto.ExperimentIteration, error) {
+					return iterations[id], nil
+				},
+			).AnyTimes()
 			service := &FeatureService{experimentStorage: storage}
 			req := tc.req
 			req.Id = feature.Id
@@ -191,6 +258,23 @@ func TestCheckExperimentFlagLockListError(t *testing.T) {
 	storage := experimentstoragemock.NewMockExperimentStorage(controller)
 	listErr := pkgErr.NewErrorInternal(pkgErr.FeaturePackageName, "internal")
 	storage.EXPECT().ListExperiments(gomock.Any(), gomock.Any()).Return(nil, 0, int64(0), listErr)
+	service := &FeatureService{experimentStorage: storage}
+	err := service.checkExperimentFlagLock(context.Background(), &featureproto.Feature{Id: "fid"}, &featureproto.UpdateFeatureRequest{
+		Id: "fid", EnvironmentId: "ns0",
+	})
+	assert.Equal(t, listErr, err)
+}
+
+func TestCheckExperimentFlagLockIterationListError(t *testing.T) {
+	t.Parallel()
+	controller := gomock.NewController(t)
+	storage := experimentstoragemock.NewMockExperimentStorage(controller)
+	running := &experimentproto.Experiment{Id: "running-id", Status: experimentproto.Experiment_RUNNING}
+	storage.EXPECT().ListExperiments(gomock.Any(), gomock.Any()).Return(
+		[]*experimentproto.Experiment{running}, 1, int64(1), nil,
+	)
+	listErr := pkgErr.NewErrorInternal(pkgErr.FeaturePackageName, "internal")
+	storage.EXPECT().ListExperimentIterations(gomock.Any(), "running-id", "ns0").Return(nil, listErr)
 	service := &FeatureService{experimentStorage: storage}
 	err := service.checkExperimentFlagLock(context.Background(), &featureproto.Feature{Id: "fid"}, &featureproto.UpdateFeatureRequest{
 		Id: "fid", EnvironmentId: "ns0",

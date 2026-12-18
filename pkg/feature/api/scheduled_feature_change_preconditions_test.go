@@ -207,6 +207,9 @@ func TestExecuteScheduledFlagChangeAppliesUpdatePreconditions(t *testing.T) {
 				} else {
 					call.Return(tc.experiments, len(tc.experiments), int64(len(tc.experiments)), nil)
 				}
+				experiments.EXPECT().ListExperimentIterations(gomock.Any(), gomock.Any(), envID).Return(
+					[]*experimentproto.ExperimentIteration{{Sequence: 1, Status: experimentproto.Experiment_RUNNING}}, nil,
+				).AnyTimes()
 				service.experimentStorage = experiments
 			}
 			// The environment is only looked up once the experiment check passed.

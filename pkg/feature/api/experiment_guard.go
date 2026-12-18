@@ -25,8 +25,9 @@ import (
 )
 
 // checkExperimentFlagLock rejects a flag update that a waiting or running
-// experiment does not allow. A running experiment rejects every update. A
-// waiting experiment rejects archiving the flag, deleting the rule it is
+// experiment does not allow. A running experiment whose latest iteration is
+// waiting or running rejects every update. A waiting experiment, or a running
+// one between iterations, rejects archiving the flag, deleting the rule it is
 // bound to, and deleting a variation it uses.
 //
 // The caller holds the lock of the flag. The experiments are read from the
@@ -56,9 +57,17 @@ func (s *FeatureService) checkExperimentFlagLock(
 			continue
 		}
 		if experiment.Status == experimentproto.Experiment_RUNNING {
-			if running == nil {
-				running = experiment
+			active, err := s.hasActiveIteration(ctx, experiment, req.EnvironmentId)
+			if err != nil {
+				return err
 			}
+			if active {
+				if running == nil {
+					running = experiment
+				}
+				continue
+			}
+			waiting = append(waiting, experiment)
 			continue
 		}
 		if experiment.Status == experimentproto.Experiment_WAITING {
@@ -98,6 +107,27 @@ func (s *FeatureService) checkExperimentFlagLock(
 		}
 	}
 	return nil
+}
+
+// hasActiveIteration reports whether the latest iteration of a running
+// experiment is waiting or running. One without iterations stays locked.
+func (s *FeatureService) hasActiveIteration(
+	ctx context.Context,
+	experiment *experimentproto.Experiment,
+	environmentID string,
+) (bool, error) {
+	iterations, err := s.experimentStorage.ListExperimentIterations(ctx, experiment.Id, environmentID)
+	if err != nil {
+		return false, err
+	}
+	if len(iterations) == 0 {
+		return true, nil
+	}
+	switch iterations[len(iterations)-1].Status {
+	case experimentproto.Experiment_WAITING, experimentproto.Experiment_RUNNING:
+		return true, nil
+	}
+	return false, nil
 }
 
 // waitingExperimentUsesVariation reports whether a waiting experiment counts
