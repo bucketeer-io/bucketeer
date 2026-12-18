@@ -18,6 +18,7 @@ import (
 	"context"
 	"fmt"
 	"reflect"
+	"sync"
 	"testing"
 	"time"
 
@@ -369,6 +370,104 @@ func TestExperimentsWithoutEnrollmentTargetCanOverlap(t *testing.T) {
 	stopExperiment(ctx, t, c, second.Id)
 }
 
+// Two creations with a target, for the same flag and the same period, sent
+// at the same moment, cannot both be stored. The period is checked while the
+// row of the flag is locked, so the second sees the first.
+func TestConcurrentCreateExperimentWithTheSameTargetAndPeriod(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+	experimentClient := newExperimentClient(t)
+	t.Cleanup(experimentClient.Close)
+	featureClient := newFeatureClient(t)
+	defer featureClient.Close()
+
+	featureID := createFeatureID(t)
+	createFeature(ctx, t, featureID)
+	feature := getFeature(ctx, t, featureID)
+	variationA, variationB := feature.Variations[0].Id, feature.Variations[1].Id
+	updateEnrollmentFeature(t, featureClient, &featureproto.UpdateFeatureRequest{
+		Id:            featureID,
+		EnvironmentId: *environmentID,
+		DefaultStrategy: &featureproto.Strategy{
+			Type: featureproto.Strategy_ROLLOUT,
+			RolloutStrategy: &featureproto.RolloutStrategy{
+				Variations: []*featureproto.RolloutStrategy_Variation{
+					{Variation: variationA, Weight: 50000},
+					{Variation: variationB, Weight: 50000},
+				},
+			},
+		},
+	})
+	goalIDs := createGoals(ctx, t, experimentClient, 1)
+	startAt := time.Now().Add(time.Hour)
+	stopAt := startAt.Add(time.Hour)
+
+	const requests = 8
+	type result struct {
+		id  string
+		err error
+	}
+	results := make([]result, requests)
+	names := make([]string, requests)
+	for i := range names {
+		names[i] = fmt.Sprintf("%s-overlap-%d-%s", prefixTestName, i, newUUID(t))
+	}
+	var created []string
+	// Cleanups run last registered first. This one is registered after the
+	// close, so the experiments are stopped while the client is still open.
+	t.Cleanup(func() {
+		stopCtx, stopCancel := context.WithTimeout(context.Background(), timeout)
+		defer stopCancel()
+		for _, id := range created {
+			stopExperiment(stopCtx, t, experimentClient, id)
+		}
+	})
+
+	var ready sync.WaitGroup
+	ready.Add(requests)
+	start := make(chan struct{})
+	var done sync.WaitGroup
+	done.Add(requests)
+	for i := 0; i < requests; i++ {
+		go func(i int) {
+			defer done.Done()
+			ready.Done()
+			<-start
+			resp, err := experimentClient.CreateExperiment(ctx, &experimentproto.CreateExperimentRequest{
+				EnvironmentId:    *environmentID,
+				FeatureId:        featureID,
+				GoalIds:          goalIDs,
+				Name:             names[i],
+				StartAt:          startAt.Unix(),
+				StopAt:           stopAt.Unix(),
+				BaseVariationId:  variationA,
+				EnrollmentTarget: &experimentproto.EnrollmentTarget{},
+			})
+			if err != nil {
+				results[i].err = err
+				return
+			}
+			results[i].id = resp.Experiment.Id
+		}(i)
+	}
+	ready.Wait()
+	close(start)
+	done.Wait()
+
+	var succeeded int
+	for _, r := range results {
+		if r.err != nil {
+			assert.Equal(t, codes.FailedPrecondition, status.Code(r.err), "%v", r.err)
+			assert.Contains(t, status.Convert(r.err).Message(), "overlaps")
+			continue
+		}
+		succeeded++
+		created = append(created, r.id)
+	}
+	assert.Equal(t, 1, succeeded, "creations that were stored: %d", succeeded)
+}
+
 // ---- scenario ----
 
 // servedBy is what served a user of the scenario.
@@ -625,6 +724,14 @@ func (s *enrollmentScenario) startExperiment(
 	})
 	require.NoError(t, err)
 	require.Equal(t, experimentproto.Experiment_RUNNING, resp.Experiment.Status)
+	// The bound strategy already has the rollout, so the start writes
+	// nothing and the flag stays on the version the experiment was created on.
+	flagAfter := getFeature(ctx, t, s.feature.Id)
+	require.Equal(t, s.feature.Version, flagAfter.Version)
+	require.Equal(t, flagAfter.Version, resp.Experiment.FeatureVersion)
+	if target != nil {
+		require.Equal(t, flagAfter.SamplingSeed, resp.Experiment.Enrollment.SamplingSeed)
+	}
 	refreshExperimentCache(t)
 	return resp.Experiment
 }

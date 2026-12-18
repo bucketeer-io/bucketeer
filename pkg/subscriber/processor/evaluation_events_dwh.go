@@ -116,11 +116,12 @@ func (w *evalEvtWriter) Write(
 			}
 			continue
 		}
+		iterationExperiments := experimentdomain.FlattenIterationsAsExperiments(experiments, time.Now())
 		for id, event := range events {
 			switch evt := event.(type) {
 			case *eventproto.EvaluationEvent:
 				// If there is nothing to link, we don't report it as an error
-				linkErr := w.checkExperiment(evt, experiments)
+				linkErr := w.checkExperiment(evt, iterationExperiments)
 				switch {
 				case errors.Is(linkErr, ErrExperimentNotFound):
 					subscriberHandledCounter.WithLabelValues(w.subscriberType, codeExperimentNotFound).Inc()
@@ -297,7 +298,7 @@ func (w *evalEvtWriter) checkExperiment(
 	if enrolled {
 		return nil
 	}
-	exp := w.existExperiment(experiments, e.FeatureId, e.FeatureVersion)
+	exp := w.existExperiment(experiments, e, hasBound)
 	if exp == nil {
 		if hasBound {
 			return ErrEvaluationEventNotEnrolled
@@ -389,11 +390,13 @@ func (w *evalEvtWriter) convToEvaluationEvent(
 // evaluation of the flag version. The internal experiment of a holdout group
 // is never one: its feature ID is the ID of the group, and its rows are
 // derived, not written from an event of that ID. An experiment bound to one
-// strategy of the flag is not one either: checkEnrollment asks it.
+// strategy of the flag is not one either: checkEnrollment asks it. When one
+// is on the flag version, an experiment started after the event is not one,
+// so a later iteration does not take the earlier one's events.
 func (w *evalEvtWriter) existExperiment(
 	es []*exproto.Experiment,
-	fID string,
-	fVersion int32,
+	evt *eventproto.EvaluationEvent,
+	hasBound bool,
 ) *exproto.Experiment {
 	for _, e := range es {
 		if e.Kind == exproto.Experiment_HOLDOUT {
@@ -402,9 +405,13 @@ func (w *evalEvtWriter) existExperiment(
 		if experimentdomain.HasEnrollment(e) {
 			continue
 		}
-		if e.FeatureId == fID && e.FeatureVersion == fVersion {
-			return e
+		if e.FeatureId != evt.FeatureId || e.FeatureVersion != evt.FeatureVersion {
+			continue
 		}
+		if hasBound && evt.Timestamp < e.StartAt {
+			continue
+		}
+		return e
 	}
 	return nil
 }
@@ -466,6 +473,9 @@ func (w *evalEvtWriter) listExperimentsFromService(
 		Archived: wrapperspb.Bool(false),
 	})
 	if err != nil {
+		return nil, err
+	}
+	if err := ec.FillIterations(ctx, w.experimentClient, resp.Experiments, environmentId); err != nil {
 		return nil, err
 	}
 	return resp.Experiments, nil

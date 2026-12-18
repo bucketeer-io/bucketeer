@@ -468,7 +468,8 @@ func (p *LinkedEventPublisher) buildTargets(ctx context.Context, environmentID, 
 		if err != nil {
 			return nil, err
 		}
-		for _, exp := range experiments {
+		iterationExperiments := experimentdomain.FlattenIterationsAsExperiments(experiments, p.now())
+		for _, exp := range iterationExperiments {
 			for _, goalID := range exp.GoalIds {
 				t.goals[goalID] = struct{}{}
 			}
@@ -480,7 +481,7 @@ func (p *LinkedEventPublisher) buildTargets(ctx context.Context, environmentID, 
 			}
 		}
 		t.holdout = p.buildHoldoutTargets(environmentID, experiments)
-		t.enrollment = buildEnrollmentTargets(experiments)
+		t.enrollment = buildEnrollmentTargets(iterationExperiments)
 	case linkedTargetsAutoOpsRules:
 		rules, err := p.listAutoOpsRules(ctx, environmentID)
 		if err != nil {
@@ -531,6 +532,9 @@ func (p *LinkedEventPublisher) listExperiments(
 		Archived: &wrapperspb.BoolValue{Value: false},
 	})
 	if err != nil {
+		return nil, err
+	}
+	if err := experimentclient.FillIterations(ctx, p.experimentClient, resp.Experiments, environmentID); err != nil {
 		return nil, err
 	}
 	exps := &experimentproto.Experiments{Experiments: resp.Experiments}

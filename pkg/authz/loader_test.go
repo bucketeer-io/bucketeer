@@ -16,18 +16,20 @@ package authz
 
 import (
 	"context"
+	"errors"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
-	"github.com/stretchr/testify/require"
 	"go.uber.org/mock/gomock"
-	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
-	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 
-	accountclientmock "github.com/bucketeer-io/bucketeer/v2/pkg/account/client/mock"
-	environmentclientmock "github.com/bucketeer-io/bucketeer/v2/pkg/environment/client/mock"
+	accdomain "github.com/bucketeer-io/bucketeer/v2/pkg/account/domain"
+	v2as "github.com/bucketeer-io/bucketeer/v2/pkg/account/storage/v2"
+	accountstoragemock "github.com/bucketeer-io/bucketeer/v2/pkg/account/storage/v2/mock"
+	envdomain "github.com/bucketeer-io/bucketeer/v2/pkg/environment/domain"
+	v2es "github.com/bucketeer-io/bucketeer/v2/pkg/environment/storage/v2"
+	environmentstoragemock "github.com/bucketeer-io/bucketeer/v2/pkg/environment/storage/v2/mock"
 	accountproto "github.com/bucketeer-io/bucketeer/v2/proto/account"
 	environmentproto "github.com/bucketeer-io/bucketeer/v2/proto/environment"
 )
@@ -35,72 +37,86 @@ import (
 func TestAccountLoader(t *testing.T) {
 	t.Parallel()
 	account := &accountproto.AccountV2{Email: "viewer@example.com"}
-	notFound := status.Error(codes.NotFound, "account not found")
+	storageErr := errors.New("storage")
 	patterns := []struct {
-		desc        string
-		scope       ScopeID
-		setup       func(*accountclientmock.MockClient)
-		expected    *accountproto.AccountV2
-		expectedErr error
+		desc         string
+		scope        ScopeID
+		setup        func(*accountstoragemock.MockAccountStorage)
+		expected     *accountproto.AccountV2
+		expectedCode codes.Code
+		expectedErr  error
 	}{
 		{
 			desc:  "organization scope loads by organization",
 			scope: ScopeID{Kind: OrganizationScope, ID: "org-1"},
-			setup: func(c *accountclientmock.MockClient) {
-				c.EXPECT().GetAccountV2(gomock.Any(), &accountproto.GetAccountV2Request{
-					Email: "viewer@example.com", OrganizationId: "org-1",
-				}).Return(&accountproto.GetAccountV2Response{Account: account}, nil)
+			setup: func(s *accountstoragemock.MockAccountStorage) {
+				s.EXPECT().GetAccountV2(gomock.Any(), "viewer@example.com", "org-1").
+					Return(&accdomain.AccountV2{AccountV2: account}, nil)
 			},
 			expected: account,
 		},
 		{
 			desc:  "environment scope loads by environment",
 			scope: ScopeID{Kind: EnvironmentScope, ID: "env-1"},
-			setup: func(c *accountclientmock.MockClient) {
-				c.EXPECT().GetAccountV2ByEnvironmentID(gomock.Any(), &accountproto.GetAccountV2ByEnvironmentIDRequest{
-					Email: "viewer@example.com", EnvironmentId: "env-1",
-				}).Return(&accountproto.GetAccountV2ByEnvironmentIDResponse{Account: account}, nil)
+			setup: func(s *accountstoragemock.MockAccountStorage) {
+				s.EXPECT().GetAccountV2ByEnvironmentID(gomock.Any(), "viewer@example.com", "env-1").
+					Return(&accdomain.AccountV2{AccountV2: account}, nil)
 			},
 			expected: account,
 		},
 		{
 			desc:  "organization of environment loads by environment",
 			scope: ScopeID{Kind: OrganizationOfEnvironmentScope, ID: "env-1"},
-			setup: func(c *accountclientmock.MockClient) {
-				c.EXPECT().GetAccountV2ByEnvironmentID(gomock.Any(), gomock.Any()).
-					Return(&accountproto.GetAccountV2ByEnvironmentIDResponse{Account: account}, nil)
+			setup: func(s *accountstoragemock.MockAccountStorage) {
+				s.EXPECT().GetAccountV2ByEnvironmentID(gomock.Any(), "viewer@example.com", "env-1").
+					Return(&accdomain.AccountV2{AccountV2: account}, nil)
 			},
 			expected: account,
 		},
 		{
-			desc:  "organization error",
+			desc:  "no account in the organization",
 			scope: ScopeID{Kind: OrganizationScope, ID: "org-1"},
-			setup: func(c *accountclientmock.MockClient) {
-				c.EXPECT().GetAccountV2(gomock.Any(), gomock.Any()).Return(nil, notFound)
+			setup: func(s *accountstoragemock.MockAccountStorage) {
+				s.EXPECT().GetAccountV2(gomock.Any(), gomock.Any(), gomock.Any()).
+					Return(nil, v2as.ErrAccountNotFound)
 			},
-			expectedErr: notFound,
+			expectedCode: codes.NotFound,
 		},
 		{
-			desc:  "environment error",
+			desc:  "no account in the environment",
 			scope: ScopeID{Kind: EnvironmentScope, ID: "env-1"},
-			setup: func(c *accountclientmock.MockClient) {
-				c.EXPECT().GetAccountV2ByEnvironmentID(gomock.Any(), gomock.Any()).Return(nil, notFound)
+			setup: func(s *accountstoragemock.MockAccountStorage) {
+				s.EXPECT().GetAccountV2ByEnvironmentID(gomock.Any(), gomock.Any(), gomock.Any()).
+					Return(nil, v2as.ErrAccountNotFound)
 			},
-			expectedErr: notFound,
+			expectedCode: codes.NotFound,
 		},
 		{
-			desc:        "unknown scope kind",
-			scope:       ScopeID{Kind: ScopeKind(0), ID: "x"},
-			setup:       func(*accountclientmock.MockClient) {},
-			expectedErr: status.Error(codes.Internal, "authz: no account lookup for the ScopeKind(0) scope"),
+			desc:  "storage error",
+			scope: ScopeID{Kind: OrganizationScope, ID: "org-1"},
+			setup: func(s *accountstoragemock.MockAccountStorage) {
+				s.EXPECT().GetAccountV2(gomock.Any(), gomock.Any(), gomock.Any()).Return(nil, storageErr)
+			},
+			expectedCode: codes.Unknown,
+			expectedErr:  storageErr,
+		},
+		{
+			desc:         "unknown scope kind",
+			scope:        ScopeID{Kind: ScopeKind(0), ID: "x"},
+			setup:        func(*accountstoragemock.MockAccountStorage) {},
+			expectedCode: codes.Internal,
+			expectedErr:  status.Error(codes.Internal, "authz: no account lookup for the ScopeKind(0) scope"),
 		},
 	}
 	for _, p := range patterns {
 		t.Run(p.desc, func(t *testing.T) {
-			client := accountclientmock.NewMockClient(gomock.NewController(t))
-			p.setup(client)
-			actual, err := NewAccountLoader(client).Account(context.Background(), "viewer@example.com", p.scope)
-			assert.Equal(t, p.expectedErr, err)
+			storage := accountstoragemock.NewMockAccountStorage(gomock.NewController(t))
+			p.setup(storage)
+			actual, err := NewAccountLoader(storage).Account(context.Background(), "viewer@example.com", p.scope)
+			assert.Equal(t, p.expectedCode, status.Code(err))
+			if p.expectedErr != nil {
+				assert.Equal(t, p.expectedErr, err)
+			}
 			assert.Equal(t, p.expected, actual)
 		})
 	}
@@ -108,82 +124,74 @@ func TestAccountLoader(t *testing.T) {
 
 func TestAccountLoaderSystemAdmin(t *testing.T) {
 	t.Parallel()
-	account := &accountproto.AccountV2{Email: "admin@example.com", OrganizationId: "org-admin"}
-	unavailable := status.Error(codes.Unavailable, "account service")
-	organizations := func(c *accountclientmock.MockClient, orgs ...*environmentproto.Organization) {
-		c.EXPECT().GetMyOrganizationsByEmail(gomock.Any(), &accountproto.GetMyOrganizationsByEmailRequest{
-			Email: "admin@example.com",
-		}).Return(&accountproto.GetMyOrganizationsResponse{Organizations: orgs}, nil)
+	withOrg := func(account *accountproto.AccountV2, org *environmentproto.Organization) *accdomain.AccountWithOrganization {
+		return &accdomain.AccountWithOrganization{AccountV2: account, Organization: org}
 	}
+	admin := &accountproto.AccountV2{Email: "admin@example.com", OrganizationId: "org-admin"}
+	admin2 := &accountproto.AccountV2{Email: "admin@example.com", OrganizationId: "org-admin-2"}
+	member := &accountproto.AccountV2{Email: "admin@example.com", OrganizationId: "org-1"}
+	adminOrg := &environmentproto.Organization{Id: "org-admin", SystemAdmin: true}
+	adminOrg2 := &environmentproto.Organization{Id: "org-admin-2", SystemAdmin: true}
+	org := &environmentproto.Organization{Id: "org-1"}
+	storageErr := errors.New("storage")
 	patterns := []struct {
 		desc         string
-		setup        func(*accountclientmock.MockClient)
+		accounts     []*accdomain.AccountWithOrganization
+		err          error
 		expected     *accountproto.AccountV2
 		expectedCode codes.Code
 	}{
 		{
-			desc: "loads the account of the system admin organization",
-			setup: func(c *accountclientmock.MockClient) {
-				organizations(c,
-					&environmentproto.Organization{Id: "org-1"},
-					&environmentproto.Organization{Id: "org-admin", SystemAdmin: true},
-				)
-				c.EXPECT().GetAccountV2(gomock.Any(), &accountproto.GetAccountV2Request{
-					Email: "admin@example.com", OrganizationId: "org-admin",
-				}).Return(&accountproto.GetAccountV2Response{Account: account}, nil)
-			},
-			expected: account,
+			desc:     "the account of the system admin organization",
+			accounts: []*accdomain.AccountWithOrganization{withOrg(member, org), withOrg(admin, adminOrg)},
+			expected: admin,
 		},
 		{
-			desc: "skips a system admin organization without an account or with a disabled one",
-			setup: func(c *accountclientmock.MockClient) {
-				organizations(c,
-					&environmentproto.Organization{Id: "org-none", SystemAdmin: true},
-					&environmentproto.Organization{Id: "org-disabled", SystemAdmin: true},
-					&environmentproto.Organization{Id: "org-admin", SystemAdmin: true},
-				)
-				c.EXPECT().GetAccountV2(gomock.Any(), &accountproto.GetAccountV2Request{
-					Email: "admin@example.com", OrganizationId: "org-none",
-				}).Return(nil, status.Error(codes.NotFound, "account not found"))
-				c.EXPECT().GetAccountV2(gomock.Any(), &accountproto.GetAccountV2Request{
-					Email: "admin@example.com", OrganizationId: "org-disabled",
-				}).Return(&accountproto.GetAccountV2Response{
-					Account: &accountproto.AccountV2{Email: "admin@example.com", Disabled: true},
-				}, nil)
-				c.EXPECT().GetAccountV2(gomock.Any(), &accountproto.GetAccountV2Request{
-					Email: "admin@example.com", OrganizationId: "org-admin",
-				}).Return(&accountproto.GetAccountV2Response{Account: account}, nil)
-			},
-			expected: account,
+			desc:     "the smallest organization ID of two system admin organizations",
+			accounts: []*accdomain.AccountWithOrganization{withOrg(admin2, adminOrg2), withOrg(admin, adminOrg)},
+			expected: admin,
 		},
 		{
-			desc: "no system admin organization",
-			setup: func(c *accountclientmock.MockClient) {
-				organizations(c, &environmentproto.Organization{Id: "org-1"})
+			desc:         "no system admin organization",
+			accounts:     []*accdomain.AccountWithOrganization{withOrg(member, org)},
+			expectedCode: codes.NotFound,
+		},
+		{
+			desc: "disabled system admin organization",
+			accounts: []*accdomain.AccountWithOrganization{
+				withOrg(admin, &environmentproto.Organization{Id: "org-admin", SystemAdmin: true, Disabled: true}),
 			},
 			expectedCode: codes.NotFound,
 		},
 		{
-			desc: "account error",
-			setup: func(c *accountclientmock.MockClient) {
-				organizations(c, &environmentproto.Organization{Id: "org-admin", SystemAdmin: true})
-				c.EXPECT().GetAccountV2(gomock.Any(), gomock.Any()).Return(nil, unavailable)
+			desc: "archived system admin organization",
+			accounts: []*accdomain.AccountWithOrganization{
+				withOrg(admin, &environmentproto.Organization{Id: "org-admin", SystemAdmin: true, Archived: true}),
 			},
-			expectedCode: codes.Unavailable,
+			expectedCode: codes.NotFound,
 		},
 		{
-			desc: "organizations error",
-			setup: func(c *accountclientmock.MockClient) {
-				c.EXPECT().GetMyOrganizationsByEmail(gomock.Any(), gomock.Any()).Return(nil, unavailable)
+			desc: "disabled account",
+			accounts: []*accdomain.AccountWithOrganization{
+				withOrg(&accountproto.AccountV2{Email: "admin@example.com", OrganizationId: "org-admin", Disabled: true}, adminOrg),
 			},
-			expectedCode: codes.Unavailable,
+			expectedCode: codes.NotFound,
+		},
+		{
+			desc:         "no account",
+			expectedCode: codes.NotFound,
+		},
+		{
+			desc:         "storage error",
+			err:          storageErr,
+			expectedCode: codes.Unknown,
 		},
 	}
 	for _, p := range patterns {
 		t.Run(p.desc, func(t *testing.T) {
-			client := accountclientmock.NewMockClient(gomock.NewController(t))
-			p.setup(client)
-			actual, err := NewAccountLoader(client).SystemAdmin(context.Background(), "admin@example.com")
+			storage := accountstoragemock.NewMockAccountStorage(gomock.NewController(t))
+			storage.EXPECT().GetAccountsWithOrganization(gomock.Any(), "admin@example.com").Return(p.accounts, p.err)
+			actual, err := NewAccountLoader(storage).SystemAdmin(context.Background(), "admin@example.com")
 			assert.Equal(t, p.expectedCode, status.Code(err))
 			assert.Equal(t, p.expected, actual)
 		})
@@ -192,116 +200,37 @@ func TestAccountLoaderSystemAdmin(t *testing.T) {
 
 func TestLookups(t *testing.T) {
 	t.Parallel()
-	notFound := status.Error(codes.NotFound, "project not found")
+	storageErr := errors.New("storage")
 	patterns := []struct {
-		desc        string
-		setup       func(*environmentclientmock.MockClient)
-		expected    string
-		expectedErr error
+		desc         string
+		project      *envdomain.Project
+		err          error
+		expected     string
+		expectedCode codes.Code
 	}{
 		{
-			desc: "organization of the project",
-			setup: func(c *environmentclientmock.MockClient) {
-				c.EXPECT().GetProject(gomock.Any(), &environmentproto.GetProjectRequest{Id: "proj-1"}).
-					Return(&environmentproto.GetProjectResponse{
-						Project: &environmentproto.Project{Id: "proj-1", OrganizationId: "org-1"},
-					}, nil)
-			},
+			desc:     "organization of the project",
+			project:  &envdomain.Project{Project: &environmentproto.Project{Id: "proj-1", OrganizationId: "org-1"}},
 			expected: "org-1",
 		},
 		{
-			desc: "unknown project",
-			setup: func(c *environmentclientmock.MockClient) {
-				c.EXPECT().GetProject(gomock.Any(), gomock.Any()).Return(nil, notFound)
-			},
-			expectedErr: notFound,
+			desc:         "unknown project",
+			err:          v2es.ErrProjectNotFound,
+			expectedCode: codes.NotFound,
+		},
+		{
+			desc:         "storage error",
+			err:          storageErr,
+			expectedCode: codes.Unknown,
 		},
 	}
 	for _, p := range patterns {
 		t.Run(p.desc, func(t *testing.T) {
-			client := environmentclientmock.NewMockClient(gomock.NewController(t))
-			p.setup(client)
-			actual, err := NewLookups(client).OrganizationOfProject(context.Background(), "proj-1")
-			assert.Equal(t, p.expectedErr, err)
+			storage := environmentstoragemock.NewMockProjectStorage(gomock.NewController(t))
+			storage.EXPECT().GetProject(gomock.Any(), "proj-1").Return(p.project, p.err)
+			actual, err := NewLookups(storage).OrganizationOfProject(context.Background(), "proj-1")
+			assert.Equal(t, p.expectedCode, status.Code(err))
 			assert.Equal(t, p.expected, actual)
-		})
-	}
-}
-
-func TestLoaderMarksItsCalls(t *testing.T) {
-	t.Parallel()
-	marked := func(ctx context.Context) bool {
-		md, ok := metadata.FromOutgoingContext(ctx)
-		return ok && len(md.Get(loaderMark)) > 0
-	}
-	patterns := []struct {
-		desc string
-		call func(t *testing.T, ctrl *gomock.Controller) bool
-	}{
-		{
-			desc: "account by organization",
-			call: func(t *testing.T, ctrl *gomock.Controller) bool {
-				var got context.Context
-				c := accountclientmock.NewMockClient(ctrl)
-				c.EXPECT().GetAccountV2(gomock.Any(), gomock.Any()).DoAndReturn(
-					func(ctx context.Context, _ *accountproto.GetAccountV2Request, _ ...grpc.CallOption) (*accountproto.GetAccountV2Response, error) {
-						got = ctx
-						return &accountproto.GetAccountV2Response{}, nil
-					})
-				_, err := NewAccountLoader(c).Account(context.Background(), "a@example.com", ScopeID{Kind: OrganizationScope, ID: "org-1"})
-				require.NoError(t, err)
-				return marked(got)
-			},
-		},
-		{
-			desc: "account by environment",
-			call: func(t *testing.T, ctrl *gomock.Controller) bool {
-				var got context.Context
-				c := accountclientmock.NewMockClient(ctrl)
-				c.EXPECT().GetAccountV2ByEnvironmentID(gomock.Any(), gomock.Any()).DoAndReturn(
-					func(ctx context.Context, _ *accountproto.GetAccountV2ByEnvironmentIDRequest, _ ...grpc.CallOption) (*accountproto.GetAccountV2ByEnvironmentIDResponse, error) {
-						got = ctx
-						return &accountproto.GetAccountV2ByEnvironmentIDResponse{}, nil
-					})
-				_, err := NewAccountLoader(c).Account(context.Background(), "a@example.com", ScopeID{Kind: EnvironmentScope, ID: "env-1"})
-				require.NoError(t, err)
-				return marked(got)
-			},
-		},
-		{
-			desc: "system admin",
-			call: func(t *testing.T, ctrl *gomock.Controller) bool {
-				var got context.Context
-				c := accountclientmock.NewMockClient(ctrl)
-				c.EXPECT().GetMyOrganizationsByEmail(gomock.Any(), gomock.Any()).DoAndReturn(
-					func(ctx context.Context, _ *accountproto.GetMyOrganizationsByEmailRequest, _ ...grpc.CallOption) (*accountproto.GetMyOrganizationsResponse, error) {
-						got = ctx
-						return &accountproto.GetMyOrganizationsResponse{}, nil
-					})
-				_, err := NewAccountLoader(c).SystemAdmin(context.Background(), "a@example.com")
-				require.Equal(t, codes.NotFound, status.Code(err))
-				return marked(got)
-			},
-		},
-		{
-			desc: "organization of project",
-			call: func(t *testing.T, ctrl *gomock.Controller) bool {
-				var got context.Context
-				c := environmentclientmock.NewMockClient(ctrl)
-				c.EXPECT().GetProject(gomock.Any(), gomock.Any()).DoAndReturn(
-					func(ctx context.Context, _ *environmentproto.GetProjectRequest, _ ...grpc.CallOption) (*environmentproto.GetProjectResponse, error) {
-						got = ctx
-						return &environmentproto.GetProjectResponse{}, nil
-					})
-				_, err := NewLookups(c).OrganizationOfProject(context.Background(), "project-1")
-				require.NoError(t, err)
-				return marked(got)
-			},
-		},
-	}
-	for _, p := range patterns {
-		t.Run(p.desc, func(t *testing.T) {
-			assert.True(t, p.call(t, gomock.NewController(t)))
 		})
 	}
 }

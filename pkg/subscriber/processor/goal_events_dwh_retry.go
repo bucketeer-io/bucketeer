@@ -26,6 +26,7 @@ import (
 	"github.com/cenkalti/backoff/v4"
 	"go.uber.org/zap"
 
+	experimentdomain "github.com/bucketeer-io/bucketeer/v2/pkg/experiment/domain"
 	redisv3 "github.com/bucketeer-io/bucketeer/v2/pkg/redis/v3"
 	eventproto "github.com/bucketeer-io/bucketeer/v2/proto/event/client"
 	epproto "github.com/bucketeer-io/bucketeer/v2/proto/eventpersisterdwh"
@@ -214,7 +215,7 @@ func (w *goalEvtWriter) handleNewRetry(ctx context.Context, msg *retryMessage, k
 		ctx,
 		msg.GoalEvent,
 		msg.EnvironmentID,
-		experiments,
+		experimentdomain.FlattenIterationsAsExperiments(experiments, time.Now()),
 		w.newGoalHoldoutGroups(msg.EnvironmentID, experiments),
 		msg.PendingLinks,
 	)

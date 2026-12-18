@@ -122,6 +122,67 @@ func TestCreateExperimentOnFlagWithProgressiveRolloutIsRejected(t *testing.T) {
 	stopExperiment(ctx, t, c, resp.Experiment.Id)
 }
 
+// A progressive rollout is rejected on a flag with an experiment that is
+// still to run. The experiments are listed in the environment of the flag.
+func TestProgressiveRolloutOnFlagWithExperimentIsRejected(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+	c := newExperimentClient(t)
+	defer c.Close()
+	autoOpsClient := newAutoOpsClient(t)
+	defer autoOpsClient.Close()
+
+	featureID := createFeatureID(t)
+	createFeature(ctx, t, featureID)
+	feature := getFeature(ctx, t, featureID)
+	goalIDs := createGoals(ctx, t, c, 1)
+	startAt := time.Now().Add(time.Hour)
+
+	resp, err := c.CreateExperiment(
+		ctx, newCreateExperimentRequest(feature, goalIDs, startAt, startAt.Add(time.Hour)),
+	)
+	require.NoError(t, err)
+	experimentID := resp.Experiment.Id
+	t.Cleanup(func() { forceStopExperiment(t, experimentID) })
+
+	newRollout := func() *autoopsproto.CreateProgressiveRolloutRequest {
+		return &autoopsproto.CreateProgressiveRolloutRequest{
+			EnvironmentId: *environmentID,
+			FeatureId:     featureID,
+			ProgressiveRolloutManualScheduleClause: &autoopsproto.ProgressiveRolloutManualScheduleClause{
+				Schedules: []*autoopsproto.ProgressiveRolloutSchedule{
+					{Weight: 20000, ExecuteAt: startAt.AddDate(0, 0, 3).Unix()},
+					{Weight: 40000, ExecuteAt: startAt.AddDate(0, 0, 6).Unix()},
+				},
+				ControlVariationId: feature.Variations[0].Id,
+				TargetVariationId:  feature.Variations[1].Id,
+			},
+		}
+	}
+	_, err = autoOpsClient.CreateProgressiveRollout(ctx, newRollout())
+	requireFailedPrecondition(t, err, "AutoOpsWaitingOrRunningExperimentExists")
+
+	// The same rollout is accepted once the experiment is stopped.
+	stopExperiment(ctx, t, c, experimentID)
+	created, err := autoOpsClient.CreateProgressiveRollout(ctx, newRollout())
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		stopCtx, stopCancel := context.WithTimeout(context.Background(), timeout)
+		defer stopCancel()
+		client := newAutoOpsClient(t)
+		defer client.Close()
+		_, err := client.StopProgressiveRollout(stopCtx, &autoopsproto.StopProgressiveRolloutRequest{
+			EnvironmentId: *environmentID,
+			Id:            created.ProgressiveRollout.Id,
+			StoppedBy:     autoopsproto.ProgressiveRollout_USER,
+		})
+		if err != nil {
+			t.Logf("Failed to stop the progressive rollout %s: %v", created.ProgressiveRollout.Id, err)
+		}
+	})
+}
+
 // An experiment is rejected on a flag with a schedule that runs before the
 // experiment stops, at creation and when its period is moved later.
 func TestCreateExperimentOnFlagWithScheduleBeforeStopIsRejected(t *testing.T) {

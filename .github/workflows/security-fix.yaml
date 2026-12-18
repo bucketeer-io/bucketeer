@@ -1,0 +1,144 @@
+name: security-fix
+
+# Turns a finding from the daily security-scan into a pull request, using the
+# release app so the pull request starts CI. One pull request per dependency.
+# The work is done by .github/actions/security-fix, which the other
+# bucketeer-io repositories use too.
+#
+# A patch, a minor of a 1.x module, and a small 0.x minor bump (how
+# golang.org/x ships a fix) are opened and auto-merged by auto_merge.yaml. A
+# major, the next Go minor, and a large 0.x jump are not opened; they are
+# reported to Slack for a person. An accepted exception and a direct dev
+# dependency are not opened either. Dependabot's own pull requests are left
+# as they are; this does not open a second one for the same bump.
+#
+# Slack, from the action: after the daily scan, a message with @here only when
+# something needs a person, and every Monday a summary of the last week.
+# security-fix-notify.yaml posts when a fix is closed without merging.
+on:
+  workflow_run:
+    workflows: ["security-scan"]
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Print the pull requests that would be opened, without opening them"
+        type: boolean
+        default: false
+      report:
+        description: "Slack messages to send now: the daily problems, the weekly summary, or none"
+        type: choice
+        options: [none, daily, weekly, both]
+        default: none
+  pull_request:
+    paths:
+      - ".github/workflows/security-fix.yaml"
+      - ".github/workflows/security-fix-notify.yaml"
+      - ".github/workflows/auto_merge.yaml"
+      - ".github/actions/security-fix/**"
+      - ".github/actions/security-auto-merge/**"
+      - ".github/actions/security-notify/**"
+      - "tools/security-fix/**"
+      - ".github/dependabot.yaml"
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    if: ${{ github.event_name == 'pull_request' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    concurrency:
+      group: security-fix-test-${{ github.ref }}
+      cancel-in-progress: true
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
+        with:
+          go-version-file: tools/security-fix/go.mod
+          cache: false
+      - name: Test the planner
+        working-directory: tools/security-fix
+        run: go test ./...
+
+  open-prs:
+    if: >-
+      ${{ github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'workflow_run' &&
+      github.event.workflow_run.head_branch == 'main' &&
+      github.event.workflow_run.conclusion != 'cancelled') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    # Runs that open pull requests share one group so two never push at once.
+    # A dry run opens nothing, so it gets a group of its own and cannot take
+    # the place of a waiting run that does.
+    concurrency:
+      group: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run && format('security-fix-dry-run-{0}', github.run_id) || 'security-fix' }}
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      security-events: read
+    steps:
+      # Only to load the action. The action checks out the default branch
+      # again with the app token, into a subdirectory so this copy stays.
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/security-fix
+        with:
+          app-client-id: ${{ secrets.RELEASE_BOT_APP_ID }}
+          app-private-key: ${{ secrets.RELEASE_BOT_PRIVATE_KEY }}
+          slack-webhook-url: ${{ secrets.SLACK_WEBHOOK_URL_DEV_OPS_CI }}
+          report: none
+          dry-run: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run }}
+          path: target
+
+  # The Slack messages, outside the concurrency group above: GitHub keeps one
+  # waiting run per group and cancels it for a newer one, which would drop the
+  # daily problems or the Monday summary. This reads the same findings
+  # without opening anything. Only the scheduled scan sends messages.
+  report:
+    if: >-
+      ${{ (github.event_name == 'workflow_dispatch' && inputs.report != 'none') ||
+      (github.event_name == 'workflow_run' &&
+      github.event.workflow_run.event == 'schedule' &&
+      github.event.workflow_run.head_branch == 'main' &&
+      github.event.workflow_run.conclusion != 'cancelled') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      security-events: read
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/security-fix
+        with:
+          app-client-id: ${{ secrets.RELEASE_BOT_APP_ID }}
+          app-private-key: ${{ secrets.RELEASE_BOT_PRIVATE_KEY }}
+          slack-webhook-url: ${{ secrets.SLACK_WEBHOOK_URL_DEV_OPS_CI }}
+          report: ${{ github.event_name == 'workflow_dispatch' && inputs.report || 'auto' }}
+          dry-run: "true"
+          path: target
+
+  # A separate job, so a failed checkout or a timeout is reported too.
+  notify-failure-to-slack:
+    needs: [open-prs, report]
+    if: ${{ failure() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          sparse-checkout: .github/actions
+          persist-credentials: false
+      - uses: ./.github/actions/security-notify
+        with:
+          slack-webhook-url: ${{ secrets.SLACK_WEBHOOK_URL_DEV_OPS_CI }}
+          fix-run-failed: "true"

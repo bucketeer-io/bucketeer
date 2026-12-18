@@ -121,6 +121,58 @@ func TestHandle(t *testing.T) {
 			expected: errors.New("test"),
 		},
 		{
+			desc: "success: invalid recipient is skipped and others are still notified",
+			setup: func(t *testing.T, s *sender) {
+				s.subscriptionClient.(*ncmock.MockClient).EXPECT().ListEnabledSubscriptions(gomock.Any(), gomock.Any()).Return(
+					&subscriptionproto.ListEnabledSubscriptionsResponse{Subscriptions: []*subscriptionproto.Subscription{
+						{Id: "sid0", Recipient: &subscriptionproto.Recipient{Language: subscriptionproto.Recipient_ENGLISH}},
+						{Id: "sid1", Recipient: &subscriptionproto.Recipient{Language: subscriptionproto.Recipient_ENGLISH}},
+					}}, nil)
+				gomock.InOrder(
+					s.notifiers[0].(*nmock.MockNotifier).EXPECT().Notify(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).Return(
+						fmt.Errorf("%w: slack server error: 404 Not Found", notifier.ErrInvalidRecipient)),
+					s.notifiers[0].(*nmock.MockNotifier).EXPECT().Notify(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).Return(nil),
+				)
+			},
+			input: &senderproto.NotificationEvent{
+				Id:            "id",
+				EnvironmentId: "ns0",
+				SourceType:    subscriptionproto.Subscription_FEATURE_STALE,
+				Notification: &senderproto.Notification{
+					Type:                     senderproto.Notification_FeatureStale,
+					FeatureStaleNotification: &senderproto.FeatureStaleNotification{},
+				},
+				IsAdminEvent: false,
+			},
+			expected: nil,
+		},
+		{
+			desc: "error: transient error is returned even when another recipient is invalid",
+			setup: func(t *testing.T, s *sender) {
+				s.subscriptionClient.(*ncmock.MockClient).EXPECT().ListEnabledSubscriptions(gomock.Any(), gomock.Any()).Return(
+					&subscriptionproto.ListEnabledSubscriptionsResponse{Subscriptions: []*subscriptionproto.Subscription{
+						{Id: "sid0", Recipient: &subscriptionproto.Recipient{Language: subscriptionproto.Recipient_ENGLISH}},
+						{Id: "sid1", Recipient: &subscriptionproto.Recipient{Language: subscriptionproto.Recipient_ENGLISH}},
+					}}, nil)
+				gomock.InOrder(
+					s.notifiers[0].(*nmock.MockNotifier).EXPECT().Notify(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).Return(errors.New("test")),
+					s.notifiers[0].(*nmock.MockNotifier).EXPECT().Notify(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).Return(
+						fmt.Errorf("%w: slack server error: 404 Not Found", notifier.ErrInvalidRecipient)),
+				)
+			},
+			input: &senderproto.NotificationEvent{
+				Id:            "id",
+				EnvironmentId: "ns0",
+				SourceType:    subscriptionproto.Subscription_FEATURE_STALE,
+				Notification: &senderproto.Notification{
+					Type:                     senderproto.Notification_FeatureStale,
+					FeatureStaleNotification: &senderproto.FeatureStaleNotification{},
+				},
+				IsAdminEvent: false,
+			},
+			expected: errors.New("test"),
+		},
+		{
 			desc: "success: 1 subscription",
 			setup: func(t *testing.T, s *sender) {
 				s.subscriptionClient.(*ncmock.MockClient).EXPECT().ListEnabledSubscriptions(gomock.Any(), gomock.Any()).Return(

@@ -199,7 +199,7 @@ func TestLinkedEventPublisherMemoryCache(t *testing.T) {
 func newLinkedTestMocks(ctrl *gomock.Controller) *linkedTestMocks {
 	return &linkedTestMocks{
 		cache:         cachemock.NewMockMultiGetCache(ctrl),
-		expClient:     experimentclientmock.NewMockClient(ctrl),
+		expClient:     newExperimentClientMock(ctrl),
 		autoOpsClient: autoopsclientmock.NewMockClient(ctrl),
 		evalDWH:       publishermock.NewMockPublisher(ctrl),
 		evalOPS:       publishermock.NewMockPublisher(ctrl),
@@ -520,4 +520,14 @@ func TestLinkedEventPublisherLoadsOnlyNeededTargets(t *testing.T) {
 			assert.Equal(t, p.expectedPublished, m.published)
 		})
 	}
+}
+
+// newExperimentClientMock is an experiment client whose experiments have no
+// iterations unless a test expects otherwise.
+func newExperimentClientMock(ctrl *gomock.Controller) *experimentclientmock.MockClient {
+	c := experimentclientmock.NewMockClient(ctrl)
+	c.EXPECT().ListExperimentIterations(gomock.Any(), gomock.Any()).Return(
+		&experimentproto.ListExperimentIterationsResponse{}, nil,
+	).AnyTimes()
+	return c
 }

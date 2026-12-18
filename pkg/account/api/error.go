@@ -15,6 +15,7 @@
 package api
 
 import (
+	"github.com/bucketeer-io/bucketeer/v2/pkg/account/domain"
 	"github.com/bucketeer-io/bucketeer/v2/pkg/api/api"
 	pkgErr "github.com/bucketeer-io/bucketeer/v2/pkg/error"
 )
@@ -33,6 +34,7 @@ var (
 	statusLastNameIsEmpty                  = api.NewGRPCStatus(pkgErr.NewErrorInvalidArgEmpty(pkgErr.AccountPackageName, "last name is empty", "MemberLastName"))
 	statusInvalidLastName                  = api.NewGRPCStatus(pkgErr.NewErrorInvalidArgNotMatchFormat(pkgErr.AccountPackageName, "invalid last name format", "MemberLastName"))
 	statusLanguageIsEmpty                  = api.NewGRPCStatus(pkgErr.NewErrorInvalidArgEmpty(pkgErr.AccountPackageName, "language is empty", "MemberLanguage"))
+	statusAvatarImageTooLarge              = api.NewGRPCStatus(pkgErr.NewErrorExceededMax(pkgErr.AccountPackageName, "avatar image is too large", "MemberAvatarImageBytes", domain.MaxAvatarImageBytes))
 	statusInvalidOrganizationRole          = api.NewGRPCStatus(pkgErr.NewErrorInvalidArgEmpty(pkgErr.AccountPackageName, "invalid organization roles", "MemberOrganizationRole"))
 	statusInvalidEnvironmentRole           = api.NewGRPCStatus(pkgErr.NewErrorInvalidArgEmpty(pkgErr.AccountPackageName, "environment role must be specified", "MemberEnvironmentRoles"))
 	statusEnvRoleOutsideOrganization       = api.NewGRPCStatus(pkgErr.NewErrorInvalidArgUnknown(pkgErr.AccountPackageName, "environment role refers to an environment outside the organization", "MemberEnvironmentRoles"))

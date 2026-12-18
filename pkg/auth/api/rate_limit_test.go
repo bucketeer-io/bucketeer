@@ -347,6 +347,7 @@ func TestAuthService_RefreshToken_RateLimit(t *testing.T) {
 				Email:    email,
 				Expiry:   now.Add(time.Hour),
 				IssuedAt: now,
+				AuthTime: now,
 			})
 			require.NoError(t, err)
 			service := newAuthTypeTestService(t, nil)

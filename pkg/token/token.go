@@ -60,23 +60,6 @@ type RefreshToken struct {
 	TokenUse string    `json:"token_use"`
 }
 
-// SignedInAt falls back to IssuedAt for a token issued before auth_time existed.
-func (t *AccessToken) SignedInAt() time.Time {
-	return signedInAt(t.AuthTime, t.IssuedAt)
-}
-
-// SignedInAt falls back to IssuedAt for a token issued before auth_time existed.
-func (t *RefreshToken) SignedInAt() time.Time {
-	return signedInAt(t.AuthTime, t.IssuedAt)
-}
-
-func signedInAt(authTime, issuedAt time.Time) time.Time {
-	if authTime.IsZero() {
-		return issuedAt
-	}
-	return authTime
-}
-
 type DemoCreationToken struct {
 	Issuer   string    `json:"iss"`
 	Audience string    `json:"aud"`

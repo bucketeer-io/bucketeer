@@ -23,7 +23,6 @@ const PageLoader = () => {
   const {
     data: collection,
     isLoading,
-    isError,
     refetch
   } = useQueryFeature({
     params: {
@@ -37,7 +36,9 @@ const PageLoader = () => {
   });
 
   const feature = collection?.feature;
-  const isErrorState = isError || !feature;
+  // A failed background refetch keeps the cached flag, so the open editors
+  // and their unsaved edits stay.
+  const isErrorState = !feature;
 
   if (isLoading) return <PageLayout.LoadingState />;
   if (isErrorState) return <PageLayout.ErrorState onRetry={refetch} />;

@@ -1,0 +1,83 @@
+name: security-auto-merge
+description: >-
+  Approves and auto-merges a pull request from the security-fix action once
+  the other checks pass. Anything else is left alone.
+
+# Runs on `pull_request`, in a job that has `contents: write`,
+# `pull-requests: write` and `checks: read` (to wait for the other checks)
+# for the built-in token. The job name is passed as
+# job-name, because the wait step must not wait for this job itself.
+#
+# The bot only opens patch and minor fixes; anything bigger is reported to
+# Slack for a person instead. A fix whose checks fail stays open, and the
+# daily report mentions it after a day.
+#
+# The release app opened the pull request, so it cannot approve it. Approving
+# with the built-in token and merging with that same token would push as
+# github-actions, and no push workflow would start. The app token performs
+# the merge, which starts the image and release workflows.
+inputs:
+  app-client-id:
+    description: "Client ID of the GitHub App that opened the pull request"
+    required: true
+  app-private-key:
+    description: "Private key of that GitHub App"
+    required: true
+  bot-login:
+    description: "Login of that GitHub App; only its pull requests are merged"
+    default: "bucketeer-release-bot[bot]"
+  job-name:
+    description: "Name of the job that runs this action"
+    default: "security-fix"
+  github-token:
+    description: "Token that approves the pull request"
+    default: ${{ github.token }}
+
+runs:
+  using: composite
+  steps:
+    - name: Check the pull request
+      id: check
+      shell: bash
+      env:
+        AUTHOR: ${{ github.event.pull_request.user.login }}
+        BOT: ${{ inputs.bot-login }}
+        HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+        REPO: ${{ github.repository }}
+        MARKED: "${{ startsWith(github.event.pull_request.body, 'Security-Fix:') }}"
+      run: |
+        if [ "$AUTHOR" = "$BOT" ] && [ "$HEAD_REPO" = "$REPO" ] && [ "$MARKED" = "true" ]; then
+          echo "merge=true" >> "$GITHUB_OUTPUT"
+        fi
+    - name: Wait for other checks to succeed
+      if: ${{ steps.check.outputs.merge == 'true' }}
+      uses: lewagon/wait-on-check-action@369769072fe522a3a8a85c03c96af1e5242a1994 # v1.9.1
+      with:
+        ref: ${{ github.event.pull_request.head.sha }}
+        running-workflow-name: ${{ inputs.job-name }}
+        repo-token: ${{ inputs.github-token }}
+        wait-interval: 120
+        # A job that does not apply to this pull request is skipped.
+        allowed-conclusions: success,skipped
+    - uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+      if: ${{ steps.check.outputs.merge == 'true' }}
+      id: app-token
+      with:
+        client-id: ${{ inputs.app-client-id }}
+        private-key: ${{ inputs.app-private-key }}
+        permission-contents: write
+        permission-pull-requests: write
+    - name: Approve with the built-in token
+      if: ${{ steps.check.outputs.merge == 'true' }}
+      shell: bash
+      run: gh pr review --approve "$PR_URL"
+      env:
+        PR_URL: ${{ github.event.pull_request.html_url }}
+        GH_TOKEN: ${{ inputs.github-token }}
+    - name: Enable auto-merge with the release app
+      if: ${{ steps.check.outputs.merge == 'true' }}
+      shell: bash
+      run: gh pr merge --auto --squash "$PR_URL"
+      env:
+        PR_URL: ${{ github.event.pull_request.html_url }}
+        GH_TOKEN: ${{ steps.app-token.outputs.token }}

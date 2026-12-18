@@ -17,6 +17,8 @@ package experimentcalc
 
 import (
 	"context"
+	"errors"
+	"math"
 	"net"
 	"net/http/httptest"
 	"strings"
@@ -28,6 +30,7 @@ import (
 	"go.uber.org/zap"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/proto"
 
 	envclient "github.com/bucketeer-io/bucketeer/v2/pkg/environment/client/mock"
 	ecclient "github.com/bucketeer-io/bucketeer/v2/pkg/eventcounter/client/mock"
@@ -791,4 +794,161 @@ func TestRunDoesNotWriteResultWhenSamplingFails(t *testing.T) {
 		},
 	})
 	assert.ErrorIs(t, err, errFailedToSample)
+}
+
+func TestRunStoresEachIterationResult(t *testing.T) {
+	t.Parallel()
+	errStorage := errors.New("storage error")
+	now := time.Now().Unix()
+	exp := &experimentproto.Experiment{
+		Id:      "exp-1",
+		StartAt: now - 7200,
+		StopAt:  now + 3600,
+		Iterations: []*experimentproto.ExperimentIteration{
+			{Id: "exp-1", StartAt: now - 7200, StopAt: now + 3600, StoppedAt: now - 3600},
+			{Id: "it-2", StartAt: now - 3600, StopAt: now + 3600},
+		},
+	}
+	patterns := []struct {
+		desc        string
+		failFirst   bool
+		expectedErr error
+	}{
+		{desc: "success: every run is stored with its own id"},
+		{desc: "failed run does not stop the next", failFirst: true, expectedErr: errStorage},
+	}
+	for _, p := range patterns {
+		t.Run(p.desc, func(t *testing.T) {
+			t.Parallel()
+			mockController := gomock.NewController(t)
+			registerer := metricsmock.NewMockRegisterer(mockController)
+			registerer.EXPECT().MustRegister(gomock.Any()).Return().AnyTimes()
+			storage := storagemock.NewMockExperimentResultStorage(mockController)
+			var stored []string
+			storage.EXPECT().UpdateExperimentResult(gomock.Any(), "env-1", gomock.Any()).DoAndReturn(
+				func(_ context.Context, _ string, r *domain.ExperimentResult) error {
+					assert.Equal(t, "exp-1", r.ExperimentId)
+					stored = append(stored, r.Id)
+					if p.failFirst && len(stored) == 1 {
+						return errStorage
+					}
+					return nil
+				}).Times(2)
+			calc := NewExperimentCalculator(
+				nil,
+				stanModelID,
+				envclient.NewMockClient(mockController),
+				ecclient.NewMockClient(mockController),
+				experimentclient.NewMockClient(mockController),
+				featureclient.NewMockClient(mockController),
+				storage,
+				registerer,
+				jpLocation,
+				zap.NewNop(),
+			)
+			err := calc.Run(context.Background(), &domain.ExperimentCalculatorReq{EnvironmentId: "env-1", Experiment: exp})
+			assert.Equal(t, p.expectedErr, err)
+			assert.Equal(t, []string{"exp-1", "it-2"}, stored)
+		})
+	}
+}
+
+func TestIterationRuns(t *testing.T) {
+	t.Parallel()
+	now := int64(1_000_000)
+	exp := &experimentproto.Experiment{Id: "exp-1", StartAt: 100, StopAt: 2_000_000, FeatureVersion: 3}
+	type run struct {
+		resultID       string
+		startAt        int64
+		stopAt         int64
+		featureVersion int32
+	}
+	patterns := []struct {
+		desc       string
+		iterations []*experimentproto.ExperimentIteration
+		expected   []run
+	}{
+		{
+			desc:     "no iterations: the experiment",
+			expected: []run{{"exp-1", 100, 2_000_000, 3}},
+		},
+		{
+			desc: "each iteration in its own period and flag version",
+			iterations: []*experimentproto.ExperimentIteration{
+				{Id: "exp-1", StartAt: 100, StopAt: 2_000_000, StoppedAt: now - 10, FeatureVersion: 1},
+				{Id: "it-2", StartAt: now - 5, StopAt: 1_500_000, FeatureVersion: 2},
+			},
+			expected: []run{
+				{"exp-1", 100, now - 10, 1},
+				{"it-2", now - 5, 1_500_000, 2},
+			},
+		},
+		{
+			desc: "an iteration stopped before the late-event window is skipped",
+			iterations: []*experimentproto.ExperimentIteration{
+				{Id: "exp-1", StartAt: 100, StopAt: 2_000_000, StoppedAt: now - 2*day - 1, FeatureVersion: 1},
+				{Id: "it-2", StartAt: now - 5, StopAt: 2_000_000, FeatureVersion: 3},
+			},
+			expected: []run{{"it-2", now - 5, 2_000_000, 3}},
+		},
+		{
+			desc: "a running iteration with MaxInt64 as its stopped time ends at its stop time",
+			iterations: []*experimentproto.ExperimentIteration{
+				{Id: "exp-1", StartAt: 100, StopAt: 2_000_000, StoppedAt: math.MaxInt64, FeatureVersion: 3},
+			},
+			expected: []run{{"exp-1", 100, 2_000_000, 3}},
+		},
+	}
+	for _, p := range patterns {
+		t.Run(p.desc, func(t *testing.T) {
+			t.Parallel()
+			e := proto.Clone(exp).(*experimentproto.Experiment)
+			e.Iterations = p.iterations
+			var actual []run
+			for _, r := range iterationRuns(e, now) {
+				actual = append(actual, run{r.resultID, r.experiment.StartAt, r.experiment.StopAt, r.experiment.FeatureVersion})
+				assert.Equal(t, "exp-1", r.experiment.Id)
+			}
+			assert.Equal(t, p.expected, actual)
+			assert.Equal(t, int64(100), e.StartAt)
+		})
+	}
+}
+
+func TestIterationArms(t *testing.T) {
+	t.Parallel()
+	snapshot := &experimentproto.FeatureSnapshot{
+		Variations: []*featureproto.Variation{{Id: "a"}, {Id: "b"}, {Id: "c"}},
+	}
+	patterns := []struct {
+		desc       string
+		enrollment *experimentproto.Enrollment
+		expected   []string
+	}{
+		{desc: "every flag variation without an enrollment", expected: []string{"a", "b", "c"}},
+		{
+			desc: "only the served arms of the rollout",
+			enrollment: &experimentproto.Enrollment{RolloutStrategy: &featureproto.RolloutStrategy{
+				Variations: []*featureproto.RolloutStrategy_Variation{
+					{Variation: "a", Weight: 50000},
+					{Variation: "b", Weight: 0},
+					{Variation: "c", Weight: 50000},
+				},
+			}},
+			expected: []string{"a", "c"},
+		},
+	}
+	for _, p := range patterns {
+		t.Run(p.desc, func(t *testing.T) {
+			t.Parallel()
+			var actual []string
+			for _, v := range iterationArms(&experimentproto.ExperimentIteration{
+				FeatureSnapshot: snapshot,
+				Enrollment:      p.enrollment,
+			}) {
+				actual = append(actual, v.Id)
+			}
+			assert.Equal(t, p.expected, actual)
+		})
+	}
 }

@@ -213,6 +213,7 @@ web:
       redirectUrls:
         - https://localhost:9000/auth/callback
         - https://localhost:9000/v3/auth/callback
+        - http://localhost:8000/auth/callback
     demoSignIn:
       enabled: true
       email: demo@bucketeer.io
@@ -366,7 +367,6 @@ batch-server:
   cronjob:
     successfulJobsHistoryLimit: 1
     failedJobsHistoryLimit: 1
-    webGatewayAddress: https://web.default.svc.cluster.local:9003
     jobs:
       - name: experiment-status-updater
         jobId: ExperimentStatusUpdater

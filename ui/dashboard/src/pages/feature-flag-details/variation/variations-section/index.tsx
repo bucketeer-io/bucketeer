@@ -5,7 +5,8 @@ import VariationList from './variation-list';
 const VariationsSection = ({
   editable,
   feature,
-  isRunningExperiment
+  isRunningExperiment,
+  waitingExperiments
 }: VariationProps) => {
   return (
     <Card className="divide-y divide-gray-900/10">
@@ -13,6 +14,7 @@ const VariationsSection = ({
         editable={editable}
         feature={feature}
         isRunningExperiment={isRunningExperiment}
+        waitingExperiments={waitingExperiments}
       />
     </Card>
   );

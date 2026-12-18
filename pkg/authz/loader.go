@@ -16,97 +16,91 @@ package authz
 
 import (
 	"context"
+	"errors"
 
 	"google.golang.org/grpc/codes"
-	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 
+	v2as "github.com/bucketeer-io/bucketeer/v2/pkg/account/storage/v2"
+	v2es "github.com/bucketeer-io/bucketeer/v2/pkg/environment/storage/v2"
 	accountproto "github.com/bucketeer-io/bucketeer/v2/proto/account"
-	environmentproto "github.com/bucketeer-io/bucketeer/v2/proto/environment"
 )
 
-// loaderMark is the metadata of the RPCs the loader makes, which the interceptor does not shadow.
-const loaderMark = "x-bucketeer-authz-loader"
-
-func markLoaderCall(ctx context.Context) context.Context {
-	return metadata.AppendToOutgoingContext(ctx, loaderMark, "1")
+type accountStorageLoader struct {
+	accountStorage v2as.AccountStorage
 }
 
-type accountServiceLoader struct {
-	client accountproto.AccountServiceClient
+// NewAccountLoader loads accounts from the account storage.
+func NewAccountLoader(accountStorage v2as.AccountStorage) AccountLoader {
+	return &accountStorageLoader{accountStorage: accountStorage}
 }
 
-// NewAccountLoader loads accounts through the account service.
-func NewAccountLoader(client accountproto.AccountServiceClient) AccountLoader {
-	return &accountServiceLoader{client: client}
-}
-
-func (l *accountServiceLoader) Account(
+func (l *accountStorageLoader) Account(
 	ctx context.Context,
 	email string,
 	scope ScopeID,
 ) (*accountproto.AccountV2, error) {
 	switch scope.Kind {
 	case OrganizationScope:
-		resp, err := l.client.GetAccountV2(markLoaderCall(ctx), &accountproto.GetAccountV2Request{
-			Email:          email,
-			OrganizationId: scope.ID,
-		})
+		account, err := l.accountStorage.GetAccountV2(ctx, email, scope.ID)
 		if err != nil {
-			return nil, err
+			return nil, notFoundStatus(err, v2as.ErrAccountNotFound)
 		}
-		return resp.GetAccount(), nil
+		return account.AccountV2, nil
 	case EnvironmentScope, OrganizationOfEnvironmentScope:
-		resp, err := l.client.GetAccountV2ByEnvironmentID(
-			markLoaderCall(ctx),
-			&accountproto.GetAccountV2ByEnvironmentIDRequest{Email: email, EnvironmentId: scope.ID},
-		)
+		account, err := l.accountStorage.GetAccountV2ByEnvironmentID(ctx, email, scope.ID)
 		if err != nil {
-			return nil, err
+			return nil, notFoundStatus(err, v2as.ErrAccountNotFound)
 		}
-		return resp.GetAccount(), nil
+		return account.AccountV2, nil
 	default:
 		return nil, status.Errorf(codes.Internal, "authz: no account lookup for the %s scope", scope.Kind)
 	}
 }
 
 // SystemAdmin loads the caller's enabled account in a system admin organization.
-func (l *accountServiceLoader) SystemAdmin(ctx context.Context, email string) (*accountproto.AccountV2, error) {
-	resp, err := l.client.GetMyOrganizationsByEmail(markLoaderCall(ctx), &accountproto.GetMyOrganizationsByEmailRequest{
-		Email: email,
-	})
+func (l *accountStorageLoader) SystemAdmin(ctx context.Context, email string) (*accountproto.AccountV2, error) {
+	accountsWithOrg, err := l.accountStorage.GetAccountsWithOrganization(ctx, email)
 	if err != nil {
 		return nil, err
 	}
-	for _, org := range resp.Organizations {
-		if !org.SystemAdmin {
+	var account *accountproto.AccountV2
+	for _, accWithOrg := range accountsWithOrg {
+		org := accWithOrg.Organization
+		if !org.SystemAdmin || org.Disabled || org.Archived || accWithOrg.AccountV2.Disabled {
 			continue
 		}
-		account, err := l.Account(ctx, email, ScopeID{Kind: OrganizationScope, ID: org.Id})
-		if status.Code(err) == codes.NotFound || (err == nil && account.GetDisabled()) {
-			continue
+		if account == nil || org.Id < account.OrganizationId {
+			account = accWithOrg.AccountV2
 		}
-		if err != nil {
-			return nil, err
-		}
-		return account, nil
 	}
-	return nil, status.Error(codes.NotFound, "authz: no system admin account")
+	if account == nil {
+		return nil, status.Error(codes.NotFound, "authz: no system admin account")
+	}
+	return account, nil
 }
 
-type lookups struct {
-	client environmentproto.EnvironmentServiceClient
+type projectStorageLookups struct {
+	projectStorage v2es.ProjectStorage
 }
 
-// NewLookups finds scopes through the environment service.
-func NewLookups(client environmentproto.EnvironmentServiceClient) Lookups {
-	return &lookups{client: client}
+// NewLookups finds scopes in the environment storage.
+func NewLookups(projectStorage v2es.ProjectStorage) Lookups {
+	return &projectStorageLookups{projectStorage: projectStorage}
 }
 
-func (l *lookups) OrganizationOfProject(ctx context.Context, projectID string) (string, error) {
-	resp, err := l.client.GetProject(markLoaderCall(ctx), &environmentproto.GetProjectRequest{Id: projectID})
+func (l *projectStorageLookups) OrganizationOfProject(ctx context.Context, projectID string) (string, error) {
+	project, err := l.projectStorage.GetProject(ctx, projectID)
 	if err != nil {
-		return "", err
+		return "", notFoundStatus(err, v2es.ErrProjectNotFound)
 	}
-	return resp.GetProject().GetOrganizationId(), nil
+	return project.OrganizationId, nil
+}
+
+// notFoundStatus maps the storage's not-found error to a NotFound status and keeps any other error.
+func notFoundStatus(err, notFound error) error {
+	if errors.Is(err, notFound) {
+		return status.Error(codes.NotFound, err.Error())
+	}
+	return err
 }

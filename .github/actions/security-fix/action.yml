@@ -1,0 +1,190 @@
+name: security-fix
+description: >-
+  Turns the open Trivy and govulncheck alerts of the repository into pull
+  requests, one per dependency, opened by a GitHub App so they start CI.
+  Supports Go modules, the Go version, and yarn 1 lockfiles. Posts to Slack
+  only when a person is needed, plus a weekly summary.
+
+# The job needs `security-events: read` for the built-in token, which reads
+# the alerts. The pull requests are opened with the app token, so the built-in
+# token needs nothing else.
+#
+# Fixes all change go.mod, go.sum or a lockfile, so merging one leaves the
+# others conflicting or behind. Each run rebuilds the bot's own fixes that
+# are, force-pushing them on the current base branch, and closes the ones the
+# base branch no longer needs. Merging a fix changes a manifest, so the push
+# scan that follows starts this run and the next fix is rebuilt.
+#
+# Slack (see report.sh for the messages):
+#   - after a scheduled scan, a message with @here only when something needs a
+#     person: a new finding the bot cannot fix, or a fix still open after a day;
+#   - on the summary day (Monday by default), the summary of the last week,
+#     when the scan succeeded.
+# Scans started by a push post nothing.
+#
+# Run it in two jobs. The job that opens pull requests sets `report: none`
+# and a concurrency group, so two runs never push at once. A second job,
+# outside that group, sets `dry-run: "true"` and does the Slack posting:
+# GitHub keeps one waiting run per group and cancels it for a newer one,
+# which would otherwise drop that day's messages.
+#
+# A failure is reported by a separate job that runs security-notify with
+# fix-run-failed, so a checkout failure or a timeout is reported too.
+#
+# The planner is tools/security-fix in this repository. It runs from the copy
+# of this repository that comes with the action, so it always matches the
+# commit the action was loaded from.
+inputs:
+  app-client-id:
+    description: "Client ID of the GitHub App that opens the pull requests"
+    required: true
+  app-private-key:
+    description: "Private key of that GitHub App"
+    required: true
+  base-branch:
+    description: "Branch that is scanned and that the pull requests target"
+    default: ${{ github.event.repository.default_branch }}
+  slack-webhook-url:
+    description: "Incoming webhook for the daily problems and the weekly summary"
+    required: true
+  report:
+    description: >-
+      Which Slack messages to send: auto (daily problems after a scheduled
+      scan, plus the summary on the summary day), daily, weekly, both, or none
+    default: "auto"
+  summary-day:
+    description: "Day of the week, in JST, of the summary: 1 (Monday) to 7 (Sunday)"
+    default: "1"
+  scan-run-url:
+    description: "Scan run linked from each pull request"
+    default: ${{ github.event.workflow_run.html_url }}
+  dry-run:
+    description: "Print the pull requests that would be opened, without opening them"
+    default: "false"
+  node-version:
+    description: "Node.js version used to run yarn"
+    default: "22.18.0"
+  path:
+    description: >-
+      Directory, relative to the workspace, the repository is checked out to.
+      A repository that loads this action from its own checkout must use a
+      subdirectory, so the checkout does not replace the action.
+    default: "."
+  github-token:
+    description: "Token that reads the code scanning alerts"
+    default: ${{ github.token }}
+
+runs:
+  using: composite
+  steps:
+    - uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+      id: app-token
+      with:
+        client-id: ${{ inputs.app-client-id }}
+        private-key: ${{ inputs.app-private-key }}
+        permission-contents: write
+        permission-pull-requests: write
+    # Commits are authored as the app that opens the pull request. The name
+    # and the noreply address are public, so they come from the app itself.
+    - name: Resolve the commit author
+      id: author
+      shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.github-token }}
+        APP_SLUG: ${{ steps.app-token.outputs.app-slug }}
+      run: |
+        set -euo pipefail
+        login="${APP_SLUG}[bot]"
+        user_id=$(gh api "users/${login}" --jq .id)
+        echo "name=${login}" >> "$GITHUB_OUTPUT"
+        echo "email=${user_id}+${login}@users.noreply.github.com" >> "$GITHUB_OUTPUT"
+    - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      with:
+        ref: ${{ inputs.base-branch }}
+        token: ${{ steps.app-token.outputs.token }}
+        path: ${{ inputs.path }}
+        persist-credentials: true
+    - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
+      with:
+        go-version-file: ${{ github.action_path }}/../../../tools/security-fix/go.mod
+        cache: false
+    - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+      with:
+        node-version: ${{ inputs.node-version }}
+    - name: Install yarn
+      shell: bash
+      run: npm install -g yarn@1.22.22
+    - name: Open pull requests for findings
+      shell: bash
+      working-directory: ${{ github.action_path }}/../../../tools/security-fix
+      env:
+        GH_TOKEN: ${{ steps.app-token.outputs.token }}
+        ALERT_TOKEN: ${{ inputs.github-token }}
+        GITHUB_REPOSITORY: ${{ github.repository }}
+        BASE_BRANCH: ${{ inputs.base-branch }}
+        BOT_NAME: ${{ steps.author.outputs.name }}
+        BOT_EMAIL: ${{ steps.author.outputs.email }}
+        GOTOOLCHAIN: auto
+        DRY_RUN: ${{ inputs.dry-run }}
+        ROOT: ${{ github.workspace }}/${{ inputs.path }}
+        SCAN_RUN_URL: ${{ inputs.scan-run-url }}
+      run: |
+        apply=-apply
+        if [ "$DRY_RUN" = "true" ]; then
+          apply=
+        fi
+        go run . -root "$ROOT" -report "$RUNNER_TEMP/security-report.json" $apply
+    - name: Build the Slack messages
+      id: report
+      if: ${{ !cancelled() }}
+      shell: bash
+      env:
+        REPORT: ${{ inputs.report }}
+        SUMMARY_DAY: ${{ inputs.summary-day }}
+        EVENT: ${{ github.event_name }}
+        SCAN_EVENT: ${{ github.event.workflow_run.event }}
+        SCAN_CONCLUSION: ${{ github.event.workflow_run.conclusion }}
+        REPORT_FILE: ${{ runner.temp }}/security-report.json
+        OUT_DIR: ${{ runner.temp }}/security-slack
+        REPOSITORY: ${{ github.repository }}
+        BOT_LOGIN: ${{ steps.author.outputs.name }}
+        BASE_BRANCH: ${{ inputs.base-branch }}
+        SERVER_URL: ${{ github.server_url }}
+        GH_TOKEN: ${{ steps.app-token.outputs.token }}
+      run: |
+        # The fixer did not get as far as reading the alerts.
+        if [ ! -f "$REPORT_FILE" ]; then
+          exit 0
+        fi
+        mode="$REPORT"
+        if [ "$mode" = "auto" ]; then
+          mode=none
+          if [ "$EVENT" = "workflow_run" ] && [ "$SCAN_EVENT" = "schedule" ]; then
+            mode=daily
+            # A failed scan already posted its own message, and its findings
+            # may be incomplete, so it gets no "no vulnerabilities" summary.
+            if [ "$SCAN_CONCLUSION" = "success" ] && [ "$(TZ=Asia/Tokyo date +%u)" = "$SUMMARY_DAY" ]; then
+              mode=both
+            fi
+          fi
+        fi
+        case "$mode" in
+          none) exit 0 ;;
+          daily|weekly|both) ;;
+          *) echo "::error::unknown report mode: $mode"; exit 1 ;;
+        esac
+        MODE="$mode" "$GITHUB_ACTION_PATH/report.sh"
+    - name: Slack message for problems
+      if: ${{ !cancelled() && steps.report.outputs.daily == 'true' }}
+      uses: slackapi/slack-github-action@91efab103c0de0a537f72a35f6b8cda0ee76bf0a # v2.1.1
+      with:
+        webhook: ${{ inputs.slack-webhook-url }}
+        webhook-type: incoming-webhook
+        payload-file-path: ${{ runner.temp }}/security-slack/daily.json
+    - name: Slack weekly summary
+      if: ${{ !cancelled() && steps.report.outputs.weekly == 'true' }}
+      uses: slackapi/slack-github-action@91efab103c0de0a537f72a35f6b8cda0ee76bf0a # v2.1.1
+      with:
+        webhook: ${{ inputs.slack-webhook-url }}
+        webhook-type: incoming-webhook
+        payload-file-path: ${{ runner.temp }}/security-slack/weekly.json

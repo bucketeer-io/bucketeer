@@ -286,6 +286,11 @@ func TestNewGRPCStatus_VariationInUse(t *testing.T) {
 			errorType:      pkgErr.ErrorTypeVariationInUseByHoldout,
 			expectedReason: "VARIATION_IN_USE_BY_HOLDOUT",
 		},
+		{
+			name:           "experiment",
+			errorType:      pkgErr.ErrorTypeVariationInUseByExperiment,
+			expectedReason: "VARIATION_IN_USE_BY_EXPERIMENT",
+		},
 	}
 
 	for _, tt := range tests {

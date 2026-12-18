@@ -57,6 +57,9 @@ import (
 	environmentpostgres "github.com/bucketeer-io/bucketeer/v2/pkg/environment/storage/v2/postgres"
 	ecclient "github.com/bucketeer-io/bucketeer/v2/pkg/eventcounter/client"
 	experimentclient "github.com/bucketeer-io/bucketeer/v2/pkg/experiment/client"
+	v2exs "github.com/bucketeer-io/bucketeer/v2/pkg/experiment/storage/v2"
+	experimentmysql "github.com/bucketeer-io/bucketeer/v2/pkg/experiment/storage/v2/mysql"
+	experimentpostgres "github.com/bucketeer-io/bucketeer/v2/pkg/experiment/storage/v2/postgres"
 	"github.com/bucketeer-io/bucketeer/v2/pkg/experimentcalculator/stan"
 	v2ecrs "github.com/bucketeer-io/bucketeer/v2/pkg/experimentcalculator/storage/v2"
 	experimentcalcmysql "github.com/bucketeer-io/bucketeer/v2/pkg/experimentcalculator/storage/v2/mysql"
@@ -419,6 +422,7 @@ func (s *server) Run(ctx context.Context, metrics metrics.Metrics, logger *zap.L
 	var opsCountStorage v2os.OpsCountStorage
 	var codeRefStorage coderefstorage.CodeReferenceStorage
 	var experimentResultStorage v2ecrs.ExperimentResultStorage
+	var experimentStorage v2exs.ExperimentStorage
 	var monthlySummaryStorage insightsstorage.MonthlySummaryStorage
 	var scheduledFlagChangeStorage v2fs.ScheduledFlagChangeStorage
 	var holdoutStorage v2hs.HoldoutStorage
@@ -439,6 +443,7 @@ func (s *server) Run(ctx context.Context, metrics metrics.Metrics, logger *zap.L
 		opsCountStorage = opseventpostgres.NewOpsCountStorage(postgresClient)
 		codeRefStorage = coderefpostgres.NewCodeReferenceStorage(postgresClient)
 		experimentResultStorage = experimentcalcpostgres.NewExperimentResultStorage(postgresClient)
+		experimentStorage = experimentpostgres.NewExperimentStorage(postgresClient)
 		monthlySummaryStorage = insightspostgres.NewMonthlySummaryStorage(postgresClient)
 		scheduledFlagChangeStorage = featurepostgres.NewScheduledFlagChangeStorage(postgresClient)
 		holdoutStorage = holdoutpostgres.NewHoldoutStorage(postgresClient)
@@ -458,6 +463,7 @@ func (s *server) Run(ctx context.Context, metrics metrics.Metrics, logger *zap.L
 		opsCountStorage = opseventmysql.NewOpsCountStorage(mysqlClient)
 		codeRefStorage = coderefmysql.NewCodeReferenceStorage(mysqlClient)
 		experimentResultStorage = experimentcalcmysql.NewExperimentResultStorage(mysqlClient)
+		experimentStorage = experimentmysql.NewExperimentStorage(mysqlClient)
 		monthlySummaryStorage = insightsmysql.NewMonthlySummaryStorage(mysqlClient)
 		scheduledFlagChangeStorage = featuremysql.NewScheduledFlagChangeStorage(mysqlClient)
 		holdoutStorage = holdoutmysql.NewHoldoutStorage(mysqlClient)
@@ -746,6 +752,7 @@ func (s *server) Run(ctx context.Context, metrics metrics.Metrics, logger *zap.L
 			eventCounterClient,
 			featureClient,
 			experimentResultStorage,
+			experimentStorage,
 			calculator.NewExperimentLock(nonPersistentRedisClient, *s.experimentLockTTL),
 			location,
 			jobs.WithTimeout(30*time.Minute),

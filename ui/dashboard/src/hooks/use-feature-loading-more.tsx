@@ -32,7 +32,8 @@ export const useFeatureFlagsLoader = ({
     isFetching,
     isFetchingNextPage,
     hasNextPage,
-    fetchNextPage
+    fetchNextPage,
+    refetch
   } = useInfiniteQueryFeatures({
     environmentId,
     searchKeyword: searchQuery,
@@ -160,6 +161,7 @@ export const useFeatureFlagsLoader = ({
     filteredFlags,
     searchQuery,
     loadMore,
-    onSearchChange
+    onSearchChange,
+    refetch
   };
 };

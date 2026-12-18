@@ -1,5 +1,6 @@
 import { useCallback, useMemo, useState } from 'react';
 import { Trans } from 'react-i18next';
+import { Navigate, useNavigate } from 'react-router';
 import { experimentUpdater, ExperimentUpdaterParams } from '@api/experiment';
 import { useMutation } from '@tanstack/react-query';
 import { getCurrentEnvironment, hasEditable, useAuth } from 'auth';
@@ -13,9 +14,9 @@ import { stringifyParams, useSearchParams } from 'utils/search-params';
 import ConfirmModal from 'elements/confirm-modal';
 import PageLayout from 'elements/page-layout';
 import { useFetchExperiments } from './collection-loader/use-fetch-experiment';
-import ExperimentCreateUpdateModal from './experiments-modal/experiment-create-update';
 import GoalsConnectionModal from './experiments-modal/goals-connection-modal';
 import PageContent from './page-content';
+import StopExperimentModal from './stop-experiment-modal';
 import { ExperimentActionsType } from './types';
 
 const PageLoader = () => {
@@ -48,10 +49,10 @@ const PageLoader = () => {
     onCloseToggleExperimentModal
   ] = useToggleOpen(false);
 
-  const { isAdd, isEdit, onOpenAddModal, onOpenEditModal, onCloseActionModal } =
-    useActionWithURL({
-      closeModalPath: `/${currentEnvironment.urlCode}${PAGE_PATH_EXPERIMENTS}${queryString}`
-    });
+  const navigate = useNavigate();
+  const { isEdit, onOpenAddModal, params } = useActionWithURL({
+    closeModalPath: `/${currentEnvironment.urlCode}${PAGE_PATH_EXPERIMENTS}${queryString}`
+  });
 
   const {
     data: collection,
@@ -92,7 +93,7 @@ const PageLoader = () => {
     }
   };
 
-  const onToggleExperiment = () => {
+  const onToggleExperiment = (ruleVariationId?: string) => {
     if (selectedExperiment?.id) {
       mutation.mutate({
         id: selectedExperiment?.id,
@@ -101,7 +102,8 @@ const PageLoader = () => {
         stopAt: selectedExperiment.stopAt,
         status: {
           status: isStop ? 'FORCE_STOPPED' : 'RUNNING'
-        }
+        },
+        ...(ruleVariationId ? { ruleVariationId } : {})
       });
     }
   };
@@ -109,9 +111,10 @@ const PageLoader = () => {
   const onHandleActions = useCallback(
     (item: Experiment, type: ExperimentActionsType) => {
       if (type === 'EDIT') {
-        return onOpenEditModal(
-          `/${currentEnvironment.urlCode}${PAGE_PATH_EXPERIMENTS}/${item.id}${queryString}`
+        navigate(
+          `/${currentEnvironment.urlCode}${PAGE_PATH_EXPERIMENTS}/${item.id}/settings`
         );
+        return;
       }
       setSelectedExperiment(item);
       if (type === 'GOALS-CONNECTION') {
@@ -124,8 +127,17 @@ const PageLoader = () => {
       setIsArchiving(type === 'ARCHIVE');
       return onOpenConfirmModal();
     },
-    [queryString]
+    [currentEnvironment, navigate, queryString]
   );
+
+  if (isEdit && params.experimentId) {
+    return (
+      <Navigate
+        to={`/${currentEnvironment.urlCode}${PAGE_PATH_EXPERIMENTS}/${params.experimentId}/settings`}
+        replace
+      />
+    );
+  }
 
   return (
     <>
@@ -141,14 +153,6 @@ const PageLoader = () => {
           onHandleActions={onHandleActions}
         />
       )}
-      {(!!isAdd || !!isEdit) && (
-        <ExperimentCreateUpdateModal
-          disabled={!editable}
-          isOpen={!!isAdd || !!isEdit}
-          onClose={onCloseActionModal}
-        />
-      )}
-
       {openConfirmModal && (
         <ConfirmModal
           isOpen={openConfirmModal}
@@ -173,23 +177,25 @@ const PageLoader = () => {
           loading={mutation.isPending}
         />
       )}
-      {openToggleExperimentModal && (
-        <ConfirmModal
+      {openToggleExperimentModal && isStop && selectedExperiment && (
+        <StopExperimentModal
+          experiment={selectedExperiment}
           isOpen={openToggleExperimentModal}
           onClose={onCloseToggleExperimentModal}
           onSubmit={onToggleExperiment}
-          title={
-            isStop
-              ? t(`table:popover.stop-experiment`)
-              : t(`table:popover.start-experiment`)
-          }
+          loading={mutation.isPending}
+          disabled={!editable}
+        />
+      )}
+      {openToggleExperimentModal && !isStop && (
+        <ConfirmModal
+          isOpen={openToggleExperimentModal}
+          onClose={onCloseToggleExperimentModal}
+          onSubmit={() => onToggleExperiment()}
+          title={t(`table:popover.start-experiment`)}
           description={
             <Trans
-              i18nKey={
-                isStop
-                  ? 'table:experiment.confirm-stop-desc'
-                  : 'table:experiment.confirm-start-desc'
-              }
+              i18nKey="table:experiment.confirm-start-desc"
               values={{ name: selectedExperiment?.name }}
               components={{ bold: <strong /> }}
             />

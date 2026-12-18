@@ -21,8 +21,12 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	"go.uber.org/mock/gomock"
 	"go.uber.org/zap"
+	"google.golang.org/genproto/googleapis/rpc/errdetails"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 
 	"github.com/bucketeer-io/bucketeer/v2/pkg/batch/jobs"
 	envmock "github.com/bucketeer-io/bucketeer/v2/pkg/environment/client/mock"
@@ -100,6 +104,28 @@ func TestUpdateStatus(t *testing.T) {
 			expected: nil,
 		},
 		{
+			desc: "success: a waiting experiment past its stop time ends without running",
+			setup: func(t *testing.T, u *experimentStatusUpdater) {
+				u.experimentClient.(*ecmock.MockClient).EXPECT().UpdateExperiment(
+					gomock.Any(),
+					&experimentproto.UpdateExperimentRequest{
+						EnvironmentId: "ns",
+						Id:            "eid",
+						Status: &experimentproto.UpdateExperimentRequest_UpdatedStatus{
+							Status: experimentproto.Experiment_STOPPED,
+						},
+					},
+				).Return(&experimentproto.UpdateExperimentResponse{}, nil)
+			},
+			input: &experimentproto.Experiment{
+				Id:      "eid",
+				Status:  experimentproto.Experiment_WAITING,
+				StartAt: time.Date(2019, 12, 25, 00, 00, 00, 0, time.UTC).Unix(),
+				StopAt:  time.Date(2019, 12, 26, 00, 00, 00, 0, time.UTC).Unix(),
+			},
+			expected: nil,
+		},
+		{
 			desc: "success: update running to stopped",
 			setup: func(t *testing.T, u *experimentStatusUpdater) {
 				u.experimentClient.(*ecmock.MockClient).EXPECT().UpdateExperiment(gomock.Any(), gomock.Any()).Return(
@@ -172,6 +198,28 @@ func TestRunListsOnlyExperimentsOnFeatureFlags(t *testing.T) {
 	).Return(&experimentproto.UpdateExperimentResponse{}, nil)
 
 	assert.NoError(t, updater.Run(context.Background()))
+}
+
+func TestExperimentStartSkipped(t *testing.T) {
+	t.Parallel()
+	disabled, err := status.New(codes.FailedPrecondition, "feature flag is disabled").WithDetails(
+		&errdetails.ErrorInfo{Metadata: map[string]string{"messageKey": "ExperimentFeatureFlagDisabled"}},
+	)
+	require.NoError(t, err)
+	assert.True(t, experimentStartSkipped(disabled.Err()))
+	archived, err := status.New(codes.FailedPrecondition, "archived").WithDetails(
+		&errdetails.ErrorInfo{Metadata: map[string]string{"messageKey": "ExperimentArchived"}},
+	)
+	require.NoError(t, err)
+	assert.True(t, experimentStartSkipped(archived.Err()))
+
+	overlap, err := status.New(codes.FailedPrecondition, "overlap").WithDetails(
+		&errdetails.ErrorInfo{Metadata: map[string]string{"messageKey": "ExperimentPeriodOverlap"}},
+	)
+	require.NoError(t, err)
+	assert.False(t, experimentStartSkipped(overlap.Err()))
+	assert.False(t, experimentStartSkipped(status.Error(codes.NotFound, "missing base variation")))
+	assert.False(t, experimentStartSkipped(errors.New("no status")))
 }
 
 func newMockExperimentStatusUpdater(t *testing.T, c *gomock.Controller) *experimentStatusUpdater {

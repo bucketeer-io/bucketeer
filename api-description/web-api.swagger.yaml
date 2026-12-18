@@ -4876,6 +4876,183 @@ paths:
             $ref: '#/definitions/experimentUpdateExperimentRequest'
       tags:
         - experiment
+  /v1/experiment/iteration/start:
+    post:
+      summary: Start Iteration
+      description: Start the next iteration of a paused experiment.
+      operationId: web.v1.experiment.iteration.start
+      responses:
+        "200":
+          description: A successful response.
+          schema:
+            $ref: '#/definitions/experimentStartExperimentIterationResponse'
+        "400":
+          description: Returned for bad requests that may have failed validation.
+          schema:
+            $ref: '#/definitions/googlerpcStatus'
+          examples:
+            application/json:
+              code: 3
+              details: []
+              message: invalid arguments error
+        "401":
+          description: Request could not be authenticated (authentication required).
+          schema:
+            $ref: '#/definitions/googlerpcStatus'
+          examples:
+            application/json:
+              code: 16
+              details: []
+              message: not authenticated
+        "404":
+          description: Returned when the experiment is not found.
+          schema:
+            $ref: '#/definitions/googlerpcStatus'
+          examples:
+            application/json:
+              code: 5
+              details: []
+              message: not found
+        "503":
+          description: Returned for internal errors.
+          schema:
+            $ref: '#/definitions/googlerpcStatus'
+          examples:
+            application/json:
+              code: 13
+              details: []
+              message: internal
+        default:
+          description: An unexpected error response.
+          schema:
+            $ref: '#/definitions/googlerpcStatus'
+      parameters:
+        - name: body
+          in: body
+          required: true
+          schema:
+            $ref: '#/definitions/experimentStartExperimentIterationRequest'
+      tags:
+        - experiment
+  /v1/experiment/iteration/stop:
+    post:
+      summary: Stop Iteration
+      description: Stop the running iteration of an experiment. The experiment stays running.
+      operationId: web.v1.experiment.iteration.stop
+      responses:
+        "200":
+          description: A successful response.
+          schema:
+            $ref: '#/definitions/experimentStopExperimentIterationResponse'
+        "400":
+          description: Returned for bad requests that may have failed validation.
+          schema:
+            $ref: '#/definitions/googlerpcStatus'
+          examples:
+            application/json:
+              code: 3
+              details: []
+              message: invalid arguments error
+        "401":
+          description: Request could not be authenticated (authentication required).
+          schema:
+            $ref: '#/definitions/googlerpcStatus'
+          examples:
+            application/json:
+              code: 16
+              details: []
+              message: not authenticated
+        "404":
+          description: Returned when the experiment is not found.
+          schema:
+            $ref: '#/definitions/googlerpcStatus'
+          examples:
+            application/json:
+              code: 5
+              details: []
+              message: not found
+        "503":
+          description: Returned for internal errors.
+          schema:
+            $ref: '#/definitions/googlerpcStatus'
+          examples:
+            application/json:
+              code: 13
+              details: []
+              message: internal
+        default:
+          description: An unexpected error response.
+          schema:
+            $ref: '#/definitions/googlerpcStatus'
+      parameters:
+        - name: body
+          in: body
+          required: true
+          schema:
+            $ref: '#/definitions/experimentStopExperimentIterationRequest'
+      tags:
+        - experiment
+  /v1/experiment/iterations:
+    get:
+      summary: List Iterations
+      description: List the iterations of an experiment, ordered by sequence.
+      operationId: web.v1.experiment.iteration.list
+      responses:
+        "200":
+          description: A successful response.
+          schema:
+            $ref: '#/definitions/experimentListExperimentIterationsResponse'
+        "400":
+          description: Returned for bad requests that may have failed validation.
+          schema:
+            $ref: '#/definitions/googlerpcStatus'
+          examples:
+            application/json:
+              code: 3
+              details: []
+              message: invalid arguments error
+        "401":
+          description: Request could not be authenticated (authentication required).
+          schema:
+            $ref: '#/definitions/googlerpcStatus'
+          examples:
+            application/json:
+              code: 16
+              details: []
+              message: not authenticated
+        "404":
+          description: Returned when the experiment is not found.
+          schema:
+            $ref: '#/definitions/googlerpcStatus'
+          examples:
+            application/json:
+              code: 5
+              details: []
+              message: not found
+        "503":
+          description: Returned for internal errors.
+          schema:
+            $ref: '#/definitions/googlerpcStatus'
+          examples:
+            application/json:
+              code: 13
+              details: []
+              message: internal
+        default:
+          description: An unexpected error response.
+          schema:
+            $ref: '#/definitions/googlerpcStatus'
+      parameters:
+        - name: id
+          in: query
+          required: true
+          type: string
+        - name: environmentId
+          in: query
+          required: true
+          type: string
+      tags:
+        - experiment
   /v1/experiment_evaluation_count:
     get:
       summary: Get Experiment Evaluation Count
@@ -5104,6 +5281,11 @@ paths:
         - name: environmentId
           in: query
           required: true
+          type: string
+        - name: iterationId
+          description: Empty returns the result of the latest iteration.
+          in: query
+          required: false
           type: string
       tags:
         - experiment_result
@@ -13593,20 +13775,28 @@ definitions:
         description: ID of the bound rule. Empty means the default strategy.
       samplingSeed:
         type: string
-        description: The sampling seed of the flag when the experiment was created.
+        description: |-
+          The sampling seed of the flag. It is read from the flag when the
+          experiment starts.
       rolloutStrategy:
         $ref: '#/definitions/featureRolloutStrategy'
-        description: The rollout strategy of the bound rule when the experiment was created.
+        description: The audience and the split the experiment runs with.
     description: |-
-      Enrollment binds an experiment to one strategy of its flag. It keeps what
-      that strategy was when the experiment was created, so that whether a user
-      was enrolled can be decided later without reading the flag.
+      Enrollment binds an experiment to one strategy of its flag. The rollout is
+      what the experiment runs with, and it is written onto that strategy when
+      the experiment starts. Whether a user was enrolled is decided from this
+      message, without reading the flag.
   experimentEnrollmentTarget:
     type: object
     properties:
       ruleId:
         type: string
         description: ID of a rule of the flag. Empty selects the default strategy.
+      rolloutStrategy:
+        $ref: '#/definitions/featureRolloutStrategy'
+        description: |-
+          The audience and the split of the experiment. Unset takes the rollout
+          strategy that the bound strategy of the flag has now.
   experimentExperiment:
     type: object
     properties:
@@ -13619,11 +13809,13 @@ definitions:
       featureVersion:
         type: integer
         format: int32
+        description: Use the latest iteration's feature_version.
       variations:
         type: array
         items:
           type: object
           $ref: '#/definitions/bucketeerfeatureVariation'
+        description: Use the latest iteration's feature_snapshot.
       startAt:
         type: string
         format: int64
@@ -13671,7 +13863,58 @@ definitions:
         description: |-
           Set when the experiment counts only the users one strategy of the flag
           enrolled. Unset for an experiment that counts every evaluation of the
-          flag version.
+          flag version. Use the latest iteration's enrollment.
+      iterations:
+        type: array
+        items:
+          type: object
+          $ref: '#/definitions/experimentExperimentIteration'
+        description: The runs of the experiment, ordered by sequence.
+  experimentExperimentIteration:
+    type: object
+    properties:
+      id:
+        type: string
+      experimentId:
+        type: string
+      sequence:
+        type: integer
+        format: int32
+        description: 1 for the first iteration, then one more for each next one.
+      featureVersion:
+        type: integer
+        format: int32
+        description: The flag version when the iteration started.
+      featureSnapshot:
+        $ref: '#/definitions/experimentFeatureSnapshot'
+        description: Unset for iterations of experiments created before iterations existed.
+      enrollment:
+        $ref: '#/definitions/experimentEnrollment'
+        description: Unset when the iteration counts every user of the flag version.
+      resetSamplingSeed:
+        type: boolean
+      status:
+        $ref: '#/definitions/experimentExperimentStatus'
+      startAt:
+        type: string
+        format: int64
+      stopAt:
+        type: string
+        format: int64
+        description: When the iteration stops on its own. Not later than the experiment's.
+      stoppedAt:
+        type: string
+        format: int64
+        description: 0 until the iteration stops.
+      createdBy:
+        type: string
+      createdAt:
+        type: string
+        format: int64
+      updatedAt:
+        type: string
+        format: int64
+    description: ExperimentIteration is one run of an experiment on one flag version.
   experimentExperimentStatus:
     type: string
     enum:
@@ -13680,6 +13923,24 @@ definitions:
       - STOPPED
       - FORCE_STOPPED
     default: WAITING
+  experimentFeatureSnapshot:
+    type: object
+    properties:
+      variations:
+        type: array
+        items:
+          type: object
+          $ref: '#/definitions/bucketeerfeatureVariation'
+      rules:
+        type: array
+        items:
+          type: object
+          $ref: '#/definitions/featureRule'
+      defaultStrategy:
+        $ref: '#/definitions/featureStrategy'
+      samplingSeed:
+        type: string
+    description: FeatureSnapshot is what the flag served when an iteration started.
   experimentGetExperimentResponse:
     type: object
     properties:
@@ -13724,6 +13985,14 @@ definitions:
         items:
           type: object
           $ref: '#/definitions/GoalAutoOpsRuleReference'
+  experimentListExperimentIterationsResponse:
+    type: object
+    properties:
+      iterations:
+        type: array
+        items:
+          type: object
+          $ref: '#/definitions/experimentExperimentIteration'
   experimentListExperimentsRequestOrderBy:
     type: string
     enum:
@@ -13797,6 +14066,46 @@ definitions:
       totalCount:
         type: string
         format: int64
+  experimentStartExperimentIterationRequest:
+    type: object
+    properties:
+      id:
+        type: string
+      environmentId:
+        type: string
+      resetSamplingSeed:
+        type: boolean
+        description: Resets the sampling seed of the flag, so users are assigned again.
+      stopAt:
+        type: string
+        format: int64
+        description: 0 takes the stop time of the experiment.
+      enrollmentTarget:
+        $ref: '#/definitions/experimentEnrollmentTarget'
+        description: Unset counts every user of the flag version.
+    required:
+      - id
+      - environmentId
+  experimentStartExperimentIterationResponse:
+    type: object
+    properties:
+      iteration:
+        $ref: '#/definitions/experimentExperimentIteration'
+  experimentStopExperimentIterationRequest:
+    type: object
+    properties:
+      id:
+        type: string
+      environmentId:
+        type: string
+    required:
+      - id
+      - environmentId
+  experimentStopExperimentIterationResponse:
+    type: object
+    properties:
+      iteration:
+        $ref: '#/definitions/experimentExperimentIteration'
   experimentUpdateExperimentRequest:
     type: object
     properties:
@@ -13822,6 +14131,16 @@ definitions:
       comment:
         type: string
         description: The reason for the update. It is recorded in the audit log.
+      enrollmentTarget:
+        $ref: '#/definitions/experimentEnrollmentTarget'
+        description: |-
+          Replaces the audience and the split of a waiting experiment that already
+          has an enrollment. The rule stays the one the experiment has.
+      ruleVariationId:
+        type: string
+        description: |-
+          With the status FORCE_STOPPED: the variation that the bound strategy of
+          the flag serves from the stop on. Unset leaves the flag as it is.
     required:
       - id
       - environmentId
@@ -14364,6 +14683,9 @@ definitions:
         $ref: '#/definitions/featureAutoOpsSummary'
       variationValueSchema:
         $ref: '#/definitions/featureVariationValueSchema'
+      lastUsedAt:
+        type: string
+        format: int64
   featureFeatureEnvironment:
     type: object
     properties:

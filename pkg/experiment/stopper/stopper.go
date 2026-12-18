@@ -12,14 +12,15 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-// Package stopper stops the experiments of a feature flag whose state was
-// changed by something that an experiment does not block.
+// Package stopper stops the running experiments of a feature flag whose
+// state was changed by something that an experiment does not block.
 //
-// A waiting or running experiment locks its flag against updates from the
-// console and the API, but a flag trigger and an auto operation still enable
-// and disable it: they exist to react to an incident and must not be held
-// back. An experiment whose flag was switched under it no longer measures
-// what it was set up to measure, so it is stopped instead.
+// A running experiment locks its flag against updates from the console and
+// the API, but a flag trigger and an auto operation still enable and disable
+// it: they exist to react to an incident and must not be held back. An
+// experiment whose flag was switched under it no longer measures what it was
+// set up to measure, so it is stopped instead. A waiting experiment has not
+// started measuring and is left as it is.
 //
 // A progressive rollout is different: it cannot be created on a flag that
 // has a waiting or running experiment, and such an experiment cannot be
@@ -112,8 +113,9 @@ type FlagChange struct {
 	Cause   Cause
 }
 
-// Stop force-stops every waiting or running experiment that the flag had when
-// it changed, the same way a user stops an experiment before its end.
+// Stop force-stops every running experiment that the flag had when it
+// changed, the same way a user stops an experiment before its end. A waiting
+// experiment is left waiting.
 //
 // Call it only after the flag change is committed, and only when the change
 // was a real one: a write that left the flag as it was stops nothing.
@@ -126,9 +128,10 @@ type FlagChange struct {
 // Two kinds of experiment are left alone:
 //   - An experiment whose kind is HOLDOUT. It is internal to a holdout group,
 //     which spans many flags and owns the lifecycle of that experiment.
-//   - An experiment created on the version that the change committed, or on a
-//     later one. It was created after the change, between the commit and this
-//     call, so the flag did not change under it.
+//   - An experiment that holds the version the change committed, or a later
+//     one. A running experiment holds the version its start took, so one at
+//     this version or later started after the change and the flag did not
+//     change under it.
 func Stop(
 	ctx context.Context,
 	client ExperimentClient,
@@ -145,7 +148,6 @@ func Stop(
 		FeatureId:     featureID,
 		EnvironmentId: environmentID,
 		Statuses: []experimentproto.Experiment_Status{
-			experimentproto.Experiment_WAITING,
 			experimentproto.Experiment_RUNNING,
 		},
 		Kinds: []experimentproto.Experiment_Kind{
@@ -172,11 +174,11 @@ func Stop(
 		if e.Kind != experimentproto.Experiment_KIND_EXPERIMENT {
 			continue
 		}
-		if e.Status != experimentproto.Experiment_WAITING && e.Status != experimentproto.Experiment_RUNNING {
+		if e.Status != experimentproto.Experiment_RUNNING {
 			continue
 		}
-		// An experiment keeps the flag version it was created on. Every
-		// experiment that the flag had before the change has a lower one.
+		// A running experiment holds the flag version its start took. One at
+		// the version of this change, or a later one, started after it.
 		if e.FeatureVersion >= change.Version {
 			continue
 		}

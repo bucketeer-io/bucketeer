@@ -619,6 +619,10 @@ func TestExperimentCacher(t *testing.T) {
 				},
 				nil,
 			)
+		experimentMockClient.EXPECT().
+			ListExperimentIterations(gomock.Any(), gomock.Any()).
+			Return(&experimentproto.ListExperimentIterationsResponse{}, nil).
+			AnyTimes()
 		redisMockClient.EXPECT().
 			PutIfNewer(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).
 			Times(2).
@@ -899,10 +903,7 @@ func getFeatures(t *testing.T) []*featureproto.Feature {
 			Id:           "fid0",
 			Enabled:      true,
 			OffVariation: "variation",
-			LastUsedInfo: &featureproto.FeatureLastUsedInfo{
-				// Stale feature
-				LastUsedAt: time.Now().Unix() - featuredomain.SecondsToStale - 20,
-			},
+			LastUsedAt:   time.Now().Unix() - featuredomain.SecondsToStale - 20, // Stale feature
 		},
 	}
 }
