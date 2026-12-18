@@ -1,0 +1,52 @@
+# Relay for Bucketeer Dev Agents.
+#
+# Installed in a target repository as .github/workflows/agent-relay.yaml.
+# When a maintainer adds `agent:triage` or `agent:implement` to an issue, this
+# dispatches the orchestrator in bucketeer-io/bucketeer-dev-agents with
+# identifiers only: repository, issue number, label and actor. It never reads
+# or forwards issue text. The orchestrator checks the actor's permission and
+# the issue state itself.
+#
+# Follows trigger-ai-docs-update.yaml: a release bot App token limited to the
+# central repository with actions:write. No other permission, no checkout.
+name: agent-relay
+
+on:
+  issues:
+    types: [labeled]
+
+permissions: {}
+
+jobs:
+  relay:
+    if: >-
+      github.repository_owner == 'bucketeer-io' &&
+      github.event.sender.type == 'User' &&
+      (github.event.label.name == 'agent:triage' || github.event.label.name == 'agent:implement')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        id: app-token
+        with:
+          client-id: ${{ secrets.RELEASE_BOT_APP_ID }}
+          private-key: ${{ secrets.RELEASE_BOT_PRIVATE_KEY }}
+          owner: bucketeer-io
+          repositories: bucketeer-dev-agents
+          permission-actions: write
+
+      - name: Dispatch the orchestrator
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          ISSUE: ${{ github.event.issue.number }}
+          LABEL: ${{ github.event.label.name }}
+          ACTOR: ${{ github.event.sender.login }}
+        run: |
+          # This repository is public, and so are its logs: print the issue
+          # number only.
+          gh workflow run orchestrator.yml \
+            --repo bucketeer-io/bucketeer-dev-agents --ref main \
+            -f source_repo="$GITHUB_REPOSITORY" -f issue_number="$ISSUE" \
+            -f event="$LABEL" -f actor="$ACTOR" > /dev/null 2>&1 \
+            || { echo "::error::dispatch failed for issue #${ISSUE}"; exit 1; }
+          echo "dispatched issue #${ISSUE}"
