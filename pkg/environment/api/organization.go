@@ -1435,6 +1435,7 @@ func (s *EnvironmentService) countTargetDeletionEntitiesInOrganizations(
 	}
 	_, _, accountsCount, err := s.accountStorage.ListAccountsV2(ctx, v2acc.ListAccountsV2Params{
 		OrganizationID: organizationID,
+		PageSize:       1,
 	})
 	if err != nil {
 		s.logger.Error("Failed to count account_v2 entities in organization",
