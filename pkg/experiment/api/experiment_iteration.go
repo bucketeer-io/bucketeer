@@ -337,9 +337,21 @@ func (s *experimentService) StopExperimentIteration(
 	if req.Id == "" {
 		return nil, statusExperimentIDRequired.Err()
 	}
+	current, err := s.experimentStorage.GetExperiment(ctx, req.Id, req.EnvironmentId)
+	if err != nil {
+		return nil, s.iterationError(ctx, err, req.EnvironmentId)
+	}
+	if current.Kind == proto.Experiment_HOLDOUT {
+		return nil, statusExperimentOwnedByHoldoutGroup.Err()
+	}
 	var stopped *proto.ExperimentIteration
 	var event *eventproto.Event
 	err = s.dbClient.RunInTransactionV2(ctx, func(ctxWithTx context.Context) error {
+		// Locked so the snapshot below is the flag the iteration ran with.
+		feature, err := s.lockFlag(ctxWithTx, current.FeatureId, req.EnvironmentId)
+		if err != nil {
+			return err
+		}
 		experiment, err := s.experimentStorage.GetExperimentForUpdate(ctxWithTx, req.Id, req.EnvironmentId)
 		if err != nil {
 			return err
@@ -359,6 +371,10 @@ func (s *experimentService) StopExperimentIteration(
 		last.Status = proto.Experiment_FORCE_STOPPED
 		last.StoppedAt = now
 		last.UpdatedAt = now
+		// A backfilled iteration has no snapshot, and the flag can change once it stops.
+		if last.FeatureSnapshot == nil && feature != nil {
+			last.FeatureSnapshot = snapshotOf(feature.Feature)
+		}
 		if err := s.experimentStorage.UpdateExperimentIteration(ctxWithTx, last, req.EnvironmentId); err != nil {
 			return err
 		}

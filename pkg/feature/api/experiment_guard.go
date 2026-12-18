@@ -110,7 +110,8 @@ func (s *FeatureService) checkExperimentFlagLock(
 }
 
 // hasActiveIteration reports whether the latest iteration of a running
-// experiment is waiting or running. One without iterations stays locked.
+// experiment is waiting or running. One without iterations, or whose stopped
+// iteration has no snapshot, stays locked.
 func (s *FeatureService) hasActiveIteration(
 	ctx context.Context,
 	experiment *experimentproto.Experiment,
@@ -123,11 +124,13 @@ func (s *FeatureService) hasActiveIteration(
 	if len(iterations) == 0 {
 		return true, nil
 	}
-	switch iterations[len(iterations)-1].Status {
+	last := iterations[len(iterations)-1]
+	switch last.Status {
 	case experimentproto.Experiment_WAITING, experimentproto.Experiment_RUNNING:
 		return true, nil
 	}
-	return false, nil
+	// Without a snapshot, the next start records the flag as this iteration's.
+	return last.FeatureSnapshot == nil, nil
 }
 
 // waitingExperimentUsesVariation reports whether a waiting experiment counts

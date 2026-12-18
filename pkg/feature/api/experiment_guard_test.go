@@ -74,6 +74,9 @@ func TestCheckExperimentFlagLock(t *testing.T) {
 		Variations: []*featureproto.Variation{{Id: "variation-a"}, {Id: "variation-b"}},
 		Enrollment: &experimentproto.Enrollment{RuleId: "rule-id"},
 	}
+	unsnapshotted := &experimentproto.Experiment{
+		Id: "unsnapshotted-id", Name: "unsnapshotted", Status: experimentproto.Experiment_RUNNING,
+	}
 	unmigrated := &experimentproto.Experiment{
 		Id: "unmigrated-id", Name: "unmigrated", Status: experimentproto.Experiment_RUNNING,
 	}
@@ -83,6 +86,13 @@ func TestCheckExperimentFlagLock(t *testing.T) {
 			{Sequence: 2, Status: experimentproto.Experiment_RUNNING},
 		},
 		"paused-id": {
+			{
+				Sequence:        1,
+				Status:          experimentproto.Experiment_FORCE_STOPPED,
+				FeatureSnapshot: &experimentproto.FeatureSnapshot{SamplingSeed: "seed"},
+			},
+		},
+		"unsnapshotted-id": {
 			{Sequence: 1, Status: experimentproto.Experiment_FORCE_STOPPED},
 		},
 	}
@@ -106,6 +116,13 @@ func TestCheckExperimentFlagLock(t *testing.T) {
 			experiments: []*experimentproto.Experiment{unmigrated},
 			req:         &featureproto.UpdateFeatureRequest{Name: wrapperspb.String("renamed")},
 			want:        experimentUpdateRejected(unmigrated),
+			wantKey:     "HasRunningExperiment",
+		},
+		{
+			name:        "a stopped iteration without a snapshot rejects any update",
+			experiments: []*experimentproto.Experiment{unsnapshotted},
+			req:         &featureproto.UpdateFeatureRequest{Name: wrapperspb.String("renamed")},
+			want:        experimentUpdateRejected(unsnapshotted),
 			wantKey:     "HasRunningExperiment",
 		},
 		{
