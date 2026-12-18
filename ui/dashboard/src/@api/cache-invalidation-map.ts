@@ -115,12 +115,29 @@ export const URL_TO_KEYS: readonly CacheInvalidationRule[] = [
     ]
   },
 
+  // Experiment iterations. A start can reset the sampling seed or write the
+  // rollout onto the flag.
+  {
+    match: /\/v1\/experiment\/iteration\/(start|stop)(\?|$)/,
+    keys: [
+      'experiments',
+      'experiment-details',
+      'experiment-iterations',
+      'experiment-result-details',
+      'features',
+      'feature-details',
+      'histories',
+      'audit-logs'
+    ]
+  },
+
   // Experiments
   {
     match: /\/v1\/experiment(\?|$)/,
     keys: [
       'experiments',
       'experiment-details',
+      'experiment-iterations',
       'experiment-result-details',
       'evaluation-timeseries',
       'features',

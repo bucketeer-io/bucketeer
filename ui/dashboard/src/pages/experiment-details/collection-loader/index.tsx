@@ -1,11 +1,13 @@
 import { useEffect } from 'react';
 import { useParams } from 'react-router';
+import { useQueryExperimentIterations } from '@queries/experiment-iterations';
 import { useQueryExperimentResultDetails } from '@queries/experiment-result';
 import { useQueryFeature } from '@queries/feature-details';
 import { getCurrentEnvironment, useAuth } from 'auth';
 import { Experiment } from '@types';
 import { HoldoutExperimentNotice } from 'elements/holdout-indicator/experiment-indicators';
 import { ExperimentDetailsTab } from '../page-content';
+import ExperimentIterations from './iterations';
 import Results from './results';
 import ExperimentSettings from './settings';
 import ExperimentState from './settings/experiment-state';
@@ -36,6 +38,23 @@ const CollectionLoader = ({
 
   const experimentResult = experimentResultCollection?.experimentResult;
 
+  const isHoldout = experiment.kind === 'HOLDOUT';
+  const {
+    data: iterationCollection,
+    isLoading: isLoadingIterations,
+    isError: iterationsError,
+    refetch: refetchIterations
+  } = useQueryExperimentIterations({
+    params: { id: experiment.id, environmentId: currentEnvironment.id },
+    enabled: !isHoldout
+  });
+  const iterations = iterationCollection?.iterations;
+
+  // Iterations change with the experiment's status and stop time.
+  useEffect(() => {
+    if (!isHoldout) refetchIterations({ cancelRefetch: false });
+  }, [isHoldout, experiment.status, experiment.updatedAt, refetchIterations]);
+
   const {
     data: featureResultCollection,
     isError: featureError,
@@ -60,11 +79,14 @@ const CollectionLoader = ({
 
   return (
     <div className="flex flex-col size-full gap-y-6">
-      <ExperimentState
-        experiment={experiment}
-        experimentResult={experimentResult}
-        feature={feature}
-      />
+      {currentTab === 'results' && (
+        <ExperimentState
+          experiment={experiment}
+          experimentResult={experimentResult}
+          feature={feature}
+          iterations={iterations}
+        />
+      )}
       <HoldoutExperimentNotice experiment={experiment} />
       {currentTab === 'results' && (
         <Results
@@ -73,6 +95,16 @@ const CollectionLoader = ({
           experiment={experiment}
           experimentResult={experimentResult}
           feature={feature}
+        />
+      )}
+      {currentTab === 'iterations' && (
+        <ExperimentIterations
+          experiment={experiment}
+          feature={feature}
+          iterations={iterations}
+          isLoading={isLoadingIterations}
+          isError={iterationsError}
+          onRetry={refetchIterations}
         />
       )}
       {currentTab === 'settings' && (

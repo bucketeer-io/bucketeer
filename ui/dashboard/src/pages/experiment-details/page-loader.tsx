@@ -62,8 +62,11 @@ const PageLoader = () => {
   // settings and their unsaved edits stay.
   const isErrorState = !experiment;
 
-  if (params?.tab && !['results', 'settings'].includes(params.tab))
-    return <NotFoundPage />;
+  const tabs =
+    experiment?.kind === 'HOLDOUT'
+      ? ['results', 'settings']
+      : ['results', 'iterations', 'settings'];
+  if (params?.tab && !tabs.includes(params.tab)) return <NotFoundPage />;
 
   return (
     <>
