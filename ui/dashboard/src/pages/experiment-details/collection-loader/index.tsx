@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { useEffect, useMemo } from 'react';
 import { useParams } from 'react-router';
 import { useQueryExperimentIterations } from '@queries/experiment-iterations';
 import { useQueryExperimentResultDetails } from '@queries/experiment-result';
@@ -103,6 +103,15 @@ const CollectionLoader = ({
     return () => window.removeEventListener('focus', onFocus);
   }, [refetchFeature]);
 
+  // Rule numbers follow the latest iteration, not edits made after it stopped.
+  const resultFeature = useMemo(
+    () =>
+      feature && latest?.featureSnapshot
+        ? { ...feature, rules: latest.featureSnapshot.rules ?? [] }
+        : feature,
+    [feature, latest]
+  );
+
   const isErrorState = isError || !experimentResult || featureError;
   const shouldShowLoading =
     !iterationsReady || isLoading || (isRefetching && !isError);
@@ -126,7 +135,7 @@ const CollectionLoader = ({
           hasEnded={hasEnded}
           experiment={experiment}
           experimentResult={experimentResult}
-          feature={feature}
+          feature={resultFeature}
         />
       )}
       {currentTab === 'iterations' && (
