@@ -101,7 +101,7 @@ func (s *experimentService) createFirstIteration(
 }
 
 // syncIterationOnUpdate keeps the last iteration in step with an experiment
-// update: the period of a waiting experiment, its start, and its stop.
+// update: the period of a waiting experiment, its start, its start time and its stop.
 func (s *experimentService) syncIterationOnUpdate(
 	ctx context.Context,
 	before, after *domain.Experiment,
@@ -133,6 +133,14 @@ func (s *experimentService) syncIterationOnUpdate(
 			it.Status = proto.Experiment_RUNNING
 			it.FeatureSnapshot = snapshotOf(feature.Feature)
 		}
+	}
+	// A running iteration ends with its experiment.
+	if it.Status == proto.Experiment_RUNNING && after.StopAt != before.StopAt {
+		it.StopAt = after.StopAt
+	}
+	// A running iteration 1 starts with its experiment.
+	if it.Sequence == 1 && it.Status == proto.Experiment_RUNNING && after.StartAt != before.StartAt {
+		it.StartAt = after.StartAt
 	}
 	stopped := after.Status == proto.Experiment_STOPPED || after.Status == proto.Experiment_FORCE_STOPPED
 	if stopped && before.Status != after.Status && iterationActive(it) {
@@ -198,6 +206,8 @@ func (s *experimentService) StartExperimentIteration(
 		if now <= last.StoppedAt {
 			return statusIterationStartTooSoon.Err()
 		}
+		// The flag as the last iteration ran it, before this start changes it.
+		lastSnapshot := snapshotOf(pb.Clone(feature.Feature).(*featureproto.Feature))
 		stopAt := req.StopAt
 		if stopAt == 0 {
 			stopAt = experiment.StopAt
@@ -277,6 +287,14 @@ func (s *experimentService) StartExperimentIteration(
 			CreatedBy:         editor.Email,
 			CreatedAt:         now,
 			UpdatedAt:         now,
+		}
+		// A backfilled iteration has no snapshot: keep the arms it ran with.
+		if last.FeatureSnapshot == nil {
+			last.FeatureSnapshot = lastSnapshot
+			last.UpdatedAt = now
+			if err := s.experimentStorage.UpdateExperimentIteration(ctxWithTx, last, req.EnvironmentId); err != nil {
+				return err
+			}
 		}
 		if err := s.experimentStorage.CreateExperimentIteration(ctxWithTx, started, req.EnvironmentId); err != nil {
 			return err

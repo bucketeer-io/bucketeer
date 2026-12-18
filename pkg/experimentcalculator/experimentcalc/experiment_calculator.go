@@ -117,16 +117,15 @@ type iterationRun struct {
 	resultID   string
 }
 
-// iterationRuns returns the experiment itself, then one run per later
-// iteration with its period and flag version. Iteration 1 shares the
-// experiment ID, so its result is the experiment's.
-// The experiment run is temporary, until the dashboard reads iteration results.
+// iterationRuns returns one run per iteration with its period, flag version
+// and enrollment. Iteration 1 shares the experiment ID, so its result is the
+// experiment's. An experiment without iterations is calculated as it is.
 func iterationRuns(exp *experiment.Experiment, now int64) []iterationRun {
-	runs := []iterationRun{{experiment: exp, resultID: exp.Id}}
+	if len(exp.Iterations) == 0 {
+		return []iterationRun{{experiment: exp, resultID: exp.Id}}
+	}
+	var runs []iterationRun
 	for _, it := range exp.Iterations {
-		if it.Id == exp.Id {
-			continue
-		}
 		stopAt := it.StopAt
 		if it.StoppedAt > 0 {
 			if it.StoppedAt < now-iterationLateEventWindow {

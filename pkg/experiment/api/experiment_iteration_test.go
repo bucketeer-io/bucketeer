@@ -24,6 +24,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.uber.org/mock/gomock"
 	"google.golang.org/grpc/status"
+	pb "google.golang.org/protobuf/proto"
 
 	"github.com/bucketeer-io/bucketeer/v2/pkg/experiment/domain"
 	v2es "github.com/bucketeer-io/bucketeer/v2/pkg/experiment/storage/v2"
@@ -74,6 +75,11 @@ func iteration(sequence int32, status experimentproto.Experiment_Status) *experi
 		Sequence:     sequence,
 		Status:       status,
 	}
+}
+
+func snapshotted(it *experimentproto.ExperimentIteration) *experimentproto.ExperimentIteration {
+	it.FeatureSnapshot = &experimentproto.FeatureSnapshot{SamplingSeed: "seed"}
+	return it
 }
 
 func TestListExperimentIterations(t *testing.T) {
@@ -247,6 +253,11 @@ func TestStartExperimentIteration(t *testing.T) {
 			}},
 		},
 		{
+			desc:       "success with a snapshot on the last iteration",
+			experiment: runningExperiment(expStopAt),
+			iterations: []*experimentproto.ExperimentIteration{snapshotted(iteration(1, experimentproto.Experiment_FORCE_STOPPED))},
+		},
+		{
 			desc:       "success resetting the sampling seed",
 			experiment: runningExperiment(expStopAt),
 			iterations: []*experimentproto.ExperimentIteration{iteration(1, experimentproto.Experiment_FORCE_STOPPED)},
@@ -280,8 +291,15 @@ func TestStartExperimentIteration(t *testing.T) {
 				es.EXPECT().ListExperimentIterations(gomock.Any(), "exp-1", "ns0").Return(p.iterations, nil)
 				es.EXPECT().ListExperiments(gomock.Any(), gomock.Any()).Return(p.others, 0, int64(0), nil).AnyTimes()
 			}
-			var created *experimentproto.ExperimentIteration
+			var created, backfilled *experimentproto.ExperimentIteration
 			var updated *domain.Experiment
+			if p.wantErr == nil && p.iterations[len(p.iterations)-1].FeatureSnapshot == nil {
+				es.EXPECT().UpdateExperimentIteration(gomock.Any(), gomock.Any(), "ns0").DoAndReturn(
+					func(_ context.Context, it *experimentproto.ExperimentIteration, _ string) error {
+						backfilled = pb.Clone(it).(*experimentproto.ExperimentIteration)
+						return nil
+					})
+			}
 			if p.wantErr == nil {
 				es.EXPECT().CreateExperimentIteration(gomock.Any(), gomock.Any(), "ns0").DoAndReturn(
 					func(_ context.Context, it *experimentproto.ExperimentIteration, _ string) error {
@@ -340,6 +358,10 @@ func TestStartExperimentIteration(t *testing.T) {
 				assert.NotEqual(t, "seed", created.FeatureSnapshot.SamplingSeed)
 			} else {
 				assert.Equal(t, "seed", created.FeatureSnapshot.SamplingSeed)
+			}
+			if backfilled != nil {
+				assert.Equal(t, "seed", backfilled.FeatureSnapshot.SamplingSeed)
+				assert.Equal(t, 50000, int(backfilled.FeatureSnapshot.DefaultStrategy.RolloutStrategy.Variations[0].Weight))
 			}
 			assert.Equal(t, wantVersion, created.FeatureVersion)
 			assert.Equal(t, wantVersion, updated.FeatureVersion)
@@ -443,6 +465,8 @@ func TestSyncIterationOnUpdate(t *testing.T) {
 		after      experimentproto.Experiment_Status
 		last       *experimentproto.ExperimentIteration
 		unchanged  bool
+		newStopAt  int64
+		newStartAt int64
 		featureErr error
 		wantUpdate bool
 		wantStatus experimentproto.Experiment_Status
@@ -486,6 +510,31 @@ func TestSyncIterationOnUpdate(t *testing.T) {
 			wantErr:    errors.New("read"),
 		},
 		{
+			desc:       "a new stop time of the experiment moves the running iteration",
+			before:     experimentproto.Experiment_RUNNING,
+			after:      experimentproto.Experiment_RUNNING,
+			last:       iteration(2, experimentproto.Experiment_RUNNING),
+			newStopAt:  now + 7200,
+			wantUpdate: true,
+			wantStatus: experimentproto.Experiment_RUNNING,
+		},
+		{
+			desc:       "a new start time of the experiment moves iteration 1",
+			before:     experimentproto.Experiment_RUNNING,
+			after:      experimentproto.Experiment_RUNNING,
+			last:       iteration(1, experimentproto.Experiment_RUNNING),
+			newStartAt: now - 60,
+			wantUpdate: true,
+			wantStatus: experimentproto.Experiment_RUNNING,
+		},
+		{
+			desc:       "a new start time of the experiment keeps a stopped iteration 1",
+			before:     experimentproto.Experiment_RUNNING,
+			after:      experimentproto.Experiment_RUNNING,
+			last:       iteration(1, experimentproto.Experiment_FORCE_STOPPED),
+			newStartAt: now - 60,
+		},
+		{
 			desc:   "no iteration",
 			before: experimentproto.Experiment_RUNNING,
 			after:  experimentproto.Experiment_STOPPED,
@@ -500,7 +549,8 @@ func TestSyncIterationOnUpdate(t *testing.T) {
 				stored = append(stored, p.last)
 			}
 			es.EXPECT().ListExperimentIterations(gomock.Any(), "exp-1", "ns0").Return(stored, nil)
-			if p.after == experimentproto.Experiment_RUNNING {
+			starting := p.before == experimentproto.Experiment_WAITING && p.after == experimentproto.Experiment_RUNNING
+			if starting {
 				fs.EXPECT().GetFeature(gomock.Any(), "fid", "ns0").Return(&featuredomain.Feature{
 					Feature: &featureproto.Feature{Id: "fid", SamplingSeed: "seed"},
 				}, p.featureErr)
@@ -518,6 +568,12 @@ func TestSyncIterationOnUpdate(t *testing.T) {
 			after := runningExperiment(now + 3600)
 			after.Status = p.after
 			after.StartAt = before.StartAt
+			if p.newStopAt != 0 {
+				after.StopAt = p.newStopAt
+			}
+			if p.newStartAt != 0 {
+				after.StartAt = p.newStartAt
+			}
 			if p.unchanged {
 				p.last.StartAt, p.last.StopAt, p.last.FeatureVersion = after.StartAt, after.StopAt, after.FeatureVersion
 			}
@@ -532,9 +588,14 @@ func TestSyncIterationOnUpdate(t *testing.T) {
 			}
 			require.NotNil(t, written)
 			assert.Equal(t, p.wantStatus, written.Status)
-			if p.wantStatus == experimentproto.Experiment_RUNNING {
+			switch {
+			case starting:
 				assert.Equal(t, "seed", written.FeatureSnapshot.SamplingSeed)
-			} else {
+			case p.newStartAt != 0:
+				assert.Equal(t, p.newStartAt, written.StartAt)
+			case p.newStopAt != 0:
+				assert.Equal(t, p.newStopAt, written.StopAt)
+			default:
 				assert.NotZero(t, written.StoppedAt)
 			}
 		})

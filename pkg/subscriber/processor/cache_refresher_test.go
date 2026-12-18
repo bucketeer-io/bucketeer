@@ -87,7 +87,7 @@ func newCacheRefresherWithMocks(t *testing.T) (*cacheRefresher, *cacheRefresherM
 	ctrl := gomock.NewController(t)
 	m := &cacheRefresherMocks{
 		featureClient:          featureclientmock.NewMockClient(ctrl),
-		experimentClient:       experimentclientmock.NewMockClient(ctrl),
+		experimentClient:       newExperimentClientMock(ctrl),
 		autoOpsClient:          autoopsclientmock.NewMockClient(ctrl),
 		accountStorage:         accountstoragemock.NewMockAccountStorage(ctrl),
 		featuresCache:          cachev3mock.NewMockFeaturesCache(ctrl),
@@ -1086,7 +1086,7 @@ func newHoldoutExperimentsRefresher(t *testing.T) *holdoutExperimentsRefresher {
 	h := &holdoutExperimentsRefresher{
 		storage:          holdoutmock.NewMockHoldoutStorage(controller),
 		holdoutCache:     cachev3mock.NewMockHoldoutGroupCache(controller),
-		experimentClient: experimentclientmock.NewMockClient(controller),
+		experimentClient: newExperimentClientMock(controller),
 		experimentsCache: cachev3mock.NewMockExperimentsCache(controller),
 		publisher:        publishermock.NewMockPublisher(controller),
 
@@ -1491,4 +1491,14 @@ func TestHoldoutRefreshError(t *testing.T) {
 			assert.Equal(t, p.expected, holdoutRefreshError(p.serving, p.measuredGroups, p.experiments))
 		})
 	}
+}
+
+// newExperimentClientMock is an experiment client whose experiments have no
+// iterations unless a test expects otherwise.
+func newExperimentClientMock(ctrl *gomock.Controller) *experimentclientmock.MockClient {
+	c := experimentclientmock.NewMockClient(ctrl)
+	c.EXPECT().ListExperimentIterations(gomock.Any(), gomock.Any()).Return(
+		&experimentproto.ListExperimentIterationsResponse{}, nil,
+	).AnyTimes()
+	return c
 }

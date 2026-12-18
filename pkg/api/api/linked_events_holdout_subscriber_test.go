@@ -34,7 +34,6 @@ import (
 	evaluation "github.com/bucketeer-io/bucketeer/v2/evaluation/go"
 	autoopsclientmock "github.com/bucketeer-io/bucketeer/v2/pkg/autoops/client/mock"
 	cachev3 "github.com/bucketeer-io/bucketeer/v2/pkg/cache/v3"
-	experimentclientmock "github.com/bucketeer-io/bucketeer/v2/pkg/experiment/client/mock"
 	holdoutdomain "github.com/bucketeer-io/bucketeer/v2/pkg/holdout/domain"
 	holdoutstoragemock "github.com/bucketeer-io/bucketeer/v2/pkg/holdout/storage/v2/mock"
 	"github.com/bucketeer-io/bucketeer/v2/pkg/pubsub/publisher"
@@ -403,7 +402,7 @@ func (s *linkedGeneratedScenario) publishedByGateway(
 	lp := NewLinkedEventPublisher(
 		LinkedEventTopics{EvaluationDWH: topic},
 		cachev3.NewRedisCache(redisClient),
-		experimentclientmock.NewMockClient(ctrl),
+		newExperimentClientMock(ctrl),
 		autoopsclientmock.NewMockClient(ctrl),
 		zap.NewNop(),
 	)
@@ -436,7 +435,7 @@ func (s *linkedGeneratedScenario) writtenBySubscriber(
 		stored = append(stored, &holdoutdomain.HoldoutGroup{HoldoutGroup: group})
 	}
 	storage.EXPECT().ListMeasuredGroups(gomock.Any(), linkedTestEnvID, gomock.Any()).Return(stored, nil).AnyTimes()
-	experimentClient := experimentclientmock.NewMockClient(ctrl)
+	experimentClient := newExperimentClientMock(ctrl)
 	experimentClient.EXPECT().ListExperiments(gomock.Any(), gomock.Any()).Return(
 		&experimentproto.ListExperimentsResponse{Experiments: s.experiments}, nil,
 	).AnyTimes()

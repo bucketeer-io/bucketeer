@@ -619,6 +619,10 @@ func TestExperimentCacher(t *testing.T) {
 				},
 				nil,
 			)
+		experimentMockClient.EXPECT().
+			ListExperimentIterations(gomock.Any(), gomock.Any()).
+			Return(&experimentproto.ListExperimentIterationsResponse{}, nil).
+			AnyTimes()
 		redisMockClient.EXPECT().
 			PutIfNewer(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).
 			Times(2).
