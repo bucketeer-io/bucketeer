@@ -13351,15 +13351,16 @@
                 "type": "int64"
               },
               {
-                "id": 15,
-                "name": "feature_last_used_infos_deleted",
-                "type": "int64"
-              },
-              {
                 "id": 16,
                 "name": "goals_deleted",
                 "type": "int64"
               }
+            ],
+            "reserved_ids": [
+              15
+            ],
+            "reserved_names": [
+              "feature_last_used_infos_deleted"
             ]
           },
           {
@@ -13470,15 +13471,16 @@
                 "type": "int64"
               },
               {
-                "id": 11,
-                "name": "feature_last_used_infos_deleted",
-                "type": "int64"
-              },
-              {
                 "id": 12,
                 "name": "goals_deleted",
                 "type": "int64"
               }
+            ],
+            "reserved_ids": [
+              11
+            ],
+            "reserved_names": [
+              "feature_last_used_infos_deleted"
             ]
           }
         ],

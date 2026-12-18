@@ -12984,9 +12984,6 @@ definitions:
       operationsDeleted:
         type: string
         format: int64
-      featureLastUsedInfosDeleted:
-        type: string
-        format: int64
       goalsDeleted:
         type: string
         format: int64
@@ -13224,9 +13221,6 @@ definitions:
         type: string
         format: int64
       operationsDeleted:
-        type: string
-        format: int64
-      featureLastUsedInfosDeleted:
         type: string
         format: int64
       goalsDeleted:

@@ -64,11 +64,10 @@ var TargetTablesInEnvironment = map[string]bool{
 	"holdout_group_segment_user":       true,
 	"holdout_group_coverage_dismissal": true,
 	"holdout_group_scheduled_transition_failure": true,
-	"holdout_group":          true,
-	"monthly_summary":        true,
-	"feature":                true,
-	"api_key":                true,
-	"feature_last_used_info": true,
+	"holdout_group":   true,
+	"monthly_summary": true,
+	"feature":         true,
+	"api_key":         true,
 }
 
 // TargetTablesInOrganization are the tables the delete API may clear by organization_id.

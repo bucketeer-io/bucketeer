@@ -491,7 +491,7 @@ func (s *EnvironmentService) DeleteEnvironmentData(
 	}
 
 	deletionSummaries := make([]*environmentproto.EnvironmentDeletionSummary, 0, len(environmentIDs))
-	err = s.dbClient.RunInTransactionV2(ctx, func(ctxWithTx context.Context) error {
+	err = s.dbClient.RunInTransactionV2WithOptions(ctx, deletionTxOptions, func(ctxWithTx context.Context) error {
 		// 1. Count all target entities in the environments
 		for _, environmentID := range environmentIDs {
 			targetInEnv, err := s.countTargetDeletionEntitiesInEnvironment(ctxWithTx, environmentID)
@@ -739,17 +739,6 @@ func (s *EnvironmentService) countTargetDeletionEntitiesInEnvironment(
 		return nil, err
 	}
 
-	featureLastUsedInfosCount, err := s.environmentStorage.CountTargetEntitiesInEnvironmentV2(
-		ctx, environmentID, "feature_last_used_info",
-	)
-	if err != nil {
-		s.logger.Error("Failed to count feature last used infos in environment",
-			zap.Error(err),
-			zap.String("environmentID", environmentID),
-		)
-		return nil, err
-	}
-
 	goalsCount, err := s.environmentStorage.CountTargetEntitiesInEnvironmentV2(ctx, environmentID, "goal")
 	if err != nil {
 		s.logger.Error("Failed to count goals in environment",
@@ -760,18 +749,17 @@ func (s *EnvironmentService) countTargetDeletionEntitiesInEnvironment(
 	}
 
 	return &environmentproto.EnvironmentDeletionSummary{
-		EnvironmentId:               environmentID,
-		FeaturesDeleted:             featuresCount,
-		ExperimentsDeleted:          experimentsCount,
-		SubscriptionsDeleted:        subscriptionsCount,
-		PushesDeleted:               pushesCount,
-		TagsDeleted:                 tagsCount,
-		SegmentsDeleted:             segmentsCount,
-		FlagTriggersDeleted:         flagTriggersCount,
-		ApiKeysDeleted:              apiKeysCount,
-		OperationsDeleted:           operationsCount,
-		FeatureLastUsedInfosDeleted: featureLastUsedInfosCount,
-		GoalsDeleted:                goalsCount,
+		EnvironmentId:        environmentID,
+		FeaturesDeleted:      featuresCount,
+		ExperimentsDeleted:   experimentsCount,
+		SubscriptionsDeleted: subscriptionsCount,
+		PushesDeleted:        pushesCount,
+		TagsDeleted:          tagsCount,
+		SegmentsDeleted:      segmentsCount,
+		FlagTriggersDeleted:  flagTriggersCount,
+		ApiKeysDeleted:       apiKeysCount,
+		OperationsDeleted:    operationsCount,
+		GoalsDeleted:         goalsCount,
 	}, nil
 }
 

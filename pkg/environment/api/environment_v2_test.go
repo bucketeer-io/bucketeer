@@ -16,6 +16,7 @@ package api
 
 import (
 	"context"
+	"database/sql"
 	"strings"
 	"testing"
 
@@ -1083,7 +1084,7 @@ func TestDeleteEnvironmentV2Data(t *testing.T) {
 				s.orgStorage.(*storagemock.MockOrganizationStorage).EXPECT().
 					GetOrganization(gomock.Any(), "org-id").
 					Return(&domain.Organization{Organization: &proto.Organization{Id: "org-id"}}, nil)
-				for range 11 {
+				for range 10 {
 					s.environmentStorage.(*storagemock.MockEnvironmentStorage).EXPECT().
 						CountTargetEntitiesInEnvironmentV2(gomock.Any(), gomock.Any(), gomock.Any()).
 						Return(int64(0), nil)
@@ -1099,9 +1100,9 @@ func TestDeleteEnvironmentV2Data(t *testing.T) {
 				s.environmentStorage.(*storagemock.MockEnvironmentStorage).EXPECT().
 					DeleteEnvironmentsV2(gomock.Any(), gomock.Any()).
 					Return(statusEnvironmentNotFound.Err())
-				s.dbClient.(*dbmock.MockClient).EXPECT().RunInTransactionV2(
-					gomock.Any(), gomock.Any(),
-				).DoAndReturn(func(ctx context.Context, fn func(ctx context.Context) error) error {
+				s.dbClient.(*dbmock.MockClient).EXPECT().RunInTransactionV2WithOptions(
+					gomock.Any(), deletionTxOptions, gomock.Any(),
+				).DoAndReturn(func(ctx context.Context, _ *sql.TxOptions, fn func(ctx context.Context) error) error {
 					return fn(ctx)
 				})
 			},
@@ -1122,14 +1123,14 @@ func TestDeleteEnvironmentV2Data(t *testing.T) {
 				s.orgStorage.(*storagemock.MockOrganizationStorage).EXPECT().
 					GetOrganization(gomock.Any(), "org-id").
 					Return(&domain.Organization{Organization: &proto.Organization{Id: "org-id"}}, nil)
-				for range 11 {
+				for range 10 {
 					s.environmentStorage.(*storagemock.MockEnvironmentStorage).EXPECT().
 						CountTargetEntitiesInEnvironmentV2(gomock.Any(), gomock.Any(), gomock.Any()).
 						Return(int64(1), nil)
 				}
-				s.dbClient.(*dbmock.MockClient).EXPECT().RunInTransactionV2(
-					gomock.Any(), gomock.Any(),
-				).DoAndReturn(func(ctx context.Context, fn func(ctx context.Context) error) error {
+				s.dbClient.(*dbmock.MockClient).EXPECT().RunInTransactionV2WithOptions(
+					gomock.Any(), deletionTxOptions, gomock.Any(),
+				).DoAndReturn(func(ctx context.Context, _ *sql.TxOptions, fn func(ctx context.Context) error) error {
 					return fn(ctx)
 				})
 			},
@@ -1141,18 +1142,17 @@ func TestDeleteEnvironmentV2Data(t *testing.T) {
 			expected: &proto.DeleteEnvironmentDataResponse{
 				Summaries: []*proto.EnvironmentDeletionSummary{
 					{
-						EnvironmentId:               "env-id",
-						FeaturesDeleted:             1,
-						ExperimentsDeleted:          1,
-						SubscriptionsDeleted:        1,
-						PushesDeleted:               1,
-						TagsDeleted:                 1,
-						SegmentsDeleted:             1,
-						FlagTriggersDeleted:         1,
-						ApiKeysDeleted:              1,
-						OperationsDeleted:           1,
-						FeatureLastUsedInfosDeleted: 1,
-						GoalsDeleted:                1,
+						EnvironmentId:        "env-id",
+						FeaturesDeleted:      1,
+						ExperimentsDeleted:   1,
+						SubscriptionsDeleted: 1,
+						PushesDeleted:        1,
+						TagsDeleted:          1,
+						SegmentsDeleted:      1,
+						FlagTriggersDeleted:  1,
+						ApiKeysDeleted:       1,
+						OperationsDeleted:    1,
+						GoalsDeleted:         1,
 					},
 				},
 			},
@@ -1168,7 +1168,7 @@ func TestDeleteEnvironmentV2Data(t *testing.T) {
 				s.orgStorage.(*storagemock.MockOrganizationStorage).EXPECT().
 					GetOrganization(gomock.Any(), "org-id").
 					Return(&domain.Organization{Organization: &proto.Organization{Id: "org-id"}}, nil)
-				for range 11 {
+				for range 10 {
 					s.environmentStorage.(*storagemock.MockEnvironmentStorage).EXPECT().
 						CountTargetEntitiesInEnvironmentV2(gomock.Any(), gomock.Any(), gomock.Any()).
 						Return(int64(1), nil)
@@ -1187,9 +1187,9 @@ func TestDeleteEnvironmentV2Data(t *testing.T) {
 				s.accountStorage.(*accstoragemock.MockAccountStorage).EXPECT().
 					ListAccountsV2(gomock.Any(), gomock.Any()).
 					Return([]*accountproto.AccountV2{}, 0, int64(0), nil)
-				s.dbClient.(*dbmock.MockClient).EXPECT().RunInTransactionV2(
-					gomock.Any(), gomock.Any(),
-				).DoAndReturn(func(ctx context.Context, fn func(ctx context.Context) error) error {
+				s.dbClient.(*dbmock.MockClient).EXPECT().RunInTransactionV2WithOptions(
+					gomock.Any(), deletionTxOptions, gomock.Any(),
+				).DoAndReturn(func(ctx context.Context, _ *sql.TxOptions, fn func(ctx context.Context) error) error {
 					return fn(ctx)
 				})
 				s.publisher.(*publishermock.MockPublisher).EXPECT().
@@ -1202,18 +1202,17 @@ func TestDeleteEnvironmentV2Data(t *testing.T) {
 			expected: &proto.DeleteEnvironmentDataResponse{
 				Summaries: []*proto.EnvironmentDeletionSummary{
 					{
-						EnvironmentId:               "env-id",
-						FeaturesDeleted:             1,
-						ExperimentsDeleted:          1,
-						SubscriptionsDeleted:        1,
-						PushesDeleted:               1,
-						TagsDeleted:                 1,
-						SegmentsDeleted:             1,
-						FlagTriggersDeleted:         1,
-						ApiKeysDeleted:              1,
-						OperationsDeleted:           1,
-						FeatureLastUsedInfosDeleted: 1,
-						GoalsDeleted:                1,
+						EnvironmentId:        "env-id",
+						FeaturesDeleted:      1,
+						ExperimentsDeleted:   1,
+						SubscriptionsDeleted: 1,
+						PushesDeleted:        1,
+						TagsDeleted:          1,
+						SegmentsDeleted:      1,
+						FlagTriggersDeleted:  1,
+						ApiKeysDeleted:       1,
+						OperationsDeleted:    1,
+						GoalsDeleted:         1,
 					},
 				},
 			},
@@ -1229,7 +1228,7 @@ func TestDeleteEnvironmentV2Data(t *testing.T) {
 				s.orgStorage.(*storagemock.MockOrganizationStorage).EXPECT().
 					GetOrganization(gomock.Any(), "org-id").
 					Return(&domain.Organization{Organization: &proto.Organization{Id: "org-id"}}, nil)
-				for range 11 {
+				for range 10 {
 					s.environmentStorage.(*storagemock.MockEnvironmentStorage).EXPECT().
 						CountTargetEntitiesInEnvironmentV2(gomock.Any(), gomock.Any(), gomock.Any()).
 						Return(int64(1), nil)
@@ -1242,9 +1241,9 @@ func TestDeleteEnvironmentV2Data(t *testing.T) {
 						Deleted:       &notDeleted,
 					}).
 					Return([]*ftproto.Feature{{Id: "feature-id"}}, 0, int64(1), nil)
-				s.dbClient.(*dbmock.MockClient).EXPECT().RunInTransactionV2(
-					gomock.Any(), gomock.Any(),
-				).DoAndReturn(func(ctx context.Context, fn func(ctx context.Context) error) error {
+				s.dbClient.(*dbmock.MockClient).EXPECT().RunInTransactionV2WithOptions(
+					gomock.Any(), deletionTxOptions, gomock.Any(),
+				).DoAndReturn(func(ctx context.Context, _ *sql.TxOptions, fn func(ctx context.Context) error) error {
 					return fn(ctx)
 				})
 			},
@@ -1264,7 +1263,7 @@ func TestDeleteEnvironmentV2Data(t *testing.T) {
 				s.orgStorage.(*storagemock.MockOrganizationStorage).EXPECT().
 					GetOrganization(gomock.Any(), "org-id").
 					Return(&domain.Organization{Organization: &proto.Organization{Id: "org-id"}}, nil)
-				for range 11 {
+				for range 10 {
 					s.environmentStorage.(*storagemock.MockEnvironmentStorage).EXPECT().
 						CountTargetEntitiesInEnvironmentV2(gomock.Any(), gomock.Any(), gomock.Any()).
 						Return(int64(1), nil)
@@ -1295,9 +1294,9 @@ func TestDeleteEnvironmentV2Data(t *testing.T) {
 						assert.Equal(t, "env-2", a.EnvironmentRoles[0].EnvironmentId)
 						return nil
 					})
-				s.dbClient.(*dbmock.MockClient).EXPECT().RunInTransactionV2(
-					gomock.Any(), gomock.Any(),
-				).DoAndReturn(func(ctx context.Context, fn func(ctx context.Context) error) error {
+				s.dbClient.(*dbmock.MockClient).EXPECT().RunInTransactionV2WithOptions(
+					gomock.Any(), deletionTxOptions, gomock.Any(),
+				).DoAndReturn(func(ctx context.Context, _ *sql.TxOptions, fn func(ctx context.Context) error) error {
 					return fn(ctx)
 				})
 				s.publisher.(*publishermock.MockPublisher).EXPECT().
@@ -1311,18 +1310,17 @@ func TestDeleteEnvironmentV2Data(t *testing.T) {
 			expected: &proto.DeleteEnvironmentDataResponse{
 				Summaries: []*proto.EnvironmentDeletionSummary{
 					{
-						EnvironmentId:               "env-id",
-						FeaturesDeleted:             1,
-						ExperimentsDeleted:          1,
-						SubscriptionsDeleted:        1,
-						PushesDeleted:               1,
-						TagsDeleted:                 1,
-						SegmentsDeleted:             1,
-						FlagTriggersDeleted:         1,
-						ApiKeysDeleted:              1,
-						OperationsDeleted:           1,
-						FeatureLastUsedInfosDeleted: 1,
-						GoalsDeleted:                1,
+						EnvironmentId:        "env-id",
+						FeaturesDeleted:      1,
+						ExperimentsDeleted:   1,
+						SubscriptionsDeleted: 1,
+						PushesDeleted:        1,
+						TagsDeleted:          1,
+						SegmentsDeleted:      1,
+						FlagTriggersDeleted:  1,
+						ApiKeysDeleted:       1,
+						OperationsDeleted:    1,
+						GoalsDeleted:         1,
 					},
 				},
 			},
@@ -1366,14 +1364,14 @@ func TestDeleteEnvironmentV2Data(t *testing.T) {
 				s.orgStorage.(*storagemock.MockOrganizationStorage).EXPECT().
 					GetOrganization(gomock.Any(), "org-id").
 					Return(&domain.Organization{Organization: &proto.Organization{Id: "org-id"}}, nil)
-				for range 11 {
+				for range 10 {
 					s.environmentStorage.(*storagemock.MockEnvironmentStorage).EXPECT().
 						CountTargetEntitiesInEnvironmentV2(gomock.Any(), gomock.Any(), gomock.Any()).
 						Return(int64(1), nil)
 				}
-				s.dbClient.(*dbmock.MockClient).EXPECT().RunInTransactionV2(
-					gomock.Any(), gomock.Any(),
-				).DoAndReturn(func(ctx context.Context, fn func(ctx context.Context) error) error {
+				s.dbClient.(*dbmock.MockClient).EXPECT().RunInTransactionV2WithOptions(
+					gomock.Any(), deletionTxOptions, gomock.Any(),
+				).DoAndReturn(func(ctx context.Context, _ *sql.TxOptions, fn func(ctx context.Context) error) error {
 					return fn(ctx)
 				})
 			},
@@ -1386,18 +1384,17 @@ func TestDeleteEnvironmentV2Data(t *testing.T) {
 			expected: &proto.DeleteEnvironmentDataResponse{
 				Summaries: []*proto.EnvironmentDeletionSummary{
 					{
-						EnvironmentId:               "env-id",
-						FeaturesDeleted:             1,
-						ExperimentsDeleted:          1,
-						SubscriptionsDeleted:        1,
-						PushesDeleted:               1,
-						TagsDeleted:                 1,
-						SegmentsDeleted:             1,
-						FlagTriggersDeleted:         1,
-						ApiKeysDeleted:              1,
-						OperationsDeleted:           1,
-						FeatureLastUsedInfosDeleted: 1,
-						GoalsDeleted:                1,
+						EnvironmentId:        "env-id",
+						FeaturesDeleted:      1,
+						ExperimentsDeleted:   1,
+						SubscriptionsDeleted: 1,
+						PushesDeleted:        1,
+						TagsDeleted:          1,
+						SegmentsDeleted:      1,
+						FlagTriggersDeleted:  1,
+						ApiKeysDeleted:       1,
+						OperationsDeleted:    1,
+						GoalsDeleted:         1,
 					},
 				},
 			},
@@ -1415,7 +1412,7 @@ func TestDeleteEnvironmentV2Data(t *testing.T) {
 				s.orgStorage.(*storagemock.MockOrganizationStorage).EXPECT().
 					GetOrganization(gomock.Any(), "org-id").
 					Return(&domain.Organization{Organization: &proto.Organization{Id: "org-id"}}, nil)
-				for range 11 {
+				for range 10 {
 					s.environmentStorage.(*storagemock.MockEnvironmentStorage).EXPECT().
 						CountTargetEntitiesInEnvironmentV2(gomock.Any(), "env-id", gomock.Any()).
 						Return(int64(0), nil)
@@ -1437,9 +1434,9 @@ func TestDeleteEnvironmentV2Data(t *testing.T) {
 						assert.Equal(t, "env-id", *params.EnvironmentID)
 						return []*accountproto.AccountV2{}, 0, int64(0), nil
 					})
-				s.dbClient.(*dbmock.MockClient).EXPECT().RunInTransactionV2(
-					gomock.Any(), gomock.Any(),
-				).DoAndReturn(func(ctx context.Context, fn func(ctx context.Context) error) error {
+				s.dbClient.(*dbmock.MockClient).EXPECT().RunInTransactionV2WithOptions(
+					gomock.Any(), deletionTxOptions, gomock.Any(),
+				).DoAndReturn(func(ctx context.Context, _ *sql.TxOptions, fn func(ctx context.Context) error) error {
 					return fn(ctx)
 				})
 				s.publisher.(*publishermock.MockPublisher).EXPECT().
@@ -1491,7 +1488,7 @@ func TestDeleteEnvironmentV2Data(t *testing.T) {
 				s.orgStorage.(*storagemock.MockOrganizationStorage).EXPECT().
 					GetOrganization(gomock.Any(), "org-id").
 					Return(&domain.Organization{Organization: &proto.Organization{Id: "org-id"}}, nil)
-				for range 11 {
+				for range 10 {
 					s.environmentStorage.(*storagemock.MockEnvironmentStorage).EXPECT().
 						CountTargetEntitiesInEnvironmentV2(gomock.Any(), gomock.Any(), gomock.Any()).
 						Return(int64(1), nil)
@@ -1507,9 +1504,9 @@ func TestDeleteEnvironmentV2Data(t *testing.T) {
 				s.accountStorage.(*accstoragemock.MockAccountStorage).EXPECT().
 					ListAccountsV2(gomock.Any(), gomock.Any()).
 					Return([]*accountproto.AccountV2{}, 0, int64(0), nil)
-				s.dbClient.(*dbmock.MockClient).EXPECT().RunInTransactionV2(
-					gomock.Any(), gomock.Any(),
-				).DoAndReturn(func(ctx context.Context, fn func(ctx context.Context) error) error {
+				s.dbClient.(*dbmock.MockClient).EXPECT().RunInTransactionV2WithOptions(
+					gomock.Any(), deletionTxOptions, gomock.Any(),
+				).DoAndReturn(func(ctx context.Context, _ *sql.TxOptions, fn func(ctx context.Context) error) error {
 					return fn(ctx)
 				})
 				s.publisher.(*publishermock.MockPublisher).EXPECT().
@@ -1523,18 +1520,17 @@ func TestDeleteEnvironmentV2Data(t *testing.T) {
 			expected: &proto.DeleteEnvironmentDataResponse{
 				Summaries: []*proto.EnvironmentDeletionSummary{
 					{
-						EnvironmentId:               "env-id",
-						FeaturesDeleted:             1,
-						ExperimentsDeleted:          1,
-						SubscriptionsDeleted:        1,
-						PushesDeleted:               1,
-						TagsDeleted:                 1,
-						SegmentsDeleted:             1,
-						FlagTriggersDeleted:         1,
-						ApiKeysDeleted:              1,
-						OperationsDeleted:           1,
-						FeatureLastUsedInfosDeleted: 1,
-						GoalsDeleted:                1,
+						EnvironmentId:        "env-id",
+						FeaturesDeleted:      1,
+						ExperimentsDeleted:   1,
+						SubscriptionsDeleted: 1,
+						PushesDeleted:        1,
+						TagsDeleted:          1,
+						SegmentsDeleted:      1,
+						FlagTriggersDeleted:  1,
+						ApiKeysDeleted:       1,
+						OperationsDeleted:    1,
+						GoalsDeleted:         1,
 					},
 				},
 			},

@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"database/sql"
 	"strings"
 	"testing"
 	"time"
@@ -1509,14 +1510,14 @@ func TestEnvironmentService_DeleteOrganizationData(t *testing.T) {
 					Return([]*teamproto.Team{
 						{Id: "team-1", OrganizationId: "org-1"},
 					}, 0, int64(1), nil)
-				for range 11 {
+				for range 10 {
 					s.orgStorage.(*storagemock.MockOrganizationStorage).EXPECT().
 						CountEnvTargetEntitiesInOrganization(gomock.Any(), gomock.Any(), gomock.Any()).
 						Return(int64(0), nil)
 				}
-				s.dbClient.(*dbmock.MockClient).EXPECT().RunInTransactionV2(
-					gomock.Any(), gomock.Any(),
-				).DoAndReturn(func(ctx context.Context, fn func(ctx context.Context) error) error {
+				s.dbClient.(*dbmock.MockClient).EXPECT().RunInTransactionV2WithOptions(
+					gomock.Any(), deletionTxOptions, gomock.Any(),
+				).DoAndReturn(func(ctx context.Context, _ *sql.TxOptions, fn func(ctx context.Context) error) error {
 					return fn(ctx)
 				})
 			},
@@ -1528,22 +1529,21 @@ func TestEnvironmentService_DeleteOrganizationData(t *testing.T) {
 			expected: &proto.DeleteOrganizationDataResponse{
 				Summaries: []*proto.OrganizationDeletionSummary{
 					{
-						OrganizationId:              "org-1",
-						EnvironmentsDeleted:         1,
-						ProjectsDeleted:             0,
-						FeaturesDeleted:             0,
-						AccountsDeleted:             1,
-						ExperimentsDeleted:          0,
-						SubscriptionsDeleted:        0,
-						PushesDeleted:               0,
-						TagsDeleted:                 0,
-						TeamsDeleted:                1,
-						SegmentsDeleted:             0,
-						FlagTriggersDeleted:         0,
-						ApiKeysDeleted:              0,
-						OperationsDeleted:           0,
-						FeatureLastUsedInfosDeleted: 0,
-						GoalsDeleted:                0,
+						OrganizationId:       "org-1",
+						EnvironmentsDeleted:  1,
+						ProjectsDeleted:      0,
+						FeaturesDeleted:      0,
+						AccountsDeleted:      1,
+						ExperimentsDeleted:   0,
+						SubscriptionsDeleted: 0,
+						PushesDeleted:        0,
+						TagsDeleted:          0,
+						TeamsDeleted:         1,
+						SegmentsDeleted:      0,
+						FlagTriggersDeleted:  0,
+						ApiKeysDeleted:       0,
+						OperationsDeleted:    0,
+						GoalsDeleted:         0,
 					},
 				},
 			},
@@ -1579,7 +1579,7 @@ func TestEnvironmentService_DeleteOrganizationData(t *testing.T) {
 					Return([]*teamproto.Team{
 						{Id: "team-1", OrganizationId: "org-1"},
 					}, 0, int64(1), nil)
-				for range 11 {
+				for range 10 {
 					s.orgStorage.(*storagemock.MockOrganizationStorage).EXPECT().
 						CountEnvTargetEntitiesInOrganization(gomock.Any(), gomock.Any(), gomock.Any()).
 						Return(int64(0), nil)
@@ -1604,9 +1604,9 @@ func TestEnvironmentService_DeleteOrganizationData(t *testing.T) {
 				s.orgStorage.(*storagemock.MockOrganizationStorage).EXPECT().
 					DeleteOrganizations(gomock.Any(), gomock.Any()).
 					Return(nil)
-				s.dbClient.(*dbmock.MockClient).EXPECT().RunInTransactionV2(
-					gomock.Any(), gomock.Any(),
-				).DoAndReturn(func(ctx context.Context, fn func(ctx context.Context) error) error {
+				s.dbClient.(*dbmock.MockClient).EXPECT().RunInTransactionV2WithOptions(
+					gomock.Any(), deletionTxOptions, gomock.Any(),
+				).DoAndReturn(func(ctx context.Context, _ *sql.TxOptions, fn func(ctx context.Context) error) error {
 					return fn(ctx)
 				})
 				s.publisher.(*publishermock.MockPublisher).EXPECT().
@@ -1670,7 +1670,7 @@ func TestEnvironmentService_DeleteOrganizationData(t *testing.T) {
 					Return([]*teamproto.Team{
 						{Id: "team-1", OrganizationId: "org-1"},
 					}, 0, int64(1), nil)
-				for range 11 {
+				for range 10 {
 					s.orgStorage.(*storagemock.MockOrganizationStorage).EXPECT().
 						CountEnvTargetEntitiesInOrganization(gomock.Any(), gomock.Any(), gomock.Any()).
 						Return(int64(2), nil)
@@ -1699,9 +1699,9 @@ func TestEnvironmentService_DeleteOrganizationData(t *testing.T) {
 				s.orgStorage.(*storagemock.MockOrganizationStorage).EXPECT().
 					DeleteOrganizations(gomock.Any(), gomock.Any()).
 					Return(nil)
-				s.dbClient.(*dbmock.MockClient).EXPECT().RunInTransactionV2(
-					gomock.Any(), gomock.Any(),
-				).DoAndReturn(func(ctx context.Context, fn func(ctx context.Context) error) error {
+				s.dbClient.(*dbmock.MockClient).EXPECT().RunInTransactionV2WithOptions(
+					gomock.Any(), deletionTxOptions, gomock.Any(),
+				).DoAndReturn(func(ctx context.Context, _ *sql.TxOptions, fn func(ctx context.Context) error) error {
 					return fn(ctx)
 				})
 				s.publisher.(*publishermock.MockPublisher).EXPECT().
@@ -1715,22 +1715,21 @@ func TestEnvironmentService_DeleteOrganizationData(t *testing.T) {
 			expected: &proto.DeleteOrganizationDataResponse{
 				Summaries: []*proto.OrganizationDeletionSummary{
 					{
-						OrganizationId:              "org-1",
-						EnvironmentsDeleted:         1,
-						ProjectsDeleted:             0,
-						FeaturesDeleted:             2,
-						AccountsDeleted:             1,
-						ExperimentsDeleted:          2,
-						SubscriptionsDeleted:        2,
-						PushesDeleted:               2,
-						TagsDeleted:                 2,
-						TeamsDeleted:                1,
-						SegmentsDeleted:             2,
-						FlagTriggersDeleted:         2,
-						ApiKeysDeleted:              2,
-						OperationsDeleted:           2,
-						FeatureLastUsedInfosDeleted: 2,
-						GoalsDeleted:                2,
+						OrganizationId:       "org-1",
+						EnvironmentsDeleted:  1,
+						ProjectsDeleted:      0,
+						FeaturesDeleted:      2,
+						AccountsDeleted:      1,
+						ExperimentsDeleted:   2,
+						SubscriptionsDeleted: 2,
+						PushesDeleted:        2,
+						TagsDeleted:          2,
+						TeamsDeleted:         1,
+						SegmentsDeleted:      2,
+						FlagTriggersDeleted:  2,
+						ApiKeysDeleted:       2,
+						OperationsDeleted:    2,
+						GoalsDeleted:         2,
 					},
 				},
 			},
@@ -1791,14 +1790,14 @@ func TestEnvironmentService_DeleteOrganizationData(t *testing.T) {
 					Return([]*teamproto.Team{
 						{Id: "team-1", OrganizationId: "org-1"},
 					}, 0, int64(1), nil)
-				for range 11 {
+				for range 10 {
 					s.orgStorage.(*storagemock.MockOrganizationStorage).EXPECT().
 						CountEnvTargetEntitiesInOrganization(gomock.Any(), gomock.Any(), gomock.Any()).
 						Return(int64(0), nil)
 				}
-				s.dbClient.(*dbmock.MockClient).EXPECT().RunInTransactionV2(
-					gomock.Any(), gomock.Any(),
-				).DoAndReturn(func(ctx context.Context, fn func(ctx context.Context) error) error {
+				s.dbClient.(*dbmock.MockClient).EXPECT().RunInTransactionV2WithOptions(
+					gomock.Any(), deletionTxOptions, gomock.Any(),
+				).DoAndReturn(func(ctx context.Context, _ *sql.TxOptions, fn func(ctx context.Context) error) error {
 					return fn(ctx)
 				})
 			},
@@ -1811,22 +1810,21 @@ func TestEnvironmentService_DeleteOrganizationData(t *testing.T) {
 			expected: &proto.DeleteOrganizationDataResponse{
 				Summaries: []*proto.OrganizationDeletionSummary{
 					{
-						OrganizationId:              "org-1",
-						EnvironmentsDeleted:         1,
-						ProjectsDeleted:             0,
-						FeaturesDeleted:             0,
-						AccountsDeleted:             1,
-						ExperimentsDeleted:          0,
-						SubscriptionsDeleted:        0,
-						PushesDeleted:               0,
-						TagsDeleted:                 0,
-						TeamsDeleted:                1,
-						SegmentsDeleted:             0,
-						FlagTriggersDeleted:         0,
-						ApiKeysDeleted:              0,
-						OperationsDeleted:           0,
-						FeatureLastUsedInfosDeleted: 0,
-						GoalsDeleted:                0,
+						OrganizationId:       "org-1",
+						EnvironmentsDeleted:  1,
+						ProjectsDeleted:      0,
+						FeaturesDeleted:      0,
+						AccountsDeleted:      1,
+						ExperimentsDeleted:   0,
+						SubscriptionsDeleted: 0,
+						PushesDeleted:        0,
+						TagsDeleted:          0,
+						TeamsDeleted:         1,
+						SegmentsDeleted:      0,
+						FlagTriggersDeleted:  0,
+						ApiKeysDeleted:       0,
+						OperationsDeleted:    0,
+						GoalsDeleted:         0,
 					},
 				},
 			},
@@ -1855,14 +1853,14 @@ func TestEnvironmentService_DeleteOrganizationData(t *testing.T) {
 				s.teamStorage.(*teamstoragemock.MockTeamStorage).EXPECT().
 					ListTeams(gomock.Any(), gomock.Any()).
 					Return([]*teamproto.Team{}, 0, int64(0), nil)
-				for range 11 {
+				for range 10 {
 					s.orgStorage.(*storagemock.MockOrganizationStorage).EXPECT().
 						CountEnvTargetEntitiesInOrganization(gomock.Any(), gomock.Any(), gomock.Any()).
 						Return(int64(0), nil)
 				}
-				s.dbClient.(*dbmock.MockClient).EXPECT().RunInTransactionV2(
-					gomock.Any(), gomock.Any(),
-				).DoAndReturn(func(ctx context.Context, fn func(ctx context.Context) error) error {
+				s.dbClient.(*dbmock.MockClient).EXPECT().RunInTransactionV2WithOptions(
+					gomock.Any(), deletionTxOptions, gomock.Any(),
+				).DoAndReturn(func(ctx context.Context, _ *sql.TxOptions, fn func(ctx context.Context) error) error {
 					return fn(ctx)
 				})
 			},

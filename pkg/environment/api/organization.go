@@ -16,6 +16,7 @@ package api
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"regexp"
 	"strconv"
@@ -69,12 +70,14 @@ var (
 		"monthly_summary",
 		"feature",
 		"api_key",
-		"feature_last_used_info",
 	}
 	targetEntitiesInOrganization = []string{
 		"account_v2",
 		"team",
 	}
+	// The target tables have no index on environment_id, so the deletes scan them.
+	// READ COMMITTED keeps the scan from locking the rows of the other environments.
+	deletionTxOptions = &sql.TxOptions{Isolation: sql.LevelReadCommitted}
 )
 
 func (s *EnvironmentService) GetOrganization(
@@ -1249,7 +1252,7 @@ func (s *EnvironmentService) DeleteOrganizationData(
 	}
 
 	deletionSummary := make([]*environmentproto.OrganizationDeletionSummary, 0, len(organizationIDs))
-	err = s.dbClient.RunInTransactionV2(ctx, func(ctxWithTx context.Context) error {
+	err = s.dbClient.RunInTransactionV2WithOptions(ctx, deletionTxOptions, func(ctxWithTx context.Context) error {
 		// 2. Count all target entities in the organizations
 		for _, orgID := range organizationIDs {
 			targetInOrg, err := s.countTargetDeletionEntitiesInOrganizations(ctxWithTx, orgID)
@@ -1538,17 +1541,6 @@ func (s *EnvironmentService) countTargetDeletionEntitiesInOrganizations(
 		return nil, err
 	}
 
-	featureLastUsedInfosCount, err := s.orgStorage.CountEnvTargetEntitiesInOrganization(
-		ctx, organizationID, "feature_last_used_info",
-	)
-	if err != nil {
-		s.logger.Error("Failed to count feature last used infos in environment",
-			zap.Error(err),
-			zap.String("organizationID", organizationID),
-		)
-		return nil, err
-	}
-
 	goalsCount, err := s.orgStorage.CountEnvTargetEntitiesInOrganization(ctx, organizationID, "goal")
 	if err != nil {
 		s.logger.Error("Failed to count goals in environment",
@@ -1559,22 +1551,21 @@ func (s *EnvironmentService) countTargetDeletionEntitiesInOrganizations(
 	}
 
 	return &environmentproto.OrganizationDeletionSummary{
-		OrganizationId:              organizationID,
-		EnvironmentsDeleted:         environmentsCount,
-		ProjectsDeleted:             projectsCount,
-		FeaturesDeleted:             featuresCount,
-		AccountsDeleted:             accountsCount,
-		ExperimentsDeleted:          experimentsCount,
-		SubscriptionsDeleted:        subscriptionsCount,
-		PushesDeleted:               pushesCount,
-		TagsDeleted:                 tagsCount,
-		TeamsDeleted:                teamsCount,
-		SegmentsDeleted:             segmentsCount,
-		FlagTriggersDeleted:         flagTriggersCount,
-		ApiKeysDeleted:              apiKeysCount,
-		OperationsDeleted:           operationsCount,
-		FeatureLastUsedInfosDeleted: featureLastUsedInfosCount,
-		GoalsDeleted:                goalsCount,
+		OrganizationId:       organizationID,
+		EnvironmentsDeleted:  environmentsCount,
+		ProjectsDeleted:      projectsCount,
+		FeaturesDeleted:      featuresCount,
+		AccountsDeleted:      accountsCount,
+		ExperimentsDeleted:   experimentsCount,
+		SubscriptionsDeleted: subscriptionsCount,
+		PushesDeleted:        pushesCount,
+		TagsDeleted:          tagsCount,
+		TeamsDeleted:         teamsCount,
+		SegmentsDeleted:      segmentsCount,
+		FlagTriggersDeleted:  flagTriggersCount,
+		ApiKeysDeleted:       apiKeysCount,
+		OperationsDeleted:    operationsCount,
+		GoalsDeleted:         goalsCount,
 	}, nil
 }
 

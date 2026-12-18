@@ -390,7 +390,8 @@ message OrganizationDeletionSummary {
   int64 flag_triggers_deleted = 12;
   int64 api_keys_deleted = 13;
   int64 operations_deleted = 14;
-  int64 feature_last_used_infos_deleted = 15;
+  reserved 15;
+  reserved "feature_last_used_infos_deleted";
   int64 goals_deleted = 16;
 }
 
@@ -421,7 +422,8 @@ message EnvironmentDeletionSummary {
   int64 flag_triggers_deleted = 8;
   int64 api_keys_deleted = 9;
   int64 operations_deleted = 10;
-  int64 feature_last_used_infos_deleted = 11;
+  reserved 11;
+  reserved "feature_last_used_infos_deleted";
   int64 goals_deleted = 12;
 }
 

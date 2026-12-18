@@ -11,6 +11,7 @@ package mock
 
 import (
 	context "context"
+	sql "database/sql"
 	reflect "reflect"
 
 	gomock "go.uber.org/mock/gomock"
@@ -65,4 +66,18 @@ func (m *MockClient) RunInTransactionV2(ctx context.Context, f func(context.Cont
 func (mr *MockClientMockRecorder) RunInTransactionV2(ctx, f any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "RunInTransactionV2", reflect.TypeOf((*MockClient)(nil).RunInTransactionV2), ctx, f)
+}
+
+// RunInTransactionV2WithOptions mocks base method.
+func (m *MockClient) RunInTransactionV2WithOptions(ctx context.Context, opts *sql.TxOptions, f func(context.Context) error) error {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "RunInTransactionV2WithOptions", ctx, opts, f)
+	ret0, _ := ret[0].(error)
+	return ret0
+}
+
+// RunInTransactionV2WithOptions indicates an expected call of RunInTransactionV2WithOptions.
+func (mr *MockClientMockRecorder) RunInTransactionV2WithOptions(ctx, opts, f any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "RunInTransactionV2WithOptions", reflect.TypeOf((*MockClient)(nil).RunInTransactionV2WithOptions), ctx, opts, f)
 }

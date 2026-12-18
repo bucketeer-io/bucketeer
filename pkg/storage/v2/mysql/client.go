@@ -114,6 +114,12 @@ type Client interface {
 	// Transaction is passed because it is required for storage that does not support storage architecture refactoring,
 	// but we plan to remove it once the refactoring is complete.
 	RunInTransactionV2(ctx context.Context, f func(ctx context.Context, tx Transaction) error) error
+	// RunInTransactionV2WithOptions runs f in a transaction started with opts, such as an isolation level.
+	RunInTransactionV2WithOptions(
+		ctx context.Context,
+		opts *sql.TxOptions,
+		f func(ctx context.Context, tx Transaction) error,
+	) error
 }
 
 type client struct {
@@ -231,10 +237,21 @@ func (c *client) RunInTransaction(ctx context.Context, tx Transaction, f func() 
 func (c *client) RunInTransactionV2(
 	ctx context.Context,
 	f func(ctx context.Context, ctxWithTx Transaction) error) error {
-	tx, err := c.BeginTx(ctx)
+	return c.RunInTransactionV2WithOptions(ctx, nil, f)
+}
+
+func (c *client) RunInTransactionV2WithOptions(
+	ctx context.Context,
+	opts *sql.TxOptions,
+	f func(ctx context.Context, ctxWithTx Transaction) error,
+) error {
+	var err error
+	defer record()(operationBeginTx, &err)
+	stx, err := c.db.BeginTx(ctx, opts)
 	if err != nil {
 		return fmt.Errorf("client: begin tx: %w", err)
 	}
+	tx := &transaction{stx}
 	ctx = context.WithValue(ctx, transactionKey, tx)
 	defer record()(operationRunInTransaction, &err)
 	defer func() {
