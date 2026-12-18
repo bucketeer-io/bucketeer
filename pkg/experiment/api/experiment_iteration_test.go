@@ -398,12 +398,22 @@ func TestStopExperimentIteration(t *testing.T) {
 		desc       string
 		experiment *domain.Experiment
 		iterations []*experimentproto.ExperimentIteration
+		wantSeed   string
 		wantErr    error
 	}{
 		{
 			desc:       "no iteration",
 			experiment: runningExperiment(stopAt),
 			wantErr:    statusIterationNotRunning.Err(),
+		},
+		{
+			desc:       "backfilled iteration gets the flag snapshot",
+			experiment: runningExperiment(stopAt),
+			iterations: []*experimentproto.ExperimentIteration{
+				iteration(1, experimentproto.Experiment_FORCE_STOPPED),
+				iteration(2, experimentproto.Experiment_RUNNING),
+			},
+			wantSeed: "current-seed",
 		},
 		{
 			desc:       "last iteration already stopped",
@@ -425,15 +435,20 @@ func TestStopExperimentIteration(t *testing.T) {
 			desc:       "success",
 			experiment: runningExperiment(stopAt),
 			iterations: []*experimentproto.ExperimentIteration{
-				iteration(1, experimentproto.Experiment_FORCE_STOPPED),
-				iteration(2, experimentproto.Experiment_RUNNING),
+				snapshotted(iteration(1, experimentproto.Experiment_FORCE_STOPPED)),
+				snapshotted(iteration(2, experimentproto.Experiment_RUNNING)),
 			},
+			wantSeed: "seed",
 		},
 	}
 	for _, p := range patterns {
 		t.Run(p.desc, func(t *testing.T) {
 			t.Parallel()
-			s, es, _, pub := iterationTestService(t)
+			s, es, fs, pub := iterationTestService(t)
+			es.EXPECT().GetExperiment(gomock.Any(), "exp-1", "ns0").Return(p.experiment, nil)
+			fs.EXPECT().GetFeatureForUpdate(gomock.Any(), "fid", "ns0").Return(&featuredomain.Feature{
+				Feature: &featureproto.Feature{Id: "fid", SamplingSeed: "current-seed"},
+			}, nil)
 			es.EXPECT().GetExperimentForUpdate(gomock.Any(), "exp-1", "ns0").Return(p.experiment, nil)
 			es.EXPECT().ListExperimentIterations(gomock.Any(), "exp-1", "ns0").Return(p.iterations, nil)
 			if p.wantErr == nil {
@@ -452,6 +467,7 @@ func TestStopExperimentIteration(t *testing.T) {
 			assert.Equal(t, int32(2), resp.Iteration.Sequence)
 			assert.Equal(t, experimentproto.Experiment_FORCE_STOPPED, resp.Iteration.Status)
 			assert.NotZero(t, resp.Iteration.StoppedAt)
+			assert.Equal(t, p.wantSeed, resp.Iteration.FeatureSnapshot.GetSamplingSeed())
 		})
 	}
 }
