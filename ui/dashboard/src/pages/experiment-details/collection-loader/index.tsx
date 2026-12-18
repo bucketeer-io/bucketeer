@@ -71,7 +71,11 @@ const CollectionLoader = ({
         : false
   });
   const awaitingResult = isCollecting && isResultNotFound(error);
-  const hasEnded = experiment.status !== 'WAITING' && !isCollecting;
+  const hasEnded =
+    ['STOPPED', 'FORCE_STOPPED'].includes(experiment.status) ||
+    (experiment.status === 'RUNNING' &&
+      !!latest &&
+      latest.status !== 'RUNNING');
 
   const experimentResult = experimentResultCollection?.experimentResult;
 
