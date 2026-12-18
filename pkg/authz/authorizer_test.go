@@ -50,7 +50,11 @@ const (
 	createOrganization = "/bucketeer.environment.EnvironmentService/CreateOrganization"
 	getProject         = "/bucketeer.environment.EnvironmentService/GetProject"
 	wrongScope         = "/bucketeer.feature.FeatureService/WrongScope"
+	getAccountByEnv    = "/bucketeer.account.AccountService/GetAccountV2ByEnvironmentID"
+	listProjects       = "/bucketeer.environment.EnvironmentService/ListProjects"
 	ping               = "/bucketeer.gateway.Gateway/Ping"
+	getEvaluations     = "/bucketeer.gateway.Gateway/GetEvaluations"
+	registerEvents     = "/bucketeer.gateway.Gateway/RegisterEvents"
 
 	rawAPIKey        = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
 	obfuscatedAPIKey = "0123....cdef"
@@ -64,21 +68,25 @@ func (f guardFunc) Check(ctx context.Context, access *Access) error { return f(c
 
 func testRules(guard Guard) Rules {
 	return Rules{
-		updateFeature: Need(FeatureWrite, InEnv("environment_id")),
-		getFeature:    Need(FeatureRead, InEnv("environment_id")),
+		updateFeature: Need(FeatureWrite, InEnv("environment_id")).ViaAPIKey(WriteKey),
+		getFeature:    Need(FeatureRead, InEnv("environment_id")).ViaAPIKey(ReadOnlyKey),
 		cloneFeature: Need(FeatureRead, InEnv("environment_id")).
 			And(Need(FeatureWrite, InEnv("target_environment_id"))),
 		getInsights: Need(InsightsRead, EachEnv("environment_ids")),
 		listAuditLogs: Need(AuditLogRead, InOrg("organization_id").IfSet()).Or(SystemAdmin()).
 			And(Need(AuditLogRead, InEnv("environment_id").IfSet())),
 		updateAccount:      Need(AccountManage, InOrg("organization_id")).Or(Self("email")).Guard(guard),
-		listAccounts:       Need(AccountRead, InOrg("organization_id")),
+		listAccounts:       Need(AccountRead, InOrg("organization_id")).ViaAPIKey(ReadOnlyKey),
+		getAccountByEnv:    Need(AccountRead, InOrgOfEnv("environment_id")).ViaAPIKey(ReadOnlyKey),
 		getSubscription:    Need(SubscriptionRead, InEnv("environment_id")),
 		listNotifications:  Authenticated(),
 		invalidRule:        Need(FeatureWrite, InEnv("environment_id")).And(SystemAdminOnly()),
 		createOrganization: SystemAdminOnly(),
+		listProjects:       SystemAdminOnly().ViaAPIKey(ReadOnlyKey, InOrg("organization_ids")),
 		wrongScope:         Need(FeatureRead, InOrg("organization_id")),
 		ping:               Public(),
+		getEvaluations:     APIKeyOnly(SDKClientKey),
+		registerEvents:     APIKeyOnly(SDKClientKey, SDKServerKey),
 	}
 }
 
@@ -96,7 +104,7 @@ func (f *fakeAccounts) Account(_ context.Context, email string, scope ScopeID) (
 		return nil, f.err
 	}
 	organizationID := scope.ID
-	if scope.Kind == EnvironmentScope {
+	if scope.Kind != OrganizationScope {
 		organizationID = "org-1"
 	}
 	account, ok := f.accounts[email]
@@ -188,6 +196,31 @@ func service() Caller {
 
 func relayed(maintainer string) Caller {
 	return Caller{Email: maintainer, PublicAPI: publicAPIEditor(maintainer)}
+}
+
+// keyed is a request relayed with the key's role and scope known, for env-1 of org-1 unless told otherwise.
+func keyed(maintainer string, role KeyRole, scope ...string) Caller {
+	c := relayed(maintainer)
+	c.Key = apiKey(role, scope...)
+	return c
+}
+
+// keyOnly is a request carrying the key without the relay metadata.
+func keyOnly(maintainer string, role KeyRole, scope ...string) Caller {
+	return Caller{Email: maintainer, Key: apiKey(role, scope...)}
+}
+
+// serviceWithKey is a service request carrying the key of maintainer.
+func serviceWithKey(maintainer string, role KeyRole, scope ...string) Caller {
+	return Caller{Email: maintainer, Service: APIService, Key: apiKey(role, scope...)}
+}
+
+func apiKey(role KeyRole, scope ...string) *APIKey {
+	key := &APIKey{Role: role, EnvironmentID: "env-1", OrganizationID: "org-1"}
+	if len(scope) == 2 {
+		key.EnvironmentID, key.OrganizationID = scope[0], scope[1]
+	}
+	return key
 }
 
 func publicAPIEditor(maintainer string) *eventproto.Editor_PublicAPIEditor {
@@ -606,6 +639,200 @@ func TestAuthorize(t *testing.T) {
 			expectedCalls: 1,
 		},
 		{
+			desc:   "key of the role acts as the maintainer in its environment",
+			caller: keyed("editor@example.com", WriteKey),
+			method: updateFeature,
+			req:    &featureproto.UpdateFeatureRequest{EnvironmentId: "env-1"},
+			expected: &eventproto.Editor{
+				Email:            "editor@example.com",
+				Name:             "Edi Tor",
+				OrganizationRole: accountproto.AccountV2_Role_Organization_MEMBER,
+				EnvironmentRoles: testAccounts()["editor@example.com"].EnvironmentRoles,
+				PublicApiEditor:  publicAPIEditor("editor@example.com"),
+			},
+			expectedCalls: 1,
+		},
+		{
+			desc:        "key below the role of the row",
+			caller:      keyed("editor@example.com", ReadOnlyKey),
+			method:      updateFeature,
+			req:         &featureproto.UpdateFeatureRequest{EnvironmentId: "env-1"},
+			expectedErr: ErrPermissionDenied,
+		},
+		{
+			desc:          "key above the role of the row",
+			caller:        keyed("viewer@example.com", AdminKey),
+			method:        getFeature,
+			req:           &featureproto.GetFeatureRequest{EnvironmentId: "env-1"},
+			expected:      relayedEditor("viewer@example.com"),
+			expectedCalls: 1,
+		},
+		{
+			desc:        "key on a row the public API does not list",
+			caller:      keyed("editor@example.com", AdminKey),
+			method:      getSubscription,
+			req:         &subscriptionproto.GetSubscriptionRequest{EnvironmentId: "env-1"},
+			expectedErr: ErrPermissionDenied,
+		},
+		{
+			desc:        "key on an authenticated only row",
+			caller:      keyed("editor@example.com", AdminKey),
+			method:      listNotifications,
+			req:         &featureproto.UpdateFeatureRequest{},
+			expectedErr: ErrPermissionDenied,
+		},
+		{
+			desc:          "key without the relay metadata acts as the maintainer",
+			caller:        keyOnly("editor@example.com", WriteKey),
+			method:        updateFeature,
+			req:           &featureproto.UpdateFeatureRequest{EnvironmentId: "env-1"},
+			expected:      memberEditor("editor@example.com"),
+			expectedCalls: 1,
+		},
+		{
+			desc:        "key without the relay metadata below the role of the row",
+			caller:      keyOnly("editor@example.com", ReadOnlyKey),
+			method:      updateFeature,
+			req:         &featureproto.UpdateFeatureRequest{EnvironmentId: "env-1"},
+			expectedErr: ErrPermissionDenied,
+		},
+		{
+			desc:        "service with a key below the role of the row",
+			caller:      serviceWithKey("editor@example.com", ReadOnlyKey),
+			method:      updateFeature,
+			req:         &featureproto.UpdateFeatureRequest{EnvironmentId: "env-1"},
+			expectedErr: ErrPermissionDenied,
+		},
+		{
+			desc:          "service with a key outside its environment",
+			caller:        serviceWithKey("editor@example.com", WriteKey, "env-2", "org-1"),
+			method:        updateFeature,
+			req:           &featureproto.UpdateFeatureRequest{EnvironmentId: "env-1"},
+			expectedErr:   ErrKeyScope,
+			expectedCalls: 1,
+		},
+		{
+			desc:          "key is still judged as the maintainer",
+			caller:        keyed("viewer@example.com", WriteKey),
+			method:        updateFeature,
+			req:           &featureproto.UpdateFeatureRequest{EnvironmentId: "env-1"},
+			expectedErr:   ErrPermissionDenied,
+			expectedCalls: 1,
+		},
+		{
+			desc:          "key with an unknown maintainer",
+			caller:        keyed("nobody@example.com", WriteKey),
+			method:        updateFeature,
+			req:           &featureproto.UpdateFeatureRequest{EnvironmentId: "env-1"},
+			expectedErr:   ErrUnauthenticated,
+			expectedCalls: 1,
+		},
+		{
+			desc:          "key outside its environment",
+			caller:        keyed("editor@example.com", WriteKey, "env-2", "org-1"),
+			method:        updateFeature,
+			req:           &featureproto.UpdateFeatureRequest{EnvironmentId: "env-1"},
+			expectedErr:   ErrKeyScope,
+			expectedCalls: 1,
+		},
+		{
+			desc:          "key outside its organization",
+			caller:        keyed("viewer@example.com", ReadOnlyKey, "env-9", "org-2"),
+			method:        listAccounts,
+			req:           &accountproto.ListAccountsV2Request{OrganizationId: "org-1"},
+			expectedErr:   ErrKeyScope,
+			expectedCalls: 1,
+		},
+		{
+			desc:          "key reaches another environment of its organization",
+			caller:        keyed("viewer@example.com", ReadOnlyKey),
+			method:        getAccountByEnv,
+			req:           &accountproto.GetAccountV2ByEnvironmentIDRequest{EnvironmentId: "env-2"},
+			expected:      relayedEditor("viewer@example.com"),
+			expectedCalls: 1,
+		},
+		{
+			desc:          "key outside the organization of the environment",
+			caller:        keyed("viewer@example.com", ReadOnlyKey, "env-9", "org-2"),
+			method:        getAccountByEnv,
+			req:           &accountproto.GetAccountV2ByEnvironmentIDRequest{EnvironmentId: "env-2"},
+			expectedErr:   ErrKeyScope,
+			expectedCalls: 1,
+		},
+		{
+			desc:          "key stands in for the system admin within its organization",
+			caller:        keyed("member@example.com", ReadOnlyKey),
+			method:        listProjects,
+			req:           &environmentproto.ListProjectsRequest{OrganizationIds: []string{"org-1"}},
+			expected:      relayedEditor("member@example.com"),
+			expectedCalls: 1,
+		},
+		{
+			desc:          "key lists the projects of another organization",
+			caller:        keyed("member@example.com", ReadOnlyKey, "env-9", "org-2"),
+			method:        listProjects,
+			req:           &environmentproto.ListProjectsRequest{OrganizationIds: []string{"org-1"}},
+			expectedErr:   ErrKeyScope,
+			expectedCalls: 1,
+		},
+		{
+			desc:        "key lists projects without an organization",
+			caller:      keyed("member@example.com", ReadOnlyKey),
+			method:      listProjects,
+			req:         &environmentproto.ListProjectsRequest{},
+			expectedErr: ErrMissingScope,
+		},
+		{
+			desc:          "user cannot list projects through the key row",
+			caller:        user("member@example.com"),
+			method:        listProjects,
+			req:           &environmentproto.ListProjectsRequest{OrganizationIds: []string{"org-1"}},
+			expectedErr:   ErrPermissionDenied,
+			expectedCalls: 1,
+		},
+		{
+			desc:        "SDK key cannot call a relayed row",
+			caller:      keyed("editor@example.com", SDKClientKey),
+			method:      getFeature,
+			req:         &featureproto.GetFeatureRequest{EnvironmentId: "env-1"},
+			expectedErr: ErrPermissionDenied,
+		},
+		{
+			desc:     "SDK client key evaluates",
+			caller:   keyed("editor@example.com", SDKClientKey),
+			method:   getEvaluations,
+			req:      &featureproto.GetFeatureRequest{},
+			expected: &eventproto.Editor{Email: "editor@example.com", PublicApiEditor: publicAPIEditor("editor@example.com")},
+		},
+		{
+			desc:        "SDK server key cannot evaluate as a client",
+			caller:      keyed("editor@example.com", SDKServerKey),
+			method:      getEvaluations,
+			req:         &featureproto.GetFeatureRequest{},
+			expectedErr: ErrPermissionDenied,
+		},
+		{
+			desc:     "either SDK key registers events",
+			caller:   keyed("editor@example.com", SDKServerKey),
+			method:   registerEvents,
+			req:      &featureproto.GetFeatureRequest{},
+			expected: &eventproto.Editor{Email: "editor@example.com", PublicApiEditor: publicAPIEditor("editor@example.com")},
+		},
+		{
+			desc:        "public API key cannot call an SDK row",
+			caller:      keyed("editor@example.com", AdminKey),
+			method:      getEvaluations,
+			req:         &featureproto.GetFeatureRequest{},
+			expectedErr: ErrPermissionDenied,
+		},
+		{
+			desc:        "SDK row without a key",
+			caller:      service(),
+			method:      getEvaluations,
+			req:         &featureproto.GetFeatureRequest{},
+			expectedErr: ErrUnauthenticated,
+		},
+		{
 			desc:         "rule composes a special kind",
 			caller:       user("editor@example.com"),
 			method:       invalidRule,
@@ -662,6 +889,12 @@ func memberEditor(email string) *eventproto.Editor {
 	}
 }
 
+func relayedEditor(maintainer string) *eventproto.Editor {
+	editor := memberEditor(maintainer)
+	editor.PublicApiEditor = publicAPIEditor(maintainer)
+	return editor
+}
+
 func TestInvalidCompositions(t *testing.T) {
 	t.Parallel()
 	need := Need(FeatureWrite, InEnv("environment_id"))
@@ -675,6 +908,15 @@ func TestInvalidCompositions(t *testing.T) {
 		{desc: "Or on Authenticated", rule: Authenticated().Or(SystemAdmin())},
 		{desc: "Guard on SystemAdminOnly", rule: SystemAdminOnly().Guard(guard)},
 		{desc: "Need in the wrong scope", rule: Need(FeatureRead, InOrg("organization_id"))},
+		{desc: "APIKeyOnly without a role", rule: APIKeyOnly()},
+		{desc: "And on APIKeyOnly", rule: APIKeyOnly(SDKClientKey).And(need)},
+		{desc: "ViaAPIKey on Public", rule: Public().ViaAPIKey(ReadOnlyKey)},
+		{desc: "ViaAPIKey on Authenticated", rule: Authenticated().ViaAPIKey(ReadOnlyKey)},
+		{desc: "ViaAPIKey on APIKeyOnly", rule: APIKeyOnly(SDKClientKey).ViaAPIKey(ReadOnlyKey)},
+		{desc: "ViaAPIKey with an SDK role", rule: need.ViaAPIKey(SDKServerKey)},
+		{desc: "ViaAPIKey with a scope on Need", rule: need.ViaAPIKey(WriteKey, InEnv("environment_id"))},
+		{desc: "ViaAPIKey without a scope on SystemAdminOnly", rule: SystemAdminOnly().ViaAPIKey(ReadOnlyKey)},
+		{desc: "ViaAPIKey keeps an earlier error", rule: Public().And(need).ViaAPIKey(ReadOnlyKey)},
 	}
 	for _, p := range patterns {
 		t.Run(p.desc, func(t *testing.T) {
@@ -682,6 +924,10 @@ func TestInvalidCompositions(t *testing.T) {
 		})
 	}
 	assert.NoError(t, need.Or(Self("email")).And(need).Guard(guard).err)
+	assert.NoError(t, need.ViaAPIKey(WriteKey).And(need).Guard(guard).err)
+	assert.Equal(t, []KeyRole{WriteKey}, need.And(need.ViaAPIKey(WriteKey)).keyRoles)
+	assert.Equal(t, []KeyRole{WriteKey}, need.ViaAPIKey(ReadOnlyKey).And(need.ViaAPIKey(WriteKey)).keyRoles)
+	assert.Equal(t, []KeyRole{WriteKey}, need.ViaAPIKey(WriteKey).And(need.ViaAPIKey(ReadOnlyKey)).keyRoles)
 }
 
 // scopedAccounts answers per scope, like a caller who is a member of two
@@ -795,6 +1041,8 @@ func TestCallerHasFullAccess(t *testing.T) {
 	assert.True(t, service().HasFullAccess())
 	assert.False(t, relayed("editor@example.com").HasFullAccess())
 	assert.False(t, user("editor@example.com").HasFullAccess())
+	assert.False(t, keyOnly("editor@example.com", AdminKey).HasFullAccess())
+	assert.False(t, serviceWithKey("editor@example.com", AdminKey).HasFullAccess())
 }
 
 func TestAuthorizeWithLookups(t *testing.T) {

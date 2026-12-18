@@ -35,6 +35,7 @@ import (
 	_ "github.com/bucketeer-io/bucketeer/v2/proto/eventcounter"
 	_ "github.com/bucketeer-io/bucketeer/v2/proto/experiment"
 	_ "github.com/bucketeer-io/bucketeer/v2/proto/feature"
+	_ "github.com/bucketeer-io/bucketeer/v2/proto/gateway"
 	_ "github.com/bucketeer-io/bucketeer/v2/proto/insights"
 	_ "github.com/bucketeer-io/bucketeer/v2/proto/notification"
 	_ "github.com/bucketeer-io/bucketeer/v2/proto/push"
@@ -49,8 +50,32 @@ import (
 // services it covers.
 func TestWebRules(t *testing.T) {
 	t.Parallel()
+	methods := methodsOf(t, WebServices...)
+	for method := range methods {
+		assert.Contains(t, WebRules, method, "%s has no rule", method)
+	}
+	checkRules(t, WebRules, methods)
+}
+
+// TestGatewayRules checks the rows of the RPCs the gateway serves itself the
+// same way; its relayed RPCs are covered by the ViaAPIKey column of WebRules.
+func TestGatewayRules(t *testing.T) {
+	t.Parallel()
+	checkRules(t, GatewayRules, methodsOf(t, GatewayService))
+	assert.Len(t, GatewayRules, 7)
+	for method, rule := range GatewayRules {
+		if method == "/"+GatewayService+"/Ping" {
+			assert.Equal(t, requirePublic, rule.kind, method)
+			continue
+		}
+		assert.Equal(t, requireAPIKey, rule.kind, method)
+	}
+}
+
+func methodsOf(t *testing.T, services ...string) map[string]protoreflect.MethodDescriptor {
+	t.Helper()
 	methods := make(map[string]protoreflect.MethodDescriptor)
-	for _, name := range WebServices {
+	for _, name := range services {
 		desc, err := protoregistry.GlobalFiles.FindDescriptorByName(protoreflect.FullName(name))
 		require.NoError(t, err, name)
 		svc, ok := desc.(protoreflect.ServiceDescriptor)
@@ -60,22 +85,96 @@ func TestWebRules(t *testing.T) {
 			methods["/"+name+"/"+string(m.Name())] = m
 		}
 	}
-	for method := range methods {
-		assert.Contains(t, WebRules, method, "%s has no rule", method)
-	}
-	for method, rule := range WebRules {
+	return methods
+}
+
+// checkRules fails for a row that names a method outside methods, is not a
+// valid composition, or names a request field that does not exist.
+func checkRules(t *testing.T, rules Rules, methods map[string]protoreflect.MethodDescriptor) {
+	t.Helper()
+	for method, rule := range rules {
 		m, ok := methods[method]
-		if !assert.True(t, ok, "%s is not a method of a web service", method) {
+		if !assert.True(t, ok, "%s is not a method of the service", method) {
 			continue
 		}
 		assert.NoError(t, rule.err, method)
 		req, err := protoregistry.GlobalTypes.FindMessageByName(m.Input().FullName())
 		require.NoError(t, err, method)
+		scopes := make([]Scope, 0, len(rule.needs)+1)
 		for _, n := range rule.needs {
-			_, err := n.scope.Resolve(context.Background(), req.New().Interface(), fakeLookups{})
+			scopes = append(scopes, n.scope)
+		}
+		if rule.keyScope != nil {
+			scopes = append(scopes, rule.keyScope)
+		}
+		for _, scope := range scopes {
+			_, err := scope.Resolve(context.Background(), req.New().Interface(), fakeLookups{})
 			assert.False(t, errors.Is(err, ErrRule), "%s: %v", method, err)
 		}
 	}
+}
+
+// TestWebRulesViaAPIKey pins the ViaAPIKey column to the roles the public
+// API gateway requires today, so the column cannot drift from the gateway.
+func TestWebRulesViaAPIKey(t *testing.T) {
+	t.Parallel()
+	read, write, admin := ReadOnlyKey, WriteKey, AdminKey
+	expected := map[string]KeyRole{}
+	for service, methods := range map[string]map[string]KeyRole{
+		AccountService: {
+			"GetMe": read, "CreateAccountV2": admin, "UpdateAccountV2": admin, "DeleteAccountV2": admin,
+			"GetAccountV2": read, "GetAccountV2ByEnvironmentID": read, "ListAccountsV2": read,
+		},
+		AuditLogService: {"GetAuditLog": read, "ListAuditLogs": read, "ListFeatureHistory": read},
+		AutoOpsService: {
+			"GetAutoOpsRule": read, "ListAutoOpsRules": read, "CreateAutoOpsRule": write, "StopAutoOpsRule": write,
+			"DeleteAutoOpsRule": write, "UpdateAutoOpsRule": write, "ExecuteAutoOps": write,
+			"CreateProgressiveRollout": write, "GetProgressiveRollout": read, "StopProgressiveRollout": write,
+			"DeleteProgressiveRollout": write, "ListProgressiveRollouts": read, "ExecuteProgressiveRollout": write,
+		},
+		CodeReferenceService: {
+			"GetCodeReference": read, "ListCodeReferences": read, "CreateCodeReference": write,
+			"UpdateCodeReference": write, "DeleteCodeReference": write,
+		},
+		EnvironmentService: {"GetEnvironmentV2": read, "ListEnvironmentsV2": read, "GetProject": read, "ListProjects": read},
+		EventCounterService: {
+			"GetExperimentEvaluationCount": read, "GetEvaluationTimeseriesCount": read, "GetExperimentResult": read,
+			"ListExperimentResults": read, "GetExperimentGoalCount": read, "GetOpsEvaluationUserCount": read,
+			"GetOpsGoalUserCount": read,
+		},
+		ExperimentService: {
+			"GetGoal": read, "ListGoals": read, "CreateGoal": write, "UpdateGoal": write, "DeleteGoal": write,
+			"GetExperiment": read, "ListExperiments": read, "CreateExperiment": write, "UpdateExperiment": write,
+		},
+		FeatureService: {
+			"GetFeature": read, "ListFeatures": read, "CreateFeature": write, "UpdateFeature": write,
+			"DebugEvaluateFeatures": read, "CreateSegment": write, "GetSegment": read, "ListSegments": read,
+			"DeleteSegment": write, "UpdateSegment": write, "BulkUploadSegmentUsers": write,
+			"CreateFlagTrigger": write, "UpdateFlagTrigger": write, "DeleteFlagTrigger": write,
+			"GetFlagTrigger": read, "ListFlagTriggers": read,
+		},
+		PushService:         {"ListPushes": read, "CreatePush": write, "GetPush": read, "UpdatePush": write, "DeletePush": write},
+		SubscriptionService: {"GetSubscription": read, "ListSubscriptions": read, "CreateSubscription": write, "DeleteSubscription": write, "UpdateSubscription": write},
+		TagService:          {"ListTags": read, "CreateTag": write, "DeleteTag": write},
+		TeamService:         {"CreateTeam": write, "DeleteTeam": write, "ListTeams": read},
+	} {
+		for method, role := range methods {
+			expected["/"+service+"/"+method] = role
+		}
+	}
+	actual := map[string]KeyRole{}
+	for method, rule := range WebRules {
+		if len(rule.keyRoles) == 0 {
+			continue
+		}
+		require.Len(t, rule.keyRoles, 1, method)
+		actual[method] = rule.keyRoles[0]
+	}
+	assert.Equal(t, expected, actual)
+	assert.Len(t, actual, 80)
+	listProjects := WebRules["/"+EnvironmentService+"/ListProjects"]
+	assert.Equal(t, requireSystemAdmin, listProjects.kind)
+	assert.Equal(t, []ScopeKind{OrganizationScope}, listProjects.keyScope.Kinds())
 }
 
 func TestWebRulesSpotChecks(t *testing.T) {
