@@ -45,6 +45,7 @@ import (
 	featureclient "github.com/bucketeer-io/bucketeer/v2/pkg/feature/client"
 	featureclientmock "github.com/bucketeer-io/bucketeer/v2/pkg/feature/client/mock"
 	"github.com/bucketeer-io/bucketeer/v2/pkg/log"
+	"github.com/bucketeer-io/bucketeer/v2/pkg/pubsub/publisher"
 	publishermock "github.com/bucketeer-io/bucketeer/v2/pkg/pubsub/publisher/mock"
 	accountproto "github.com/bucketeer-io/bucketeer/v2/proto/account"
 	eventproto "github.com/bucketeer-io/bucketeer/v2/proto/event/client"
@@ -2328,6 +2329,79 @@ func TestRegisterEvents(t *testing.T) {
 		assert.NoError(t, err)
 		assert.Equal(t, p.expected, &respBody, p.desc)
 	}
+}
+
+func TestRegisterEventsCanceledDuringPublish(t *testing.T) {
+	t.Parallel()
+	mockController := gomock.NewController(t)
+	defer mockController.Finish()
+
+	bGoalEvent, err := protojson.Marshal(&eventproto.GoalEvent{Timestamp: time.Now().Unix()})
+	require.NoError(t, err)
+	bEvaluationEvent, err := protojson.Marshal(&eventproto.EvaluationEvent{Timestamp: time.Now().Unix()})
+	require.NoError(t, err)
+	bLatencyEvent, err := json.Marshal(&latencyMetricsEvent{
+		Labels:   map[string]string{"tag": "test", "status": "success"},
+		Duration: time.Duration(1),
+	})
+	require.NoError(t, err)
+	bMetricsEvent, err := json.Marshal(&metricsEvent{
+		Timestamp: time.Now().Unix(),
+		Event:     json.RawMessage(string(bLatencyEvent)),
+		Type:      latencyMetricsEventType,
+	})
+	require.NoError(t, err)
+	uuid0 := newUUID(t)
+	uuid1 := newUUID(t)
+	uuid2 := newUUID(t)
+
+	gs := newGatewayServiceWithMock(t, mockController)
+	req := httptest.NewRequest(
+		"POST",
+		dummyURL,
+		renderBody(t, registerEventsRequest{
+			Events: []event{
+				{ID: uuid0, Event: json.RawMessage(bGoalEvent), Type: GoalEventType},
+				{ID: uuid1, Event: json.RawMessage(bEvaluationEvent), Type: EvaluationEventType},
+				{ID: uuid2, Event: json.RawMessage(bMetricsEvent), Type: MetricsEventType},
+			},
+		}),
+	)
+	ctx, cancel := context.WithCancel(req.Context())
+	defer cancel()
+	req = req.WithContext(ctx)
+	req.Header.Add("authorization", "test-key")
+
+	gs.environmentAPIKeyCache.(*cachev3mock.MockEnvironmentAPIKeyCache).EXPECT().Get(gomock.Any()).Return(
+		&accountproto.EnvironmentAPIKey{
+			Environment: &environmentproto.EnvironmentV2{Id: "ns0"},
+			ApiKey: &accountproto.APIKey{
+				Id:       "id-0",
+				Role:     accountproto.APIKey_SDK_CLIENT,
+				Disabled: false,
+			},
+		}, nil)
+	// Simulate the client disconnecting while events are being published.
+	gs.goalPublisher.(*publishermock.MockPublisher).EXPECT().PublishMulti(gomock.Any(), gomock.Any()).DoAndReturn(
+		func(_ context.Context, _ []publisher.Message) map[string]error {
+			cancel()
+			return nil
+		})
+	gs.evaluationPublisher.(*publishermock.MockPublisher).EXPECT().PublishMulti(gomock.Any(), gomock.Any()).DoAndReturn(
+		func(ctx context.Context, _ []publisher.Message) map[string]error {
+			assert.ErrorIs(t, ctx.Err(), context.Canceled)
+			return nil
+		})
+	gs.metricsPublisher.(*publishermock.MockPublisher).EXPECT().PublishMulti(gomock.Any(), gomock.Any()).DoAndReturn(
+		func(ctx context.Context, _ []publisher.Message) map[string]error {
+			assert.NoError(t, ctx.Err())
+			deadline, ok := ctx.Deadline()
+			assert.True(t, ok)
+			assert.WithinDuration(t, time.Now().Add(metricsPublishTimeout), deadline, time.Second)
+			return nil
+		})
+
+	gs.registerEvents(httptest.NewRecorder(), req)
 }
 
 func TestContainsInvalidTimestampError(t *testing.T) {

@@ -138,6 +138,8 @@ const (
 	streamEvaluationsAPI = "/stream_evaluations"
 	eventAPI             = "/events"
 	authorizationKey     = "authorization"
+
+	metricsPublishTimeout = 10 * time.Second
 )
 
 var (
@@ -991,8 +993,8 @@ func (s *gatewayService) registerEvents(w http.ResponseWriter, req *http.Request
 	goalMessages := make([]publisher.Message, 0)
 	evaluationMessages := make([]publisher.Message, 0)
 	metricsMessages := make([]publisher.Message, 0)
-	publish := func(p publisher.Publisher, messages []publisher.Message, typ string) {
-		multiErrs := p.PublishMulti(req.Context(), messages)
+	publish := func(ctx context.Context, p publisher.Publisher, messages []publisher.Message, typ string) {
+		multiErrs := p.PublishMulti(ctx, messages)
 		var repeatableErrors, nonRepeateableErrors float64
 		for id, err := range multiErrs {
 			retriable := err != publisher.ErrBadMessage
@@ -1119,9 +1121,12 @@ func (s *gatewayService) registerEvents(w http.ResponseWriter, req *http.Request
 		goalMessages = excludeFailed(goalMessages, failed)
 		evaluationMessages = excludeFailed(evaluationMessages, failed)
 	}
-	publish(s.goalPublisher, goalMessages, typeGoal)
-	publish(s.evaluationPublisher, evaluationMessages, typeEvaluation)
-	publish(s.metricsPublisher, metricsMessages, typeMetrics)
+	publish(req.Context(), s.goalPublisher, goalMessages, typeGoal)
+	publish(req.Context(), s.evaluationPublisher, evaluationMessages, typeEvaluation)
+	// Metrics are telemetry only, so a client disconnect should not cancel them.
+	metricsCtx, cancel := context.WithTimeout(context.WithoutCancel(req.Context()), metricsPublishTimeout)
+	defer cancel()
+	publish(metricsCtx, s.metricsPublisher, metricsMessages, typeMetrics)
 	if len(errs) > 0 {
 		if s.containsInvalidTimestampError(errs) {
 			restEventCounter.WithLabelValues(callerGatewayService, typeRegisterEvent, codeInvalidTimestampRequest).Inc()
