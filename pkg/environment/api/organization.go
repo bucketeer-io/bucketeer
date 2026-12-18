@@ -1407,6 +1407,7 @@ func (s *EnvironmentService) countTargetDeletionEntitiesInOrganizations(
 ) (*environmentproto.OrganizationDeletionSummary, error) {
 	_, _, environmentsCount, err := s.environmentStorage.ListEnvironmentsV2(ctx, v2es.ListEnvironmentsV2Params{
 		OrganizationID: organizationID,
+		PageSize:       1,
 	})
 	if err != nil {
 		s.logger.Error("Failed to count environments in organization",
@@ -1417,6 +1418,7 @@ func (s *EnvironmentService) countTargetDeletionEntitiesInOrganizations(
 	}
 	_, _, projectsCount, err := s.projectStorage.ListProjects(ctx, v2es.ListProjectsParams{
 		OrganizationID: organizationID,
+		PageSize:       1,
 	})
 	if err != nil {
 		s.logger.Error("Failed to count projects in organization",
@@ -1439,6 +1441,7 @@ func (s *EnvironmentService) countTargetDeletionEntitiesInOrganizations(
 
 	_, _, teamsCount, err := s.teamStorage.ListTeams(ctx, teamstorage.ListTeamsParams{
 		OrganizationID: organizationID,
+		PageSize:       1,
 	})
 	if err != nil {
 		s.logger.Error("Failed to count teams in environment",
