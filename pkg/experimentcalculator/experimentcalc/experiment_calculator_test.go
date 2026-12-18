@@ -18,6 +18,7 @@ package experimentcalc
 import (
 	"context"
 	"errors"
+	"math"
 	"net"
 	"net/http/httptest"
 	"strings"
@@ -804,7 +805,7 @@ func TestRunStoresEachIterationResult(t *testing.T) {
 		StartAt: now - 7200,
 		StopAt:  now + 3600,
 		Iterations: []*experimentproto.ExperimentIteration{
-			{Id: "exp-1", StartAt: now - 7200, StoppedAt: now - 3600},
+			{Id: "exp-1", StartAt: now - 7200, StopAt: now + 3600, StoppedAt: now - 3600},
 			{Id: "it-2", StartAt: now - 3600, StopAt: now + 3600},
 		},
 	}
@@ -855,7 +856,7 @@ func TestRunStoresEachIterationResult(t *testing.T) {
 func TestIterationRuns(t *testing.T) {
 	t.Parallel()
 	now := int64(1_000_000)
-	exp := &experimentproto.Experiment{Id: "exp-1", StartAt: 100, StopAt: 2_000_000, FeatureVersion: 1}
+	exp := &experimentproto.Experiment{Id: "exp-1", StartAt: 100, StopAt: 2_000_000, FeatureVersion: 3}
 	type run struct {
 		resultID       string
 		startAt        int64
@@ -869,20 +870,33 @@ func TestIterationRuns(t *testing.T) {
 	}{
 		{
 			desc:     "no iterations: the experiment",
-			expected: []run{{"exp-1", 100, 2_000_000, 1}},
+			expected: []run{{"exp-1", 100, 2_000_000, 3}},
 		},
 		{
-			desc: "the experiment, then each later iteration in its period and flag version",
+			desc: "each iteration in its own period and flag version",
 			iterations: []*experimentproto.ExperimentIteration{
-				{Id: "exp-1", StartAt: 100, StopAt: 2_000_000, StoppedAt: now - 2*day - 1, FeatureVersion: 1},
-				{Id: "it-2", StartAt: now - 2*day, StopAt: 2_000_000, StoppedAt: now - 10, FeatureVersion: 2},
-				{Id: "it-3", StartAt: now - 5, StopAt: 1_500_000, FeatureVersion: 3},
+				{Id: "exp-1", StartAt: 100, StopAt: 2_000_000, StoppedAt: now - 10, FeatureVersion: 1},
+				{Id: "it-2", StartAt: now - 5, StopAt: 1_500_000, FeatureVersion: 2},
 			},
 			expected: []run{
-				{"exp-1", 100, 2_000_000, 1},
-				{"it-2", now - 2*day, now - 10, 2},
-				{"it-3", now - 5, 1_500_000, 3},
+				{"exp-1", 100, now - 10, 1},
+				{"it-2", now - 5, 1_500_000, 2},
 			},
+		},
+		{
+			desc: "an iteration stopped before the late-event window is skipped",
+			iterations: []*experimentproto.ExperimentIteration{
+				{Id: "exp-1", StartAt: 100, StopAt: 2_000_000, StoppedAt: now - 2*day - 1, FeatureVersion: 1},
+				{Id: "it-2", StartAt: now - 5, StopAt: 2_000_000, FeatureVersion: 3},
+			},
+			expected: []run{{"it-2", now - 5, 2_000_000, 3}},
+		},
+		{
+			desc: "a running iteration with MaxInt64 as its stopped time ends at its stop time",
+			iterations: []*experimentproto.ExperimentIteration{
+				{Id: "exp-1", StartAt: 100, StopAt: 2_000_000, StoppedAt: math.MaxInt64, FeatureVersion: 3},
+			},
+			expected: []run{{"exp-1", 100, 2_000_000, 3}},
 		},
 	}
 	for _, p := range patterns {

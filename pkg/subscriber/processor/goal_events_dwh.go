@@ -161,10 +161,11 @@ func (w *goalEvtWriter) Write(
 			continue
 		}
 		holdouts := w.newGoalHoldoutGroups(environmentId, experiments)
+		iterationExperiments := experimentdomain.FlattenIterationsAsExperiments(experiments, time.Now())
 		for id, event := range events {
 			switch evt := event.(type) {
 			case *eventproto.GoalEvent:
-				rows, acked, err := w.linkAndConvert(ctx, evt, id, environmentId, experiments, holdouts)
+				rows, acked, err := w.linkAndConvert(ctx, evt, id, environmentId, iterationExperiments, holdouts)
 				if err != nil {
 					if errors.Is(err, ErrExperimentNotFound) {
 						// If there is nothing to link, we don't report it as an error
@@ -434,6 +435,7 @@ func (w *goalEvtWriter) goalLinks(
 	// using the same feature flag id and goal id
 	var links []*goalLink
 	groupLinks := make(map[string]*goalLink)
+	linked := make(map[string]struct{})
 	for _, exp := range experiments {
 		if !w.findGoalID(event.GoalId, exp.GoalIds) {
 			continue
@@ -465,6 +467,11 @@ func (w *goalEvtWriter) goalLinks(
 			continue
 		}
 		if exp.Kind != exproto.Experiment_HOLDOUT {
+			// Iterations of one experiment share its key: the newest one wins.
+			if _, ok := linked[key]; ok {
+				continue
+			}
+			linked[key] = struct{}{}
 			links = append(links, &goalLink{
 				key:            key,
 				featureID:      exp.FeatureId,
@@ -663,6 +670,9 @@ func (w *goalEvtWriter) listExperiments(
 				Archived: wrapperspb.Bool(false),
 			})
 			if err != nil {
+				return nil, err
+			}
+			if err := ec.FillIterations(ctx, w.experimentClient, resp.Experiments, environmentId); err != nil {
 				return nil, err
 			}
 			return resp.Experiments, nil

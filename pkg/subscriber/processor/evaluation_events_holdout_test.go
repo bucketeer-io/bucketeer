@@ -282,7 +282,7 @@ func newEvalWriterHarness(t *testing.T) *evalWriterHarness {
 	h := &evalWriterHarness{
 		t:                   t,
 		experimentsCache:    cachemock.NewMockExperimentsCache(controller),
-		experimentClient:    experimentclientmock.NewMockClient(controller),
+		experimentClient:    newExperimentClientMock(controller),
 		holdoutStorage:      holdoutmock.NewMockHoldoutStorage(controller),
 		measuredGroupsCache: cachemock.NewMockHoldoutMeasuredGroupsCache(controller),
 		redis:               redismock.NewMockClient(controller),

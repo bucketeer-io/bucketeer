@@ -30,6 +30,7 @@ import (
 	cachemock "github.com/bucketeer-io/bucketeer/v2/pkg/cache/v3/mock"
 	ecdwh "github.com/bucketeer-io/bucketeer/v2/pkg/eventcounter/storage/v2/dwh_database"
 	ecdwhmock "github.com/bucketeer-io/bucketeer/v2/pkg/eventcounter/storage/v2/dwh_database/mock"
+	experimentdomain "github.com/bucketeer-io/bucketeer/v2/pkg/experiment/domain"
 	redismock "github.com/bucketeer-io/bucketeer/v2/pkg/redis/v3/mock"
 	dwhstoragemock "github.com/bucketeer-io/bucketeer/v2/pkg/subscriber/storage/dwhstorage/mock"
 	eventproto "github.com/bucketeer-io/bucketeer/v2/proto/event/client"
@@ -118,6 +119,36 @@ func TestLinkGoalEventByExperimentLinksWhenEvaluationIsOlder(t *testing.T) {
 	require.Len(t, result.linked, 1)
 	assert.Equal(t, "variation-a", result.linked[0].evaluation.VariationID)
 	assert.Equal(t, testEventID, result.linked[0].link.rowID(testEventID))
+}
+
+func TestGoalLinksOfIterations(t *testing.T) {
+	t.Parallel()
+	now := time.Now().Unix()
+	w := newTestGoalEvtWriter(nil, nil, nil)
+	exp := newTestExperiment(now)
+	exp.FeatureVersion = 2
+	exp.Iterations = []*exproto.ExperimentIteration{
+		{Sequence: 1, FeatureVersion: 1, Status: exproto.Experiment_FORCE_STOPPED, StartAt: now - 3600, StopAt: now + 3600, StoppedAt: now - 600},
+		{Sequence: 2, FeatureVersion: 2, Status: exproto.Experiment_RUNNING, StartAt: now - 600, StopAt: now + 3600},
+	}
+	iterationExperiments := experimentdomain.FlattenIterationsAsExperiments([]*exproto.Experiment{exp}, time.Now())
+	patterns := []struct {
+		desc      string
+		timestamp int64
+		version   int32
+	}{
+		{desc: "a late event of the first iteration", timestamp: now - 1200, version: 1},
+		{desc: "an event of the running iteration", timestamp: now - 60, version: 2},
+		{desc: "an event at the boundary links once, to the newest", timestamp: now - 600, version: 2},
+	}
+	for _, p := range patterns {
+		t.Run(p.desc, func(t *testing.T) {
+			links := w.goalLinks(newTestGoalEvent(p.timestamp), iterationExperiments, nil)
+			require.Len(t, links, 1)
+			assert.Equal(t, exp.Id, links[0].key)
+			assert.Equal(t, p.version, links[0].featureVersion)
+		})
+	}
 }
 
 func TestLinkGoalEventByExperimentDiscardsGoalEventOlderThanEvaluation(t *testing.T) {

@@ -124,6 +124,9 @@ func (c *experimentCacher) listExperiments(
 	if err != nil {
 		return nil, err
 	}
+	if err := expclient.FillIterations(ctx, c.experimentClient, resp.Experiments, environmentID); err != nil {
+		return nil, err
+	}
 	return resp.Experiments, nil
 }
 

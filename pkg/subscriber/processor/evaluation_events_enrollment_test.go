@@ -400,6 +400,17 @@ func TestEvalEvtWriterCheckExperimentWithEnrollment(t *testing.T) {
 			}),
 		},
 		{
+			desc: "bound then not bound: an event of the earlier window that is not enrolled",
+			experiments: []*exproto.Experiment{
+				later(exposureFlagExperiment()), earlier(boundExperiment(enrollmentRuleID)),
+			},
+			event: enrolledEvent(func(e *eventproto.EvaluationEvent) {
+				e.Timestamp = boundary - 10
+				e.UserId = users.out
+			}),
+			expected: ErrEvaluationEventNotEnrolled,
+		},
+		{
 			desc: "bound then not bound: a held-out user in the later window",
 			experiments: []*exproto.Experiment{
 				earlier(boundExperiment(enrollmentRuleID)), later(exposureFlagExperiment()),

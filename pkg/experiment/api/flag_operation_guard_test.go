@@ -767,6 +767,7 @@ func TestCreateExperimentChecksThePeriodAndTheSchedulesUnderTheFlagLock(t *testi
 			gomock.Any(), gomock.Any(), "ns0",
 		).Return(nil),
 	)
+	s.experimentStorage.(*storagemock.MockExperimentStorage).EXPECT().CreateExperimentIteration(gomock.Any(), gomock.Any(), gomock.Any()).Return(nil)
 	s.publisher.(*publishermock.MockPublisher).EXPECT().Publish(gomock.Any(), gomock.Any()).Return(nil)
 
 	_, err := s.CreateExperiment(createContextWithToken(), &experimentproto.CreateExperimentRequest{

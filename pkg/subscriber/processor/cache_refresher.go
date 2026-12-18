@@ -711,6 +711,10 @@ func (c *cacheRefresher) putExperiments(
 	if err != nil {
 		return 0, err
 	}
+	err = experimentclient.FillIterations(fetchCtx, c.experimentClient, resp.Experiments, event.EnvironmentId)
+	if err != nil {
+		return 0, err
+	}
 	experiments := &experimentproto.Experiments{Experiments: resp.Experiments}
 	if _, err := c.experimentsCache.PutIfNewer(experiments, event.EnvironmentId, generation); err != nil {
 		return 0, writeError(err)

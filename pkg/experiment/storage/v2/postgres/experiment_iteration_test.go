@@ -27,6 +27,7 @@ import (
 	goproto "google.golang.org/protobuf/proto"
 
 	v2es "github.com/bucketeer-io/bucketeer/v2/pkg/experiment/storage/v2"
+	"github.com/bucketeer-io/bucketeer/v2/pkg/storage/v2/postgres"
 	"github.com/bucketeer-io/bucketeer/v2/pkg/storage/v2/postgres/mock"
 	proto "github.com/bucketeer-io/bucketeer/v2/proto/experiment"
 	featureproto "github.com/bucketeer-io/bucketeer/v2/proto/feature"
@@ -192,6 +193,36 @@ func testIterations() []*proto.ExperimentIteration {
 			CreatedAt:      210,
 			UpdatedAt:      210,
 		},
+	}
+}
+
+func TestCreateExperimentIteration(t *testing.T) {
+	t.Parallel()
+	mockController := gomock.NewController(t)
+	defer mockController.Finish()
+
+	patterns := []struct {
+		desc        string
+		execErr     error
+		expectedErr error
+	}{
+		{desc: "duplicate", execErr: postgres.ErrDuplicateEntry, expectedErr: v2es.ErrExperimentAlreadyExists},
+		{desc: "error", execErr: errors.New("error"), expectedErr: errors.New("error")},
+		{desc: "success"},
+	}
+	for _, p := range patterns {
+		t.Run(p.desc, func(t *testing.T) {
+			storage := newExperimentStorageWithMock(t, mockController)
+			storage.qe.(*mock.MockQueryExecer).EXPECT().ExecContext(
+				gomock.Any(), insertIterationSQL, gomock.Any(),
+			).Return(nil, p.execErr)
+			err := storage.CreateExperimentIteration(
+				context.Background(),
+				&proto.ExperimentIteration{Id: "it-1", ExperimentId: "exp-1", Sequence: 1},
+				"ns0",
+			)
+			assert.Equal(t, p.expectedErr, err)
+		})
 	}
 }
 

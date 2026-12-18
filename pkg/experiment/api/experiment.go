@@ -267,7 +267,10 @@ func (s *experimentService) CreateExperiment(
 		if err != nil {
 			return err
 		}
-		return s.experimentStorage.CreateExperiment(ctxWithTx, experiment, req.EnvironmentId)
+		if err := s.experimentStorage.CreateExperiment(ctxWithTx, experiment, req.EnvironmentId); err != nil {
+			return err
+		}
+		return s.createFirstIteration(ctxWithTx, experiment, getFeatureResp.Feature, req.EnvironmentId)
 	})
 	if err != nil {
 		if errors.Is(err, v2es.ErrGoalNotFound) {

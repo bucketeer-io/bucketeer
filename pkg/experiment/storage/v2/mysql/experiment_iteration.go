@@ -17,17 +17,54 @@ package mysql
 import (
 	"context"
 	_ "embed"
+	"errors"
 
 	v2es "github.com/bucketeer-io/bucketeer/v2/pkg/experiment/storage/v2"
+	mysqlstorage "github.com/bucketeer-io/bucketeer/v2/pkg/storage/v2/mysql"
 	proto "github.com/bucketeer-io/bucketeer/v2/proto/experiment"
 )
 
 var (
+	//go:embed sql/iteration/insert_iteration.sql
+	insertIterationSQL string
 	//go:embed sql/iteration/update_iteration.sql
 	updateIterationSQL string
 	//go:embed sql/iteration/select_iterations.sql
 	selectIterationsSQL string
 )
+
+func (s *experimentStorage) CreateExperimentIteration(
+	ctx context.Context,
+	it *proto.ExperimentIteration,
+	environmentID string,
+) error {
+	_, err := s.qe.ExecContext(
+		ctx,
+		insertIterationSQL,
+		it.Id,
+		it.ExperimentId,
+		environmentID,
+		it.Sequence,
+		it.FeatureVersion,
+		v2es.SnapshotJSON{Val: it.FeatureSnapshot},
+		v2es.EnrollmentJSON{Val: it.Enrollment},
+		it.ResetSamplingSeed,
+		int32(it.Status),
+		it.StartAt,
+		it.StopAt,
+		it.StoppedAt,
+		it.CreatedBy,
+		it.CreatedAt,
+		it.UpdatedAt,
+	)
+	if err != nil {
+		if errors.Is(err, mysqlstorage.ErrDuplicateEntry) {
+			return v2es.ErrExperimentAlreadyExists
+		}
+		return err
+	}
+	return nil
+}
 
 func (s *experimentStorage) UpdateExperimentIteration(
 	ctx context.Context,
