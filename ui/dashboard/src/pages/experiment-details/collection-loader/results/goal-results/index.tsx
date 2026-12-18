@@ -26,6 +26,7 @@ import TimeSeriesLineChart from './timeseries-line-chart';
 const GoalResultItem = ({
   isNarrow,
   isPrimary,
+  isFinished,
   experiment,
   feature,
   goalResult,
@@ -37,6 +38,7 @@ const GoalResultItem = ({
 }: {
   isNarrow: boolean;
   isPrimary: boolean;
+  isFinished?: boolean;
   experiment: Experiment;
   feature?: Feature;
   goalResult: GoalResult;
@@ -209,8 +211,9 @@ const GoalResultItem = ({
               bestVariations={activeBestVariations}
               variations={experiment.variations}
               safeToStop={safeToStop}
+              isFinished={isFinished}
               onOpenRolloutVariant={
-                canRollout ? onOpenRolloutVariant : undefined
+                canRollout && !isFinished ? onOpenRolloutVariant : undefined
               }
             />
           )
@@ -222,7 +225,7 @@ const GoalResultItem = ({
               </p>
             </div>
           )}
-      {canRollout && isOpenRolloutVariant && (
+      {canRollout && !isFinished && isOpenRolloutVariant && (
         <RolloutVariantModal
           isOpen={isOpenRolloutVariant}
           variations={experiment.variations}

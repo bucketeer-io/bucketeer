@@ -12,6 +12,7 @@ import {
   FeatureRuleStrategy,
   FeatureVariation
 } from '@types';
+import { isPastIteration } from 'utils/experiment-iteration';
 import {
   IconArrowLeft,
   IconChevronRight,
@@ -235,6 +236,7 @@ const IterationResults = ({
     <Results
       isLoading={isLoading}
       isErrorState={false}
+      isFinished
       experiment={{
         ...experiment,
         featureVersion: iteration.featureVersion,
@@ -244,7 +246,11 @@ const IterationResults = ({
           : experiment.variations
       }}
       experimentResult={result}
-      feature={feature}
+      feature={
+        feature && iteration.featureSnapshot
+          ? { ...feature, rules: iteration.featureSnapshot.rules ?? [] }
+          : feature
+      }
     />
   );
 };
@@ -373,9 +379,7 @@ const ExperimentIterations = ({
   const [selectedId, setSelectedId] = useState<string>();
 
   const past = useMemo(() => {
-    const list = iterations.filter(
-      it => !['RUNNING', 'WAITING'].includes(it.status)
-    );
+    const list = iterations.filter(isPastIteration);
     const value = (it: ExperimentIteration) =>
       Number(sort?.key === 'end' ? endOf(it) : it.startAt);
     return sort

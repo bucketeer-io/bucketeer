@@ -35,42 +35,42 @@ var (
 		pkgErr.ExperimentPackageName,
 		"start timestamp is greater than now",
 		"start_at",
-	)
+	).WithMessageKey("ExperimentBeforeStart")
 	ErrExperimentBeforeStop = pkgErr.NewErrorInvalidArgNotMatchFormat(
 		pkgErr.ExperimentPackageName,
 		"stop timestamp is greater than now",
 		"stop_at",
-	)
+	).WithMessageKey("ExperimentBeforeStop")
 	ErrExperimentStatusInvalid = pkgErr.NewErrorInvalidArgNotMatchFormat(
 		pkgErr.ExperimentPackageName,
 		"experiment status is invalid",
 		"status",
-	)
+	).WithMessageKey("ExperimentStatusInvalid")
 	ErrExperimentAlreadyStopped = pkgErr.NewErrorInvalidArgNotMatchFormat(
 		pkgErr.ExperimentPackageName,
 		"experiment is already stopped",
 		"status",
-	)
+	).WithMessageKey("ExperimentAlreadyStopped")
 	ErrExperimentStartIsAfterStop = pkgErr.NewErrorInvalidArgNotMatchFormat(
 		pkgErr.ExperimentPackageName,
 		"start is after stop timestamp",
 		"start_at",
-	)
+	).WithMessageKey("ExperimentStartIsAfterStop")
 	ErrExperimentStopIsBeforeStart = pkgErr.NewErrorInvalidArgNotMatchFormat(
 		pkgErr.ExperimentPackageName,
 		"stop is before start timestamp",
 		"stop_at",
-	)
+	).WithMessageKey("ExperimentStopIsBeforeStart")
 	ErrExperimentStopIsBeforeNow = pkgErr.NewErrorInvalidArgNotMatchFormat(
 		pkgErr.ExperimentPackageName,
 		"stop is same or older than now timestamp",
 		"stop_at",
-	)
+	).WithMessageKey("ExperimentStopIsBeforeNow")
 	ErrBaseVariationNotFound = pkgErr.NewErrorNotFound(
 		pkgErr.ExperimentPackageName,
 		"base variation not found",
 		"base_variation_id",
-	)
+	).WithMessageKey("ExperimentBaseVariationNotFound")
 )
 
 type Experiment struct {

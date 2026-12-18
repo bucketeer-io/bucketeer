@@ -77,4 +77,17 @@ describe('the verdict of a goal result', () => {
     expect(html).toContain('results.status-safe');
     expect(html).not.toContain('results.holdout.status-safe');
   });
+
+  it('says an ended iteration has not enough evidence', () => {
+    const html = renderToStaticMarkup(
+      <ConfidenceVariants
+        bestVariations={bestVariations}
+        variations={variations}
+        safeToStop={false}
+        isFinished
+      />
+    );
+    expect(html).toContain('results.status-ended');
+    expect(html).not.toContain('results.status-monitoring');
+  });
 });

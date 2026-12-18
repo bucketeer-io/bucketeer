@@ -17,6 +17,8 @@ export const useQueryExperimentIterations = (options: QueryOptions) => {
   return useQuery({
     queryKey: [EXPERIMENT_ITERATIONS_QUERY_KEY, params],
     queryFn: async () => experimentIterationsFetcher(params),
+    // Another tab can stop or start an iteration without changing the experiment.
+    staleTime: 0,
     ...queryOptions
   });
 };

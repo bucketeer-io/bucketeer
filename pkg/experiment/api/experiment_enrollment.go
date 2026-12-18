@@ -35,7 +35,7 @@ var (
 			pkgErr.ExperimentPackageName,
 			"enrollment target rule is not a rule of the feature flag",
 			"EnrollmentTarget",
-		))
+		).WithMessageKey("EnrollmentRuleNotFound"))
 	// statusEnrollmentStrategyNotRollout rejects a target whose strategy is
 	// not a rollout. A fixed strategy serves one variation, so an experiment
 	// bound to it has nothing to compare.
@@ -43,7 +43,7 @@ var (
 		pkgErr.NewErrorFailedPrecondition(
 			pkgErr.ExperimentPackageName,
 			"the strategy of the enrollment target is not a rollout strategy",
-		))
+		).WithMessageKey("EnrollmentStrategyNotRollout"))
 	// statusEnrollmentRolloutServesOneVariation rejects a target whose rollout
 	// gives a weight above 0 to fewer than two variations. Like a fixed
 	// strategy it serves one variation, and the experiment would have one arm.
@@ -51,7 +51,7 @@ var (
 		pkgErr.NewErrorFailedPrecondition(
 			pkgErr.ExperimentPackageName,
 			"the rollout strategy of the enrollment target serves fewer than two variations",
-		))
+		).WithMessageKey("EnrollmentRolloutServesOneVariation"))
 	// statusEnrollmentBaseVariationNotInRollout rejects a base variation that
 	// the rollout of the target does not serve. A rollout can list a
 	// variation with a weight of 0, and the control arm would have no users.
@@ -60,7 +60,7 @@ var (
 			pkgErr.ExperimentPackageName,
 			"base variation has no weight in the rollout of the enrollment target",
 			"BaseVariationID",
-		))
+		).WithMessageKey("EnrollmentBaseVariationNotInRollout"))
 	// statusExperimentPeriodOverlap rejects a period that overlaps the period
 	// of another experiment of the flag, when one of the two counts only the
 	// users one strategy enrolled.
@@ -74,47 +74,47 @@ var (
 			pkgErr.ExperimentPackageName,
 			"rollout strategy is required",
 			"RolloutStrategy",
-		))
+		).WithMessageKey("EnrollmentRolloutRequired"))
 	statusEnrollmentRolloutInvalid = api.NewGRPCStatus(
 		pkgErr.NewErrorInvalidArgNotMatchFormat(
 			pkgErr.ExperimentPackageName,
 			"rollout strategy is not one the feature flag accepts",
 			"RolloutStrategy",
-		))
+		).WithMessageKey("EnrollmentRolloutInvalid"))
 	statusEnrollmentRuleDiffers = api.NewGRPCStatus(
 		pkgErr.NewErrorInvalidArgNotMatchFormat(
 			pkgErr.ExperimentPackageName,
 			"enrollment target rule does not match the experiment",
 			"RuleId",
-		))
+		).WithMessageKey("EnrollmentRuleDiffers"))
 	statusEnrollmentNotReplaceable = api.NewGRPCStatus(
 		pkgErr.NewErrorFailedPrecondition(
 			pkgErr.ExperimentPackageName,
 			"the rollout of the experiment can be replaced only while it is waiting",
-		))
+		).WithMessageKey("EnrollmentNotReplaceable"))
 	statusEnrollmentAndStatus = api.NewGRPCStatus(
 		pkgErr.NewErrorInvalidArgNotMatchFormat(
 			pkgErr.ExperimentPackageName,
 			"enrollment target cannot be set together with a status",
 			"EnrollmentTarget",
-		))
+		).WithMessageKey("EnrollmentAndStatus"))
 	statusRuleVariationStatus = api.NewGRPCStatus(
 		pkgErr.NewErrorInvalidArgNotMatchFormat(
 			pkgErr.ExperimentPackageName,
 			"rule variation can be set only when the experiment is force-stopped",
 			"RuleVariationId",
-		))
+		).WithMessageKey("RuleVariationStatus"))
 	statusRuleVariationNotAccepted = api.NewGRPCStatus(
 		pkgErr.NewErrorFailedPrecondition(
 			pkgErr.ExperimentPackageName,
 			"a variation for the bound strategy can be set only when stopping a running experiment",
-		))
+		).WithMessageKey("RuleVariationNotAccepted"))
 	statusRuleVariationUnknown = api.NewGRPCStatus(
 		pkgErr.NewErrorInvalidArgNotMatchFormat(
 			pkgErr.ExperimentPackageName,
 			"rule variation is not a variation of the feature flag",
 			"RuleVariationId",
-		))
+		).WithMessageKey("RuleVariationUnknown"))
 )
 
 // bindEnrollmentTarget applies the enrollment target of a create request to

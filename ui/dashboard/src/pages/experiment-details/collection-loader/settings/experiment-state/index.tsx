@@ -6,7 +6,8 @@ import {
   experimentUpdater,
   ExperimentUpdaterParams
 } from '@api/experiment';
-import { useMutation } from '@tanstack/react-query';
+import { EXPERIMENT_ITERATIONS_QUERY_KEY } from '@queries/experiment-iterations';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { getCurrentEnvironment, hasEditable, useAuth } from 'auth';
 import { useToast, useToggleOpen } from 'hooks';
 import { useTranslation } from 'i18n';
@@ -71,9 +72,12 @@ const ExperimentState = ({
     experiment.kind === 'HOLDOUT' ? undefined : latestIteration(iterations);
   const isPaused = isRunning && !!latest && !isIterationActive(latest);
   const iterationRunning = isRunning && latest?.status === 'RUNNING';
-  const [iterationModal, setIterationModal] = useState<'start' | 'stop' | null>(
-    null
-  );
+  // The sequence is fixed when the dialog opens, so a refetch cannot rename it.
+  const [iterationModal, setIterationModal] = useState<{
+    start: boolean;
+    sequence: number;
+  } | null>(null);
+  const queryClient = useQueryClient();
   const iterationMutation = useMutation({
     mutationFn: async (start: boolean) => {
       const base = { id: experiment.id, environmentId: currentEnvironment.id };
@@ -102,8 +106,21 @@ const ExperimentState = ({
         })
       });
     },
-    onError: error => errorNotify(error)
+    onError: error => {
+      errorNotify(error);
+      setIterationModal(null);
+      // Another tab may have changed the iteration; show the current state.
+      queryClient.invalidateQueries({
+        queryKey: [EXPERIMENT_ITERATIONS_QUERY_KEY]
+      });
+      queryClient.invalidateQueries({ queryKey: ['experiment-details'] });
+    }
   });
+  useEffect(() => {
+    if (!iterationModal || iterationMutation.isPending) return;
+    if (iterationModal.start ? !isPaused : !iterationRunning)
+      setIterationModal(null);
+  }, [iterationModal, isPaused, iterationRunning, iterationMutation.isPending]);
   // The refetch at the start time can return the same experiment, which does
   // not render again, so the clock moves on its own at that time. A refetch
   // can also bring a time that has already passed, which the clock catches.
@@ -281,7 +298,10 @@ const ExperimentState = ({
             disabled={!editable}
             variant={'text'}
             className="!typo-para-small h-10 whitespace-nowrap text-accent-red-500 hover:text-accent-red-600"
-            onClick={() => setIterationModal('stop')}
+            onClick={() =>
+              latest &&
+              setIterationModal({ start: false, sequence: latest.sequence })
+            }
           >
             <Icon icon={IconStopExperiment} size={'sm'} />
             {t('experiment-iteration.stop')}
@@ -292,7 +312,9 @@ const ExperimentState = ({
             disabled={!editable}
             variant={'text'}
             className="!typo-para-small h-10 whitespace-nowrap"
-            onClick={() => setIterationModal('start')}
+            onClick={() =>
+              setIterationModal({ start: true, sequence: latest.sequence + 1 })
+            }
           >
             <Icon icon={IconStartExperiment} size={'sm'} />
             {t('experiment-iteration.start-iteration', {
@@ -300,12 +322,12 @@ const ExperimentState = ({
             })}
           </Button>
         )}
-        {!isRunning && (
+        {isWaiting && (
           <DisabledButtonTooltip
             hidden={editable}
             trigger={
               <Button
-                disabled={isStopped || !editable}
+                disabled={!editable}
                 variant={'text'}
                 className="!typo-para-small h-10 whitespace-nowrap"
                 onClick={onOpenToggleExperimentModal}
@@ -317,34 +339,28 @@ const ExperimentState = ({
           />
         )}
       </div>
-      {iterationModal && latest && (
+      {iterationModal && (
         <ConfirmModal
           isOpen
           onClose={() => setIterationModal(null)}
-          onSubmit={() => iterationMutation.mutate(iterationModal === 'start')}
+          onSubmit={() => iterationMutation.mutate(iterationModal.start)}
           title={t(
-            iterationModal === 'stop'
-              ? 'experiment-iteration.stop-iteration'
-              : 'experiment-iteration.start-iteration',
+            iterationModal.start
+              ? 'experiment-iteration.start-iteration'
+              : 'experiment-iteration.stop-iteration',
             {
-              sequence:
-                iterationModal === 'stop'
-                  ? latest.sequence
-                  : latest.sequence + 1
+              sequence: iterationModal.sequence
             }
           )}
           description={
             <Trans
               i18nKey={
-                iterationModal === 'stop'
-                  ? 'table:experiment-iteration.confirm-stop-desc'
-                  : 'table:experiment-iteration.confirm-start-desc'
+                iterationModal.start
+                  ? 'table:experiment-iteration.confirm-start-desc'
+                  : 'table:experiment-iteration.confirm-stop-desc'
               }
               values={{
-                sequence:
-                  iterationModal === 'stop'
-                    ? latest.sequence
-                    : latest.sequence + 1,
+                sequence: iterationModal.sequence,
                 name: experiment.name
               }}
               components={{ bold: <strong /> }}

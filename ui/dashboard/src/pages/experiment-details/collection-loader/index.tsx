@@ -4,13 +4,21 @@ import { useQueryExperimentIterations } from '@queries/experiment-iterations';
 import { useQueryExperimentResultDetails } from '@queries/experiment-result';
 import { useQueryFeature } from '@queries/feature-details';
 import { getCurrentEnvironment, useAuth } from 'auth';
+import { AxiosError } from 'axios';
 import { Experiment } from '@types';
+import { latestIteration } from 'utils/experiment-iteration';
 import { HoldoutExperimentNotice } from 'elements/holdout-indicator/experiment-indicators';
 import { ExperimentDetailsTab } from '../page-content';
 import ExperimentIterations from './iterations';
 import Results from './results';
 import ExperimentSettings from './settings';
 import ExperimentState from './settings/experiment-state';
+
+// A result is created by the next calculation after an iteration starts.
+const isResultNotFound = (error: unknown) =>
+  (error as AxiosError | null)?.response?.status === 404;
+
+const RESULT_POLL_INTERVAL = 30000;
 
 const CollectionLoader = ({
   currentTab,
@@ -23,21 +31,6 @@ const CollectionLoader = ({
   const { consoleAccount } = useAuth();
   const currentEnvironment = getCurrentEnvironment(consoleAccount!);
 
-  const {
-    data: experimentResultCollection,
-    isLoading,
-    isRefetching,
-    isError
-  } = useQueryExperimentResultDetails({
-    params: {
-      experimentId: params?.experimentId || '',
-      environmentId: currentEnvironment.id
-    },
-    retry: experiment.status !== 'WAITING' ? 3 : false
-  });
-
-  const experimentResult = experimentResultCollection?.experimentResult;
-
   const isHoldout = experiment.kind === 'HOLDOUT';
   const {
     data: iterationCollection,
@@ -49,6 +42,37 @@ const CollectionLoader = ({
     enabled: !isHoldout
   });
   const iterations = iterationCollection?.iterations;
+  const latest = latestIteration(iterations);
+  // Results are keyed by the latest iteration, once it is known.
+  const iterationsReady = isHoldout || !isLoadingIterations;
+
+  const isCollecting =
+    experiment.status === 'RUNNING' &&
+    (isHoldout || latest?.status === 'RUNNING');
+
+  const {
+    data: experimentResultCollection,
+    isLoading,
+    isRefetching,
+    isError,
+    error
+  } = useQueryExperimentResultDetails({
+    params: {
+      experimentId: params?.experimentId || '',
+      environmentId: currentEnvironment.id,
+      iterationId: isHoldout ? undefined : latest?.id
+    },
+    enabled: iterationsReady,
+    retry: (count, error) =>
+      experiment.status !== 'WAITING' && !isResultNotFound(error) && count < 3,
+    refetchInterval: query =>
+      isCollecting && isResultNotFound(query.state.error)
+        ? RESULT_POLL_INTERVAL
+        : false
+  });
+  const awaitingResult = isCollecting && isResultNotFound(error);
+
+  const experimentResult = experimentResultCollection?.experimentResult;
 
   // Iterations change with the experiment's status and stop time.
   useEffect(() => {
@@ -75,7 +99,8 @@ const CollectionLoader = ({
   }, [refetchFeature]);
 
   const isErrorState = isError || !experimentResult || featureError;
-  const shouldShowLoading = isLoading || (isRefetching && !isError);
+  const shouldShowLoading =
+    !iterationsReady || isLoading || (isRefetching && !isError);
 
   return (
     <div className="flex flex-col size-full gap-y-6">
@@ -92,6 +117,7 @@ const CollectionLoader = ({
         <Results
           isLoading={shouldShowLoading}
           isErrorState={isErrorState}
+          awaitingResult={awaitingResult}
           experiment={experiment}
           experimentResult={experimentResult}
           feature={feature}
