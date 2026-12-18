@@ -156,6 +156,7 @@
     "confirm-stop-desc": "Stop <bold>Iteration {{sequence}}</bold> of <bold>{{name}}</bold>?",
     "confirm-start-desc": "Start <bold>Iteration {{sequence}}</bold> of <bold>{{name}}</bold>?",
     "stop-experiment-desc": "Ends the experiment now, before its end date. A running iteration stops with it, and no new iteration can be started.",
+    "audience-split": "{{split}} for {{percentage}}% of users (others: {{variation}})",
     "all-iterations": "All iterations",
     "stopped": "Stopped",
     "stopped-then-updated": "Stopped, then flag updated v{{from}} → v{{to}}",

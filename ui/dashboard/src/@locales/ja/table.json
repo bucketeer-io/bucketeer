@@ -156,6 +156,7 @@
     "confirm-stop-desc": "<bold>{{name}}</bold> の<bold>イテレーション {{sequence}}</bold>を停止しますか？",
     "confirm-start-desc": "<bold>{{name}}</bold> の<bold>イテレーション {{sequence}}</bold>を開始しますか？",
     "stop-experiment-desc": "終了日を待たずにエクスペリメントを今すぐ終了します。実行中のイテレーションも停止し、新しいイテレーションは開始できなくなります。",
+    "audience-split": "{{percentage}}%のユーザーに{{split}}(その他: {{variation}})",
     "all-iterations": "すべてのイテレーション",
     "stopped": "停止",
     "stopped-then-updated": "停止後、フラグを v{{from}} → v{{to}} に更新",

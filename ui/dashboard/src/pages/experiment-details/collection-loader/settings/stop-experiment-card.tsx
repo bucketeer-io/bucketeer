@@ -41,6 +41,9 @@ const StopExperimentCard = ({ experiment }: { experiment: Experiment }) => {
 
   if (!['RUNNING', 'WAITING'].includes(experiment.status)) return null;
 
+  // A holdout experiment is stopped through its holdout group.
+  if (experiment.kind === 'HOLDOUT') return null;
+
   return (
     <div className="flex items-center justify-between w-full gap-x-4 p-5 shadow-card rounded-lg bg-white">
       <div className="flex flex-col gap-y-1">

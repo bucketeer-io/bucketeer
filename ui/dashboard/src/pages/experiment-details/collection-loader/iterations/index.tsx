@@ -58,16 +58,26 @@ const variationName = (variations: FeatureVariation[], id: string) => {
 };
 
 const describeStrategy = (
+  t: TFunction,
   strategy: FeatureRuleStrategy | null | undefined,
   variations: FeatureVariation[]
 ) => {
   if (!strategy) return '—';
   if (strategy.type === 'FIXED')
     return variationName(variations, strategy.fixedStrategy?.variation);
-  if (strategy.type === 'ROLLOUT')
-    return (strategy.rolloutStrategy?.variations ?? [])
+  if (strategy.type === 'ROLLOUT') {
+    const split = (strategy.rolloutStrategy?.variations ?? [])
       .map(v => `${variationName(variations, v.variation)} ${v.weight / 1000}%`)
       .join(' · ');
+    const audience = strategy.rolloutStrategy?.audience;
+    if (!audience || audience.percentage < 1 || audience.percentage > 99)
+      return split;
+    return t('table:experiment-iteration.audience-split', {
+      split,
+      percentage: audience.percentage,
+      variation: variationName(variations, audience.defaultVariation)
+    });
+  }
   return strategy.type;
 };
 
@@ -115,8 +125,8 @@ const changesFrom = (
         changes.push(
           k('change-rule-changed', {
             rule: describeRule(r),
-            from: describeStrategy(old.strategy, a.variations),
-            to: describeStrategy(r.strategy, b.variations)
+            from: describeStrategy(t, old.strategy, a.variations),
+            to: describeStrategy(t, r.strategy, b.variations)
           })
         );
     });
@@ -128,8 +138,8 @@ const changesFrom = (
     if (JSON.stringify(a.defaultStrategy) !== JSON.stringify(b.defaultStrategy))
       changes.push(
         k('change-default-rule', {
-          from: describeStrategy(a.defaultStrategy, a.variations),
-          to: describeStrategy(b.defaultStrategy, b.variations)
+          from: describeStrategy(t, a.defaultStrategy, a.variations),
+          to: describeStrategy(t, b.defaultStrategy, b.variations)
         })
       );
   } else if (prev.featureVersion !== it.featureVersion) {
@@ -140,6 +150,14 @@ const changesFrom = (
       })
     );
   }
+  // Clause or variation value edits are not compared field by field.
+  if (a && b && !changes.length && prev.featureVersion !== it.featureVersion)
+    changes.push(
+      k('change-flag-version', {
+        from: prev.featureVersion,
+        to: it.featureVersion
+      })
+    );
   if (it.resetSamplingSeed) changes.push(k('change-sampling-reset'));
   return changes.length ? changes : [k('change-none')];
 };
@@ -220,7 +238,10 @@ const IterationResults = ({
       experiment={{
         ...experiment,
         featureVersion: iteration.featureVersion,
-        enrollment: iteration.enrollment
+        enrollment: iteration.enrollment,
+        variations: iteration.featureSnapshot?.variations?.length
+          ? iteration.featureSnapshot.variations
+          : experiment.variations
       }}
       experimentResult={result}
       feature={feature}
@@ -287,7 +308,7 @@ const IterationDetail = ({
           />
           <Stat
             label={t('experiment-iteration.default-rule')}
-            value={describeStrategy(snapshot?.defaultStrategy, variations)}
+            value={describeStrategy(t, snapshot?.defaultStrategy, variations)}
           />
           <Stat
             label={t('experiment-iteration.targeting-rules')}
@@ -434,9 +455,18 @@ const ExperimentIterations = ({
                 className="cursor-pointer border-t border-gray-200 hover:bg-gray-50 text-gray-700"
               >
                 <td className="px-6 py-5 typo-head-bold-small text-gray-800">
-                  {t('experiment-iteration.iteration', {
-                    sequence: it.sequence
-                  })}
+                  <button
+                    type="button"
+                    onClick={e => {
+                      e.stopPropagation();
+                      setSelectedId(it.id);
+                    }}
+                    className="hover:underline"
+                  >
+                    {t('experiment-iteration.iteration', {
+                      sequence: it.sequence
+                    })}
+                  </button>
                 </td>
                 <td className="px-4 py-5">{formatDate(it.startAt)}</td>
                 <td className="px-4 py-5">{formatDate(endOf(it))}</td>

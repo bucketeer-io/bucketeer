@@ -184,6 +184,10 @@
         "ExperimentWaitingOrRunningProgressiveRolloutExists": "There is a progressive rollout scheduled to start or running. Please stop the progressive rollout before creating the experiment",
         "ExperimentScheduledOperationBeforeStop": "A scheduled operation of the feature flag runs before the experiment ends. Please delete the schedule, or end the experiment before it runs",
         "ExperimentFeatureFlagChanged": "The feature flag was changed while the experiment was being created. Please try again",
+        "IterationNotPaused": "A new iteration can start only while the experiment is running and its last iteration is stopped. Please reload the page",
+        "IterationStopAtInvalid": "The iteration must end after now and no later than the experiment",
+        "IterationStartTooSoon": "The previous iteration has just stopped. Please wait a second and try again",
+        "IterationNotRunning": "No iteration of this experiment is running. Please reload the page",
         "ExperimentPeriodOverlap": "Another experiment of this feature flag is scheduled or running in the same period. Please change the start and end dates, or stop the other experiment first",
         "AutoOpsScheduleBeforeExperimentStop": "The schedule runs before a scheduled or running experiment of the feature flag ends. Please stop the experiment, or schedule the operation after it ends"
     },
