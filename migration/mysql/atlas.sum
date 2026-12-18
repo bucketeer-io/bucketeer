@@ -1,4 +1,4 @@
-h1:FcJ58qxIzPsFt1k4Ex2X7Z2eKcYP2FMplm+2Oh6O5y8=
+h1:Dp8MkkmwL0FWZyhYzhcgxpQHyWIT77wvpi9QWU1A3e8=
 20240626022133_initialization.sql h1:reSmqMhqnsrdIdPU2ezv/PXSL0COlRFX4gQA4U3/wMo=
 20240708065726_update_audit_log_table.sql h1:fi8Xxw4WfSlHDyvq2Ni/8JUiZW8z/0qWWyWm6jFdUy8=
 20240815043128_update_auto_ops_rule_table.sql h1:IKSW9W/XO6SWAYl5WPLJSg6KdsfcZ3rfQhIrf7aOnYc=
@@ -58,3 +58,4 @@ h1:FcJ58qxIzPsFt1k4Ex2X7Z2eKcYP2FMplm+2Oh6O5y8=
 20261204000000_add_experiment_enrollment.sql h1:DfHjntEeFK7QFR41QvymG4TuRwKqT+XI/OJyKysqbfM=
 20261210000000_create_experiment_iteration_table.sql h1:/AYwOXSGPm6zMbcgEKAEEvP/ZMzm8MVE3zOx9DO+wkg=
 20261217000000_drop_feature_last_used_info.sql h1:aW9iloQp2RO448z4SQa6Cv5EvVcd/KiY6bOQn7mrXWw=
+20261218000000_add_environment_id_indexes.sql h1:gB1LUbZOs1uAx80nFaOGCOJDHr1IWH7Eef7uuywsSa0=
