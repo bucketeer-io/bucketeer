@@ -48,6 +48,8 @@ var (
 			"invalid environment url code",
 			"EnvironmentUrlCode",
 		))
+	statusEnvironmentIDRequired = api.NewGRPCStatus(
+		pkgErr.NewErrorInvalidArgEmpty(pkgErr.EnvironmentPackageName, "environment id must be specified", "EnvironmentId"))
 	statusProjectIDRequired = api.NewGRPCStatus(
 		pkgErr.NewErrorInvalidArgEmpty(pkgErr.EnvironmentPackageName, "project id must be specified", "ProjectId"))
 	statusProjectNameRequired = api.NewGRPCStatus(
@@ -93,6 +95,22 @@ var (
 			pkgErr.EnvironmentPackageName,
 			"cannot update system admin organization").
 			WithMessageKey("CannotUpdateSystemAdminOrganizationError"))
+	statusCannotDeleteOrganization = api.NewGRPCStatus(
+		pkgErr.NewErrorFailedPrecondition(
+			pkgErr.EnvironmentPackageName,
+			"cannot delete organization: an environment still has active feature flags, set force to delete it anyway"))
+	statusCannotDeleteSystemAdminOrganization = api.NewGRPCStatus(
+		pkgErr.NewErrorFailedPrecondition(
+			pkgErr.EnvironmentPackageName,
+			"cannot delete system admin organization"))
+	statusCannotDeleteEnvironment = api.NewGRPCStatus(
+		pkgErr.NewErrorFailedPrecondition(
+			pkgErr.EnvironmentPackageName,
+			"cannot delete environment: it still has active feature flags, set force to delete it anyway"))
+	statusCannotDeleteSystemAdminEnvironment = api.NewGRPCStatus(
+		pkgErr.NewErrorFailedPrecondition(
+			pkgErr.EnvironmentPackageName,
+			"cannot delete environment of system admin organization"))
 	statusEnvironmentNotFound = api.NewGRPCStatus(
 		pkgErr.NewErrorNotFound(pkgErr.EnvironmentPackageName, "environment not found", "Environment"))
 	statusProjectNotFound = api.NewGRPCStatus(
