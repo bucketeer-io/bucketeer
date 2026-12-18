@@ -20,7 +20,7 @@ import (
 )
 
 // DataWarehouseConfig is the data-warehouse section of the events DWH persister config
-// (onDemandProcessors.json). The server reads it to initialize the data-warehouse storages,
+// (processors.json). The server reads it to initialize the data-warehouse storages,
 // which are separate from the operational database.
 type DataWarehouseConfig struct {
 	Type      string `json:"type"` // bigquery, mysql, postgres
@@ -63,7 +63,7 @@ type PostgresConfig struct {
 }
 
 // parseDWHConfig extracts and validates the data-warehouse configuration from a raw
-// persister config (as loaded from onDemandProcessors.json).
+// persister config (as loaded from processors.json).
 func parseDWHConfig(config interface{}) (DataWarehouseConfig, error) {
 	jsonConfig, ok := config.(map[string]interface{})
 	if !ok {

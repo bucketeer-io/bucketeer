@@ -66,11 +66,6 @@ type PubSubProcessor interface {
 	Process(ctx context.Context, msgChan <-chan *puller.Message) error
 }
 
-type OnDemandProcessor interface {
-	PubSubProcessor
-	Switch(ctx context.Context) (bool, error)
-}
-
 type Configuration struct {
 	// PubSubType specifies which PubSub implementation to use (google or redis)
 	PubSubType                   string `json:"pubSubType"`
