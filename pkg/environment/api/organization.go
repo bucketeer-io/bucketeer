@@ -1203,8 +1203,9 @@ func (s *EnvironmentService) DeleteOrganizationData(
 		return nil, statusOrganizationIDRequired.Err()
 	}
 	// The stored ID replaces the requested one, which the lookup matches regardless of case.
+	// The organization is kept for the audit log and is gone once its row is deleted.
 	storedIDs := make([]string, 0, len(organizationIDs))
-	seen := make(map[string]struct{}, len(organizationIDs))
+	organizations := make(map[string]*environmentproto.Organization, len(organizationIDs))
 	for _, organizationID := range organizationIDs {
 		organization, err := s.orgStorage.GetOrganization(ctx, organizationID)
 		if err != nil {
@@ -1216,10 +1217,10 @@ func (s *EnvironmentService) DeleteOrganizationData(
 		if organization.SystemAdmin {
 			return nil, statusCannotDeleteSystemAdminOrganization.Err()
 		}
-		if _, ok := seen[organization.Id]; ok {
+		if _, ok := organizations[organization.Id]; ok {
 			continue
 		}
-		seen[organization.Id] = struct{}{}
+		organizations[organization.Id] = organization.Organization
 		storedIDs = append(storedIDs, organization.Id)
 	}
 	organizationIDs = storedIDs
@@ -1352,8 +1353,8 @@ func (s *EnvironmentService) DeleteOrganizationData(
 					Force:   req.Force,
 				},
 				summary.OrganizationId,
-				summary,
 				nil,
+				organizations[summary.OrganizationId],
 			)
 			if err != nil {
 				s.logger.Error("Failed to create organization event",
@@ -1387,11 +1388,13 @@ func (s *EnvironmentService) checkRunningFeaturesInEnvironments(
 	if len(environmentIDs) == 0 {
 		return false, nil
 	}
+	deleted := false
 	for _, environmentID := range environmentIDs {
 		features, _, _, err := s.featureStorage.ListFeatures(ctx, ftstorage.ListFeaturesParams{
 			PageSize:      1,
 			EnvironmentID: environmentID,
 			Status:        featureproto.FeatureLastUsedInfo_ACTIVE,
+			Deleted:       &deleted,
 		})
 		if err != nil {
 			s.logger.Error("Could not list active features",

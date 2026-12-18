@@ -455,9 +455,9 @@ func (s *EnvironmentService) DeleteEnvironmentData(
 		return nil, statusEnvironmentIDRequired.Err()
 	}
 
-	// The organization is needed for the audit log and is gone once the environment row is deleted.
+	// The environment is kept for the audit log and is gone once its row is deleted.
 	// The stored ID replaces the requested one, which the lookup matches regardless of case.
-	organizationIDs := make(map[string]string, len(environmentIDs))
+	environments := make(map[string]*environmentproto.EnvironmentV2, len(environmentIDs))
 	storedIDs := make([]string, 0, len(environmentIDs))
 	for _, environmentID := range environmentIDs {
 		environment, err := s.environmentStorage.GetEnvironmentV2(ctx, environmentID)
@@ -467,7 +467,7 @@ func (s *EnvironmentService) DeleteEnvironmentData(
 			}
 			return nil, api.NewGRPCStatus(err).Err()
 		}
-		if _, ok := organizationIDs[environment.Id]; ok {
+		if _, ok := environments[environment.Id]; ok {
 			continue
 		}
 		organization, err := s.orgStorage.GetOrganization(ctx, environment.OrganizationId)
@@ -477,7 +477,7 @@ func (s *EnvironmentService) DeleteEnvironmentData(
 		if organization.SystemAdmin {
 			return nil, statusCannotDeleteSystemAdminEnvironment.Err()
 		}
-		organizationIDs[environment.Id] = environment.OrganizationId
+		environments[environment.Id] = environment.EnvironmentV2
 		storedIDs = append(storedIDs, environment.Id)
 	}
 	environmentIDs = storedIDs
@@ -537,7 +537,8 @@ func (s *EnvironmentService) DeleteEnvironmentData(
 		}
 		// 4. Remove the roles of the deleted environments from the accounts of their organizations
 		for _, environmentID := range environmentIDs {
-			if err := s.removeEnvironmentRoles(ctxWithTx, organizationIDs[environmentID], environmentID); err != nil {
+			organizationID := environments[environmentID].OrganizationId
+			if err := s.removeEnvironmentRoles(ctxWithTx, organizationID, environmentID); err != nil {
 				return err
 			}
 		}
@@ -565,9 +566,9 @@ func (s *EnvironmentService) DeleteEnvironmentData(
 					Summary: summary,
 					Force:   req.Force,
 				},
-				organizationIDs[summary.EnvironmentId],
-				summary,
+				environments[summary.EnvironmentId].OrganizationId,
 				nil,
+				environments[summary.EnvironmentId],
 			)
 			if err != nil {
 				s.logger.Error("Failed to create environment deletion event",

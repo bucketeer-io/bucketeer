@@ -1063,6 +1063,7 @@ func TestDeleteEnvironmentV2Data(t *testing.T) {
 	defer mockController.Finish()
 
 	ctx := createContextWithToken(t)
+	notDeleted := false
 
 	patterns := []struct {
 		desc        string
@@ -1238,6 +1239,7 @@ func TestDeleteEnvironmentV2Data(t *testing.T) {
 						PageSize:      1,
 						EnvironmentID: "env-id",
 						Status:        ftproto.FeatureLastUsedInfo_ACTIVE,
+						Deleted:       &notDeleted,
 					}).
 					Return([]*ftproto.Feature{{Id: "feature-id"}}, 0, int64(1), nil)
 				s.dbClient.(*dbmock.MockClient).EXPECT().RunInTransactionV2(
