@@ -69,13 +69,11 @@ var (
 		"monthly_summary",
 		"feature",
 		"api_key",
-		"audit_log",
 		"feature_last_used_info",
 	}
 	targetEntitiesInOrganization = []string{
 		"account_v2",
 		"team",
-		"audit_log",
 	}
 )
 
