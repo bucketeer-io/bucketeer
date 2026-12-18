@@ -46,6 +46,7 @@ import SelectedGoalsList from 'elements/selected-goals-list';
 import VariationLabel from 'elements/variation-label';
 import EnrollmentPanel from './enrollment-panel';
 import ExperimentPreview from './experiment-preview';
+import StopExperimentCard from './stop-experiment-card';
 
 export interface ExperimentSettingsForm {
   id?: string;
@@ -403,6 +404,7 @@ const WaitingSettings = ({
                   }
                 />
               </div>
+              <StopExperimentCard experiment={experiment} />
             </fieldset>
             <div className="xl:sticky xl:top-6">
               <ExperimentPreview
@@ -469,12 +471,15 @@ const ExperimentSettings = ({
   }
 
   return (
-    <div className="w-full max-w-[640px] mx-auto p-5 shadow-card rounded-lg bg-white">
-      <ExperimentPreview
-        experiment={experiment}
-        feature={feature}
-        getGoalName={getGoalName}
-      />
+    <div className="flex flex-col w-full max-w-[640px] mx-auto gap-y-6">
+      <div className="p-5 shadow-card rounded-lg bg-white">
+        <ExperimentPreview
+          experiment={experiment}
+          feature={feature}
+          getGoalName={getGoalName}
+        />
+      </div>
+      <StopExperimentCard experiment={experiment} />
     </div>
   );
 };

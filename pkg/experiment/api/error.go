@@ -62,7 +62,7 @@ var (
 		pkgErr.NewErrorFailedPrecondition(
 			pkgErr.ExperimentPackageName,
 			"experiment is owned by a holdout group and cannot be changed through the experiment API",
-		))
+		).WithMessageKey("ExperimentOwnedByHoldoutGroup"))
 	statusAlreadyExists = api.NewGRPCStatus(
 		pkgErr.NewErrorAlreadyExists(pkgErr.ExperimentPackageName, "already exists"))
 	statusUnauthenticated = api.NewGRPCStatus(

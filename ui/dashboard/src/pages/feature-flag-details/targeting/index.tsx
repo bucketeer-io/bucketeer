@@ -15,7 +15,12 @@ import { useQueryClient } from '@tanstack/react-query';
 import { getCurrentEnvironment, useAuth } from 'auth';
 import { SCHEDULED_FLAG_CHANGES_ENABLED } from 'configs';
 import { PAGE_PATH_EXPERIMENTS } from 'constants/routing';
-import { useRefreshAtStatusChange, useToast, useToggleOpen } from 'hooks';
+import {
+  useRefreshAtStatusChange,
+  useRunningExperiments,
+  useToast,
+  useToggleOpen
+} from 'hooks';
 import useOptions from 'hooks/use-options';
 import { useUnsavedLeavePage } from 'hooks/use-unsaved-leave-page';
 import { useUserSegmentsLoader } from 'hooks/use-user-segments-loading-more';
@@ -246,9 +251,9 @@ const TargetingPage = ({
     refreshFromOtherWindows
   );
   const enrollmentExperiments = experimentCollection?.experiments;
-  const runningExperiments = experimentsInStatus(
-    experimentCollection?.experiments,
-    'RUNNING'
+  const { active: runningExperiments } = useRunningExperiments(
+    experimentsInStatus(experimentCollection?.experiments, 'RUNNING'),
+    currentEnvironment.id
   );
 
   const features = useMemo(() => collection?.features || [], [collection]);

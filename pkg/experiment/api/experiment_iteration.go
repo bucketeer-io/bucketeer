@@ -41,19 +41,19 @@ var (
 	statusIterationNotPaused = api.NewGRPCStatus(pkgErr.NewErrorFailedPrecondition(
 		pkgErr.ExperimentPackageName,
 		"a new iteration can only start while the experiment is running and its last iteration is stopped",
-	))
+	).WithMessageKey("IterationNotPaused"))
 	statusIterationStopAtInvalid = api.NewGRPCStatus(pkgErr.NewErrorFailedPrecondition(
 		pkgErr.ExperimentPackageName,
 		"the iteration must stop after now and not later than the experiment",
-	))
+	).WithMessageKey("IterationStopAtInvalid"))
 	statusIterationStartTooSoon = api.NewGRPCStatus(pkgErr.NewErrorFailedPrecondition(
 		pkgErr.ExperimentPackageName,
 		"a new iteration must start after the second its previous iteration stopped",
-	))
+	).WithMessageKey("IterationStartTooSoon"))
 	statusIterationNotRunning = api.NewGRPCStatus(pkgErr.NewErrorFailedPrecondition(
 		pkgErr.ExperimentPackageName,
 		"no iteration of the experiment is running",
-	))
+	).WithMessageKey("IterationNotRunning"))
 )
 
 func snapshotOf(feature *featureproto.Feature) *proto.FeatureSnapshot {

@@ -1,16 +1,28 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Trans } from 'react-i18next';
-import { experimentUpdater, ExperimentUpdaterParams } from '@api/experiment';
-import { useMutation } from '@tanstack/react-query';
+import {
+  experimentIterationStarter,
+  experimentIterationStopper,
+  experimentUpdater,
+  ExperimentUpdaterParams
+} from '@api/experiment';
+import { EXPERIMENT_ITERATIONS_QUERY_KEY } from '@queries/experiment-iterations';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { getCurrentEnvironment, hasEditable, useAuth } from 'auth';
 import { useToast, useToggleOpen } from 'hooks';
 import { useTranslation } from 'i18n';
-import { Experiment, ExperimentResult, Feature } from '@types';
+import {
+  Experiment,
+  ExperimentIteration,
+  ExperimentResult,
+  Feature
+} from '@types';
 import { formatLongDateTime } from 'utils/date-time';
 import {
   startsWhenFlagEnabled,
   statusChangeDelay
 } from 'utils/experiment-enrollment';
+import { isIterationActive, latestIteration } from 'utils/experiment-iteration';
 import {
   IconExperiment,
   IconMember,
@@ -20,7 +32,6 @@ import {
   IconStoppedExperiment,
   IconWaitingExperiment
 } from '@icons';
-import StopExperimentModal from 'pages/experiments/stop-experiment-modal';
 import Button from 'components/button';
 import Icon from 'components/icon';
 import ConfirmModal from 'elements/confirm-modal';
@@ -28,14 +39,25 @@ import DisabledButtonTooltip from 'elements/disabled-button-tooltip';
 
 const MAX_TIMEOUT_MS = 2 ** 31 - 1;
 
+export const shortDate = (value?: string) =>
+  value && value !== '0'
+    ? new Date(Number(value) * 1000).toLocaleDateString('ja-JP', {
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit'
+      })
+    : '—';
+
 const ExperimentState = ({
   experimentResult,
   experiment,
-  feature
+  feature,
+  iterations
 }: {
   experiment: Experiment;
   experimentResult?: ExperimentResult;
   feature?: Feature;
+  iterations?: ExperimentIteration[];
 }) => {
   const { t } = useTranslation(['table', 'form', 'common', 'message']);
   const { consoleAccount } = useAuth();
@@ -46,6 +68,69 @@ const ExperimentState = ({
   const isRunning = experiment.status === 'RUNNING',
     isWaiting = experiment.status === 'WAITING',
     isStopped = ['STOPPED', 'FORCE_STOPPED'].includes(experiment.status);
+  const latest =
+    experiment.kind === 'HOLDOUT' ? undefined : latestIteration(iterations);
+  const isPaused = isRunning && !!latest && !isIterationActive(latest);
+  const iterationRunning = isRunning && latest?.status === 'RUNNING';
+  // The sequence is fixed when the dialog opens, so a refetch cannot rename it.
+  const [iterationModal, setIterationModal] = useState<{
+    start: boolean;
+    sequence: number;
+  } | null>(null);
+  const queryClient = useQueryClient();
+  const iterationMutation = useMutation({
+    mutationFn: async (start: boolean) => {
+      const base = { id: experiment.id, environmentId: currentEnvironment.id };
+      if (!start) return experimentIterationStopper(base);
+      // Same audience as the previous iteration, sampling seed kept.
+      return experimentIterationStarter({
+        ...base,
+        resetSamplingSeed: false,
+        ...(latest?.enrollment
+          ? { enrollmentTarget: { ruleId: latest.enrollment.ruleId } }
+          : {})
+      });
+    },
+    onSuccess: data => {
+      setIterationModal(null);
+      notify({
+        message: t('message:collection-action-success', {
+          collection: t('experiment-iteration.iteration', {
+            sequence: data.iteration.sequence
+          }),
+          action: t(
+            data.iteration.status === 'RUNNING'
+              ? 'common:started'
+              : 'common:stopped'
+          )
+        })
+      });
+    },
+    onError: error => {
+      errorNotify(error);
+      setIterationModal(null);
+      // Another tab may have changed the iteration; show the current state.
+      queryClient.invalidateQueries({
+        queryKey: [EXPERIMENT_ITERATIONS_QUERY_KEY]
+      });
+      queryClient.invalidateQueries({ queryKey: ['experiment-details'] });
+    }
+  });
+  useEffect(() => {
+    if (!iterationModal || iterationMutation.isPending) return;
+    const target = latest && latest.sequence + (iterationModal.start ? 1 : 0);
+    if (
+      (iterationModal.start ? !isPaused : !iterationRunning) ||
+      target !== iterationModal.sequence
+    )
+      setIterationModal(null);
+  }, [
+    iterationModal,
+    isPaused,
+    iterationRunning,
+    latest?.sequence,
+    iterationMutation.isPending
+  ]);
   // The refetch at the start time can return the same experiment, which does
   // not render again, so the clock moves on its own at that time. A refetch
   // can also bring a time that has already passed, which the clock catches.
@@ -89,43 +174,31 @@ const ExperimentState = ({
     onOpenToggleExperimentModal,
     onCloseToggleExperimentModal
   ] = useToggleOpen(false);
-  const [isStopping, setIsStopping] = useState(false);
-  const openToggle = (stop: boolean) => {
-    setIsStopping(stop);
-    onOpenToggleExperimentModal();
-  };
 
   const mutation = useMutation({
     mutationFn: async (params: ExperimentUpdaterParams) => {
       return experimentUpdater(params);
     },
-    onSuccess: (_data, params) => {
+    onSuccess: () => {
       onCloseToggleExperimentModal();
 
       mutation.reset();
       notify({
         message: t('message:collection-action-success', {
           collection: t('common:source-type.experiment'),
-          action: t(
-            params?.status?.status === 'FORCE_STOPPED'
-              ? 'common:stopped'
-              : 'common:started'
-          )
+          action: t('common:started')
         })
       });
     },
     onError: error => errorNotify(error)
   });
 
-  const onToggleExperiment = (ruleVariationId?: string) => {
+  const onStartExperiment = () => {
     if (experiment?.id) {
       mutation.mutate({
         id: experiment?.id,
         environmentId: currentEnvironment.id,
-        status: {
-          status: isStopping ? 'FORCE_STOPPED' : 'RUNNING'
-        },
-        ...(ruleVariationId ? { ruleVariationId } : {})
+        status: { status: 'RUNNING' }
       });
     }
   };
@@ -136,59 +209,84 @@ const ExperimentState = ({
         <div className="flex items-center gap-x-2 pr-3 border-r border-gray-400">
           <Icon
             icon={
-              isRunning
-                ? IconExperiment
-                : isWaiting
-                  ? IconWaitingExperiment
-                  : isStopped
-                    ? IconStoppedExperiment
-                    : IconNotStartedExperiment
+              isPaused
+                ? IconStoppedExperiment
+                : isRunning
+                  ? IconExperiment
+                  : isWaiting
+                    ? IconWaitingExperiment
+                    : isStopped
+                      ? IconStoppedExperiment
+                      : IconNotStartedExperiment
             }
             size={'md'}
             className="[&>svg]:size-6"
           />
           <p className="typo-head-bold-small text-gray-700 whitespace-nowrap">
-            {t(
-              isRunning
-                ? `experiment.running-experiment`
-                : isWaiting
-                  ? `experiment.scheduled-experiment`
-                  : isStopped
-                    ? `experiment.stopped-experiment`
-                    : `experiment.not-started-experiment`
-            )}
+            {isPaused && latest
+              ? t('experiment-iteration.stopped-title', {
+                  sequence: latest.sequence
+                })
+              : t(
+                  isRunning
+                    ? `experiment.running-experiment`
+                    : isWaiting
+                      ? `experiment.scheduled-experiment`
+                      : isStopped
+                        ? `experiment.stopped-experiment`
+                        : `experiment.not-started-experiment`
+                )}
           </p>
         </div>
-        <div className="px-3 typo-para-small text-gray-700 whitespace-nowrap">
-          {waitsForFlag ? (
-            t('form:experiments.starts-when-flag-enabled')
-          ) : (
+        {iterationRunning && latest && (
+          <div className="px-3 typo-para-small text-gray-700 whitespace-nowrap border-r border-gray-400">
             <Trans
-              i18nKey={
-                isRunning
-                  ? 'table:experiment.running-experiment-desc'
-                  : isWaiting
-                    ? 'table:experiment.scheduled-experiment-desc'
-                    : isStopped
-                      ? 'table:experiment.stopped-experiment-desc'
-                      : 'table:experiment.not-started-experiment-desc'
-              }
+              i18nKey="table:experiment-iteration.running-desc"
               values={{
-                date: formatLongDateTime({
-                  value: isWaiting ? experiment.startAt : experiment.stopAt,
-                  overrideOptions: {
-                    month: '2-digit',
-                    day: '2-digit',
-                    hour: '2-digit',
-                    minute: '2-digit',
-                    hour12: false
-                  },
-                  locale: 'ja-JP'
-                })?.replace(' ', ' - ')
+                sequence: latest.sequence,
+                date: shortDate(latest.startAt),
+                version: latest.featureVersion
               }}
+              components={{ bold: <strong /> }}
             />
-          )}
-        </div>
+          </div>
+        )}
+        {!iterationRunning && (
+          <div className="px-3 typo-para-small text-gray-700 whitespace-nowrap">
+            {isPaused && latest ? (
+              t('experiment-iteration.paused-desc', {
+                sequence: latest.sequence + 1
+              })
+            ) : waitsForFlag ? (
+              t('form:experiments.starts-when-flag-enabled')
+            ) : (
+              <Trans
+                i18nKey={
+                  isRunning
+                    ? 'table:experiment.running-experiment-desc'
+                    : isWaiting
+                      ? 'table:experiment.scheduled-experiment-desc'
+                      : isStopped
+                        ? 'table:experiment.stopped-experiment-desc'
+                        : 'table:experiment.not-started-experiment-desc'
+                }
+                values={{
+                  date: formatLongDateTime({
+                    value: isWaiting ? experiment.startAt : experiment.stopAt,
+                    overrideOptions: {
+                      month: '2-digit',
+                      day: '2-digit',
+                      hour: '2-digit',
+                      minute: '2-digit',
+                      hour12: false
+                    },
+                    locale: 'ja-JP'
+                  })?.replace(' ', ' - ')
+                }}
+              />
+            )}
+          </div>
+        )}
         <div className="flex items-center gap-x-3 pl-3 typo-para-small text-gray-700 whitespace-nowrap border-l border-gray-400">
           <Icon icon={IconMember} size="sm" />
           <p>
@@ -205,15 +303,44 @@ const ExperimentState = ({
         </div>
       </div>
       <div className="flex items-center gap-x-2">
-        {!isRunning && (
+        {iterationRunning && (
+          <Button
+            disabled={!editable}
+            variant={'text'}
+            className="!typo-para-small h-10 whitespace-nowrap text-accent-red-500 hover:text-accent-red-600"
+            onClick={() =>
+              latest &&
+              setIterationModal({ start: false, sequence: latest.sequence })
+            }
+          >
+            <Icon icon={IconStopExperiment} size={'sm'} />
+            {t('experiment-iteration.stop')}
+          </Button>
+        )}
+        {isPaused && latest && (
+          <Button
+            disabled={!editable}
+            variant={'text'}
+            className="!typo-para-small h-10 whitespace-nowrap"
+            onClick={() =>
+              setIterationModal({ start: true, sequence: latest.sequence + 1 })
+            }
+          >
+            <Icon icon={IconStartExperiment} size={'sm'} />
+            {t('experiment-iteration.start-iteration', {
+              sequence: latest.sequence + 1
+            })}
+          </Button>
+        )}
+        {isWaiting && (
           <DisabledButtonTooltip
             hidden={editable}
             trigger={
               <Button
-                disabled={isStopped || !editable}
+                disabled={!editable}
                 variant={'text'}
                 className="!typo-para-small h-10 whitespace-nowrap"
-                onClick={() => openToggle(false)}
+                onClick={onOpenToggleExperimentModal}
               >
                 <Icon icon={IconStartExperiment} size={'sm'} />
                 {t(`popover.start-experiment`)}
@@ -221,37 +348,42 @@ const ExperimentState = ({
             }
           />
         )}
-        {(isRunning || isWaiting) && (
-          <DisabledButtonTooltip
-            hidden={editable}
-            trigger={
-              <Button
-                disabled={!editable}
-                variant={'text'}
-                className="!typo-para-small h-10 whitespace-nowrap text-accent-red-500 hover:text-accent-red-600"
-                onClick={() => openToggle(true)}
-              >
-                <Icon icon={IconStopExperiment} size={'sm'} />
-                {t(`popover.stop-experiment`)}
-              </Button>
-            }
-          />
-        )}
       </div>
-      {openToggleExperimentModal && isStopping && (
-        <StopExperimentModal
-          experiment={experiment}
-          isOpen={openToggleExperimentModal}
-          onClose={onCloseToggleExperimentModal}
-          onSubmit={onToggleExperiment}
-          loading={mutation.isPending}
+      {iterationModal && (
+        <ConfirmModal
+          isOpen
+          onClose={() => setIterationModal(null)}
+          onSubmit={() => iterationMutation.mutate(iterationModal.start)}
+          title={t(
+            iterationModal.start
+              ? 'experiment-iteration.start-iteration'
+              : 'experiment-iteration.stop-iteration',
+            {
+              sequence: iterationModal.sequence
+            }
+          )}
+          description={
+            <Trans
+              i18nKey={
+                iterationModal.start
+                  ? 'table:experiment-iteration.confirm-start-desc'
+                  : 'table:experiment-iteration.confirm-stop-desc'
+              }
+              values={{
+                sequence: iterationModal.sequence,
+                name: experiment.name
+              }}
+              components={{ bold: <strong /> }}
+            />
+          }
+          loading={iterationMutation.isPending}
         />
       )}
-      {openToggleExperimentModal && !isStopping && (
+      {openToggleExperimentModal && (
         <ConfirmModal
           isOpen={openToggleExperimentModal}
           onClose={onCloseToggleExperimentModal}
-          onSubmit={() => onToggleExperiment()}
+          onSubmit={onStartExperiment}
           title={t(`table:popover.start-experiment`)}
           description={
             <Trans

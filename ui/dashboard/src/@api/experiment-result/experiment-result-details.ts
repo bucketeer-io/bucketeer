@@ -7,6 +7,8 @@ import { stringifyParams } from 'utils/search-params';
 export interface ExperimentResultDetailsFetcherParams {
   experimentId: string;
   environmentId: string;
+  // Empty returns the result of the latest iteration.
+  iterationId?: string;
 }
 
 export const experimentResultDetailsFetcher = async (
