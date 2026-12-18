@@ -118,9 +118,19 @@ const ExperimentState = ({
   });
   useEffect(() => {
     if (!iterationModal || iterationMutation.isPending) return;
-    if (iterationModal.start ? !isPaused : !iterationRunning)
+    const target = latest && latest.sequence + (iterationModal.start ? 1 : 0);
+    if (
+      (iterationModal.start ? !isPaused : !iterationRunning) ||
+      target !== iterationModal.sequence
+    )
       setIterationModal(null);
-  }, [iterationModal, isPaused, iterationRunning, iterationMutation.isPending]);
+  }, [
+    iterationModal,
+    isPaused,
+    iterationRunning,
+    latest?.sequence,
+    iterationMutation.isPending
+  ]);
   // The refetch at the start time can return the same experiment, which does
   // not render again, so the clock moves on its own at that time. A refetch
   // can also bring a time that has already passed, which the clock catches.

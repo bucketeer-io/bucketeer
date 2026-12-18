@@ -32,11 +32,13 @@ const Results = ({
   experiment,
   experimentResult,
   isFinished,
+  hasEnded,
   awaitingResult
 }: {
   isLoading: boolean;
   isErrorState: boolean;
   awaitingResult?: boolean;
+  hasEnded?: boolean;
   isFinished?: boolean;
   feature?: Feature;
   experiment: Experiment;
@@ -127,6 +129,7 @@ const Results = ({
           isNarrow={goalsNarrow.includes(item.goalId)}
           isPrimary={item.goalId === primaryGoalId}
           isFinished={isFinished}
+          hasEnded={hasEnded}
           experiment={experiment}
           feature={feature}
           environmentId={currentEnvironment.id}

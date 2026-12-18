@@ -27,6 +27,7 @@ const GoalResultItem = ({
   isNarrow,
   isPrimary,
   isFinished,
+  hasEnded,
   experiment,
   feature,
   goalResult,
@@ -39,6 +40,8 @@ const GoalResultItem = ({
   isNarrow: boolean;
   isPrimary: boolean;
   isFinished?: boolean;
+  // Data collection ended, but the result can still be rolled out.
+  hasEnded?: boolean;
   experiment: Experiment;
   feature?: Feature;
   goalResult: GoalResult;
@@ -211,7 +214,7 @@ const GoalResultItem = ({
               bestVariations={activeBestVariations}
               variations={experiment.variations}
               safeToStop={safeToStop}
-              isFinished={isFinished}
+              isFinished={isFinished || hasEnded}
               onOpenRolloutVariant={
                 canRollout && !isFinished ? onOpenRolloutVariant : undefined
               }

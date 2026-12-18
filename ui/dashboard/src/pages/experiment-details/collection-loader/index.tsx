@@ -71,6 +71,7 @@ const CollectionLoader = ({
         : false
   });
   const awaitingResult = isCollecting && isResultNotFound(error);
+  const hasEnded = experiment.status !== 'WAITING' && !isCollecting;
 
   const experimentResult = experimentResultCollection?.experimentResult;
 
@@ -118,6 +119,7 @@ const CollectionLoader = ({
           isLoading={shouldShowLoading}
           isErrorState={isErrorState}
           awaitingResult={awaitingResult}
+          hasEnded={hasEnded}
           experiment={experiment}
           experimentResult={experimentResult}
           feature={feature}
