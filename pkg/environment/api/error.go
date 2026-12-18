@@ -98,7 +98,7 @@ var (
 	statusCannotDeleteOrganization = api.NewGRPCStatus(
 		pkgErr.NewErrorFailedPrecondition(
 			pkgErr.EnvironmentPackageName,
-			"cannot delete organization"))
+			"cannot delete organization: an environment still has active feature flags, set force to delete it anyway"))
 	statusCannotDeleteSystemAdminOrganization = api.NewGRPCStatus(
 		pkgErr.NewErrorFailedPrecondition(
 			pkgErr.EnvironmentPackageName,
@@ -106,7 +106,7 @@ var (
 	statusCannotDeleteEnvironment = api.NewGRPCStatus(
 		pkgErr.NewErrorFailedPrecondition(
 			pkgErr.EnvironmentPackageName,
-			"cannot delete environment"))
+			"cannot delete environment: it still has active feature flags, set force to delete it anyway"))
 	statusCannotDeleteSystemAdminEnvironment = api.NewGRPCStatus(
 		pkgErr.NewErrorFailedPrecondition(
 			pkgErr.EnvironmentPackageName,
