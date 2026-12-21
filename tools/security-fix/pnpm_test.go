@@ -1091,13 +1091,25 @@ func TestOnlyChanged(t *testing.T) {
 	if err != nil || len(start) != 0 {
 		t.Fatalf("got %v %v", start, err)
 	}
-	rootLock := filepath.Join(root, "pnpm-lock.yaml")
+	rootLock, err := plannedFiles(root, []string{filepath.Join(root, "pnpm-lock.yaml")})
+	if err != nil || !reflect.DeepEqual(rootLock, map[string]string{"pnpm-lock.yaml": "file"}) {
+		t.Fatalf("got %v %v", rootLock, err)
+	}
 	write("pnpm-lock.yaml", "b\n")
-	if err := onlyChanged(root, start, []string{rootLock}); err != nil {
+	if err := onlyChanged(root, start, rootLock); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(filepath.Join(root, "pnpm-lock.yaml"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := onlyChanged(root, start, rootLock); err == nil || !strings.Contains(err.Error(), "type or mode of pnpm-lock.yaml") {
+		t.Fatalf("an executable bit on a planned file: got %v", err)
+	}
+	if err := os.Chmod(filepath.Join(root, "pnpm-lock.yaml"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	write("package.json", "b\n")
-	if err := onlyChanged(root, start, []string{rootLock}); err == nil || !strings.Contains(err.Error(), "package.json") {
+	if err := onlyChanged(root, start, rootLock); err == nil || !strings.Contains(err.Error(), "package.json") {
 		t.Fatalf("the root manifest is not planned: got %v", err)
 	}
 	write("package.json", "a\n")
@@ -1106,18 +1118,42 @@ func TestOnlyChanged(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	webLock := filepath.Join(root, "apps/web/pnpm-lock.yaml")
+	webLock, err := plannedFiles(root, []string{filepath.Join(root, "apps/web/pnpm-lock.yaml")})
+	if err != nil {
+		t.Fatal(err)
+	}
 	write("apps/web/pnpm-lock.yaml", "b\n")
-	if err := onlyChanged(root, second, []string{webLock}); err != nil {
+	if err := onlyChanged(root, second, webLock); err != nil {
 		t.Fatalf("the first project's changes are kept: %v", err)
 	}
 	write("pnpm-lock.yaml", "c\n")
-	if err := onlyChanged(root, second, []string{webLock}); err == nil || !strings.Contains(err.Error(), "pnpm-lock.yaml") {
+	if err := onlyChanged(root, second, webLock); err == nil || !strings.Contains(err.Error(), "pnpm-lock.yaml") {
 		t.Fatalf("a later run altered a verified file: got %v", err)
 	}
 	write("pnpm-lock.yaml", "a\n")
-	if err := onlyChanged(root, second, []string{webLock}); err == nil {
+	if err := onlyChanged(root, second, webLock); err == nil {
 		t.Fatal("a later run reverted a verified file")
+	}
+	write("pnpm-lock.yaml", "b\n")
+	// The same contents behind a symlink, or with another mode, are changes.
+	if err := os.Chmod(filepath.Join(root, "pnpm-lock.yaml"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := onlyChanged(root, second, webLock); err == nil {
+		t.Fatal("a later run changed the mode of a verified file")
+	}
+	if err := os.Remove(filepath.Join(root, "pnpm-lock.yaml")); err != nil {
+		t.Fatal(err)
+	}
+	write("copy", "b\n")
+	if err := os.Symlink("copy", filepath.Join(root, "pnpm-lock.yaml")); err != nil {
+		t.Fatal(err)
+	}
+	if err := onlyChanged(root, second, webLock); err == nil {
+		t.Fatal("a later run replaced a verified file with a symlink")
+	}
+	if _, err := plannedFiles(root, []string{filepath.Join(root, "pnpm-lock.yaml")}); err == nil {
+		t.Fatal("a symlink is not a file the fix can plan to write")
 	}
 }
 
@@ -1183,5 +1219,30 @@ func TestPnpmRenamer(t *testing.T) {
 		if got := rename(in); got != want {
 			t.Errorf("rename(%s) = %s, want %s", in, got, want)
 		}
+	}
+}
+
+func TestRetainedConsumerKeepsItsFullReference(t *testing.T) {
+	target, moved := mustVersion(t, "1.2.4"), []version{mustVersion(t, "1.2.3")}
+	const packages = "  dep@1.2.4:\n    resolution: {integrity: d}\n    peerDependencies:\n      peer: '*'\n"
+	lock := func(keep, moving string) string {
+		return pnpmLock9("    {}\n", packages, "  a@1.0.0:\n    dependencies:\n      dep: "+keep+"\n  b@1.0.0:\n    dependencies:\n      dep: "+moving+"\n")
+	}
+	before := mustPnpmLock(t, strings.Replace(lock("1.2.4(peer@1.0.0)", "1.2.3(peer@1.0.0)"), packages, packages+"  dep@1.2.3:\n    resolution: {integrity: c}\n", 1))
+	cases := []struct {
+		name, keep, moving string
+		ok                 bool
+	}{
+		{"unchanged", "1.2.4(peer@1.0.0)", "1.2.4(peer@1.0.0)", true},
+		{"the moved consumer gets the target's peers", "1.2.4(peer@1.0.0)", "1.2.4(peer@2.0.0)", true},
+		{"the retained consumer is rebound", "1.2.4(peer@2.0.0)", "1.2.4(peer@1.0.0)", false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			err := verifyPnpmEdges(before, mustPnpmLock(t, lock(tc.keep, tc.moving)), "dep", target, moved)
+			if (err == nil) != tc.ok {
+				t.Fatalf("got %v", err)
+			}
+		})
 	}
 }

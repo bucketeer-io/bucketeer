@@ -183,19 +183,27 @@ func applyPnpm(root string, item bump) error {
 		// The files the fix may change. Anything else pnpm writes, such as
 		// the lockfile of another project when the workspace does not share
 		// one, is refused rather than committed unchecked.
-		allowed := []string{lockPath}
+		// They are resolved now, before pnpm runs, so pnpm cannot point a
+		// planned path somewhere else.
+		planned := []string{lockPath}
 		if overrides.changed {
-			allowed = append(allowed, overrides.path)
+			planned = append(planned, overrides.path)
+		}
+		for _, direct := range plan.direct {
+			dir, err := importerDir(root, cwd, direct.importer)
+			if err != nil {
+				return err
+			}
+			planned = append(planned, filepath.Join(dir, "package.json"))
+		}
+		allowed, err := plannedFiles(root, planned)
+		if err != nil {
+			return err
 		}
 		for _, direct := range plan.direct {
 			if err := pnpmUpdateDirect(root, cwd, pnpm, env, direct, item.name, item.target); err != nil {
 				return err
 			}
-			dir, err := importerDir(root, cwd, direct.importer)
-			if err != nil {
-				return err
-			}
-			allowed = append(allowed, filepath.Join(dir, "package.json"))
 		}
 		// CI makes a frozen install the default, so the first install asks
 		// for the lockfile to be written. The second proves it is consistent.
@@ -226,11 +234,49 @@ func applyPnpm(root string, item bump) error {
 	return nil
 }
 
-// changedFiles lists the tracked files that differ from HEAD, by their
-// resolved path, with their contents. The bot commits every tracked change,
-// and the worktree is reset before each fix.
-func changedFiles(root string) (map[string]string, error) {
+// gitTop is the resolved top directory of the repository's worktree.
+func gitTop(root string) (string, error) {
 	top, err := gitText(root, "rev-parse", "--show-toplevel")
+	if err != nil {
+		return "", err
+	}
+	return filepath.EvalSymlinks(strings.TrimSpace(top))
+}
+
+// fileState describes what Git would commit for a path: whether it is a
+// regular file, a symlink or gone, its executable bit, and its contents or
+// link target. The path itself is never followed.
+func fileState(path string) (kind, contents string, err error) {
+	info, err := os.Lstat(path)
+	if os.IsNotExist(err) {
+		return "deleted", "", nil
+	}
+	if err != nil {
+		return "", "", err
+	}
+	switch {
+	case info.Mode()&os.ModeSymlink != 0:
+		target, err := os.Readlink(path)
+		return "symlink", target, err
+	case !info.Mode().IsRegular():
+		return "other", "", nil
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return "", "", err
+	}
+	kind = "file"
+	if info.Mode()&0o111 != 0 {
+		kind = "executable"
+	}
+	return kind, string(data), nil
+}
+
+// changedFiles lists the tracked files that differ from HEAD, by their path
+// in the repository, with their state. The bot commits every tracked change,
+// and the worktree is reset before each fix.
+func changedFiles(root string) (map[string][2]string, error) {
+	top, err := gitTop(root)
 	if err != nil {
 		return nil, err
 	}
@@ -238,59 +284,77 @@ func changedFiles(root string) (map[string]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	out := map[string]string{}
+	out := map[string][2]string{}
 	for _, name := range strings.Split(changed, "\x00") {
 		if name == "" {
 			continue
 		}
-		path := filepath.Join(strings.TrimSpace(top), filepath.FromSlash(name))
-		real, err := filepath.EvalSymlinks(path)
-		if err != nil {
-			// Deleted: there is nothing to resolve or read.
-			out[path] = "\x00deleted"
-			continue
-		}
-		data, err := os.ReadFile(real)
+		kind, contents, err := fileState(filepath.Join(top, filepath.FromSlash(name)))
 		if err != nil {
 			return nil, err
 		}
-		out[real] = string(data)
+		out[name] = [2]string{kind, contents}
 	}
 	return out, nil
 }
 
-// onlyChanged refuses any tracked change since start to a file but allowed.
-func onlyChanged(root string, start map[string]string, allowed []string) error {
-	ok := map[string]bool{}
-	for _, path := range allowed {
-		real, err := filepath.EvalSymlinks(path)
-		if err != nil {
-			return err
-		}
-		ok[real] = true
+// plannedFiles are the files a fix may change, by their path in the
+// repository, with the kind each has now. A planned path must be a regular
+// file reached through no symlink, so it names the file Git tracks.
+func plannedFiles(root string, paths []string) (map[string]string, error) {
+	top, err := gitTop(root)
+	if err != nil {
+		return nil, err
 	}
+	out := map[string]string{}
+	for _, path := range paths {
+		dir, err := filepath.EvalSymlinks(filepath.Dir(path))
+		if err != nil {
+			return nil, err
+		}
+		full := filepath.Join(dir, filepath.Base(path))
+		rel, err := filepath.Rel(top, full)
+		if err != nil || !filepath.IsLocal(rel) {
+			return nil, fmt.Errorf("%s is outside the repository", relPath(root, path))
+		}
+		kind, _, err := fileState(full)
+		if err != nil {
+			return nil, err
+		}
+		if kind != "file" && kind != "executable" {
+			return nil, fmt.Errorf("%s is not a regular file", filepath.ToSlash(rel))
+		}
+		out[filepath.ToSlash(rel)] = kind
+	}
+	return out, nil
+}
+
+// onlyChanged refuses any tracked change since start but to the contents of
+// an allowed file. An allowed file keeps its kind: it does not become a
+// symlink or change its executable bit.
+func onlyChanged(root string, start map[string][2]string, allowed map[string]string) error {
 	now, err := changedFiles(root)
 	if err != nil {
 		return err
 	}
-	realRoot, err := filepath.EvalSymlinks(root)
-	if err != nil {
-		return err
-	}
-	root = realRoot
-	for path, contents := range now {
-		if ok[path] {
+	for name, state := range now {
+		if kind, ok := allowed[name]; ok {
+			if state[0] != kind {
+				return fmt.Errorf("pnpm changed the type or mode of %s", name)
+			}
 			continue
 		}
-		if before, was := start[path]; was && before == contents {
+		if before, was := start[name]; was && before == state {
 			continue
 		}
-		return fmt.Errorf("pnpm changed %s, which the fix does not plan to change", relPath(root, path))
+		return fmt.Errorf("pnpm changed %s, which the fix does not plan to change", name)
 	}
 	// A file changed before, and now back as it was in HEAD.
-	for path := range start {
-		if _, still := now[path]; !still && !ok[path] {
-			return fmt.Errorf("pnpm changed %s, which the fix does not plan to change", relPath(root, path))
+	for name := range start {
+		if _, still := now[name]; !still {
+			if _, ok := allowed[name]; !ok {
+				return fmt.Errorf("pnpm changed %s, which the fix does not plan to change", name)
+			}
 		}
 	}
 	return nil

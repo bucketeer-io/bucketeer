@@ -661,15 +661,20 @@ func verifyPnpmEdges(before, after pnpmLock, name string, target version, moved 
 		}
 	}
 	rename := pnpmRenamer(name, target, moved)
-	// The bumped package's own peers may differ in the target release, so
-	// a reference to it is compared without them.
-	own := func(ref string) string {
-		if strings.HasPrefix(ref, name+"@") {
-			if i := strings.Index(ref, "("); i >= 0 {
-				return ref[:i]
-			}
+	// The target release may declare other peers than the copy it replaces,
+	// so a reference that pointed at a moved copy is compared without the
+	// copy's own peers. Any other reference, one already at the target
+	// included, keeps its full form.
+	withoutPeers := func(ref string) string {
+		if i := strings.Index(ref, "("); i >= 0 {
+			return ref[:i]
 		}
 		return ref
+	}
+	pointedAtMoved := func(ref string) bool {
+		pkg, ver, _ := splitPnpmKey(ref)
+		parsed, ok := parseVersion(ver)
+		return pkg == name && ok && versionListed(moved, parsed)
 	}
 	beforeRefs, afterRefs := before.refs(), after.refs()
 	for _, parent := range sortedKeys(stringSetOf(beforeRefs)) {
@@ -689,9 +694,12 @@ func verifyPnpmEdges(before, after pnpmLock, name string, target version, moved 
 		}
 		deps := beforeRefs[parent]
 		for _, dep := range sortedKeys(stringSet(deps)) {
-			want, have := own(rename(deps[dep])), "nothing"
+			want, have := rename(deps[dep]), "nothing"
 			if ref, ok := got[dep]; ok {
-				have = own(ref)
+				have = ref
+			}
+			if pointedAtMoved(deps[dep]) {
+				want, have = withoutPeers(want), withoutPeers(have)
 			}
 			if have != want {
 				return fmt.Errorf("%s resolves %s to %s, not %s", renamed, dep, have, want)
