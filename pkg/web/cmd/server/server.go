@@ -1791,7 +1791,7 @@ func (s *server) createEnvironmentService(
 	serviceOptions := []environmentapi.Option{
 		environmentapi.WithLogger(logger),
 		environmentapi.WithDemoSiteEnabled(*s.isDemoSiteEnabled),
-		environmentapi.WithSDKCaches(nonPersistentRedisV3Cache),
+		environmentapi.WithCaches(nonPersistentRedisV3Cache),
 	}
 	if *s.emailFilter != "" {
 		filter, err := regexp.Compile(*s.emailFilter)

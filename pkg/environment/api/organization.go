@@ -1240,9 +1240,9 @@ func (s *EnvironmentService) DeleteOrganizationData(
 		}
 	}
 
-	var cacheEntries []sdkCacheEntries
+	var cacheEntries []cacheEntries
 	if !req.DryRun {
-		cacheEntries, err = s.collectSDKCacheEntries(ctx, environmentIDs)
+		cacheEntries, err = s.collectCacheEntries(ctx, environmentIDs)
 		if err != nil {
 			return nil, api.NewGRPCStatus(err).Err()
 		}
@@ -1340,7 +1340,7 @@ func (s *EnvironmentService) DeleteOrganizationData(
 		return nil, api.NewGRPCStatus(err).Err()
 	}
 	if !req.DryRun {
-		s.evictSDKCaches(cacheEntries)
+		s.evictCaches(cacheEntries)
 		// 8. send audit log event for organization deletion
 		for _, summary := range deletionSummary {
 			event, err := domainevent.NewAdminEvent(

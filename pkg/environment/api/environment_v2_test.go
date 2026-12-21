@@ -1453,11 +1453,11 @@ func TestDeleteEnvironmentV2Data(t *testing.T) {
 			},
 		},
 		{
-			desc: "success with force evicts sdk caches",
+			desc: "success with force evicts caches",
 			setup: func(s *EnvironmentService) {
 				committed := false
 				afterCommit := func(string) error {
-					assert.True(t, committed, "sdk cache evicted before the transaction committed")
+					assert.True(t, committed, "cache evicted before the transaction committed")
 					return nil
 				}
 				featuresCache := cachev3mock.NewMockFeaturesCache(mockController)
@@ -1467,7 +1467,7 @@ func TestDeleteEnvironmentV2Data(t *testing.T) {
 				holdoutGroupCache := cachev3mock.NewMockHoldoutGroupCache(mockController)
 				holdoutMeasuredGroupsCache := cachev3mock.NewMockHoldoutMeasuredGroupsCache(mockController)
 				autoOpsRulesCache := cachev3mock.NewMockAutoOpsRulesCache(mockController)
-				s.sdkCaches = &sdkCaches{
+				s.caches = &caches{
 					features:              featuresCache,
 					segmentUsers:          segmentUsersCache,
 					environmentAPIKey:     apiKeyCache,
@@ -1546,7 +1546,7 @@ func TestDeleteEnvironmentV2Data(t *testing.T) {
 			},
 		},
 		{
-			desc: "err: commit failure does not evict sdk caches",
+			desc: "err: commit failure does not evict caches",
 			setup: func(s *EnvironmentService) {
 				featuresCache := cachev3mock.NewMockFeaturesCache(mockController)
 				segmentUsersCache := cachev3mock.NewMockSegmentUsersCache(mockController)
@@ -1555,7 +1555,7 @@ func TestDeleteEnvironmentV2Data(t *testing.T) {
 				holdoutGroupCache := cachev3mock.NewMockHoldoutGroupCache(mockController)
 				holdoutMeasuredGroupsCache := cachev3mock.NewMockHoldoutMeasuredGroupsCache(mockController)
 				autoOpsRulesCache := cachev3mock.NewMockAutoOpsRulesCache(mockController)
-				s.sdkCaches = &sdkCaches{
+				s.caches = &caches{
 					features:              featuresCache,
 					segmentUsers:          segmentUsersCache,
 					environmentAPIKey:     apiKeyCache,

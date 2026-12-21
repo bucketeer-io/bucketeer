@@ -482,9 +482,9 @@ func (s *EnvironmentService) DeleteEnvironmentData(
 	}
 	environmentIDs = storedIDs
 
-	var cacheEntries []sdkCacheEntries
+	var cacheEntries []cacheEntries
 	if !req.DryRun {
-		cacheEntries, err = s.collectSDKCacheEntries(ctx, environmentIDs)
+		cacheEntries, err = s.collectCacheEntries(ctx, environmentIDs)
 		if err != nil {
 			return nil, api.NewGRPCStatus(err).Err()
 		}
@@ -555,7 +555,7 @@ func (s *EnvironmentService) DeleteEnvironmentData(
 		return nil, api.NewGRPCStatus(err).Err()
 	}
 	if !req.DryRun {
-		s.evictSDKCaches(cacheEntries)
+		s.evictCaches(cacheEntries)
 		for _, summary := range deletionSummaries {
 			event, err := domainevent.NewAdminEvent(
 				editor,

@@ -51,7 +51,7 @@ import (
 type options struct {
 	emailFilter       *regexp.Regexp
 	isDemoSiteEnabled bool
-	sdkCaches         *sdkCaches
+	caches            *caches
 	logger            *zap.Logger
 }
 
@@ -69,10 +69,10 @@ func WithLogger(logger *zap.Logger) Option {
 	}
 }
 
-// WithSDKCaches sets the Redis the API gateway reads, so deleting an environment can evict its caches.
-func WithSDKCaches(redis cache.MultiGetDeleteCountCache) Option {
+// WithCaches sets the Redis the services share, so deleting an environment can evict its entries.
+func WithCaches(redis cache.MultiGetDeleteCountCache) Option {
 	return func(opts *options) {
-		opts.sdkCaches = &sdkCaches{
+		opts.caches = &caches{
 			features:              cachev3.NewFeaturesCache(redis, 0),
 			segmentUsers:          cachev3.NewSegmentUsersCache(redis, 0),
 			environmentAPIKey:     cachev3.NewEnvironmentAPIKeyCache(redis, 0),
@@ -102,7 +102,7 @@ type EnvironmentService struct {
 	accountStorage      v2acc.AccountStorage
 	teamStorage         teamstorage.TeamStorage
 	featureStorage      ftstorage.FeatureStorage
-	sdkCaches           *sdkCaches
+	caches              *caches
 	publisher           publisher.Publisher
 	googleAuthenticator auth.Authenticator
 	verifier            token.Verifier
@@ -143,7 +143,7 @@ func NewEnvironmentService(
 		accountStorage:     accountStorage,
 		teamStorage:        teamStorage,
 		featureStorage:     featureStorage,
-		sdkCaches:          dopts.sdkCaches,
+		caches:             dopts.caches,
 		publisher:          publisher,
 		googleAuthenticator: google.NewAuthenticator(
 			&config.GoogleConfig, logger,

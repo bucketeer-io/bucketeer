@@ -23,8 +23,8 @@ import (
 	cachev3 "github.com/bucketeer-io/bucketeer/v2/pkg/cache/v3"
 )
 
-// sdkCaches are the Redis caches the API gateway serves SDK requests from.
-type sdkCaches struct {
+// caches are the Redis caches the services share; deleting an environment evicts its entries.
+type caches struct {
 	features              cachev3.FeaturesCache
 	segmentUsers          cachev3.SegmentUsersCache
 	environmentAPIKey     cachev3.EnvironmentAPIKeyCache
@@ -34,20 +34,20 @@ type sdkCaches struct {
 	autoOpsRules          cachev3.AutoOpsRulesCache
 }
 
-// sdkCacheEntries are the cached entries of one environment, collected before its rows are deleted.
-type sdkCacheEntries struct {
+// cacheEntries are the cached entries of one environment, collected before its rows are deleted.
+type cacheEntries struct {
 	environmentID string
 	apiKeys       []string
 }
 
-func (s *EnvironmentService) collectSDKCacheEntries(
+func (s *EnvironmentService) collectCacheEntries(
 	ctx context.Context,
 	environmentIDs []string,
-) ([]sdkCacheEntries, error) {
-	if s.sdkCaches == nil {
+) ([]cacheEntries, error) {
+	if s.caches == nil {
 		return nil, nil
 	}
-	entries := make([]sdkCacheEntries, 0, len(environmentIDs))
+	entries := make([]cacheEntries, 0, len(environmentIDs))
 	for _, environmentID := range environmentIDs {
 		apiKeys, _, _, err := s.accountStorage.ListAPIKeys(ctx, v2acc.ListAPIKeysParams{
 			EnvironmentIDs: []string{environmentID},
@@ -59,7 +59,7 @@ func (s *EnvironmentService) collectSDKCacheEntries(
 			)
 			return nil, err
 		}
-		entry := sdkCacheEntries{environmentID: environmentID}
+		entry := cacheEntries{environmentID: environmentID}
 		for _, apiKey := range apiKeys {
 			entry.apiKeys = append(entry.apiKeys, apiKey.ApiKey)
 		}
@@ -68,48 +68,48 @@ func (s *EnvironmentService) collectSDKCacheEntries(
 	return entries, nil
 }
 
-// evictSDKCaches runs after the deleting transaction committed, so failures are logged, not returned.
-func (s *EnvironmentService) evictSDKCaches(entries []sdkCacheEntries) {
+// evictCaches runs after the deleting transaction committed, so failures are logged, not returned.
+func (s *EnvironmentService) evictCaches(entries []cacheEntries) {
 	for _, entry := range entries {
 		for _, apiKey := range entry.apiKeys {
-			if err := s.sdkCaches.environmentAPIKey.Evict(apiKey); err != nil {
+			if err := s.caches.environmentAPIKey.Evict(apiKey); err != nil {
 				s.logger.Error("Failed to evict api key cache of deleted environment",
 					zap.Error(err),
 					zap.String("environmentID", entry.environmentID),
 				)
 			}
 		}
-		if err := s.sdkCaches.segmentUsers.EvictAll(entry.environmentID); err != nil {
+		if err := s.caches.segmentUsers.EvictAll(entry.environmentID); err != nil {
 			s.logger.Error("Failed to evict segment users cache of deleted environment",
 				zap.Error(err),
 				zap.String("environmentID", entry.environmentID),
 			)
 		}
-		if err := s.sdkCaches.features.Evict(entry.environmentID); err != nil {
+		if err := s.caches.features.Evict(entry.environmentID); err != nil {
 			s.logger.Error("Failed to evict features cache of deleted environment",
 				zap.Error(err),
 				zap.String("environmentID", entry.environmentID),
 			)
 		}
-		if err := s.sdkCaches.experiments.Evict(entry.environmentID); err != nil {
+		if err := s.caches.experiments.Evict(entry.environmentID); err != nil {
 			s.logger.Error("Failed to evict experiments cache of deleted environment",
 				zap.Error(err),
 				zap.String("environmentID", entry.environmentID),
 			)
 		}
-		if err := s.sdkCaches.holdoutGroup.Evict(entry.environmentID); err != nil {
+		if err := s.caches.holdoutGroup.Evict(entry.environmentID); err != nil {
 			s.logger.Error("Failed to evict holdout group cache of deleted environment",
 				zap.Error(err),
 				zap.String("environmentID", entry.environmentID),
 			)
 		}
-		if err := s.sdkCaches.holdoutMeasuredGroups.Evict(entry.environmentID); err != nil {
+		if err := s.caches.holdoutMeasuredGroups.Evict(entry.environmentID); err != nil {
 			s.logger.Error("Failed to evict holdout measured groups cache of deleted environment",
 				zap.Error(err),
 				zap.String("environmentID", entry.environmentID),
 			)
 		}
-		if err := s.sdkCaches.autoOpsRules.Evict(entry.environmentID); err != nil {
+		if err := s.caches.autoOpsRules.Evict(entry.environmentID); err != nil {
 			s.logger.Error("Failed to evict auto ops rules cache of deleted environment",
 				zap.Error(err),
 				zap.String("environmentID", entry.environmentID),
