@@ -1333,3 +1333,173 @@ func TestPlanningRefusesLinkedFiles(t *testing.T) {
 		})
 	}
 }
+
+func TestUnrelatedPackageMayUseAnotherInstalledCopy(t *testing.T) {
+	target, moved := mustVersion(t, "1.2.4"), []version{mustVersion(t, "1.2.3")}
+	packages := func(dep string, extra ...string) string {
+		out := "  dep@" + dep + ":\n    resolution: {integrity: d}\n  x@1.0.0:\n    resolution: {integrity: x}\n"
+		for _, key := range append([]string{"lib@7.0.0", "lib@7.1.0", "leaf@1.0.0", "peer@1.0.0", "peer@2.0.0"}, extra...) {
+			out += "  " + key + ":\n    resolution: {integrity: i}\n"
+		}
+		return out
+	}
+	// libDeps are the dependencies of the snapshot x uses after the fix.
+	libDeps := ""
+	snapshots := func(dep, lib string) string {
+		out := "  dep@" + dep + ": {}\n  p@1.0.0:\n    dependencies:\n      dep: " + dep + "\n  x@1.0.0:\n    dependencies:\n      lib: " + lib + "\n"
+		for _, key := range []string{"lib@7.0.0(peer@1.0.0)", "lib@7.1.0(peer@1.0.0)", "leaf@1.0.0", "peer@1.0.0", "peer@2.0.0"} {
+			out += "  " + key + ": {}\n"
+		}
+		if key := "lib@" + lib; libDeps != "" || !strings.Contains(out, "  "+key+": {}\n") {
+			out = strings.Replace(out, "  "+key+": {}\n", "", 1) + "  " + key + ":" + map[bool]string{true: " {}\n", false: "\n    dependencies:\n" + libDeps}[libDeps == ""]
+		}
+		return out
+	}
+	before := mustPnpmLock(t, pnpmLock9("    {}\n", packages("1.2.3"), snapshots("1.2.3", "7.0.0(peer@1.0.0)")))
+	cases := []struct {
+		name, lib, deps string
+		extra           []string
+		ok              bool
+	}{
+		{"unchanged", "7.0.0(peer@1.0.0)", "", nil, true},
+		{"another installed copy", "7.1.0(peer@1.0.0)", "", nil, true},
+		{"a new snapshot of installed versions", "7.0.0(peer@2.0.0)", "      leaf: 1.0.0\n      peer: 2.0.0\n", nil, true},
+		{"a new snapshot that brings in a new version", "7.0.0(peer@2.0.0)", "      leaf: 2.0.0\n", []string{"leaf@2.0.0"}, false},
+		{"a new snapshot that uses the bumped package", "7.0.0(peer@2.0.0)", "      dep: 1.2.4\n", nil, false},
+		{"a version the fix adds", "7.2.0(peer@1.0.0)", "", []string{"lib@7.2.0"}, false},
+		{"a peer version the fix adds", "7.0.0(peer@3.0.0)", "", []string{"peer@3.0.0"}, false},
+		{"another package", "other@7.0.0", "", []string{"other@7.0.0"}, false},
+		{"bound to the bumped package", "7.0.0(dep@1.2.4)", "", nil, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			libDeps = tc.deps
+			defer func() { libDeps = "" }()
+			after := mustPnpmLock(t, pnpmLock9("    {}\n", packages("1.2.4", tc.extra...), snapshots("1.2.4", tc.lib)))
+			if err := verifyPnpmEdges(before, after, "dep", target, moved); (err == nil) != tc.ok {
+				t.Fatalf("got %v", err)
+			}
+		})
+	}
+}
+
+func TestReboundToAPeerlessSnapshotIsChecked(t *testing.T) {
+	target, moved := mustVersion(t, "1.2.4"), []version{mustVersion(t, "1.2.3")}
+	packages := func(dep string, extra string) string {
+		return "  dep@" + dep + ":\n    resolution: {integrity: d}\n  lib@7.0.0:\n    resolution: {integrity: l}\n  leaf@1.0.0:\n    resolution: {integrity: f}\n  peer@1.0.0:\n    resolution: {integrity: p}\n  x@1.0.0:\n    resolution: {integrity: x}\n" + extra
+	}
+	// Before the fix lib only has a snapshot with its peer. The parser
+	// still knows lib@7.0.0 as a package.
+	before := mustPnpmLock(t, pnpmLock9("    {}\n", packages("1.2.3", ""),
+		"  dep@1.2.3: {}\n  leaf@1.0.0: {}\n  peer@1.0.0: {}\n  lib@7.0.0(peer@1.0.0):\n    dependencies:\n      leaf: 1.0.0\n      peer: 1.0.0\n  x@1.0.0:\n    dependencies:\n      lib: 7.0.0(peer@1.0.0)\n"))
+	cases := []struct {
+		name, leaf, extra string
+		ok                bool
+	}{
+		{"the peerless snapshot uses installed versions", "1.0.0", "", true},
+		{"the peerless snapshot brings in a new version", "2.0.0", "  leaf@2.0.0:\n    resolution: {integrity: g}\n", false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			after := mustPnpmLock(t, pnpmLock9("    {}\n", packages("1.2.4", tc.extra),
+				"  dep@1.2.4: {}\n  leaf@1.0.0: {}\n  leaf@2.0.0: {}\n  peer@1.0.0: {}\n  lib@7.0.0:\n    dependencies:\n      leaf: "+tc.leaf+"\n  x@1.0.0:\n    dependencies:\n      lib: 7.0.0\n"))
+			if err := verifyPnpmEdges(before, after, "dep", target, moved); (err == nil) != tc.ok {
+				t.Fatalf("got %v", err)
+			}
+		})
+	}
+}
+
+func TestNewSnapshotMustNotUseTheBumpedPackage(t *testing.T) {
+	target, moved := mustVersion(t, "1.2.4"), []version{mustVersion(t, "1.2.3")}
+	packages := func(versions ...string) string {
+		out := "  lib@7.0.0:\n    resolution: {integrity: l}\n  peer@1.0.0:\n    resolution: {integrity: p}\n  peer@2.0.0:\n    resolution: {integrity: q}\n  x@1.0.0:\n    resolution: {integrity: x}\n"
+		for _, v := range versions {
+			out += "  dep@" + v + ":\n    resolution: {integrity: d}\n"
+		}
+		return out
+	}
+	// x uses lib, which uses the moved copy. The target and another
+	// release line are installed already.
+	before := mustPnpmLock(t, pnpmLock9("    {}\n", packages("1.2.3", "1.2.4", "2.0.0"),
+		"  dep@1.2.3: {}\n  dep@1.2.4: {}\n  dep@2.0.0: {}\n  peer@1.0.0: {}\n  peer@2.0.0: {}\n  lib@7.0.0(peer@1.0.0):\n    dependencies:\n      dep: 1.2.3\n      peer: 1.0.0\n  x@1.0.0:\n    dependencies:\n      lib: 7.0.0(peer@1.0.0)\n"))
+	after := func(libKey, dep string) pnpmLock {
+		peer := strings.TrimSuffix(strings.TrimPrefix(libKey, "7.0.0(peer@"), ")")
+		return mustPnpmLock(t, pnpmLock9("    {}\n", packages("1.2.4", "2.0.0"),
+			"  dep@1.2.4: {}\n  dep@2.0.0: {}\n  peer@1.0.0: {}\n  peer@2.0.0: {}\n  lib@"+libKey+":\n    dependencies:\n      dep: "+dep+"\n      peer: "+peer+"\n  x@1.0.0:\n    dependencies:\n      lib: "+libKey+"\n"))
+	}
+	cases := []struct {
+		name, libKey, dep string
+		ok                bool
+	}{
+		{"the old snapshot gets the target", "7.0.0(peer@1.0.0)", "1.2.4", true},
+		{"the old snapshot gets another installed version", "7.0.0(peer@1.0.0)", "2.0.0", false},
+		{"a new snapshot uses another installed version", "7.0.0(peer@2.0.0)", "2.0.0", false},
+		{"a new snapshot uses the installed target", "7.0.0(peer@2.0.0)", "1.2.4", false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if err := verifyPnpmEdges(before, after(tc.libKey, tc.dep), "dep", target, moved); (err == nil) != tc.ok {
+				t.Fatalf("got %v", err)
+			}
+		})
+	}
+}
+
+func TestReboundToASnapshotThatReachesTheBumpedPackage(t *testing.T) {
+	target, moved := mustVersion(t, "1.2.4"), []version{mustVersion(t, "1.2.3")}
+	packages := func(extra string, versions ...string) string {
+		out := "  lib@7.1.0:\n    resolution: {integrity: m}\n  mid@1.0.0:\n    resolution: {integrity: n}\n  x@1.0.0:\n    resolution: {integrity: x}\n" + extra
+		for _, v := range versions {
+			out += "  dep@" + v + ":\n    resolution: {integrity: d}\n"
+		}
+		return out
+	}
+	const oldLib = "  lib@7.0.0:\n    resolution: {integrity: l}\n"
+	// libDeps is what lib@7.1.0, installed before and after, depends on.
+	lock := func(t *testing.T, extra string, versions []string, lib, libDeps, pinned string) pnpmLock {
+		snapshots := "  mid@1.0.0:\n    dependencies:\n      dep: 2.0.0\n  lib@7.1.0:" + libDeps + "  p@1.0.0:\n    dependencies:\n      dep: " + pinned + "\n  x@1.0.0:\n    dependencies:\n      lib: " + lib + "\n"
+		for _, v := range versions {
+			snapshots += "  dep@" + v + ": {}\n"
+		}
+		if lib == "7.0.0" {
+			snapshots += "  lib@7.0.0:\n    dependencies:\n      dep: 1.2.3\n"
+		}
+		return mustPnpmLock(t, pnpmLock9("    {}\n", packages(extra, versions...), snapshots))
+	}
+	cases := []struct {
+		name, libDeps string
+		ok            bool
+	}{
+		{"the installed copy does not use the bumped package", " {}\n", true},
+		{"the installed copy uses another version", "\n    dependencies:\n      dep: 2.0.0\n", false},
+		{"the installed copy reaches another version through a package", "\n    dependencies:\n      mid: 1.0.0\n", false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			before := lock(t, oldLib, []string{"1.2.3", "2.0.0"}, "7.0.0", tc.libDeps, "1.2.3")
+			after := lock(t, "", []string{"1.2.4", "2.0.0"}, "7.1.0", tc.libDeps, "1.2.4")
+			if err := verifyPnpmEdges(before, after, "dep", target, moved); (err == nil) != tc.ok {
+				t.Fatalf("got %v", err)
+			}
+		})
+	}
+	// The installed copy gains a dependency when x is re-bound to it.
+	const leaf = "  leaf@1.0.0:\n    resolution: {integrity: f}\n"
+	gains := []struct {
+		name, extra, dep string
+		ok               bool
+	}{
+		{"on an installed version", "", "leaf: 1.0.0", true},
+		{"on a version the fix adds", "  leaf@2.0.0:\n    resolution: {integrity: g}\n", "leaf: 2.0.0", false},
+	}
+	for _, tc := range gains {
+		t.Run("the installed copy gains a dependency "+tc.name, func(t *testing.T) {
+			before := lock(t, oldLib+leaf, []string{"1.2.3", "2.0.0"}, "7.0.0", " {}\n", "1.2.3")
+			after := lock(t, leaf+tc.extra, []string{"1.2.4", "2.0.0"}, "7.1.0", "\n    dependencies:\n      "+tc.dep+"\n", "1.2.4")
+			if err := verifyPnpmEdges(before, after, "dep", target, moved); (err == nil) != tc.ok {
+				t.Fatalf("got %v", err)
+			}
+		})
+	}
+}
