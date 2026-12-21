@@ -696,12 +696,48 @@ func verifyPnpmEdges(before, after pnpmLock, name string, target version, moved 
 	// copy of its dependency that is already installed. Which copies it
 	// picks is not stable from run to run. That is accepted, and only that:
 	// the same dependency, with every package version in the new reference
-	// installed before the fix, and the bumped package in neither.
+	// installed before the fix, and the bumped package in neither. A
+	// snapshot that is new, such as an installed package with other peers,
+	// must itself depend only on what passes the same test, so it cannot
+	// bring in a package version that was not there.
 	existing := map[string]bool{}
 	for key := range before.nodes {
 		for _, part := range pnpmRefParts(key) {
 			existing[part] = true
 		}
+	}
+	beforeKeys, afterDeps := map[string]bool{}, after.refs()
+	for key := range before.nodes {
+		beforeKeys[strings.TrimPrefix(key, "/")] = true
+	}
+	// installedBefore tells whether a snapshot, and everything it depends
+	// on, is made of package versions installed before the fix. A snapshot
+	// that was there before is compared with its old self by the caller.
+	var installedBefore func(ref string, seen map[string]bool) bool
+	installedBefore = func(ref string, seen map[string]bool) bool {
+		if beforeKeys[ref] || seen[ref] {
+			return true
+		}
+		seen[ref] = true
+		parts := pnpmRefParts(ref)
+		if len(parts) == 0 {
+			return false
+		}
+		for _, part := range parts {
+			if pkg, _, _ := splitPnpmKey(part); pkg == name || !existing[part] {
+				return false
+			}
+		}
+		deps, ok := afterDeps[ref]
+		if !ok {
+			return false
+		}
+		for _, dep := range deps {
+			if !installedBefore(dep, seen) {
+				return false
+			}
+		}
+		return true
 	}
 	rebound := func(want, have string) bool {
 		wantParts, haveParts := pnpmRefParts(want), pnpmRefParts(have)
@@ -718,14 +754,9 @@ func verifyPnpmEdges(before, after pnpmLock, name string, target version, moved 
 				return false
 			}
 		}
-		for _, part := range haveParts {
-			if !existing[part] {
-				return false
-			}
-		}
-		return true
+		return installedBefore(have, map[string]bool{})
 	}
-	beforeRefs, afterRefs := before.refs(), after.refs()
+	beforeRefs, afterRefs := before.refs(), afterDeps
 	for _, parent := range sortedKeys(stringSetOf(beforeRefs)) {
 		if parentName, parentVersion, _ := splitPnpmKey(parent); parentName == name {
 			// A moved copy's own dependencies are the target release's.
