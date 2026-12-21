@@ -16,11 +16,14 @@ const ConfidenceVariants = ({
   bestVariations,
   variations,
   safeToStop,
+  isFinished,
   onOpenRolloutVariant
 }: {
   bestVariations: BestVariation[];
   variations: FeatureVariation[];
   safeToStop: boolean;
+  // The result of an iteration that ended: no more data is collected.
+  isFinished?: boolean;
   // Undefined for a result that has nothing to roll out: the status says
   // that the evidence is enough instead of offering the rollout.
   onOpenRolloutVariant?: () => void;
@@ -73,7 +76,11 @@ const ConfidenceVariants = ({
             content={
               <p className="typo-para-small text-white max-w-xs">
                 <Trans
-                  i18nKey={'table:results.monitoring-tooltip'}
+                  i18nKey={
+                    isFinished
+                      ? 'table:results.ended-tooltip'
+                      : 'table:results.monitoring-tooltip'
+                  }
                   values={{
                     percent: getPercentage(bestVariation?.probability)
                   }}
@@ -86,7 +93,11 @@ const ConfidenceVariants = ({
                 className="flex items-center gap-x-2 typo-head-bold-small text-gray-600 whitespace-nowrap cursor-default bg-transparent border-0 p-0"
               >
                 <Icon icon={IconExperiment} color="gray-600" size={'sm'} />
-                {t('results.status-monitoring')}
+                {t(
+                  isFinished
+                    ? 'results.status-ended'
+                    : 'results.status-monitoring'
+                )}
                 <Icon icon={IconInfo} size="xxs" color="gray-600" />
               </button>
             }

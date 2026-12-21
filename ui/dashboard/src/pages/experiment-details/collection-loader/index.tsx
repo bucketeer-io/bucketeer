@@ -1,14 +1,24 @@
-import { useEffect } from 'react';
+import { useEffect, useMemo } from 'react';
 import { useParams } from 'react-router';
+import { useQueryExperimentIterations } from '@queries/experiment-iterations';
 import { useQueryExperimentResultDetails } from '@queries/experiment-result';
 import { useQueryFeature } from '@queries/feature-details';
 import { getCurrentEnvironment, useAuth } from 'auth';
+import { AxiosError } from 'axios';
 import { Experiment } from '@types';
+import { latestIteration } from 'utils/experiment-iteration';
 import { HoldoutExperimentNotice } from 'elements/holdout-indicator/experiment-indicators';
 import { ExperimentDetailsTab } from '../page-content';
+import ExperimentIterations from './iterations';
 import Results from './results';
 import ExperimentSettings from './settings';
 import ExperimentState from './settings/experiment-state';
+
+// A result is created by the next calculation after an iteration starts.
+const isResultNotFound = (error: unknown) =>
+  (error as AxiosError | null)?.response?.status === 404;
+
+const RESULT_POLL_INTERVAL = 30000;
 
 const CollectionLoader = ({
   currentTab,
@@ -21,20 +31,59 @@ const CollectionLoader = ({
   const { consoleAccount } = useAuth();
   const currentEnvironment = getCurrentEnvironment(consoleAccount!);
 
+  const isHoldout = experiment.kind === 'HOLDOUT';
+  const {
+    data: iterationCollection,
+    isLoading: isLoadingIterations,
+    isError: iterationsError,
+    refetch: refetchIterations
+  } = useQueryExperimentIterations({
+    params: { id: experiment.id, environmentId: currentEnvironment.id },
+    enabled: !isHoldout
+  });
+  const iterations = iterationCollection?.iterations;
+  const latest = latestIteration(iterations);
+  // Results are keyed by the latest iteration, once it is known.
+  const iterationsReady = isHoldout || !isLoadingIterations;
+
+  const isCollecting =
+    experiment.status === 'RUNNING' &&
+    (isHoldout || latest?.status === 'RUNNING');
+
   const {
     data: experimentResultCollection,
     isLoading,
     isRefetching,
-    isError
+    isError,
+    error
   } = useQueryExperimentResultDetails({
     params: {
       experimentId: params?.experimentId || '',
-      environmentId: currentEnvironment.id
+      environmentId: currentEnvironment.id,
+      iterationId: isHoldout ? undefined : latest?.id
     },
-    retry: experiment.status !== 'WAITING' ? 3 : false
+    enabled: iterationsReady,
+    retry: (count, error) =>
+      experiment.status !== 'WAITING' && !isResultNotFound(error) && count < 3,
+    refetchInterval: query =>
+      isCollecting && isResultNotFound(query.state.error)
+        ? RESULT_POLL_INTERVAL
+        : false
   });
+  const awaitingResult = isCollecting && isResultNotFound(error);
+  const hasEnded =
+    ['STOPPED', 'FORCE_STOPPED'].includes(experiment.status) ||
+    (experiment.status === 'RUNNING' &&
+      !!latest &&
+      latest.status !== 'RUNNING');
+  const endedWithoutResult = !isHoldout && hasEnded && isResultNotFound(error);
 
   const experimentResult = experimentResultCollection?.experimentResult;
+
+  // Iterations change with the experiment's status and stop time.
+  useEffect(() => {
+    if (!isHoldout) refetchIterations({ cancelRefetch: false });
+  }, [isHoldout, experiment.status, experiment.updatedAt, refetchIterations]);
 
   const {
     data: featureResultCollection,
@@ -55,24 +104,50 @@ const CollectionLoader = ({
     return () => window.removeEventListener('focus', onFocus);
   }, [refetchFeature]);
 
+  // Rule numbers follow the latest iteration, not edits made after it stopped.
+  const resultFeature = useMemo(
+    () =>
+      feature && latest?.featureSnapshot
+        ? { ...feature, rules: latest.featureSnapshot.rules ?? [] }
+        : feature,
+    [feature, latest]
+  );
+
   const isErrorState = isError || !experimentResult || featureError;
-  const shouldShowLoading = isLoading || (isRefetching && !isError);
+  const shouldShowLoading =
+    !iterationsReady || isLoading || (isRefetching && !isError);
 
   return (
     <div className="flex flex-col size-full gap-y-6">
-      <ExperimentState
-        experiment={experiment}
-        experimentResult={experimentResult}
-        feature={feature}
-      />
+      {currentTab === 'results' && (
+        <ExperimentState
+          experiment={experiment}
+          experimentResult={experimentResult}
+          feature={feature}
+          iterations={iterations}
+        />
+      )}
       <HoldoutExperimentNotice experiment={experiment} />
       {currentTab === 'results' && (
         <Results
           isLoading={shouldShowLoading}
           isErrorState={isErrorState}
+          awaitingResult={awaitingResult}
+          endedWithoutResult={endedWithoutResult}
+          hasEnded={hasEnded}
           experiment={experiment}
           experimentResult={experimentResult}
+          feature={resultFeature}
+        />
+      )}
+      {currentTab === 'iterations' && (
+        <ExperimentIterations
+          experiment={experiment}
           feature={feature}
+          iterations={iterations}
+          isLoading={isLoadingIterations}
+          isError={iterationsError}
+          onRetry={refetchIterations}
         />
       )}
       {currentTab === 'settings' && (

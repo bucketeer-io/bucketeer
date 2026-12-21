@@ -42,7 +42,7 @@ var (
 		pkgErr.ExperimentPackageName,
 		"cannot be archived",
 		"experiment_status",
-	)
+	).WithMessageKey("ExperimentCannotBeArchived")
 )
 
 // Shared list-query errors returned by ExperimentStorage / GoalStorage implementations.

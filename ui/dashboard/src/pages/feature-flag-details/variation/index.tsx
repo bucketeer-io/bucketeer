@@ -14,7 +14,12 @@ import {
   PAGE_PATH_FEATURE_AUTOOPS,
   PAGE_PATH_FEATURES
 } from 'constants/routing';
-import { useRefreshAtStatusChange, useToast, useToggleOpen } from 'hooks';
+import {
+  useRefreshAtStatusChange,
+  useRunningExperiments,
+  useToast,
+  useToggleOpen
+} from 'hooks';
 import useFormSchema from 'hooks/use-form-schema';
 import { useUnsavedLeavePage } from 'hooks/use-unsaved-leave-page';
 import { useTranslation } from 'i18n';
@@ -90,14 +95,16 @@ const Variation = ({ feature, editable }: VariationProps) => {
     refetchExperiments({ cancelRefetch: false })
   );
 
-  const runningExperiments = experimentsInStatus(
-    experimentCollection?.experiments,
-    'RUNNING'
-  );
-  const waitingExperiments = experimentsInStatus(
-    experimentCollection?.experiments,
-    'WAITING'
-  );
+  const { active: runningExperiments, paused: pausedExperiments } =
+    useRunningExperiments(
+      experimentsInStatus(experimentCollection?.experiments, 'RUNNING'),
+      currentEnvironment.id
+    );
+  // Between iterations, an experiment still needs the variations it uses.
+  const waitingExperiments = [
+    ...experimentsInStatus(experimentCollection?.experiments, 'WAITING'),
+    ...pausedExperiments
+  ];
   const isRunningExperiment = runningExperiments.length > 0;
 
   const waitingRunningRollouts =

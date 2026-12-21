@@ -1,4 +1,4 @@
-import { FeatureVariation } from './feature';
+import { FeatureRule, FeatureRuleStrategy, FeatureVariation } from './feature';
 
 // Copied from the flag when the experiment is created. `ruleId` is empty when
 // the experiment is bound to the default strategy. Weights are thousandths:
@@ -51,6 +51,33 @@ export interface Experiment {
   }[];
   kind: ExperimentKind;
   enrollment: ExperimentEnrollment | null;
+}
+
+// What the flag served when an iteration started.
+export interface ExperimentFeatureSnapshot {
+  variations: FeatureVariation[];
+  rules: FeatureRule[];
+  defaultStrategy: FeatureRuleStrategy | null;
+  samplingSeed: string;
+}
+
+export interface ExperimentIteration {
+  id: string;
+  experimentId: string;
+  sequence: number;
+  featureVersion: number;
+  // Null for iterations of experiments created before iterations existed.
+  featureSnapshot: ExperimentFeatureSnapshot | null;
+  enrollment: ExperimentEnrollment | null;
+  resetSamplingSeed: boolean;
+  status: ExperimentStatus;
+  startAt: string;
+  stopAt: string;
+  // "0" until the iteration stops.
+  stoppedAt: string;
+  createdBy: string;
+  createdAt: string;
+  updatedAt: string;
 }
 
 export interface ExperimentCollection {

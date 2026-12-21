@@ -143,7 +143,7 @@ func TestWaitingExperimentRolloutIsWhatTheStartWrites(t *testing.T) {
 			RolloutStrategy: rollout,
 		},
 	})
-	requireFailedPrecondition(t, err, "FailedPreconditionError")
+	requireFailedPrecondition(t, err, "EnrollmentNotReplaceable")
 }
 
 // An experiment bound to a rule that serves one variation writes its rollout

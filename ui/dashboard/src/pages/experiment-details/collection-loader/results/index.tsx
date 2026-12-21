@@ -30,10 +30,18 @@ const Results = ({
   isErrorState,
   feature,
   experiment,
-  experimentResult
+  experimentResult,
+  isFinished,
+  hasEnded,
+  awaitingResult,
+  endedWithoutResult
 }: {
   isLoading: boolean;
   isErrorState: boolean;
+  awaitingResult?: boolean;
+  endedWithoutResult?: boolean;
+  hasEnded?: boolean;
+  isFinished?: boolean;
   feature?: Feature;
   experiment: Experiment;
   experimentResult?: ExperimentResult;
@@ -102,7 +110,10 @@ const Results = ({
   return isLoading ? (
     <PageLayout.LoadingState />
   ) : isErrorState ? (
-    <EmptyCollection />
+    <EmptyCollection
+      awaitingResult={awaitingResult}
+      endedWithoutResult={endedWithoutResult}
+    />
   ) : (
     <div className="flex flex-col w-full gap-y-6">
       {hasEnrollment(enrollment) && (
@@ -122,6 +133,8 @@ const Results = ({
           key={index}
           isNarrow={goalsNarrow.includes(item.goalId)}
           isPrimary={item.goalId === primaryGoalId}
+          isFinished={isFinished}
+          hasEnded={hasEnded}
           experiment={experiment}
           feature={feature}
           environmentId={currentEnvironment.id}
