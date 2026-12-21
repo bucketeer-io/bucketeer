@@ -26,21 +26,34 @@ func (p pnpmTool) run(dir string, env []string, args ...string) error {
 	return run(dir, env, "node", append(full, pnpmFlags...)...)
 }
 
-var pnpmInstalls = map[version]pnpmTool{}
+var pnpmInstalls = map[string]pnpmTool{}
 
 // installPnpm installs the pnpm release the repository pins into a directory
 // of its own, the first time a fix needs it. It does not depend on Corepack,
 // which newer Node.js releases leave out, and a repository without a pnpm fix
-// never downloads it.
-func installPnpm(env []string, want version) (pnpmTool, error) {
-	if tool, ok := pnpmInstalls[want]; ok {
+// never downloads it. The tarball is fetched first, so a digest pinned in
+// packageManager is checked, as Corepack would, before anything of it runs.
+func installPnpm(env []string, want version, digest pnpmDigest) (pnpmTool, error) {
+	key := want.String() + "+" + digest.algorithm + "." + digest.hex
+	if tool, ok := pnpmInstalls[key]; ok {
 		return tool, nil
 	}
 	dir, err := os.MkdirTemp("", "security-fix-pnpm-")
 	if err != nil {
 		return pnpmTool{}, err
 	}
-	if err := run(dir, env, "npm", "install", "--prefix", dir, "--ignore-scripts", "--no-audit", "--no-fund", "pnpm@"+want.String()); err != nil {
+	if err := run(dir, env, "npm", "pack", "--ignore-scripts", "--pack-destination", dir, "pnpm@"+want.String()); err != nil {
+		return pnpmTool{}, err
+	}
+	tarball := filepath.Join(dir, "pnpm-"+want.String()+".tgz")
+	data, err := os.ReadFile(tarball)
+	if err != nil {
+		return pnpmTool{}, err
+	}
+	if err := digest.check(data); err != nil {
+		return pnpmTool{}, err
+	}
+	if err := run(dir, env, "npm", "install", "--prefix", dir, "--ignore-scripts", "--no-audit", "--no-fund", tarball); err != nil {
 		return pnpmTool{}, err
 	}
 	tool := pnpmTool{script: filepath.Join(dir, "node_modules", "pnpm", "bin", "pnpm.cjs")}
@@ -54,7 +67,7 @@ func installPnpm(env []string, want version) (pnpmTool, error) {
 	if got := strings.TrimSpace(string(out)); got != want.String() {
 		return pnpmTool{}, fmt.Errorf("pnpm %s was installed, but package.json asks for %s", got, want)
 	}
-	pnpmInstalls[want] = tool
+	pnpmInstalls[key] = tool
 	return tool, nil
 }
 
@@ -130,6 +143,10 @@ func applyPnpm(root string, item bump) error {
 		if err != nil {
 			return err
 		}
+		digest, err := pnpmManagerDigest(manifest)
+		if err != nil {
+			return err
+		}
 		before, err := parsePnpmLock(string(lockText))
 		if err != nil {
 			return err
@@ -141,20 +158,33 @@ func applyPnpm(root string, item bump) error {
 		if err != nil {
 			return err
 		}
-		pnpm, err := installPnpm(env, pnpmVersion)
+		pnpm, err := installPnpm(env, pnpmVersion, digest)
 		if err != nil {
 			return err
 		}
 		// Written before pnpm update: an existing pin of a direct
 		// dependency to a moving version would otherwise hold it back.
-		pins, err := writePnpmOverrides(root, cwd, pnpmVersion, item.name, item.target, plan)
+		overrides, err := writePnpmOverrides(root, cwd, pnpmVersion, item.name, item.target, plan)
 		if err != nil {
 			return err
+		}
+		pins := overrides.merged
+		// The files the fix may change. Anything else pnpm writes, such as
+		// the lockfile of another project when the workspace does not share
+		// one, is refused rather than committed unchecked.
+		allowed := []string{lockPath, manifestPath}
+		if overrides.changed {
+			allowed = append(allowed, overrides.path)
 		}
 		for _, direct := range plan.direct {
 			if err := pnpmUpdateDirect(root, cwd, pnpm, env, direct, item.name, item.target); err != nil {
 				return err
 			}
+			dir, err := importerDir(root, cwd, direct.importer)
+			if err != nil {
+				return err
+			}
+			allowed = append(allowed, filepath.Join(dir, "package.json"))
 		}
 		// CI makes a frozen install the default, so the first install asks
 		// for the lockfile to be written. The second proves it is consistent.
@@ -177,6 +207,40 @@ func applyPnpm(root string, item bump) error {
 		}
 		if err := verifyPnpmEdges(before, after, item.name, item.target, plan.moved); err != nil {
 			return err
+		}
+		if err := onlyChanged(root, allowed); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// onlyChanged refuses a tracked change to any file but allowed. The bot
+// commits every tracked change, and the worktree is reset before each fix.
+func onlyChanged(root string, allowed []string) error {
+	ok := map[string]bool{}
+	for _, path := range allowed {
+		real, err := filepath.EvalSymlinks(path)
+		if err != nil {
+			return err
+		}
+		ok[real] = true
+	}
+	top, err := gitText(root, "rev-parse", "--show-toplevel")
+	if err != nil {
+		return err
+	}
+	changed, err := gitText(root, "diff", "--name-only", "-z", "HEAD")
+	if err != nil {
+		return err
+	}
+	for _, name := range strings.Split(changed, "\x00") {
+		if name == "" {
+			continue
+		}
+		real, err := filepath.EvalSymlinks(filepath.Join(strings.TrimSpace(top), filepath.FromSlash(name)))
+		if err != nil || !ok[real] {
+			return fmt.Errorf("pnpm changed %s, which the fix does not plan to change", name)
 		}
 	}
 	return nil
@@ -218,46 +282,66 @@ func pnpmUpdateDirect(root, cwd string, pnpm pnpmTool, env []string, direct pnpm
 	return os.WriteFile(manifestPath, []byte(restored), 0o644)
 }
 
-// writePnpmOverrides merges the pins into the overrides pnpm reads, writes
-// the file only when that changes them, and returns every override set.
-func writePnpmOverrides(root, cwd string, pnpmVersion version, name string, target version, plan pnpmPlan) (map[string]string, error) {
+// pnpmOverrideEdit is the overrides file a fix writes and its new text.
+// changed is false when the merged overrides are already there.
+type pnpmOverrideEdit struct {
+	path, text string
+	merged     map[string]string
+	changed    bool
+}
+
+// preparePnpmOverrides merges the pins of the plan into the overrides pnpm
+// reads, and renders the file, without writing it. Planning runs it too, so a
+// conflicting override or a file the bot cannot rewrite is reported in the
+// dry run instead of failing when the fix is applied.
+func preparePnpmOverrides(cwd string, pnpmVersion version, name string, target version, plan pnpmPlan) (pnpmOverrideEdit, error) {
 	manifestPath := filepath.Join(cwd, "package.json")
 	workspacePath := filepath.Join(cwd, "pnpm-workspace.yaml")
 	manifestText, err := os.ReadFile(manifestPath)
 	if err != nil {
-		return nil, err
+		return pnpmOverrideEdit{}, err
 	}
 	var manifest map[string]any
 	if err := json.Unmarshal(manifestText, &manifest); err != nil {
-		return nil, err
+		return pnpmOverrideEdit{}, err
 	}
 	workspaceText, workspaceErr := os.ReadFile(workspacePath)
 	inWorkspace := overridesInWorkspace(manifest, workspaceErr == nil, pnpmVersion)
 	var existing map[string]string
 	if inWorkspace {
 		if existing, err = workspaceOverrides(string(workspaceText)); err != nil {
-			return nil, err
+			return pnpmOverrideEdit{}, err
 		}
 	} else {
 		existing = manifestOverrides(manifest)
 	}
 	merged, err := mergePnpmOverrides(existing, plan.overrides, name, target, plan.moved)
 	if err != nil {
-		return nil, err
+		return pnpmOverrideEdit{}, err
 	}
+	edit := pnpmOverrideEdit{path: manifestPath, merged: merged}
 	if len(merged) == len(existing) && (len(merged) == 0 || reflect.DeepEqual(merged, existing)) {
-		return merged, nil
+		return edit, nil
 	}
-	path, text, upsert := manifestPath, string(manifestText), upsertManifestOverrides
+	text, upsert := string(manifestText), upsertManifestOverrides
 	if inWorkspace {
-		path, text, upsert = workspacePath, string(workspaceText), upsertWorkspaceOverrides
+		edit.path, text, upsert = workspacePath, string(workspaceText), upsertWorkspaceOverrides
 	}
-	if _, err := insideRepo(root, path); err != nil {
-		return nil, err
+	if edit.text, err = upsert(text, merged); err != nil {
+		return pnpmOverrideEdit{}, err
 	}
-	updated, err := upsert(text, merged)
-	if err != nil {
-		return nil, err
+	edit.changed = true
+	return edit, nil
+}
+
+// writePnpmOverrides writes the merged overrides, and returns what it wrote.
+func writePnpmOverrides(root, cwd string, pnpmVersion version, name string, target version, plan pnpmPlan) (pnpmOverrideEdit, error) {
+	edit, err := preparePnpmOverrides(cwd, pnpmVersion, name, target, plan)
+	if err != nil || !edit.changed {
+		return edit, err
 	}
-	return merged, os.WriteFile(path, []byte(updated), 0o644)
+	if _, err := insideRepo(root, edit.path); err != nil {
+		return pnpmOverrideEdit{}, err
+	}
+	return edit, os.WriteFile(edit.path, []byte(edit.text), 0o644)
 }

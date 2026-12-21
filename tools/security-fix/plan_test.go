@@ -328,19 +328,47 @@ func TestPullRequestWithoutDirectoryCoversTheRoot(t *testing.T) {
 	name := "github.com/klauspost/compress"
 	target := mustVersion(t, "1.20.2")
 	root := []pullRequest{{Title: "build(deps): bump github.com/klauspost/compress from 1.20.1 to 1.20.2"}}
-	if !directoryCovered(root, name, target, ".") || directoryCovered(root, name, target, "hack/create-e2e-accounts") {
+	if !directoryCovered(root, "go", name, target, ".") || directoryCovered(root, "go", name, target, "hack/create-e2e-accounts") {
 		t.Fatal("a pull request with no directory covers the root manifest only")
 	}
 
 	b := bump{ecosystem: "go", name: name, current: mustVersion(t, "1.20.1"), target: target, action: "patch", directories: []string{"hack/create-e2e-accounts"}, vulnIDs: []string{"GO-1"}}
 	own := []pullRequest{{Title: b.title(), Body: b.body()}}
-	if directoryCovered(own, name, target, ".") || !directoryCovered(own, name, target, "hack/create-e2e-accounts") {
+	if directoryCovered(own, "go", name, target, ".") || !directoryCovered(own, "go", name, target, "hack/create-e2e-accounts") {
 		t.Fatal("the bot's pull request covers the directories it lists")
 	}
 
 	goBump := []pullRequest{{Title: "build: bump Go from 1.26.11 to 1.26.12"}}
-	if !directoryCovered(goBump, "stdlib", mustVersion(t, "1.26.12"), "hack/create-e2e-accounts") {
+	if !directoryCovered(goBump, "stdlib", "stdlib", mustVersion(t, "1.26.12"), "hack/create-e2e-accounts") {
 		t.Fatal("a Go bump covers every module")
+	}
+}
+
+func TestBotPullRequestCoversItsOwnPackageManager(t *testing.T) {
+	target := mustVersion(t, "1.2.4")
+	cases := []struct {
+		name, ecosystem, branch string
+		want                    bool
+	}{
+		{"pnpm fix for pnpm", "pnpm", branchName("pnpm", "dep", target), true},
+		{"yarn fix for yarn", "yarn", branchName("yarn", "dep", target), true},
+		{"yarn fix does not cover pnpm", "pnpm", branchName("yarn", "dep", target), false},
+		{"pnpm fix does not cover yarn", "yarn", branchName("pnpm", "dep", target), false},
+		{"dependabot covers both", "pnpm", "dependabot/npm_and_yarn/dep-1.2.4", true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			b := bump{ecosystem: "yarn", name: "dep", current: mustVersion(t, "1.2.3"), target: target, action: "patch", directories: []string{"."}, vulnIDs: []string{"CVE-1"}}
+			pr := pullRequest{Title: b.title(), Body: b.body(), HeadRefName: tc.branch}
+			if got := directoryCovered([]pullRequest{pr}, tc.ecosystem, "dep", target, "."); got != tc.want {
+				t.Fatalf("got %v", got)
+			}
+			item := b
+			item.ecosystem = tc.ecosystem
+			if got := samePackage(pr, item); got != tc.want {
+				t.Fatalf("samePackage got %v", got)
+			}
+		})
 	}
 }
 

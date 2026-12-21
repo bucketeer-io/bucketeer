@@ -83,7 +83,7 @@ func (b bump) key() string {
 func samePackage(pr pullRequest, item bump) bool {
 	ecosystems := headerValues(pr.Body, "Ecosystem")
 	packages := headerValues(pr.Body, "Package")
-	return len(ecosystems) == 1 && len(packages) == 1 &&
+	return botBranchFits(pr, item.ecosystem) && len(ecosystems) == 1 && len(packages) == 1 &&
 		ecosystems[0] == item.ecosystemLabel() && packages[0] == item.packageLabel()
 }
 

@@ -1,7 +1,10 @@
 package main
 
 import (
+	"crypto/sha512"
+	"encoding/hex"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -200,6 +203,8 @@ func TestPnpmRefKeyAndPeers(t *testing.T) {
 		{"dep", "1.2.3(peer@1.0.0)(other@2.0.0)", "dep", "1.2.3"},
 		{"alias", "dep@1.2.3", "dep", "1.2.3"},
 		{"alias", "npm:@scope/dep@1.2.3", "@scope/dep", "1.2.3"},
+		{"archive", "7zip-bin@5.2.0", "7zip-bin", "5.2.0"},
+		{"dep", "1.2.3-rc.1(p@1.0.0)", "dep", "1.2.3-rc.1"},
 		{"dep", "/dep@1.2.3(peer@1.0.0)", "dep", "1.2.3"},
 		{"root", "link:../..", "root", "link:../.."},
 		{"dep", "1.2.3-beta.1", "dep", "1.2.3-beta.1"},
@@ -634,6 +639,24 @@ func TestUpsertWorkspaceOverrides(t *testing.T) {
 	}
 }
 
+func TestWorkspaceOverridesThatCannotBeRewritten(t *testing.T) {
+	pins := map[string]string{"dep": "1.2.4"}
+	cases := []struct {
+		name, text, err string
+	}{
+		{"flow style root", "{packages: ['apps/*'], overrides: {vite: '^7'}}\n", "flow style"},
+		{"indented root", "  packages:\n    - ./\n", "indented root"},
+		{"anchor used by another key", "overrides:\n  dep: &shared 1.2.3\ncatalog:\n  dep: *shared\n", "without breaking it"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, err := upsertWorkspaceOverrides(tc.text, pins); err == nil || !strings.Contains(err.Error(), tc.err) {
+				t.Fatalf("got %v", err)
+			}
+		})
+	}
+}
+
 func TestSetDependencySpec(t *testing.T) {
 	text := "{\n  \"dependencies\": {\n    \"b\": \"1.0.0\",\n    \"a\": \"^1.0.0\"\n  },\n  \"devDependencies\": {\"a\": \"~1.0.0\"}\n}\n"
 	got, err := setDependencySpec(text, "devDependencies", "a", "~1.0.1")
@@ -893,16 +916,33 @@ func TestPnpmFindingsThePlannerRefuses(t *testing.T) {
 	message := "Package: dep\nInstalled Version: 1.2.3\nFixed Version: 1.2.4\n"
 	aliased := pnpmLock9("    dependencies:\n      dep-old:\n        specifier: npm:dep@1.2.3\n        version: dep@1.2.3\n",
 		"  dep@1.2.3:\n    resolution: {integrity: a}\n", "  dep@1.2.3: {}\n")
+	transitive := pnpmLock9("    {}\n", "  dep@1.2.3:\n    resolution: {integrity: a}\n  p@1.0.0:\n    resolution: {integrity: p}\n",
+		"  dep@1.2.3: {}\n  p@1.0.0:\n    dependencies:\n      dep: 1.2.3\n")
 	cases := []struct {
-		name, lock, pnpmfile, note string
+		name, lock, manifest, pnpmfile, note string
 	}{
-		{"pnpmfile in the project", pnpmWorkspaceLock, ".pnpmfile.cjs", attentionPrefix + "CVE-1: . uses a pnpmfile, which the bot does not run"},
-		{"pnpmfile in the lockfile", "pnpmfileChecksum: abc\n" + pnpmWorkspaceLock, "", attentionPrefix + "CVE-1: . uses a pnpmfile, which the bot does not run"},
-		{"installed under an alias", aliased, "", attentionPrefix + "dep 1.2.3: the bot cannot update it: dep is installed under the alias dep-old"},
+		{"pnpmfile in the project", pnpmWorkspaceLock, manifest, ".pnpmfile.cjs", attentionPrefix + "CVE-1: . uses a pnpmfile, which the bot does not run"},
+		{"pnpmfile in the lockfile", "pnpmfileChecksum: abc\n" + pnpmWorkspaceLock, manifest, "", attentionPrefix + "CVE-1: . uses a pnpmfile, which the bot does not run"},
+		{"installed under an alias", aliased, manifest, "", attentionPrefix + "dep 1.2.3: the bot cannot update it: dep is installed under the alias dep-old"},
+		{
+			"an override the fix needs is set to a range", transitive,
+			`{"packageManager": "pnpm@10.5.2", "pnpm": {"overrides": {"p>dep": "^1.2.0"}}}`, "",
+			attentionPrefix + "dep 1.2.3: the bot cannot update it: the override p>dep is already set to ^1.2.0",
+		},
+		{
+			"a workspace file the bot cannot rewrite", transitive, manifest, "",
+			attentionPrefix + "dep 1.2.3: the bot cannot update it: pnpm-workspace.yaml is written in flow style",
+		},
+		{"a digest the bot cannot check", transitive, `{"packageManager": "pnpm@10.5.2+md5.abc"}`, "", attentionPrefix + "CVE-1: ./package.json pins pnpm with a digest the bot cannot check"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			root := writePnpmRepo(t, ".", tc.lock, manifest)
+			root := writePnpmRepo(t, ".", tc.lock, tc.manifest)
+			if strings.Contains(tc.note, "flow style") {
+				if err := os.WriteFile(filepath.Join(root, "pnpm-workspace.yaml"), []byte("{packages: ['./']}\n"), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
 			if tc.pnpmfile != "" {
 				if err := os.WriteFile(filepath.Join(root, tc.pnpmfile), []byte("module.exports = {}\n"), 0o644); err != nil {
 					t.Fatal(err)
@@ -959,8 +999,97 @@ func TestExistingPinIsRaisedBeforeADirectUpdate(t *testing.T) {
 	}
 }
 
-func TestFlowStyleWorkspaceIsRefused(t *testing.T) {
-	if _, err := upsertWorkspaceOverrides("{packages: ['apps/*'], overrides: {vite: '^7'}}\n", map[string]string{"vite": "^7"}); err == nil || !strings.Contains(err.Error(), "flow style") {
+func TestRetainedPeerConsumerIsVerified(t *testing.T) {
+	target, moved := mustVersion(t, "1.2.4"), []version{mustVersion(t, "1.2.3")}
+	packages := func(versions ...string) string {
+		out := "  tool@3.0.0:\n    resolution: {integrity: t}\n    peerDependencies:\n      dep: '*'\n"
+		for _, v := range versions {
+			out += "  dep@" + v + ":\n    resolution: {integrity: " + v + "}\n"
+		}
+		return out
+	}
+	const keep = "  p@1.0.0:\n    dependencies:\n      dep: 1.2.4\n"
+	before := pnpmLock9("    {}\n", packages("1.2.3", "1.2.4", "2.0.0"),
+		"  dep@1.2.3: {}\n  dep@1.2.4: {}\n  dep@2.0.0: {}\n"+keep+
+			"  q@1.0.0:\n    dependencies:\n      dep: 1.2.3\n"+
+			"  tool@3.0.0(dep@1.2.3):\n    dependencies:\n      dep: 1.2.3\n"+
+			"  tool@3.0.0(dep@1.2.4):\n    dependencies:\n      dep: 1.2.4\n")
+	cases := []struct {
+		name, snapshots string
+		ok              bool
+	}{
+		{"the moved variant merges into the target's", keep + "  q@1.0.0:\n    dependencies:\n      dep: 1.2.4\n  tool@3.0.0(dep@1.2.4):\n    dependencies:\n      dep: 1.2.4\n", true},
+		{"a retained consumer switches to another version", keep + "  q@1.0.0:\n    dependencies:\n      dep: 1.2.4\n  tool@3.0.0(dep@2.0.0):\n    dependencies:\n      dep: 2.0.0\n", false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			after := pnpmLock9("    {}\n", packages("1.2.4", "2.0.0"), "  dep@1.2.4: {}\n  dep@2.0.0: {}\n"+tc.snapshots)
+			err := verifyPnpmEdges(mustPnpmLock(t, before), mustPnpmLock(t, after), "dep", target, moved)
+			if (err == nil) != tc.ok {
+				t.Fatalf("got %v", err)
+			}
+		})
+	}
+}
+
+func TestPnpmManagerDigest(t *testing.T) {
+	tarball := []byte("pnpm tarball")
+	sum := sha512.Sum512(tarball)
+	good := hex.EncodeToString(sum[:])
+	cases := []struct {
+		name, spec  string
+		ok, matches bool
+	}{
+		{"no digest", "pnpm@10.5.2", true, true},
+		{"matching sha512", "pnpm@10.5.2+sha512." + good, true, true},
+		{"other sha512", "pnpm@10.5.2+sha512." + strings.Repeat("0", 128), true, false},
+		{"unknown algorithm", "pnpm@10.5.2+md5." + strings.Repeat("0", 32), false, false},
+		{"short digest", "pnpm@10.5.2+sha512.abc", false, false},
+		{"upper case", "pnpm@10.5.2+sha512." + strings.ToUpper(good), false, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			digest, err := pnpmManagerDigest(map[string]any{"packageManager": tc.spec})
+			if (err == nil) != tc.ok {
+				t.Fatalf("got %v", err)
+			}
+			if err == nil && (digest.check(tarball) == nil) != tc.matches {
+				t.Fatalf("check got %v", digest.check(tarball))
+			}
+		})
+	}
+}
+
+func TestOnlyChanged(t *testing.T) {
+	root := t.TempDir()
+	git := func(args ...string) {
+		t.Helper()
+		if out, err := exec.Command("git", append([]string{"-C", root, "-c", "user.name=t", "-c", "user.email=t@example.com"}, args...)...).CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v %s", args, err, out)
+		}
+	}
+	for _, name := range []string{"pnpm-lock.yaml", "package.json", "apps/web/pnpm-lock.yaml"} {
+		if err := os.MkdirAll(filepath.Dir(filepath.Join(root, name)), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(root, name), []byte("a\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	git("init", "-q")
+	git("add", ".")
+	git("commit", "-qm", "base")
+	allowed := []string{filepath.Join(root, "pnpm-lock.yaml"), filepath.Join(root, "package.json")}
+	if err := os.WriteFile(filepath.Join(root, "pnpm-lock.yaml"), []byte("b\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := onlyChanged(root, allowed); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "apps/web/pnpm-lock.yaml"), []byte("b\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := onlyChanged(root, allowed); err == nil || !strings.Contains(err.Error(), "apps/web/pnpm-lock.yaml") {
 		t.Fatalf("got %v", err)
 	}
 }

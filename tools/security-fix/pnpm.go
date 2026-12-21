@@ -1,9 +1,14 @@
 package main
 
 import (
+	"crypto/sha1"
+	"crypto/sha256"
+	"crypto/sha512"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"hash"
 	"io"
 	"os"
 	"path/filepath"
@@ -153,14 +158,16 @@ func splitPnpmKey(key string) (string, string, string) {
 }
 
 // pnpmRef reads what a dependency listed as dep resolves to: "1.2.3(p@1.0.0)"
-// is dep itself, "other@1.2.3" or "npm:other@1.2.3" is an alias, and
+// is dep itself, "other@1.2.3", "7zip-bin@5.2.0" or "npm:other@1.2.3" is an alias, and
 // "link:../a" a workspace project.
 func pnpmRef(dep, ref string) (string, string) {
 	ref = strings.TrimPrefix(strings.TrimPrefix(ref, "npm:"), "/")
 	if i := strings.Index(ref, "("); i >= 0 {
 		ref = ref[:i]
 	}
-	if ref == "" || (ref[0] >= '0' && ref[0] <= '9') || strings.Contains(ref, ":") {
+	// A plain version has no "@", so only an alias splits; an alias may
+	// name a package that starts with a digit, such as 7zip-bin@5.2.0.
+	if ref == "" || strings.Contains(ref, ":") {
 		return dep, ref
 	}
 	if pkg, ver, ok := splitDescriptor(ref); ok {
@@ -330,6 +337,48 @@ func pnpmManagerVersion(manifest map[string]any) (version, error) {
 	return parsed, nil
 }
 
+// pnpmDigest is the hash packageManager may pin after the version, as in
+// "pnpm@10.5.2+sha512.<hex>": Corepack's check of the release tarball.
+type pnpmDigest struct {
+	algorithm, hex string
+}
+
+var pnpmDigestHashes = map[string]func() hash.Hash{
+	"sha1": sha1.New, "sha224": sha256.New224, "sha256": sha256.New,
+	"sha384": sha512.New384, "sha512": sha512.New,
+}
+
+var lowerHex = regexp.MustCompile(`^[0-9a-f]+$`)
+
+// pnpmManagerDigest reads the digest of packageManager. A digest the bot
+// cannot check is refused, so a pinned release is never run unchecked.
+func pnpmManagerDigest(manifest map[string]any) (pnpmDigest, error) {
+	spec, _ := manifest["packageManager"].(string)
+	_, pinned, ok := strings.Cut(spec, "+")
+	if !ok {
+		return pnpmDigest{}, nil
+	}
+	algorithm, value, _ := strings.Cut(pinned, ".")
+	newHash, known := pnpmDigestHashes[algorithm]
+	if !known || !lowerHex.MatchString(value) || len(value) != 2*newHash().Size() {
+		return pnpmDigest{}, fmt.Errorf("package.json pins pnpm with a digest the bot cannot check")
+	}
+	return pnpmDigest{algorithm, value}, nil
+}
+
+// check compares the tarball with the digest, if one is pinned.
+func (d pnpmDigest) check(tarball []byte) error {
+	if d.algorithm == "" {
+		return nil
+	}
+	h := pnpmDigestHashes[d.algorithm]()
+	h.Write(tarball)
+	if hex.EncodeToString(h.Sum(nil)) != d.hex {
+		return fmt.Errorf("the pnpm tarball does not match the %s digest in packageManager", d.algorithm)
+	}
+	return nil
+}
+
 // usesPnpmfile tells whether the project has pnpm hooks. The bot never runs
 // them, and a lockfile resolved without them would not match.
 func usesPnpmfile(dir string, lock pnpmLock) bool {
@@ -372,7 +421,11 @@ func rawsFromPnpm(pkg, installedText string, fixes []version, path, vulnID, root
 	}
 	// The fix runs the pnpm the repository pins, so a lockfile it cannot
 	// rewrite in its own format is not touched.
-	if _, err := pnpmManagerVersion(manifest); err != nil {
+	pnpmVersion, err := pnpmManagerVersion(manifest)
+	if err == nil {
+		_, err = pnpmManagerDigest(manifest)
+	}
+	if err != nil {
 		return nil, attentionPrefix + vulnID + ": " + directory + "/" + err.Error()
 	}
 	if usesPnpmfile(dir, lock) {
@@ -389,10 +442,15 @@ func rawsFromPnpm(pkg, installedText string, fixes []version, path, vulnID, root
 	}
 	current := map[string]version{directory: installed}
 	found := candidates("pnpm", pkg, current, fixes, vulnID, false)
-	// The checks the fix makes before running pnpm only read the lockfile,
-	// so a fix they refuse is reported now, not left to fail in every run.
+	// The checks the fix makes before running pnpm only read the lockfile
+	// and the overrides, so a fix they refuse is reported now, not left to
+	// fail in every run.
 	for _, item := range found {
-		if _, err := planPnpmUpdate(lock, pkg, item.target, item.action); err != nil {
+		plan, err := planPnpmUpdate(lock, pkg, item.target, item.action)
+		if err == nil {
+			_, err = preparePnpmOverrides(dir, pnpmVersion, pkg, item.target, plan)
+		}
+		if err != nil {
 			return nil, attentionPrefix + pkg + " " + installedText + ": the bot cannot update it: " + err.Error()
 		}
 	}
@@ -572,8 +630,10 @@ func stringSet(values map[string]string) map[string]bool {
 // removed, and every dependency on a moved copy now gets the target while
 // every other one resolves as before. Dependencies are compared one by one,
 // by the full key of the parent, peers included; a moved copy named in that
-// key is expected to be the target. A variant that has a moved copy as its
-// declared peer follows that copy and is not compared.
+// key is expected to be the target. A variant that had a moved copy as its
+// declared peer may be gone, its consumers now on the target's variant; any
+// other variant, one whose peer was already the target included, must still
+// resolve as before.
 func verifyPnpmEdges(before, after pnpmLock, name string, target version, moved []version) error {
 	if !after.hasVersion(name, target) {
 		return fmt.Errorf("%s %s is not in the lockfile after the upgrade", name, target)
@@ -593,7 +653,6 @@ func verifyPnpmEdges(before, after pnpmLock, name string, target version, moved 
 			return fmt.Errorf("%s %s was removed from the lockfile", name, current)
 		}
 	}
-	followers := append([]version{target}, moved...)
 	movedRef := map[string]bool{}
 	for _, current := range moved {
 		movedRef[name+"@"+current.String()] = true
@@ -612,21 +671,18 @@ func verifyPnpmEdges(before, after pnpmLock, name string, target version, moved 
 	}
 	afterEdges := map[string]string{}
 	for _, edge := range after.edges(name) {
-		if edge.follows(followers) {
-			continue
-		}
 		afterEdges[edge.parent+" "+edge.dep] = edge.ref()
 	}
 	for _, edge := range before.edges(name) {
-		if edge.follows(followers) {
-			continue
-		}
 		parent, want := renamePeers(edge.parent), edge.ref()
 		if edge.release && versionListed(moved, edge.resolved) {
 			want = name + "@" + target.String()
 		}
 		got, ok := afterEdges[parent+" "+edge.dep]
 		if !ok {
+			if edge.follows(moved) {
+				continue
+			}
 			got = "nothing"
 		}
 		if got != want {

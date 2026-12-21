@@ -459,7 +459,7 @@ func groupBumps(raws []raw, prs []pullRequest) ([]bump, []string) {
 		ids := map[string]bool{}
 		covered := false
 		for _, item := range items {
-			if directoryCovered(prs, k.name, k.target, item.directory) {
+			if directoryCovered(prs, k.ecosystem, k.name, k.target, item.directory) {
 				covered = true
 				continue
 			}
@@ -521,9 +521,20 @@ func mentionedDirectories(title, body string) []string {
 	return sortedKeys(seen)
 }
 
-func directoryCovered(prs []pullRequest, name string, target version, directory string) bool {
+// botBranchFits tells whether a pull request can be the fix of ecosystem.
+// The bot's own branches name the package manager: yarn and pnpm fixes share
+// the npm header, and only a pnpm fix lives under security-fix/pnpm/.
+// Anyone else's pull request, such as Dependabot's, is taken as it is.
+func botBranchFits(pr pullRequest, ecosystem string) bool {
+	if !strings.HasPrefix(pr.HeadRefName, "security-fix/") {
+		return true
+	}
+	return strings.HasPrefix(pr.HeadRefName, "security-fix/pnpm/") == (ecosystem == "pnpm")
+}
+
+func directoryCovered(prs []pullRequest, ecosystem, name string, target version, directory string) bool {
 	for _, pr := range prs {
-		if !requestsBump(pr.Title, pr.Body, name, target) {
+		if !botBranchFits(pr, ecosystem) || !requestsBump(pr.Title, pr.Body, name, target) {
 			continue
 		}
 		mentioned := mentionedDirectories(pr.Title, pr.Body)

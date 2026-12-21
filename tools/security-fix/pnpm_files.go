@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"reflect"
 	"strings"
 
 	"gopkg.in/yaml.v3"
@@ -32,8 +33,34 @@ func workspaceOverrides(text string) (map[string]string, error) {
 }
 
 // upsertWorkspaceOverrides writes the overrides block of pnpm-workspace.yaml
-// and leaves every other line as it was.
+// and leaves every other line as it was. The result must read back as the
+// same document with only the overrides changed, which refuses, for example,
+// a block that defines an anchor another key uses.
 func upsertWorkspaceOverrides(text string, values map[string]string) (string, error) {
+	updated, err := spliceWorkspaceOverrides(text, values)
+	if err != nil {
+		return "", err
+	}
+	var before, after map[string]any
+	if err := yaml.Unmarshal([]byte(text), &before); err != nil {
+		return "", fmt.Errorf("pnpm-workspace.yaml cannot be read")
+	}
+	if err := yaml.Unmarshal([]byte(updated), &after); err != nil {
+		return "", fmt.Errorf("pnpm-workspace.yaml cannot be rewritten without breaking it")
+	}
+	got, err := workspaceOverrides(updated)
+	if err != nil || !reflect.DeepEqual(got, values) {
+		return "", fmt.Errorf("pnpm-workspace.yaml cannot be rewritten without breaking it")
+	}
+	delete(before, "overrides")
+	delete(after, "overrides")
+	if len(before) != len(after) || (len(before) > 0 && !reflect.DeepEqual(before, after)) {
+		return "", fmt.Errorf("pnpm-workspace.yaml cannot be rewritten without changing other settings")
+	}
+	return updated, nil
+}
+
+func spliceWorkspaceOverrides(text string, values map[string]string) (string, error) {
 	block, err := overridesBlock(values)
 	if err != nil {
 		return "", err
@@ -53,6 +80,10 @@ func upsertWorkspaceOverrides(text string, values map[string]string) (string, er
 	// {packages: [a], overrides: {}} does not have.
 	if root.Style&yaml.FlowStyle != 0 {
 		return "", fmt.Errorf("pnpm-workspace.yaml is written in flow style")
+	}
+	// The block is written at column one, outside an indented root.
+	if root.Column != 1 {
+		return "", fmt.Errorf("pnpm-workspace.yaml has an indented root")
 	}
 	lines := strings.SplitAfter(text, "\n")
 	for i := 0; i+1 < len(root.Content); i += 2 {
