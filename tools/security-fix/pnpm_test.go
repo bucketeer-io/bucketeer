@@ -1281,3 +1281,55 @@ func TestOverridesAreNotWrittenThroughASymlink(t *testing.T) {
 		})
 	}
 }
+
+func TestPlanningRefusesLinkedFiles(t *testing.T) {
+	const manifest = `{"packageManager": "pnpm@10.5.2"}`
+	message := "Package: dep\nInstalled Version: 1.2.3\nFixed Version: 1.2.4\n"
+	transitive := pnpmLock9("    {}\n", "  dep@1.2.3:\n    resolution: {integrity: a}\n  p@1.0.0:\n    resolution: {integrity: p}\n",
+		"  dep@1.2.3: {}\n  p@1.0.0:\n    dependencies:\n      dep: 1.2.3\n")
+	direct := "lockfileVersion: '9.0'\n\nimporters:\n\n  .: {}\n\n  apps/web:\n    dependencies:\n      dep:\n        specifier: 1.2.3\n        version: 1.2.3\n\npackages:\n\n  dep@1.2.3:\n    resolution: {integrity: a}\n\nsnapshots:\n\n  dep@1.2.3: {}\n"
+	cases := []struct {
+		name, lock string
+		// link is replaced by a symlink to its copy, outside the checkout
+		// or beside it.
+		link    string
+		outside bool
+		note    string
+	}{
+		{"lockfile linked outside", transitive, "pnpm-lock.yaml", true, attentionPrefix + "CVE-1: pnpm-lock.yaml is not a regular file"},
+		{"manifest linked outside", transitive, "package.json", true, attentionPrefix + "CVE-1: package.json is not a regular file"},
+		{"workspace file linked inside", transitive, "pnpm-workspace.yaml", false, attentionPrefix + "dep 1.2.3: the bot cannot update it: pnpm-workspace.yaml is not a regular file"},
+		{"project manifest linked inside", direct, "apps/web/package.json", false, attentionPrefix + "dep 1.2.3: the bot cannot update it: apps/web/package.json is not a regular file"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			root := writePnpmRepo(t, ".", tc.lock, manifest)
+			path := filepath.Join(root, filepath.FromSlash(tc.link))
+			if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			contents, err := os.ReadFile(path)
+			if err != nil {
+				contents = []byte("{}\n")
+				if strings.HasSuffix(tc.link, ".yaml") {
+					contents = []byte("packages:\n  - apps/*\n")
+				}
+			}
+			os.Remove(path)
+			target := filepath.Join(root, "copy")
+			if tc.outside {
+				target = filepath.Join(t.TempDir(), "copy")
+			}
+			if err := os.WriteFile(target, contents, 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(target, path); err != nil {
+				t.Fatal(err)
+			}
+			raws, note := rawsFromTrivy(message, "pnpm-lock.yaml", "CVE-1", nil, root, nil)
+			if len(raws) != 0 || note != tc.note {
+				t.Fatalf("got %v %q", raws, note)
+			}
+		})
+	}
+}

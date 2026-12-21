@@ -172,6 +172,9 @@ func applyPnpm(root string, item bump) error {
 		if err != nil {
 			return err
 		}
+		if err := checkPnpmDirect(root, cwd, plan); err != nil {
+			return err
+		}
 		pnpm, err := installPnpm(env, pnpmVersion, digest)
 		if err != nil {
 			return err
@@ -246,6 +249,33 @@ func regularFile(root, path string) error {
 	}
 	if kind != "file" && kind != "executable" {
 		return fmt.Errorf("%s is not a regular file", relPath(root, path))
+	}
+	return nil
+}
+
+// repoFile refuses a file the bot must not read or write: one that is not a
+// regular file itself, or that is reached through a link out of the
+// repository. Planning and the fix share it, so a file the fix would refuse
+// is reported in the dry run.
+func repoFile(root, path string) error {
+	if err := regularFile(root, path); err != nil {
+		return err
+	}
+	_, err := insideRepo(root, path)
+	return err
+}
+
+// checkPnpmDirect checks the manifests pnpm update would rewrite.
+func checkPnpmDirect(root, cwd string, plan pnpmPlan) error {
+	for _, direct := range plan.direct {
+		if _, err := importerDir(root, cwd, direct.importer); err != nil {
+			return err
+		}
+		// Named by its path in the checkout, which the message shows.
+		manifest := filepath.Join(cwd, filepath.FromSlash(direct.importer), "package.json")
+		if err := regularFile(root, manifest); err != nil {
+			return err
+		}
 	}
 	return nil
 }
@@ -427,9 +457,19 @@ type pnpmOverrideEdit struct {
 // reads, and renders the file, without writing it. Planning runs it too, so a
 // conflicting override or a file the bot cannot rewrite is reported in the
 // dry run instead of failing when the fix is applied.
-func preparePnpmOverrides(cwd string, pnpmVersion version, name string, target version, plan pnpmPlan) (pnpmOverrideEdit, error) {
+func preparePnpmOverrides(root, cwd string, pnpmVersion version, name string, target version, plan pnpmPlan) (pnpmOverrideEdit, error) {
 	manifestPath := filepath.Join(cwd, "package.json")
 	workspacePath := filepath.Join(cwd, "pnpm-workspace.yaml")
+	if err := repoFile(root, manifestPath); err != nil {
+		return pnpmOverrideEdit{}, err
+	}
+	// A workspace file that is there, even as a broken link, is checked
+	// before it is read.
+	if _, err := os.Lstat(workspacePath); err == nil {
+		if err := repoFile(root, workspacePath); err != nil {
+			return pnpmOverrideEdit{}, err
+		}
+	}
 	manifestText, err := os.ReadFile(manifestPath)
 	if err != nil {
 		return pnpmOverrideEdit{}, err
@@ -469,7 +509,7 @@ func preparePnpmOverrides(cwd string, pnpmVersion version, name string, target v
 
 // writePnpmOverrides writes the merged overrides, and returns what it wrote.
 func writePnpmOverrides(root, cwd string, pnpmVersion version, name string, target version, plan pnpmPlan) (pnpmOverrideEdit, error) {
-	edit, err := preparePnpmOverrides(cwd, pnpmVersion, name, target, plan)
+	edit, err := preparePnpmOverrides(root, cwd, pnpmVersion, name, target, plan)
 	if err != nil || !edit.changed {
 		return edit, err
 	}

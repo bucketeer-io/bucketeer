@@ -400,6 +400,16 @@ func rawsFromPnpm(pkg, installedText string, fixes []version, path, vulnID, root
 	}
 	directory := alertDirectory(path)
 	dir := filepath.Join(root, filepath.FromSlash(directory))
+	// Nothing is read through a link, or outside the repository.
+	lockPath := filepath.Join(root, filepath.FromSlash(path))
+	for _, file := range []string{filepath.Join(dir, "package.json"), lockPath} {
+		if _, err := os.Lstat(file); err != nil {
+			continue
+		}
+		if err := repoFile(root, file); err != nil {
+			return nil, attentionPrefix + vulnID + ": " + err.Error()
+		}
+	}
 	data, err := os.ReadFile(filepath.Join(dir, "package.json"))
 	if err != nil {
 		return nil, attentionPrefix + vulnID + ": " + directory + " has no package.json"
@@ -412,7 +422,7 @@ func rawsFromPnpm(pkg, installedText string, fixes []version, path, vulnID, root
 	if !ok {
 		return nil, attentionPrefix + vulnID + ": installed version " + installedText + " is not a release"
 	}
-	text, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(path)))
+	text, err := os.ReadFile(lockPath)
 	if err != nil {
 		return nil, "skip " + vulnID + ": " + pkg + " is not in " + path
 	}
@@ -449,7 +459,10 @@ func rawsFromPnpm(pkg, installedText string, fixes []version, path, vulnID, root
 	for _, item := range found {
 		plan, err := planPnpmUpdate(lock, pkg, item.target, item.action)
 		if err == nil {
-			_, err = preparePnpmOverrides(dir, pnpmVersion, pkg, item.target, plan)
+			_, err = preparePnpmOverrides(root, dir, pnpmVersion, pkg, item.target, plan)
+		}
+		if err == nil {
+			err = checkPnpmDirect(root, dir, plan)
 		}
 		if err != nil {
 			return nil, attentionPrefix + pkg + " " + installedText + ": the bot cannot update it: " + err.Error()
