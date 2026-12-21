@@ -644,7 +644,9 @@ func stringSet(values map[string]string) map[string]bool {
 // or removed but those, and every dependency in the lockfile resolves as
 // before once each moved copy is read as the target. Dependencies are
 // compared by their full snapshot reference, peers included, so a consumer
-// cannot switch to another copy or another peer binding unnoticed.
+// cannot switch to another copy or another peer binding of the bumped
+// package unnoticed. A package unrelated to the fix may be re-bound by pnpm
+// to another copy that was already installed.
 //
 // A parent key that is gone after the fix, such as a variant that had a
 // moved copy as its peer, is not compared itself: every package that used
@@ -689,6 +691,40 @@ func verifyPnpmEdges(before, after pnpmLock, name string, target version, moved 
 		parsed, ok := parseVersion(ver)
 		return pkg == name && ok && versionListed(moved, parsed)
 	}
+	// Writing an override makes pnpm resolve the project again, and it can
+	// then point a package that has nothing to do with the fix at another
+	// copy of its dependency that is already installed. Which copies it
+	// picks is not stable from run to run. That is accepted, and only that:
+	// the same dependency, with every package version in the new reference
+	// installed before the fix, and the bumped package in neither.
+	existing := map[string]bool{}
+	for key := range before.nodes {
+		for _, part := range pnpmRefParts(key) {
+			existing[part] = true
+		}
+	}
+	rebound := func(want, have string) bool {
+		wantParts, haveParts := pnpmRefParts(want), pnpmRefParts(have)
+		if len(wantParts) == 0 || len(haveParts) == 0 {
+			return false
+		}
+		wantName, _, _ := splitPnpmKey(wantParts[0])
+		haveName, _, _ := splitPnpmKey(haveParts[0])
+		if wantName != haveName {
+			return false
+		}
+		for _, part := range append(wantParts, haveParts...) {
+			if pkg, _, _ := splitPnpmKey(part); pkg == name {
+				return false
+			}
+		}
+		for _, part := range haveParts {
+			if !existing[part] {
+				return false
+			}
+		}
+		return true
+	}
 	beforeRefs, afterRefs := before.refs(), after.refs()
 	for _, parent := range sortedKeys(stringSetOf(beforeRefs)) {
 		if parentName, parentVersion, _ := splitPnpmKey(parent); parentName == name {
@@ -714,12 +750,26 @@ func verifyPnpmEdges(before, after pnpmLock, name string, target version, moved 
 			if pointedAtMoved(deps[dep]) {
 				want, have = withoutPeers(want), withoutPeers(have)
 			}
-			if have != want {
+			if have != want && !rebound(want, have) {
 				return fmt.Errorf("%s resolves %s to %s, not %s", renamed, dep, have, want)
 			}
 		}
 	}
 	return nil
+}
+
+// pnpmRefParts lists the packages a snapshot reference names, the package
+// itself first and then its peers at any depth: "a@1.0.0(b@2.0.0(c@3.0.0))"
+// is a@1.0.0, b@2.0.0 and c@3.0.0.
+func pnpmRefParts(ref string) []string {
+	var out []string
+	for _, part := range strings.FieldsFunc(strings.TrimPrefix(ref, "/"), func(r rune) bool { return r == '(' || r == ')' }) {
+		if _, _, ok := splitDescriptor(part); !ok {
+			return nil
+		}
+		out = append(out, part)
+	}
+	return out
 }
 
 // pnpmRenamer rewrites a snapshot reference as it reads once the moved
