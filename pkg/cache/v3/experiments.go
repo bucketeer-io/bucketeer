@@ -93,7 +93,7 @@ func (c *experimentsCache) PutIfNewer(
 }
 
 func (c *experimentsCache) Evict(environmentId string) error {
-	return evictKey(c.cache, c.key(environmentId))
+	return c.cache.DeleteWithGeneration(c.key(environmentId), c.generationKey(environmentId))
 }
 
 // generationKey shares the hash slot of the snapshot key, as the conditional write requires

@@ -95,7 +95,7 @@ func (c *autoOpsRulesCache) PutIfNewer(
 }
 
 func (c *autoOpsRulesCache) Evict(environmentId string) error {
-	return evictKey(c.cache, c.key(environmentId))
+	return c.cache.DeleteWithGeneration(c.key(environmentId), c.generationKey(environmentId))
 }
 
 // generationKey shares the hash slot of the snapshot key, as the conditional write requires
