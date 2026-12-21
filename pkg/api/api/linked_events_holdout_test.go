@@ -1149,3 +1149,7 @@ func (g linkedBenchmarkGroups) Get(string) (*ftproto.HoldoutGroups, error) {
 func (g linkedBenchmarkGroups) PutIfNewer(*ftproto.HoldoutGroups, string, int64) (bool, error) {
 	return true, nil
 }
+
+func (g linkedBenchmarkGroups) Evict(string) error {
+	return nil
+}

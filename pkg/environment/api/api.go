@@ -32,6 +32,8 @@ import (
 	"github.com/bucketeer-io/bucketeer/v2/pkg/api/api"
 	"github.com/bucketeer-io/bucketeer/v2/pkg/auth"
 	"github.com/bucketeer-io/bucketeer/v2/pkg/auth/google"
+	"github.com/bucketeer-io/bucketeer/v2/pkg/cache"
+	cachev3 "github.com/bucketeer-io/bucketeer/v2/pkg/cache/v3"
 	v2 "github.com/bucketeer-io/bucketeer/v2/pkg/environment/storage/v2"
 	ftstorage "github.com/bucketeer-io/bucketeer/v2/pkg/feature/storage/v2"
 	"github.com/bucketeer-io/bucketeer/v2/pkg/log"
@@ -49,6 +51,7 @@ import (
 type options struct {
 	emailFilter       *regexp.Regexp
 	isDemoSiteEnabled bool
+	caches            *caches
 	logger            *zap.Logger
 }
 
@@ -63,6 +66,22 @@ func WithEmailFilter(regexp *regexp.Regexp) Option {
 func WithLogger(logger *zap.Logger) Option {
 	return func(opts *options) {
 		opts.logger = logger
+	}
+}
+
+// WithCaches sets the Redis instances the services share, so deleting an environment can evict its entries.
+func WithCaches(nonPersistentRedis, persistentRedis cache.MultiGetDeleteCountCache) Option {
+	return func(opts *options) {
+		opts.caches = &caches{
+			features:               cachev3.NewFeaturesCache(nonPersistentRedis, 0),
+			segmentUsers:           cachev3.NewSegmentUsersCache(nonPersistentRedis, 0),
+			environmentAPIKey:      cachev3.NewEnvironmentAPIKeyCache(nonPersistentRedis, 0),
+			experiments:            cachev3.NewExperimentsCache(nonPersistentRedis),
+			holdoutGroup:           cachev3.NewHoldoutGroupCache(nonPersistentRedis, 0),
+			holdoutMeasuredGroups:  cachev3.NewHoldoutMeasuredGroupsCache(nonPersistentRedis),
+			autoOpsRules:           cachev3.NewAutoOpsRulesCache(nonPersistentRedis, 0),
+			persistentAutoOpsRules: cachev3.NewAutoOpsRulesCache(persistentRedis, 0),
+		}
 	}
 }
 
@@ -84,6 +103,7 @@ type EnvironmentService struct {
 	accountStorage      v2acc.AccountStorage
 	teamStorage         teamstorage.TeamStorage
 	featureStorage      ftstorage.FeatureStorage
+	caches              *caches
 	publisher           publisher.Publisher
 	googleAuthenticator auth.Authenticator
 	verifier            token.Verifier
@@ -124,6 +144,7 @@ func NewEnvironmentService(
 		accountStorage:     accountStorage,
 		teamStorage:        teamStorage,
 		featureStorage:     featureStorage,
+		caches:             dopts.caches,
 		publisher:          publisher,
 		googleAuthenticator: google.NewAuthenticator(
 			&config.GoogleConfig, logger,
