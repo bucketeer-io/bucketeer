@@ -706,7 +706,8 @@ func verifyPnpmEdges(before, after pnpmLock, name string, target version, moved 
 	// installed before the fix, and the bumped package in neither. A
 	// snapshot that is new, such as an installed package with other peers,
 	// must itself depend only on what passes the same test, so it cannot
-	// bring in a package version that was not there.
+	// bring in a package version that was not there. And the copy it is
+	// re-bound to must not lead to the bumped package at all.
 	existing := map[string]bool{}
 	for key := range before.nodes {
 		for _, part := range pnpmRefParts(key) {
@@ -756,6 +757,30 @@ func verifyPnpmEdges(before, after pnpmLock, name string, target version, moved 
 		}
 		return true
 	}
+	// reachesBumped tells whether a snapshot of the lockfile after the fix
+	// names the bumped package, or depends on it through any package.
+	reaches := map[string]bool{}
+	var reachesBumped func(ref string) bool
+	reachesBumped = func(ref string) bool {
+		if found, seen := reaches[ref]; seen {
+			return found
+		}
+		reaches[ref] = false
+		found := false
+		for _, part := range pnpmRefParts(ref) {
+			if pkg, _, _ := splitPnpmKey(part); pkg == name {
+				found = true
+			}
+		}
+		for _, dep := range afterDeps[ref] {
+			if found {
+				break
+			}
+			found = reachesBumped(dep)
+		}
+		reaches[ref] = found
+		return found
+	}
 	rebound := func(want, have string) bool {
 		wantParts, haveParts := pnpmRefParts(want), pnpmRefParts(have)
 		if len(wantParts) == 0 || len(haveParts) == 0 {
@@ -771,7 +796,10 @@ func verifyPnpmEdges(before, after pnpmLock, name string, target version, moved 
 				return false
 			}
 		}
-		return installedBefore(have, map[string]bool{})
+		// A snapshot that was already installed is fine by itself, but
+		// not as a new way to the bumped package: through it a consumer
+		// could reach another version than the one it had, or the target.
+		return !reachesBumped(have) && installedBefore(have, map[string]bool{})
 	}
 	beforeRefs, afterRefs := before.refs(), afterDeps
 	for _, parent := range sortedKeys(stringSetOf(beforeRefs)) {

@@ -1445,3 +1445,43 @@ func TestNewSnapshotMustNotUseTheBumpedPackage(t *testing.T) {
 		})
 	}
 }
+
+func TestReboundToASnapshotThatReachesTheBumpedPackage(t *testing.T) {
+	target, moved := mustVersion(t, "1.2.4"), []version{mustVersion(t, "1.2.3")}
+	packages := func(extra string, versions ...string) string {
+		out := "  lib@7.1.0:\n    resolution: {integrity: m}\n  mid@1.0.0:\n    resolution: {integrity: n}\n  x@1.0.0:\n    resolution: {integrity: x}\n" + extra
+		for _, v := range versions {
+			out += "  dep@" + v + ":\n    resolution: {integrity: d}\n"
+		}
+		return out
+	}
+	const oldLib = "  lib@7.0.0:\n    resolution: {integrity: l}\n"
+	// libDeps is what lib@7.1.0, installed before and after, depends on.
+	lock := func(t *testing.T, extra string, versions []string, lib, libDeps, pinned string) pnpmLock {
+		snapshots := "  mid@1.0.0:\n    dependencies:\n      dep: 2.0.0\n  lib@7.1.0:" + libDeps + "  p@1.0.0:\n    dependencies:\n      dep: " + pinned + "\n  x@1.0.0:\n    dependencies:\n      lib: " + lib + "\n"
+		for _, v := range versions {
+			snapshots += "  dep@" + v + ": {}\n"
+		}
+		if lib == "7.0.0" {
+			snapshots += "  lib@7.0.0:\n    dependencies:\n      dep: 1.2.3\n"
+		}
+		return mustPnpmLock(t, pnpmLock9("    {}\n", packages(extra, versions...), snapshots))
+	}
+	cases := []struct {
+		name, libDeps string
+		ok            bool
+	}{
+		{"the installed copy does not use the bumped package", " {}\n", true},
+		{"the installed copy uses another version", "\n    dependencies:\n      dep: 2.0.0\n", false},
+		{"the installed copy reaches another version through a package", "\n    dependencies:\n      mid: 1.0.0\n", false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			before := lock(t, oldLib, []string{"1.2.3", "2.0.0"}, "7.0.0", tc.libDeps, "1.2.3")
+			after := lock(t, "", []string{"1.2.4", "2.0.0"}, "7.1.0", tc.libDeps, "1.2.4")
+			if err := verifyPnpmEdges(before, after, "dep", target, moved); (err == nil) != tc.ok {
+				t.Fatalf("got %v", err)
+			}
+		})
+	}
+}
