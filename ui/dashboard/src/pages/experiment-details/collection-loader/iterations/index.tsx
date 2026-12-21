@@ -204,6 +204,27 @@ const Stat = ({ label, value }: { label: string; value: string }) => (
   </div>
 );
 
+const IterationUsers = ({
+  experimentId,
+  iterationId
+}: {
+  experimentId: string;
+  iterationId: string;
+}) => {
+  const { consoleAccount } = useAuth();
+  const currentEnvironment = getCurrentEnvironment(consoleAccount!);
+  const { data } = useQueryExperimentResultDetails({
+    params: {
+      experimentId,
+      environmentId: currentEnvironment.id,
+      iterationId
+    },
+    retry: false
+  });
+  const count = data?.experimentResult?.totalEvaluationUserCount;
+  return <>{count ? Number(count).toLocaleString() : '—'}</>;
+};
+
 const IterationResults = ({
   experiment,
   iteration,
@@ -478,7 +499,12 @@ const ExperimentIterations = ({
                 <td className="px-4 py-5">
                   {changesFrom(t, prev, it).join(', ')}
                 </td>
-                <td className="px-4 py-5">—</td>
+                <td className="px-4 py-5">
+                  <IterationUsers
+                    experimentId={experiment.id}
+                    iterationId={it.id}
+                  />
+                </td>
                 <td className="pr-6">
                   <Icon icon={IconChevronRight} size="sm" color="gray-500" />
                 </td>
