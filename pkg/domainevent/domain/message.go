@@ -446,7 +446,7 @@ func LocalizedMessage(eventType proto.Event_Type, localizer locale.Localizer) *p
 			Locale: localizer.GetLocale(),
 			Message: localizer.MustLocalizeWithTemplate(
 				locale.UpdatedTemplate,
-				localizer.MustLocalizeWithTemplate(locale.Goal),
+				localizer.MustLocalizeWithTemplate(locale.Experiment),
 			),
 		}
 	case proto.Event_EXPERIMENT_DELETED:
