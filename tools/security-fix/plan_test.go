@@ -328,19 +328,47 @@ func TestPullRequestWithoutDirectoryCoversTheRoot(t *testing.T) {
 	name := "github.com/klauspost/compress"
 	target := mustVersion(t, "1.20.2")
 	root := []pullRequest{{Title: "build(deps): bump github.com/klauspost/compress from 1.20.1 to 1.20.2"}}
-	if !directoryCovered(root, name, target, ".") || directoryCovered(root, name, target, "hack/create-e2e-accounts") {
+	if !directoryCovered(root, "go", name, target, ".") || directoryCovered(root, "go", name, target, "hack/create-e2e-accounts") {
 		t.Fatal("a pull request with no directory covers the root manifest only")
 	}
 
 	b := bump{ecosystem: "go", name: name, current: mustVersion(t, "1.20.1"), target: target, action: "patch", directories: []string{"hack/create-e2e-accounts"}, vulnIDs: []string{"GO-1"}}
 	own := []pullRequest{{Title: b.title(), Body: b.body()}}
-	if directoryCovered(own, name, target, ".") || !directoryCovered(own, name, target, "hack/create-e2e-accounts") {
+	if directoryCovered(own, "go", name, target, ".") || !directoryCovered(own, "go", name, target, "hack/create-e2e-accounts") {
 		t.Fatal("the bot's pull request covers the directories it lists")
 	}
 
 	goBump := []pullRequest{{Title: "build: bump Go from 1.26.11 to 1.26.12"}}
-	if !directoryCovered(goBump, "stdlib", mustVersion(t, "1.26.12"), "hack/create-e2e-accounts") {
+	if !directoryCovered(goBump, "stdlib", "stdlib", mustVersion(t, "1.26.12"), "hack/create-e2e-accounts") {
 		t.Fatal("a Go bump covers every module")
+	}
+}
+
+func TestBotPullRequestCoversItsOwnPackageManager(t *testing.T) {
+	target := mustVersion(t, "1.2.4")
+	cases := []struct {
+		name, ecosystem, branch string
+		want                    bool
+	}{
+		{"pnpm fix for pnpm", "pnpm", branchName("pnpm", "dep", target), true},
+		{"yarn fix for yarn", "yarn", branchName("yarn", "dep", target), true},
+		{"yarn fix does not cover pnpm", "pnpm", branchName("yarn", "dep", target), false},
+		{"pnpm fix does not cover yarn", "yarn", branchName("pnpm", "dep", target), false},
+		{"dependabot covers both", "pnpm", "dependabot/npm_and_yarn/dep-1.2.4", true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			b := bump{ecosystem: "yarn", name: "dep", current: mustVersion(t, "1.2.3"), target: target, action: "patch", directories: []string{"."}, vulnIDs: []string{"CVE-1"}}
+			pr := pullRequest{Title: b.title(), Body: b.body(), HeadRefName: tc.branch}
+			if got := directoryCovered([]pullRequest{pr}, tc.ecosystem, "dep", target, "."); got != tc.want {
+				t.Fatalf("got %v", got)
+			}
+			item := b
+			item.ecosystem = tc.ecosystem
+			if got := samePackage(pr, item); got != tc.want {
+				t.Fatalf("samePackage got %v", got)
+			}
+		})
 	}
 }
 
@@ -758,12 +786,12 @@ func TestAttentionFinding(t *testing.T) {
 	if _, ok := attentionFinding(alert, "skip CVE-2026-1: accepted exception", now, 24*time.Hour); ok {
 		t.Fatal("a skip note is not reported")
 	}
-	item, ok := attentionFinding(alert, attentionPrefix+"CVE-2026-1: the bot only updates go.mod and yarn 1 lockfiles, not web/pnpm-lock.yaml", now, 24*time.Hour)
+	item, ok := attentionFinding(alert, attentionPrefix+"CVE-2026-1: the bot only updates go.mod, yarn 1 and pnpm lockfiles, not web/package-lock.json", now, 24*time.Hour)
 	if empty, _ := attentionFinding(codeAlert{}, attentionPrefix+"govulncheck: unexpected advisory id", now, 24*time.Hour); empty.IDs == nil {
 		t.Fatal("ids must be a list, not null, in the report")
 	}
 	if !ok || item.Ecosystem != "npm" || item.Package != "undici" || item.Installed != "5.28.4" || item.Fixed != "7.5.0" ||
-		item.Reason != "the bot only updates go.mod and yarn 1 lockfiles, not web/pnpm-lock.yaml" || !item.New || item.URL != alert.HTMLURL {
+		item.Reason != "the bot only updates go.mod, yarn 1 and pnpm lockfiles, not web/package-lock.json" || !item.New || item.URL != alert.HTMLURL {
 		t.Fatalf("%+v", item)
 	}
 	alert.CreatedAt = "2026-12-14T01:00:00Z"

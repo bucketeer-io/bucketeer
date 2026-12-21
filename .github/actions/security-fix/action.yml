@@ -2,8 +2,10 @@ name: security-fix
 description: >-
   Turns the open Trivy and govulncheck alerts of the repository into pull
   requests, one per dependency, opened by a GitHub App so they start CI.
-  Supports Go modules, the Go version, and yarn 1 lockfiles. Posts to Slack
-  only when a person is needed, plus a weekly summary.
+  Supports Go modules, the Go version, yarn 1 lockfiles, and pnpm lockfiles
+  (lockfile 6 and 9, with workspaces; pnpm is installed at the version in
+  packageManager). Posts to Slack only when a person is needed, plus a
+  weekly summary.
 
 # The job needs `security-events: read` for the built-in token, which reads
 # the alerts. The pull requests are opened with the app token, so the built-in
@@ -62,7 +64,7 @@ inputs:
     description: "Print the pull requests that would be opened, without opening them"
     default: "false"
   node-version:
-    description: "Node.js version used to run yarn"
+    description: "Node.js version used to run yarn and pnpm"
     default: "22.18.0"
   path:
     description: >-
@@ -114,6 +116,9 @@ runs:
     - name: Install yarn
       shell: bash
       run: npm install -g yarn@1.22.22
+    # pnpm is not installed here. The planner installs the release the
+    # repository pins in packageManager, with npm, only when a pnpm fix needs
+    # it, so a run that opens none, or only reports, never downloads it.
     - name: Open pull requests for findings
       shell: bash
       working-directory: ${{ github.action_path }}/../../../tools/security-fix

@@ -453,7 +453,10 @@ func rawsFromTrivy(message, path, vulnID string, versions map[string]map[string]
 		found := candidates("yarn", pkg, map[string]version{directory: installed}, fixes, vulnID, false)
 		return found, policyNote(pkg, installedText, map[string]version{directory: installed}, fixes, false, len(found) > 0)
 	}
-	return nil, attentionPrefix + vulnID + ": the bot only updates go.mod and yarn 1 lockfiles, not " + path
+	if filepath.Base(path) == pnpmLockName {
+		return rawsFromPnpm(pkg, installedText, fixes, path, vulnID, root)
+	}
+	return nil, attentionPrefix + vulnID + ": the bot only updates go.mod, yarn 1 and pnpm lockfiles, not " + path
 }
 
 type osvAdvisory struct {
@@ -742,24 +745,7 @@ func directMatches(manifest map[string]any, lockText, name string, installed ver
 }
 
 func versionsToMove(lock, name string, target version, action string) []version {
-	seen := map[version]bool{}
-	var out []version
-	for _, current := range yarnVersions(lock, name) {
-		if seen[current] || !current.less(target) {
-			continue
-		}
-		got, gotAction, ok := chooseTarget(current, []version{target}, false)
-		if !ok || got != target {
-			continue
-		}
-		// A patch pull request must not carry another copy across a minor.
-		if action == "patch" && gotAction != "patch" {
-			continue
-		}
-		seen[current] = true
-		out = append(out, current)
-	}
-	return out
+	return movableVersions(yarnVersions(lock, name), target, action)
 }
 
 func planYarnUpdate(lockText string, manifest map[string]any, name string, target version, action string) (bool, map[string]string, []version, error) {
