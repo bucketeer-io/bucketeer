@@ -16,6 +16,7 @@ package api
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
 
@@ -1064,6 +1065,7 @@ func TestDeleteEnvironmentV2Data(t *testing.T) {
 
 	ctx := createContextWithToken(t)
 	notDeleted := false
+	errCommit := errors.New("commit failed")
 
 	patterns := []struct {
 		desc        string
@@ -1453,6 +1455,11 @@ func TestDeleteEnvironmentV2Data(t *testing.T) {
 		{
 			desc: "success with force evicts sdk caches",
 			setup: func(s *EnvironmentService) {
+				committed := false
+				afterCommit := func(string) error {
+					assert.True(t, committed, "sdk cache evicted before the transaction committed")
+					return nil
+				}
 				featuresCache := cachev3mock.NewMockFeaturesCache(mockController)
 				segmentUsersCache := cachev3mock.NewMockSegmentUsersCache(mockController)
 				apiKeyCache := cachev3mock.NewMockEnvironmentAPIKeyCache(mockController)
@@ -1472,13 +1479,13 @@ func TestDeleteEnvironmentV2Data(t *testing.T) {
 				s.accountStorage.(*accstoragemock.MockAccountStorage).EXPECT().
 					ListAPIKeys(gomock.Any(), gomock.Any()).
 					Return([]*accountproto.APIKey{{Id: "key-1", ApiKey: "secret-1"}}, 0, int64(1), nil)
-				apiKeyCache.EXPECT().Evict("secret-1").Return(nil)
-				segmentUsersCache.EXPECT().EvictAll("env-id").Return(nil)
-				featuresCache.EXPECT().Evict("env-id").Return(nil)
-				experimentsCache.EXPECT().Evict("env-id").Return(nil)
-				holdoutGroupCache.EXPECT().Evict("env-id").Return(nil)
-				holdoutMeasuredGroupsCache.EXPECT().Evict("env-id").Return(nil)
-				autoOpsRulesCache.EXPECT().Evict("env-id").Return(nil)
+				apiKeyCache.EXPECT().Evict("secret-1").DoAndReturn(afterCommit)
+				segmentUsersCache.EXPECT().EvictAll("env-id").DoAndReturn(afterCommit)
+				featuresCache.EXPECT().Evict("env-id").DoAndReturn(afterCommit)
+				experimentsCache.EXPECT().Evict("env-id").DoAndReturn(afterCommit)
+				holdoutGroupCache.EXPECT().Evict("env-id").DoAndReturn(afterCommit)
+				holdoutMeasuredGroupsCache.EXPECT().Evict("env-id").DoAndReturn(afterCommit)
+				autoOpsRulesCache.EXPECT().Evict("env-id").DoAndReturn(afterCommit)
 				s.environmentStorage.(*storagemock.MockEnvironmentStorage).EXPECT().
 					GetEnvironmentV2(gomock.Any(), "env-id").
 					Return(&domain.EnvironmentV2{
@@ -1506,7 +1513,11 @@ func TestDeleteEnvironmentV2Data(t *testing.T) {
 				s.dbClient.(*dbmock.MockClient).EXPECT().RunInTransactionV2(
 					gomock.Any(), gomock.Any(),
 				).DoAndReturn(func(ctx context.Context, fn func(ctx context.Context) error) error {
-					return fn(ctx)
+					if err := fn(ctx); err != nil {
+						return err
+					}
+					committed = true
+					return nil
 				})
 				s.publisher.(*publishermock.MockPublisher).EXPECT().
 					Publish(gomock.Any(), gomock.Any()).Return(nil).AnyTimes()
@@ -1533,6 +1544,68 @@ func TestDeleteEnvironmentV2Data(t *testing.T) {
 					},
 				},
 			},
+		},
+		{
+			desc: "err: commit failure does not evict sdk caches",
+			setup: func(s *EnvironmentService) {
+				featuresCache := cachev3mock.NewMockFeaturesCache(mockController)
+				segmentUsersCache := cachev3mock.NewMockSegmentUsersCache(mockController)
+				apiKeyCache := cachev3mock.NewMockEnvironmentAPIKeyCache(mockController)
+				experimentsCache := cachev3mock.NewMockExperimentsCache(mockController)
+				holdoutGroupCache := cachev3mock.NewMockHoldoutGroupCache(mockController)
+				holdoutMeasuredGroupsCache := cachev3mock.NewMockHoldoutMeasuredGroupsCache(mockController)
+				autoOpsRulesCache := cachev3mock.NewMockAutoOpsRulesCache(mockController)
+				s.sdkCaches = &sdkCaches{
+					features:              featuresCache,
+					segmentUsers:          segmentUsersCache,
+					environmentAPIKey:     apiKeyCache,
+					experiments:           experimentsCache,
+					holdoutGroup:          holdoutGroupCache,
+					holdoutMeasuredGroups: holdoutMeasuredGroupsCache,
+					autoOpsRules:          autoOpsRulesCache,
+				}
+				s.accountStorage.(*accstoragemock.MockAccountStorage).EXPECT().
+					ListAPIKeys(gomock.Any(), gomock.Any()).
+					Return([]*accountproto.APIKey{{Id: "key-1", ApiKey: "secret-1"}}, 0, int64(1), nil)
+				s.environmentStorage.(*storagemock.MockEnvironmentStorage).EXPECT().
+					GetEnvironmentV2(gomock.Any(), "env-id").
+					Return(&domain.EnvironmentV2{
+						EnvironmentV2: &proto.EnvironmentV2{Id: "env-id", OrganizationId: "org-id"},
+					}, nil)
+				s.orgStorage.(*storagemock.MockOrganizationStorage).EXPECT().
+					GetOrganization(gomock.Any(), "org-id").
+					Return(&domain.Organization{Organization: &proto.Organization{Id: "org-id"}}, nil)
+				for range 10 {
+					s.environmentStorage.(*storagemock.MockEnvironmentStorage).EXPECT().
+						CountTargetEntitiesInEnvironmentV2(gomock.Any(), gomock.Any(), gomock.Any()).
+						Return(int64(1), nil)
+				}
+				for range targetEntitiesInEnvironment {
+					s.environmentStorage.(*storagemock.MockEnvironmentStorage).EXPECT().
+						DeleteTargetFromEnvironmentV2(gomock.Any(), gomock.Any(), gomock.Any()).
+						Return(nil)
+				}
+				s.environmentStorage.(*storagemock.MockEnvironmentStorage).EXPECT().
+					DeleteEnvironmentsV2(gomock.Any(), gomock.Any()).
+					Return(nil)
+				s.accountStorage.(*accstoragemock.MockAccountStorage).EXPECT().
+					ListAccountsV2(gomock.Any(), gomock.Any()).
+					Return([]*accountproto.AccountV2{}, 0, int64(0), nil)
+				s.dbClient.(*dbmock.MockClient).EXPECT().RunInTransactionV2(
+					gomock.Any(), gomock.Any(),
+				).DoAndReturn(func(ctx context.Context, fn func(ctx context.Context) error) error {
+					if err := fn(ctx); err != nil {
+						return err
+					}
+					return errCommit
+				})
+			},
+			req: &proto.DeleteEnvironmentDataRequest{
+				EnvironmentIds: []string{"env-id"},
+				Force:          true,
+			},
+			expectedErr: api.NewGRPCStatus(errCommit).Err(),
+			expected:    nil,
 		},
 	}
 	for _, p := range patterns {
