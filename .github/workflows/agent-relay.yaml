@@ -1,11 +1,18 @@
 # Relay for Bucketeer Dev Agents.
 #
 # Installed in a target repository as .github/workflows/agent-relay.yaml.
-# When a maintainer adds `agent:triage` or `agent:implement` to an issue, this
-# dispatches the orchestrator in bucketeer-io/bucketeer-dev-agents with
-# identifiers only: repository, issue number, label and actor. It never reads
-# or forwards issue text. The orchestrator checks the actor's permission and
-# the issue state itself.
+# It dispatches the orchestrator in bucketeer-io/bucketeer-dev-agents with
+# identifiers only (repository, number, event and actor). It never reads or
+# forwards issue, pull request or log text. The orchestrator checks the actor's
+# permission, the pull request and the issue state itself.
+#
+# - A maintainer adds `agent:triage` or `agent:implement` to an issue: the
+#   label is the event, the issue number is sent.
+# - A person requests changes on an agent pull request (the App's, from an
+#   `agent/issue-<n>` branch of this repository): `pr:changes-requested`, with
+#   the pull request number.
+# - A CI workflow fails on such a pull request: `pr:checks-failed`, with the
+#   pull request number. The orchestrator confirms the failure through the API.
 #
 # Follows trigger-ai-docs-update.yaml: a release bot App token limited to the
 # central repository with actions:write. No other permission, no checkout.
@@ -14,6 +21,18 @@ name: agent-relay
 on:
   issues:
     types: [labeled]
+  pull_request_review:
+    types: [submitted]
+  workflow_run:
+    # The CI workflows that run on pull requests into main.
+    workflows:
+      - pr-go
+      - pr-ui-dashboard
+      - pr-evaluation-ts
+      - pr-migration
+      - pr-hadolint
+      - pr-dependency-review
+    types: [completed]
 
 permissions: {}
 
@@ -21,8 +40,23 @@ jobs:
   relay:
     if: >-
       github.repository_owner == 'bucketeer-io' &&
-      github.event.sender.type == 'User' &&
-      (github.event.label.name == 'agent:triage' || github.event.label.name == 'agent:implement')
+      (
+        (github.event_name == 'issues' &&
+         github.event.sender.type == 'User' &&
+         (github.event.label.name == 'agent:triage' || github.event.label.name == 'agent:implement')) ||
+        (github.event_name == 'pull_request_review' &&
+         github.event.sender.type == 'User' &&
+         github.event.review.state == 'changes_requested' &&
+         github.event.pull_request.user.login == 'bucketeer-dev-agents[bot]' &&
+         github.event.pull_request.head.repo.full_name == github.repository &&
+         startsWith(github.event.pull_request.head.ref, 'agent/issue-')) ||
+        (github.event_name == 'workflow_run' &&
+         github.event.workflow_run.event == 'pull_request' &&
+         github.event.workflow_run.conclusion == 'failure' &&
+         github.event.workflow_run.head_repository.full_name == github.repository &&
+         startsWith(github.event.workflow_run.head_branch, 'agent/issue-') &&
+         github.event.workflow_run.pull_requests[0].number != null)
+      )
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -38,15 +72,23 @@ jobs:
       - name: Dispatch the orchestrator
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
-          ISSUE: ${{ github.event.issue.number }}
-          LABEL: ${{ github.event.label.name }}
-          ACTOR: ${{ github.event.sender.login }}
+          # The issue for a label, the pull request for a review or a check.
+          NUMBER: ${{ github.event.issue.number || github.event.pull_request.number || github.event.workflow_run.pull_requests[0].number }}
+          EVENT: ${{ github.event_name == 'issues' && github.event.label.name || github.event_name == 'pull_request_review' && 'pr:changes-requested' || 'pr:checks-failed' }}
+          # For a failed check, whoever started the CI run (often the agent
+          # App); the orchestrator verifies the failure instead of this login.
+          ACTOR: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.actor.login || github.event.sender.login }}
+        shell: bash
         run: |
-          # This repository is public, and so are its logs: print the issue
-          # number only.
+          if ! [[ "$NUMBER" =~ ^[1-9][0-9]{0,9}$ ]]; then
+            echo "::error::no issue or pull request number"
+            exit 1
+          fi
+          # This repository is public, and so are its logs: print the number
+          # and event only.
           gh workflow run orchestrator.yml \
             --repo bucketeer-io/bucketeer-dev-agents --ref main \
-            -f source_repo="$GITHUB_REPOSITORY" -f issue_number="$ISSUE" \
-            -f event="$LABEL" -f actor="$ACTOR" > /dev/null 2>&1 \
-            || { echo "::error::dispatch failed for issue #${ISSUE}"; exit 1; }
-          echo "dispatched issue #${ISSUE}"
+            -f source_repo="$GITHUB_REPOSITORY" -f issue_number="$NUMBER" \
+            -f event="$EVENT" -f actor="$ACTOR" > /dev/null 2>&1 \
+            || { echo "::error::dispatch failed for #${NUMBER} (${EVENT})"; exit 1; }
+          echo "dispatched #${NUMBER} (${EVENT})"
