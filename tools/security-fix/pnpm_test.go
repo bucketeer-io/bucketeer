@@ -1484,4 +1484,22 @@ func TestReboundToASnapshotThatReachesTheBumpedPackage(t *testing.T) {
 			}
 		})
 	}
+	// The installed copy gains a dependency when x is re-bound to it.
+	const leaf = "  leaf@1.0.0:\n    resolution: {integrity: f}\n"
+	gains := []struct {
+		name, extra, dep string
+		ok               bool
+	}{
+		{"on an installed version", "", "leaf: 1.0.0", true},
+		{"on a version the fix adds", "  leaf@2.0.0:\n    resolution: {integrity: g}\n", "leaf: 2.0.0", false},
+	}
+	for _, tc := range gains {
+		t.Run("the installed copy gains a dependency "+tc.name, func(t *testing.T) {
+			before := lock(t, oldLib+leaf, []string{"1.2.3", "2.0.0"}, "7.0.0", " {}\n", "1.2.3")
+			after := lock(t, leaf+tc.extra, []string{"1.2.4", "2.0.0"}, "7.1.0", "\n    dependencies:\n      "+tc.dep+"\n", "1.2.4")
+			if err := verifyPnpmEdges(before, after, "dep", target, moved); (err == nil) != tc.ok {
+				t.Fatalf("got %v", err)
+			}
+		})
+	}
 }

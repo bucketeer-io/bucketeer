@@ -76,11 +76,6 @@ type pnpmLock struct {
 	// nodes are the installed packages by key, name@version with the peer
 	// suffix pnpm adds, such as "a@1.0.0(b@2.0.0)".
 	nodes map[string]pnpmPackage
-	// snapshots are the keys of nodes the lockfile lists with their
-	// dependencies. In lockfile 9 a node can also stand for a package that
-	// has no snapshot under that exact key, and then says nothing about
-	// what such a snapshot would depend on.
-	snapshots map[string]bool
 	// peers are the peer dependencies each package declares, by name@version.
 	peers map[string]map[string]bool
 }
@@ -110,13 +105,12 @@ func parsePnpmLock(text string) (pnpmLock, error) {
 	}
 	lock := pnpmLock{
 		version: file.LockfileVersion, pnpmfile: file.PnpmfileChecksum != "", overrides: file.Overrides,
-		importers: file.Importers, nodes: map[string]pnpmPackage{}, snapshots: map[string]bool{}, peers: map[string]map[string]bool{},
+		importers: file.Importers, nodes: map[string]pnpmPackage{}, peers: map[string]map[string]bool{},
 	}
 	switch {
 	case strings.HasPrefix(file.LockfileVersion, "9."):
 		for key, node := range file.Snapshots {
 			lock.nodes[key] = node
-			lock.snapshots[key] = true
 		}
 		// A package with no dependencies can be left out of snapshots.
 		for key := range file.Packages {
@@ -127,7 +121,6 @@ func parsePnpmLock(text string) (pnpmLock, error) {
 	case strings.HasPrefix(file.LockfileVersion, "6."):
 		for key, node := range file.Packages {
 			lock.nodes[strings.TrimPrefix(key, "/")] = node
-			lock.snapshots[strings.TrimPrefix(key, "/")] = true
 		}
 		if len(lock.importers) == 0 {
 			lock.importers = map[string]pnpmImporter{".": file.Single}
@@ -714,30 +707,25 @@ func verifyPnpmEdges(before, after pnpmLock, name string, target version, moved 
 			existing[part] = true
 		}
 	}
-	beforeKeys, afterDeps := map[string]bool{}, after.refs()
-	// Only a real snapshot: its dependencies are compared below. A node
-	// added for a package without one has none to compare.
-	for key := range before.snapshots {
-		beforeKeys[strings.TrimPrefix(key, "/")] = true
-	}
+	afterDeps := after.refs()
 	// installedBefore tells whether a snapshot, and everything it depends
-	// on, is made of package versions installed before the fix. A snapshot
-	// that was there before is compared with its old self by the caller.
+	// on through any package, is made of package versions installed before
+	// the fix. A snapshot that was there before is walked too: it may have
+	// gained a dependency.
 	var installedBefore func(ref string, seen map[string]bool) bool
 	installedBefore = func(ref string, seen map[string]bool) bool {
 		parts := pnpmRefParts(ref)
 		if len(parts) == 0 {
 			return false
 		}
-		// The bumped package first, before any shortcut: a new snapshot
-		// must not use it at all, not even a copy that was installed, or
-		// it could take a consumer from a moved copy to another version.
+		// Not the bumped package, not even a copy that was installed: it
+		// could take a consumer from a moved copy to another version.
 		for _, part := range parts {
 			if pkg, _, _ := splitPnpmKey(part); pkg == name {
 				return false
 			}
 		}
-		if beforeKeys[ref] || seen[ref] {
+		if seen[ref] {
 			return true
 		}
 		seen[ref] = true
