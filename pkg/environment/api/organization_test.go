@@ -1651,6 +1651,78 @@ func TestEnvironmentService_DeleteOrganizationData(t *testing.T) {
 			},
 		},
 		{
+			desc: "success force deletes audit logs when enabled",
+			setup: func(s *EnvironmentService) {
+				s.opts.isAuditLogDeletionEnabled = true
+				s.orgStorage.(*storagemock.MockOrganizationStorage).EXPECT().
+					GetOrganization(gomock.Any(), "org-1").
+					Return(&domain.Organization{
+						Organization: &proto.Organization{Id: "org-1"},
+					}, nil)
+				s.environmentStorage.(*storagemock.MockEnvironmentStorage).EXPECT().
+					ListEnvironmentsV2(gomock.Any(), gomock.Any()).
+					Return([]*proto.EnvironmentV2{
+						{Id: "env-1", OrganizationId: "org-1"},
+					}, 0, int64(1), nil).Times(2)
+				s.projectStorage.(*storagemock.MockProjectStorage).EXPECT().
+					ListProjects(gomock.Any(), gomock.Any()).
+					Return([]*proto.Project{}, 0, int64(0), nil)
+				s.accountStorage.(*accstoragemock.MockAccountStorage).EXPECT().
+					ListAccountsV2(gomock.Any(), gomock.Any()).
+					Return([]*accountproto.AccountV2{}, 0, int64(0), nil)
+				s.teamStorage.(*teamstoragemock.MockTeamStorage).EXPECT().
+					ListTeams(gomock.Any(), gomock.Any()).
+					Return([]*teamproto.Team{}, 0, int64(0), nil)
+				for range 10 {
+					s.orgStorage.(*storagemock.MockOrganizationStorage).EXPECT().
+						CountEnvTargetEntitiesInOrganization(gomock.Any(), gomock.Any(), gomock.Any()).
+						Return(int64(0), nil)
+				}
+				s.environmentStorage.(*storagemock.MockEnvironmentStorage).EXPECT().
+					DeleteTargetFromEnvironmentV2(gomock.Any(), "env-1", auditLogTarget).
+					Return(nil)
+				for range targetEntitiesInEnvironment {
+					s.environmentStorage.(*storagemock.MockEnvironmentStorage).EXPECT().
+						DeleteTargetFromEnvironmentV2(gomock.Any(), gomock.Any(), gomock.Any()).
+						Return(nil)
+				}
+				s.environmentStorage.(*storagemock.MockEnvironmentStorage).EXPECT().
+					DeleteEnvironmentsV2(gomock.Any(), gomock.Any()).
+					Return(nil)
+				s.projectStorage.(*storagemock.MockProjectStorage).EXPECT().
+					DeleteProjects(gomock.Any(), gomock.Any()).
+					Return(nil)
+				s.orgStorage.(*storagemock.MockOrganizationStorage).EXPECT().
+					DeleteOrganizationData(gomock.Any(), auditLogTarget, []string{"org-1"}).
+					Return(nil)
+				for range targetEntitiesInOrganization {
+					s.orgStorage.(*storagemock.MockOrganizationStorage).EXPECT().
+						DeleteOrganizationData(gomock.Any(), gomock.Any(), gomock.Any()).
+						Return(nil)
+				}
+				s.orgStorage.(*storagemock.MockOrganizationStorage).EXPECT().
+					DeleteOrganizations(gomock.Any(), gomock.Any()).
+					Return(nil)
+				s.dbClient.(*dbmock.MockClient).EXPECT().RunInTransactionV2(
+					gomock.Any(), gomock.Any(),
+				).DoAndReturn(func(ctx context.Context, fn func(ctx context.Context) error) error {
+					return fn(ctx)
+				})
+				s.publisher.(*publishermock.MockPublisher).EXPECT().
+					Publish(gomock.Any(), gomock.Any()).Return(nil).AnyTimes()
+			},
+			expectedErr: nil,
+			req: &proto.DeleteOrganizationDataRequest{
+				OrganizationIds: []string{"org-1"},
+				Force:           true,
+			},
+			expected: &proto.DeleteOrganizationDataResponse{
+				Summaries: []*proto.OrganizationDeletionSummary{
+					{OrganizationId: "org-1", EnvironmentsDeleted: 1},
+				},
+			},
+		},
+		{
 			desc: "success no force",
 			setup: func(s *EnvironmentService) {
 				s.orgStorage.(*storagemock.MockOrganizationStorage).EXPECT().

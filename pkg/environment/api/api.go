@@ -49,11 +49,12 @@ import (
 )
 
 type options struct {
-	emailFilter           *regexp.Regexp
-	isDemoSiteEnabled     bool
-	isDataDeletionEnabled bool
-	caches                *caches
-	logger                *zap.Logger
+	emailFilter               *regexp.Regexp
+	isDemoSiteEnabled         bool
+	isDataDeletionEnabled     bool
+	isAuditLogDeletionEnabled bool
+	caches                    *caches
+	logger                    *zap.Logger
 }
 
 type Option func(*options)
@@ -74,6 +75,13 @@ func WithLogger(logger *zap.Logger) Option {
 func WithDataDeletionEnabled(isDataDeletionEnabled bool) Option {
 	return func(opts *options) {
 		opts.isDataDeletionEnabled = isDataDeletionEnabled
+	}
+}
+
+// WithAuditLogDeletionEnabled makes the deletion APIs clear the audit logs of the deleted data.
+func WithAuditLogDeletionEnabled(isAuditLogDeletionEnabled bool) Option {
+	return func(opts *options) {
+		opts.isAuditLogDeletionEnabled = isAuditLogDeletionEnabled
 	}
 }
 

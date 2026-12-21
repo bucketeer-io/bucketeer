@@ -528,7 +528,7 @@ func (s *EnvironmentService) DeleteEnvironmentData(
 
 		// 3. Delete all target entities in the environments and the environments
 		for _, environmentID := range environmentIDs {
-			for _, target := range targetEntitiesInEnvironment {
+			for _, target := range s.environmentDeletionTargets() {
 				err := s.environmentStorage.DeleteTargetFromEnvironmentV2(ctxWithTx, environmentID, target)
 				if err != nil {
 					return err
