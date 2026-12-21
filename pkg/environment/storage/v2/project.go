@@ -48,6 +48,7 @@ type ProjectStorage interface {
 		ctx context.Context,
 		params ListProjectsParams,
 	) ([]*proto.Project, int, int64, error)
+	DeleteProjects(ctx context.Context, organizationIDs []string) error
 }
 
 type ListProjectsParams struct {
