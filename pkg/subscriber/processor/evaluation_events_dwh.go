@@ -392,12 +392,14 @@ func (w *evalEvtWriter) convToEvaluationEvent(
 // derived, not written from an event of that ID. An experiment bound to one
 // strategy of the flag is not one either: checkEnrollment asks it. When one
 // is on the flag version, an experiment started after the event is not one,
-// so a later iteration does not take the earlier one's events.
+// so a later iteration does not take the earlier one's events. An experiment
+// that ended before the event is returned only when no other one is listed.
 func (w *evalEvtWriter) existExperiment(
 	es []*exproto.Experiment,
 	evt *eventproto.EvaluationEvent,
 	hasBound bool,
 ) *exproto.Experiment {
+	var ended *exproto.Experiment
 	for _, e := range es {
 		if e.Kind == exproto.Experiment_HOLDOUT {
 			continue
@@ -411,9 +413,15 @@ func (w *evalEvtWriter) existExperiment(
 		if hasBound && evt.Timestamp < e.StartAt {
 			continue
 		}
+		if e.StopAt < evt.Timestamp {
+			if ended == nil {
+				ended = e
+			}
+			continue
+		}
 		return e
 	}
-	return nil
+	return ended
 }
 
 func (w *evalEvtWriter) listExperiments(
