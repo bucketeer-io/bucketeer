@@ -724,16 +724,24 @@ func verifyPnpmEdges(before, after pnpmLock, name string, target version, moved 
 	// that was there before is compared with its old self by the caller.
 	var installedBefore func(ref string, seen map[string]bool) bool
 	installedBefore = func(ref string, seen map[string]bool) bool {
-		if beforeKeys[ref] || seen[ref] {
-			return true
-		}
-		seen[ref] = true
 		parts := pnpmRefParts(ref)
 		if len(parts) == 0 {
 			return false
 		}
+		// The bumped package first, before any shortcut: a new snapshot
+		// must not use it at all, not even a copy that was installed, or
+		// it could take a consumer from a moved copy to another version.
 		for _, part := range parts {
-			if pkg, _, _ := splitPnpmKey(part); pkg == name || !existing[part] {
+			if pkg, _, _ := splitPnpmKey(part); pkg == name {
+				return false
+			}
+		}
+		if beforeKeys[ref] || seen[ref] {
+			return true
+		}
+		seen[ref] = true
+		for _, part := range parts {
+			if !existing[part] {
 				return false
 			}
 		}

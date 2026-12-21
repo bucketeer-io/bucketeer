@@ -1409,3 +1409,39 @@ func TestReboundToAPeerlessSnapshotIsChecked(t *testing.T) {
 		})
 	}
 }
+
+func TestNewSnapshotMustNotUseTheBumpedPackage(t *testing.T) {
+	target, moved := mustVersion(t, "1.2.4"), []version{mustVersion(t, "1.2.3")}
+	packages := func(versions ...string) string {
+		out := "  lib@7.0.0:\n    resolution: {integrity: l}\n  peer@1.0.0:\n    resolution: {integrity: p}\n  peer@2.0.0:\n    resolution: {integrity: q}\n  x@1.0.0:\n    resolution: {integrity: x}\n"
+		for _, v := range versions {
+			out += "  dep@" + v + ":\n    resolution: {integrity: d}\n"
+		}
+		return out
+	}
+	// x uses lib, which uses the moved copy. The target and another
+	// release line are installed already.
+	before := mustPnpmLock(t, pnpmLock9("    {}\n", packages("1.2.3", "1.2.4", "2.0.0"),
+		"  dep@1.2.3: {}\n  dep@1.2.4: {}\n  dep@2.0.0: {}\n  peer@1.0.0: {}\n  peer@2.0.0: {}\n  lib@7.0.0(peer@1.0.0):\n    dependencies:\n      dep: 1.2.3\n      peer: 1.0.0\n  x@1.0.0:\n    dependencies:\n      lib: 7.0.0(peer@1.0.0)\n"))
+	after := func(libKey, dep string) pnpmLock {
+		peer := strings.TrimSuffix(strings.TrimPrefix(libKey, "7.0.0(peer@"), ")")
+		return mustPnpmLock(t, pnpmLock9("    {}\n", packages("1.2.4", "2.0.0"),
+			"  dep@1.2.4: {}\n  dep@2.0.0: {}\n  peer@1.0.0: {}\n  peer@2.0.0: {}\n  lib@"+libKey+":\n    dependencies:\n      dep: "+dep+"\n      peer: "+peer+"\n  x@1.0.0:\n    dependencies:\n      lib: "+libKey+"\n"))
+	}
+	cases := []struct {
+		name, libKey, dep string
+		ok                bool
+	}{
+		{"the old snapshot gets the target", "7.0.0(peer@1.0.0)", "1.2.4", true},
+		{"the old snapshot gets another installed version", "7.0.0(peer@1.0.0)", "2.0.0", false},
+		{"a new snapshot uses another installed version", "7.0.0(peer@2.0.0)", "2.0.0", false},
+		{"a new snapshot uses the installed target", "7.0.0(peer@2.0.0)", "1.2.4", false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if err := verifyPnpmEdges(before, after(tc.libKey, tc.dep), "dep", target, moved); (err == nil) != tc.ok {
+				t.Fatalf("got %v", err)
+			}
+		})
+	}
+}
