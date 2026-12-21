@@ -32,6 +32,8 @@ type caches struct {
 	holdoutGroup          cachev3.HoldoutGroupCache
 	holdoutMeasuredGroups cachev3.HoldoutMeasuredGroupsCache
 	autoOpsRules          cachev3.AutoOpsRulesCache
+	// persistentAutoOpsRules is the copy the batch cacher writes and the OPS persister reads.
+	persistentAutoOpsRules cachev3.AutoOpsRulesCache
 }
 
 // cacheEntries are the cached entries of one environment, collected before its rows are deleted.
@@ -111,6 +113,12 @@ func (s *EnvironmentService) evictCaches(entries []cacheEntries) {
 		}
 		if err := s.caches.autoOpsRules.Evict(entry.environmentID); err != nil {
 			s.logger.Error("Failed to evict auto ops rules cache of deleted environment",
+				zap.Error(err),
+				zap.String("environmentID", entry.environmentID),
+			)
+		}
+		if err := s.caches.persistentAutoOpsRules.Evict(entry.environmentID); err != nil {
+			s.logger.Error("Failed to evict persistent auto ops rules cache of deleted environment",
 				zap.Error(err),
 				zap.String("environmentID", entry.environmentID),
 			)

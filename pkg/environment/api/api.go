@@ -69,17 +69,18 @@ func WithLogger(logger *zap.Logger) Option {
 	}
 }
 
-// WithCaches sets the Redis the services share, so deleting an environment can evict its entries.
-func WithCaches(redis cache.MultiGetDeleteCountCache) Option {
+// WithCaches sets the Redis instances the services share, so deleting an environment can evict its entries.
+func WithCaches(nonPersistentRedis, persistentRedis cache.MultiGetDeleteCountCache) Option {
 	return func(opts *options) {
 		opts.caches = &caches{
-			features:              cachev3.NewFeaturesCache(redis, 0),
-			segmentUsers:          cachev3.NewSegmentUsersCache(redis, 0),
-			environmentAPIKey:     cachev3.NewEnvironmentAPIKeyCache(redis, 0),
-			experiments:           cachev3.NewExperimentsCache(redis),
-			holdoutGroup:          cachev3.NewHoldoutGroupCache(redis, 0),
-			holdoutMeasuredGroups: cachev3.NewHoldoutMeasuredGroupsCache(redis),
-			autoOpsRules:          cachev3.NewAutoOpsRulesCache(redis, 0),
+			features:               cachev3.NewFeaturesCache(nonPersistentRedis, 0),
+			segmentUsers:           cachev3.NewSegmentUsersCache(nonPersistentRedis, 0),
+			environmentAPIKey:      cachev3.NewEnvironmentAPIKeyCache(nonPersistentRedis, 0),
+			experiments:            cachev3.NewExperimentsCache(nonPersistentRedis),
+			holdoutGroup:           cachev3.NewHoldoutGroupCache(nonPersistentRedis, 0),
+			holdoutMeasuredGroups:  cachev3.NewHoldoutMeasuredGroupsCache(nonPersistentRedis),
+			autoOpsRules:           cachev3.NewAutoOpsRulesCache(nonPersistentRedis, 0),
+			persistentAutoOpsRules: cachev3.NewAutoOpsRulesCache(persistentRedis, 0),
 		}
 	}
 }

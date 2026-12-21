@@ -1467,14 +1467,16 @@ func TestDeleteEnvironmentV2Data(t *testing.T) {
 				holdoutGroupCache := cachev3mock.NewMockHoldoutGroupCache(mockController)
 				holdoutMeasuredGroupsCache := cachev3mock.NewMockHoldoutMeasuredGroupsCache(mockController)
 				autoOpsRulesCache := cachev3mock.NewMockAutoOpsRulesCache(mockController)
+				persistentAutoOpsRulesCache := cachev3mock.NewMockAutoOpsRulesCache(mockController)
 				s.caches = &caches{
-					features:              featuresCache,
-					segmentUsers:          segmentUsersCache,
-					environmentAPIKey:     apiKeyCache,
-					experiments:           experimentsCache,
-					holdoutGroup:          holdoutGroupCache,
-					holdoutMeasuredGroups: holdoutMeasuredGroupsCache,
-					autoOpsRules:          autoOpsRulesCache,
+					features:               featuresCache,
+					segmentUsers:           segmentUsersCache,
+					environmentAPIKey:      apiKeyCache,
+					experiments:            experimentsCache,
+					holdoutGroup:           holdoutGroupCache,
+					holdoutMeasuredGroups:  holdoutMeasuredGroupsCache,
+					autoOpsRules:           autoOpsRulesCache,
+					persistentAutoOpsRules: persistentAutoOpsRulesCache,
 				}
 				s.accountStorage.(*accstoragemock.MockAccountStorage).EXPECT().
 					ListAPIKeys(gomock.Any(), gomock.Any()).
@@ -1486,6 +1488,7 @@ func TestDeleteEnvironmentV2Data(t *testing.T) {
 				holdoutGroupCache.EXPECT().Evict("env-id").DoAndReturn(afterCommit)
 				holdoutMeasuredGroupsCache.EXPECT().Evict("env-id").DoAndReturn(afterCommit)
 				autoOpsRulesCache.EXPECT().Evict("env-id").DoAndReturn(afterCommit)
+				persistentAutoOpsRulesCache.EXPECT().Evict("env-id").DoAndReturn(afterCommit)
 				s.environmentStorage.(*storagemock.MockEnvironmentStorage).EXPECT().
 					GetEnvironmentV2(gomock.Any(), "env-id").
 					Return(&domain.EnvironmentV2{
@@ -1555,14 +1558,16 @@ func TestDeleteEnvironmentV2Data(t *testing.T) {
 				holdoutGroupCache := cachev3mock.NewMockHoldoutGroupCache(mockController)
 				holdoutMeasuredGroupsCache := cachev3mock.NewMockHoldoutMeasuredGroupsCache(mockController)
 				autoOpsRulesCache := cachev3mock.NewMockAutoOpsRulesCache(mockController)
+				persistentAutoOpsRulesCache := cachev3mock.NewMockAutoOpsRulesCache(mockController)
 				s.caches = &caches{
-					features:              featuresCache,
-					segmentUsers:          segmentUsersCache,
-					environmentAPIKey:     apiKeyCache,
-					experiments:           experimentsCache,
-					holdoutGroup:          holdoutGroupCache,
-					holdoutMeasuredGroups: holdoutMeasuredGroupsCache,
-					autoOpsRules:          autoOpsRulesCache,
+					features:               featuresCache,
+					segmentUsers:           segmentUsersCache,
+					environmentAPIKey:      apiKeyCache,
+					experiments:            experimentsCache,
+					holdoutGroup:           holdoutGroupCache,
+					holdoutMeasuredGroups:  holdoutMeasuredGroupsCache,
+					autoOpsRules:           autoOpsRulesCache,
+					persistentAutoOpsRules: persistentAutoOpsRulesCache,
 				}
 				s.accountStorage.(*accstoragemock.MockAccountStorage).EXPECT().
 					ListAPIKeys(gomock.Any(), gomock.Any()).

@@ -1120,6 +1120,7 @@ func (s *server) Run(ctx context.Context, metrics metrics.Metrics, logger *zap.L
 		teamStorage,
 		featureStorage,
 		nonPersistentRedisV3Cache,
+		persistentRedisV3Cache,
 		domainTopicPublisher,
 		oAuthConfig,
 		verifier,
@@ -1778,6 +1779,7 @@ func (s *server) createEnvironmentService(
 	teamStorage teamstorage.TeamStorage,
 	featureStorage v2fs.FeatureStorage,
 	nonPersistentRedisV3Cache cache.MultiGetDeleteCountCache,
+	persistentRedisV3Cache cache.MultiGetDeleteCountCache,
 	domainTopicPublisher publisher.Publisher,
 	oAuthConfig *auth.OAuthConfig,
 	verifier token.Verifier,
@@ -1791,7 +1793,7 @@ func (s *server) createEnvironmentService(
 	serviceOptions := []environmentapi.Option{
 		environmentapi.WithLogger(logger),
 		environmentapi.WithDemoSiteEnabled(*s.isDemoSiteEnabled),
-		environmentapi.WithCaches(nonPersistentRedisV3Cache),
+		environmentapi.WithCaches(nonPersistentRedisV3Cache, persistentRedisV3Cache),
 	}
 	if *s.emailFilter != "" {
 		filter, err := regexp.Compile(*s.emailFilter)
