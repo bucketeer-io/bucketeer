@@ -293,7 +293,7 @@ func (b bump) title() string {
 	if b.ecosystem == "stdlib" {
 		return fmt.Sprintf("build: bump Go from %s to %s", b.current, b.target)
 	}
-	if b.ecosystem == "yarn" && len(b.directories) == 1 {
+	if (b.ecosystem == "yarn" || b.ecosystem == "pnpm") && len(b.directories) == 1 {
 		where := ""
 		if b.directories[0] != "." {
 			where = " in /" + b.directories[0]
@@ -309,7 +309,7 @@ func (b bump) ecosystemLabel() string {
 		return "Go"
 	case "go":
 		return "Go module"
-	case "yarn":
+	case "yarn", "pnpm":
 		return "npm"
 	default:
 		return b.ecosystem

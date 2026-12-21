@@ -2,8 +2,9 @@ name: security-fix
 description: >-
   Turns the open Trivy and govulncheck alerts of the repository into pull
   requests, one per dependency, opened by a GitHub App so they start CI.
-  Supports Go modules, the Go version, and yarn 1 lockfiles. Posts to Slack
-  only when a person is needed, plus a weekly summary.
+  Supports Go modules, the Go version, yarn 1 lockfiles, and pnpm lockfiles
+  (lockfile 6 and 9, with workspaces). Posts to Slack only when a person is
+  needed, plus a weekly summary.
 
 # The job needs `security-events: read` for the built-in token, which reads
 # the alerts. The pull requests are opened with the app token, so the built-in
@@ -62,7 +63,7 @@ inputs:
     description: "Print the pull requests that would be opened, without opening them"
     default: "false"
   node-version:
-    description: "Node.js version used to run yarn"
+    description: "Node.js version used to run yarn and pnpm"
     default: "22.18.0"
   path:
     description: >-
@@ -114,6 +115,20 @@ runs:
     - name: Install yarn
       shell: bash
       run: npm install -g yarn@1.22.22
+    # pnpm comes from corepack, at the version the checked-out repository pins
+    # in packageManager. Only the pnpm shim is enabled, so yarn stays the one
+    # installed above. The planner refuses a pnpm fix without that pin.
+    - name: Set up pnpm
+      shell: bash
+      working-directory: ${{ inputs.path }}
+      env:
+        COREPACK_ENABLE_DOWNLOAD_PROMPT: "0"
+      run: |
+        set -euo pipefail
+        corepack enable pnpm
+        if [ -f package.json ] && jq -e '(.packageManager // "") | startswith("pnpm@")' package.json > /dev/null; then
+          corepack install
+        fi
     - name: Open pull requests for findings
       shell: bash
       working-directory: ${{ github.action_path }}/../../../tools/security-fix
@@ -125,6 +140,7 @@ runs:
         BOT_NAME: ${{ steps.author.outputs.name }}
         BOT_EMAIL: ${{ steps.author.outputs.email }}
         GOTOOLCHAIN: auto
+        COREPACK_ENABLE_DOWNLOAD_PROMPT: "0"
         DRY_RUN: ${{ inputs.dry-run }}
         ROOT: ${{ github.workspace }}/${{ inputs.path }}
         SCAN_RUN_URL: ${{ inputs.scan-run-url }}

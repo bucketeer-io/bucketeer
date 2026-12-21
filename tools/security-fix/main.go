@@ -692,6 +692,11 @@ func applyBump(root string, item *bump, floors map[string]version) error {
 			return fmt.Errorf("refusing to run yarn upgrade for %s", item.name)
 		}
 		return applyYarn(root, *item)
+	case "pnpm":
+		if !npmName.MatchString(item.name) {
+			return fmt.Errorf("refusing to run pnpm update for %s", item.name)
+		}
+		return applyPnpm(root, *item)
 	default:
 		return fmt.Errorf("unknown ecosystem %s", item.ecosystem)
 	}
@@ -908,7 +913,7 @@ func applyYarn(root string, item bump) error {
 	// Yarn runs dependency lifecycle scripts. Those scripts must not see the
 	// release app token or the alert token, and --ignore-scripts keeps them
 	// from running at all. Git still uses the credentials stored for the push.
-	env := yarnEnv()
+	env := dependencyEnv()
 	for _, directory := range item.directories {
 		cwd := modulePathJoin(root, directory)
 		lockPath := filepath.Join(cwd, "yarn.lock")
@@ -973,7 +978,9 @@ func applyYarn(root string, item bump) error {
 	return nil
 }
 
-func yarnEnv() []string {
+// dependencyEnv is the environment of yarn and pnpm: without the tokens, so
+// dependency scripts never see them.
+func dependencyEnv() []string {
 	var env []string
 	for _, item := range os.Environ() {
 		key, _, _ := strings.Cut(item, "=")

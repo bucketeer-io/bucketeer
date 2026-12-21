@@ -758,12 +758,12 @@ func TestAttentionFinding(t *testing.T) {
 	if _, ok := attentionFinding(alert, "skip CVE-2026-1: accepted exception", now, 24*time.Hour); ok {
 		t.Fatal("a skip note is not reported")
 	}
-	item, ok := attentionFinding(alert, attentionPrefix+"CVE-2026-1: the bot only updates go.mod and yarn 1 lockfiles, not web/pnpm-lock.yaml", now, 24*time.Hour)
+	item, ok := attentionFinding(alert, attentionPrefix+"CVE-2026-1: the bot only updates go.mod, yarn 1 and pnpm lockfiles, not web/package-lock.json", now, 24*time.Hour)
 	if empty, _ := attentionFinding(codeAlert{}, attentionPrefix+"govulncheck: unexpected advisory id", now, 24*time.Hour); empty.IDs == nil {
 		t.Fatal("ids must be a list, not null, in the report")
 	}
 	if !ok || item.Ecosystem != "npm" || item.Package != "undici" || item.Installed != "5.28.4" || item.Fixed != "7.5.0" ||
-		item.Reason != "the bot only updates go.mod and yarn 1 lockfiles, not web/pnpm-lock.yaml" || !item.New || item.URL != alert.HTMLURL {
+		item.Reason != "the bot only updates go.mod, yarn 1 and pnpm lockfiles, not web/package-lock.json" || !item.New || item.URL != alert.HTMLURL {
 		t.Fatalf("%+v", item)
 	}
 	alert.CreatedAt = "2026-12-14T01:00:00Z"
