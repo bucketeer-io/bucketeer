@@ -49,10 +49,11 @@ import (
 )
 
 type options struct {
-	emailFilter       *regexp.Regexp
-	isDemoSiteEnabled bool
-	caches            *caches
-	logger            *zap.Logger
+	emailFilter           *regexp.Regexp
+	isDemoSiteEnabled     bool
+	isDataDeletionEnabled bool
+	caches                *caches
+	logger                *zap.Logger
 }
 
 type Option func(*options)
@@ -66,6 +67,13 @@ func WithEmailFilter(regexp *regexp.Regexp) Option {
 func WithLogger(logger *zap.Logger) Option {
 	return func(opts *options) {
 		opts.logger = logger
+	}
+}
+
+// WithDataDeletionEnabled unlocks DeleteOrganizationData and DeleteEnvironmentData.
+func WithDataDeletionEnabled(isDataDeletionEnabled bool) Option {
+	return func(opts *options) {
+		opts.isDataDeletionEnabled = isDataDeletionEnabled
 	}
 }
 

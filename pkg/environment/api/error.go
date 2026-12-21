@@ -95,6 +95,10 @@ var (
 			pkgErr.EnvironmentPackageName,
 			"cannot update system admin organization").
 			WithMessageKey("CannotUpdateSystemAdminOrganizationError"))
+	statusDataDeletionDisabled = api.NewGRPCStatus(
+		pkgErr.NewErrorFailedPrecondition(
+			pkgErr.EnvironmentPackageName,
+			"data deletion is disabled"))
 	statusCannotDeleteOrganization = api.NewGRPCStatus(
 		pkgErr.NewErrorFailedPrecondition(
 			pkgErr.EnvironmentPackageName,

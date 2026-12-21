@@ -450,6 +450,9 @@ func (s *EnvironmentService) DeleteEnvironmentData(
 	if err != nil {
 		return nil, err
 	}
+	if !s.opts.isDataDeletionEnabled {
+		return nil, statusDataDeletionDisabled.Err()
+	}
 	environmentIDs, ok := uniqueNonEmptyIDs(req.EnvironmentIds)
 	if !ok {
 		return nil, statusEnvironmentIDRequired.Err()
