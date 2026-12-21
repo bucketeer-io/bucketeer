@@ -130,6 +130,9 @@ func applyPnpm(root string, item bump) error {
 			if _, err := insideRepo(root, path); err != nil {
 				return err
 			}
+			if err := regularFile(root, path); err != nil {
+				return err
+			}
 		}
 		// A bump can cover several projects. Each is checked against the
 		// worktree as it was before its own pnpm run, so the changes of a
@@ -230,6 +233,19 @@ func applyPnpm(root string, item bump) error {
 		if err := onlyChanged(root, start, allowed); err != nil {
 			return err
 		}
+	}
+	return nil
+}
+
+// regularFile refuses a path that is not a regular file itself, such as a
+// symlink. It is checked before the bot, or pnpm, writes the file.
+func regularFile(root, path string) error {
+	kind, _, err := fileState(path)
+	if err != nil {
+		return err
+	}
+	if kind != "file" && kind != "executable" {
+		return fmt.Errorf("%s is not a regular file", relPath(root, path))
 	}
 	return nil
 }
@@ -369,6 +385,9 @@ func pnpmUpdateDirect(root, cwd string, pnpm pnpmTool, env []string, direct pnpm
 		return err
 	}
 	manifestPath := filepath.Join(dir, "package.json")
+	if err := regularFile(root, manifestPath); err != nil {
+		return err
+	}
 	original, err := os.ReadFile(manifestPath)
 	if err != nil {
 		return err
@@ -455,6 +474,11 @@ func writePnpmOverrides(root, cwd string, pnpmVersion version, name string, targ
 		return edit, err
 	}
 	if _, err := insideRepo(root, edit.path); err != nil {
+		return pnpmOverrideEdit{}, err
+	}
+	// The destination itself must be a regular file: writing through a
+	// symlink would change its target, even one inside the checkout.
+	if err := regularFile(root, edit.path); err != nil {
 		return pnpmOverrideEdit{}, err
 	}
 	return edit, os.WriteFile(edit.path, []byte(edit.text), 0o644)

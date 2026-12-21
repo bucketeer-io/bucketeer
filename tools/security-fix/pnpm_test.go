@@ -1246,3 +1246,38 @@ func TestRetainedConsumerKeepsItsFullReference(t *testing.T) {
 		})
 	}
 }
+
+func TestOverridesAreNotWrittenThroughASymlink(t *testing.T) {
+	cases := []struct {
+		name, manifest, link, pnpm string
+	}{
+		{"package.json", "{\n  \"pnpm\": {\"overrides\": {\"dep\": \"1.2.3\"}}\n}\n", "package.json", "10.5.2"},
+		{"pnpm-workspace.yaml", "{}\n", "pnpm-workspace.yaml", "10.5.2"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			root := writePnpmRepo(t, ".", pnpmWorkspaceLock, tc.manifest)
+			contents := tc.manifest
+			if tc.link == "pnpm-workspace.yaml" {
+				contents = "overrides:\n  dep: 1.2.3\n"
+			}
+			// An ignored file inside the checkout, reached by a link.
+			target := filepath.Join(root, "ignored")
+			if err := os.WriteFile(target, []byte(contents), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			os.Remove(filepath.Join(root, tc.link))
+			if err := os.Symlink("ignored", filepath.Join(root, tc.link)); err != nil {
+				t.Fatal(err)
+			}
+			plan := pnpmPlan{overrides: map[string]string{}, moved: []version{mustVersion(t, "1.2.3")}}
+			_, err := writePnpmOverrides(root, root, mustVersion(t, tc.pnpm), "dep", mustVersion(t, "1.2.4"), plan)
+			if err == nil || !strings.Contains(err.Error(), "is not a regular file") {
+				t.Fatalf("got %v", err)
+			}
+			if got, _ := os.ReadFile(target); string(got) != contents {
+				t.Fatalf("the link target was written:\n%s", got)
+			}
+		})
+	}
+}
