@@ -109,21 +109,32 @@ func enrollmentUsers(t *testing.T) enrollmentUserIDs {
 }
 
 // checkExperimentBeforeEnrollment is checkExperiment as it was before an
-// experiment could be bound to a strategy. An experiments list without a
-// bound experiment must give what it gives.
+// experiment could be bound to a strategy, except that an experiment that
+// ended before the event no longer hides one listed after it. An experiments
+// list without a bound experiment must give what it gives.
 func checkExperimentBeforeEnrollment(
 	e *eventproto.EvaluationEvent,
 	experiments []*exproto.Experiment,
 ) error {
-	var exp *exproto.Experiment
+	var exp, ended *exproto.Experiment
 	for _, candidate := range experiments {
 		if candidate.Kind == exproto.Experiment_HOLDOUT {
 			continue
 		}
-		if candidate.FeatureId == e.FeatureId && candidate.FeatureVersion == e.FeatureVersion {
-			exp = candidate
-			break
+		if candidate.FeatureId != e.FeatureId || candidate.FeatureVersion != e.FeatureVersion {
+			continue
 		}
+		if candidate.StopAt < e.Timestamp {
+			if ended == nil {
+				ended = candidate
+			}
+			continue
+		}
+		exp = candidate
+		break
+	}
+	if exp == nil {
+		exp = ended
 	}
 	if exp == nil {
 		return ErrExperimentNotFound
@@ -427,6 +438,62 @@ func TestEvalEvtWriterCheckExperimentWithEnrollment(t *testing.T) {
 			t.Parallel()
 			w := &evalEvtWriter{}
 			assert.Equal(t, p.expected, w.checkExperiment(p.event, p.experiments))
+		})
+	}
+}
+
+// An experiment that ended before the event does not hide another one of the
+// same flag version, whatever the order of the list.
+func TestEvalEvtWriterCheckExperimentSkipsEndedExperiment(t *testing.T) {
+	t.Parallel()
+	ended := func() *exproto.Experiment {
+		e := exposureFlagExperiment()
+		e.Id = "exp-flag-ended"
+		e.Status = exproto.Experiment_STOPPED
+		e.StopAt = exposureDayStart - 1
+		return e
+	}
+	running := exposureFlagExperiment
+	patterns := []struct {
+		desc        string
+		experiments []*exproto.Experiment
+		timestamp   int64
+		expected    error
+	}{
+		{
+			desc:        "ended listed first, event after it ended",
+			experiments: []*exproto.Experiment{ended(), running()},
+			timestamp:   exposureDayStart,
+		},
+		{
+			desc:        "ended listed last, event after it ended",
+			experiments: []*exproto.Experiment{running(), ended()},
+			timestamp:   exposureDayStart,
+		},
+		{
+			desc:        "ended listed first, event before it ended",
+			experiments: []*exproto.Experiment{ended(), running()},
+			timestamp:   exposureDayStart - 1,
+		},
+		{
+			desc:        "only the ended one",
+			experiments: []*exproto.Experiment{ended()},
+			timestamp:   exposureDayStart,
+			expected:    ErrEvaluationEventIssuedAfterExperimentEnded,
+		},
+		{
+			desc:        "both ended",
+			experiments: []*exproto.Experiment{ended(), running()},
+			timestamp:   exposureGroupStopAt + 1,
+			expected:    ErrEvaluationEventIssuedAfterExperimentEnded,
+		},
+	}
+	for _, p := range patterns {
+		t.Run(p.desc, func(t *testing.T) {
+			t.Parallel()
+			w := &evalEvtWriter{}
+			event := exposureEvent("user-1", p.timestamp, servedNormallyReason())
+			assert.Equal(t, p.expected, w.checkExperiment(event, p.experiments))
 		})
 	}
 }
