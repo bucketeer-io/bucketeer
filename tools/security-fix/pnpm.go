@@ -76,6 +76,11 @@ type pnpmLock struct {
 	// nodes are the installed packages by key, name@version with the peer
 	// suffix pnpm adds, such as "a@1.0.0(b@2.0.0)".
 	nodes map[string]pnpmPackage
+	// snapshots are the keys of nodes the lockfile lists with their
+	// dependencies. In lockfile 9 a node can also stand for a package that
+	// has no snapshot under that exact key, and then says nothing about
+	// what such a snapshot would depend on.
+	snapshots map[string]bool
 	// peers are the peer dependencies each package declares, by name@version.
 	peers map[string]map[string]bool
 }
@@ -105,12 +110,13 @@ func parsePnpmLock(text string) (pnpmLock, error) {
 	}
 	lock := pnpmLock{
 		version: file.LockfileVersion, pnpmfile: file.PnpmfileChecksum != "", overrides: file.Overrides,
-		importers: file.Importers, nodes: map[string]pnpmPackage{}, peers: map[string]map[string]bool{},
+		importers: file.Importers, nodes: map[string]pnpmPackage{}, snapshots: map[string]bool{}, peers: map[string]map[string]bool{},
 	}
 	switch {
 	case strings.HasPrefix(file.LockfileVersion, "9."):
 		for key, node := range file.Snapshots {
 			lock.nodes[key] = node
+			lock.snapshots[key] = true
 		}
 		// A package with no dependencies can be left out of snapshots.
 		for key := range file.Packages {
@@ -121,6 +127,7 @@ func parsePnpmLock(text string) (pnpmLock, error) {
 	case strings.HasPrefix(file.LockfileVersion, "6."):
 		for key, node := range file.Packages {
 			lock.nodes[strings.TrimPrefix(key, "/")] = node
+			lock.snapshots[strings.TrimPrefix(key, "/")] = true
 		}
 		if len(lock.importers) == 0 {
 			lock.importers = map[string]pnpmImporter{".": file.Single}
@@ -707,7 +714,9 @@ func verifyPnpmEdges(before, after pnpmLock, name string, target version, moved 
 		}
 	}
 	beforeKeys, afterDeps := map[string]bool{}, after.refs()
-	for key := range before.nodes {
+	// Only a real snapshot: its dependencies are compared below. A node
+	// added for a package without one has none to compare.
+	for key := range before.snapshots {
 		beforeKeys[strings.TrimPrefix(key, "/")] = true
 	}
 	// installedBefore tells whether a snapshot, and everything it depends

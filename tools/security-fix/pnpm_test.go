@@ -1382,3 +1382,30 @@ func TestUnrelatedPackageMayUseAnotherInstalledCopy(t *testing.T) {
 		})
 	}
 }
+
+func TestReboundToAPeerlessSnapshotIsChecked(t *testing.T) {
+	target, moved := mustVersion(t, "1.2.4"), []version{mustVersion(t, "1.2.3")}
+	packages := func(dep string, extra string) string {
+		return "  dep@" + dep + ":\n    resolution: {integrity: d}\n  lib@7.0.0:\n    resolution: {integrity: l}\n  leaf@1.0.0:\n    resolution: {integrity: f}\n  peer@1.0.0:\n    resolution: {integrity: p}\n  x@1.0.0:\n    resolution: {integrity: x}\n" + extra
+	}
+	// Before the fix lib only has a snapshot with its peer. The parser
+	// still knows lib@7.0.0 as a package.
+	before := mustPnpmLock(t, pnpmLock9("    {}\n", packages("1.2.3", ""),
+		"  dep@1.2.3: {}\n  leaf@1.0.0: {}\n  peer@1.0.0: {}\n  lib@7.0.0(peer@1.0.0):\n    dependencies:\n      leaf: 1.0.0\n      peer: 1.0.0\n  x@1.0.0:\n    dependencies:\n      lib: 7.0.0(peer@1.0.0)\n"))
+	cases := []struct {
+		name, leaf, extra string
+		ok                bool
+	}{
+		{"the peerless snapshot uses installed versions", "1.0.0", "", true},
+		{"the peerless snapshot brings in a new version", "2.0.0", "  leaf@2.0.0:\n    resolution: {integrity: g}\n", false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			after := mustPnpmLock(t, pnpmLock9("    {}\n", packages("1.2.4", tc.extra),
+				"  dep@1.2.4: {}\n  leaf@1.0.0: {}\n  leaf@2.0.0: {}\n  peer@1.0.0: {}\n  lib@7.0.0:\n    dependencies:\n      leaf: "+tc.leaf+"\n  x@1.0.0:\n    dependencies:\n      lib: 7.0.0\n"))
+			if err := verifyPnpmEdges(before, after, "dep", target, moved); (err == nil) != tc.ok {
+				t.Fatalf("got %v", err)
+			}
+		})
+	}
+}
