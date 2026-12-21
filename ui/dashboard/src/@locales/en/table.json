@@ -71,6 +71,8 @@
     "experiment-details-desc": "The result will be created when the experiment starts.",
     "experiment-result-pending-title": "Calculating results",
     "experiment-result-pending-desc": "The first results appear within a few minutes of the start.",
+    "experiment-result-ended-title": "No results for this iteration",
+    "experiment-result-ended-desc": "The iteration ended before any results were calculated. Earlier iterations keep their results.",
     "feature-flags-title": "No registered feature flags",
     "feature-flags-desc": "There are no registered feature flags. Add a new one to start managing.",
     "notifications": "No notifications to show just yet, but don't worry, we're here to keep you in the loop.",

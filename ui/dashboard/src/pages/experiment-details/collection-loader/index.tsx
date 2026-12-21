@@ -76,6 +76,7 @@ const CollectionLoader = ({
     (experiment.status === 'RUNNING' &&
       !!latest &&
       latest.status !== 'RUNNING');
+  const endedWithoutResult = !isHoldout && hasEnded && isResultNotFound(error);
 
   const experimentResult = experimentResultCollection?.experimentResult;
 
@@ -132,6 +133,7 @@ const CollectionLoader = ({
           isLoading={shouldShowLoading}
           isErrorState={isErrorState}
           awaitingResult={awaitingResult}
+          endedWithoutResult={endedWithoutResult}
           hasEnded={hasEnded}
           experiment={experiment}
           experimentResult={experimentResult}

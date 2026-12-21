@@ -71,6 +71,8 @@
     "experiment-details-desc": "エクスペリメントが開始されると結果が作成されます。",
     "experiment-result-pending-title": "結果を計算中",
     "experiment-result-pending-desc": "開始から数分以内に最初の結果が表示されます。",
+    "experiment-result-ended-title": "このイテレーションの結果はありません",
+    "experiment-result-ended-desc": "結果が計算される前にイテレーションが終了しました。以前のイテレーションの結果は残っています。",
     "feature-flags-title": "登録されたフィーチャーフラグがありません",
     "feature-flags-desc": "登録されたフィーチャーフラグがありません。新しいフィーチャーフラグを追加して管理を開始してください。",
     "notifications": "まだ表示する通知はありませんが、ご安心ください。最新情報をお届けします。",
