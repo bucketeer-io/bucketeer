@@ -1470,6 +1470,18 @@ func TestEnvironmentService_DeleteOrganizationData(t *testing.T) {
 		expected    *proto.DeleteOrganizationDataResponse
 	}{
 		{
+			desc: "err: data deletion disabled",
+			setup: func(s *EnvironmentService) {
+				s.opts.isDataDeletionEnabled = false
+			},
+			req: &proto.DeleteOrganizationDataRequest{
+				OrganizationIds: []string{"org-id"},
+				DryRun:          true,
+			},
+			expectedErr: statusDataDeletionDisabled.Err(),
+			expected:    nil,
+		},
+		{
 			desc:  "err: ErrOrganizationIDsRequired",
 			setup: func(s *EnvironmentService) {},
 			req: &proto.DeleteOrganizationDataRequest{

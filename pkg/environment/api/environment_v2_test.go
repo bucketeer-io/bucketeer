@@ -1075,6 +1075,18 @@ func TestDeleteEnvironmentV2Data(t *testing.T) {
 		expected    *proto.DeleteEnvironmentDataResponse
 	}{
 		{
+			desc: "err: data deletion disabled",
+			setup: func(s *EnvironmentService) {
+				s.opts.isDataDeletionEnabled = false
+			},
+			req: &proto.DeleteEnvironmentDataRequest{
+				EnvironmentIds: []string{"env-id"},
+				DryRun:         true,
+			},
+			expectedErr: statusDataDeletionDisabled.Err(),
+			expected:    nil,
+		},
+		{
 			desc: "Environment not found",
 			setup: func(s *EnvironmentService) {
 				s.environmentStorage.(*storagemock.MockEnvironmentStorage).EXPECT().

@@ -173,6 +173,7 @@ type server struct {
 	port                                    *int
 	project                                 *string
 	isDemoSiteEnabled                       *bool
+	isDataDeletionEnabled                   *bool
 	timezone                                *string
 	authzShadowSampleRate                   *float64
 	certPath                                *string
@@ -328,6 +329,9 @@ func RegisterCommand(r cli.CommandRegistry, p cli.ParentCommand) cli.Command {
 		isDemoSiteEnabled: cmd.Flag(
 			"demo-site-enabled",
 			"Is demo site enabled").Default("false").Bool(),
+		isDataDeletionEnabled: cmd.Flag(
+			"data-deletion-enabled",
+			"Unlock the organization and environment data deletion APIs").Default("false").Bool(),
 		operationalDatabaseType: cmd.Flag("storage-type", "Operational database type (mysql, postgres).").
 			Default("mysql").String(),
 		mysqlUser:      cmd.Flag("mysql-user", "MySQL user. Required when storage-type=mysql.").String(),
@@ -1793,6 +1797,7 @@ func (s *server) createEnvironmentService(
 	serviceOptions := []environmentapi.Option{
 		environmentapi.WithLogger(logger),
 		environmentapi.WithDemoSiteEnabled(*s.isDemoSiteEnabled),
+		environmentapi.WithDataDeletionEnabled(*s.isDataDeletionEnabled),
 		environmentapi.WithCaches(nonPersistentRedisV3Cache, persistentRedisV3Cache),
 	}
 	if *s.emailFilter != "" {

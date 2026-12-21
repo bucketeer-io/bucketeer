@@ -1198,6 +1198,9 @@ func (s *EnvironmentService) DeleteOrganizationData(
 	if err != nil {
 		return nil, err
 	}
+	if !s.opts.isDataDeletionEnabled {
+		return nil, statusDataDeletionDisabled.Err()
+	}
 	organizationIDs, ok := uniqueNonEmptyIDs(req.OrganizationIds)
 	if !ok {
 		return nil, statusOrganizationIDRequired.Err()

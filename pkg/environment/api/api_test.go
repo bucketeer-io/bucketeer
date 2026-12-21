@@ -113,6 +113,10 @@ func newEnvironmentService(t *testing.T, mockController *gomock.Controller, s st
 		featureStorage:     ftstoragemock.NewMockFeatureStorage(mockController),
 		publisher:          publishermock.NewMockPublisher(mockController),
 		logger:             logger.Named("api"),
+		opts: &options{
+			logger:                logger,
+			isDataDeletionEnabled: true,
+		},
 	}
 }
 
