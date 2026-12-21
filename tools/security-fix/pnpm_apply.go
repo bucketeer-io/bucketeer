@@ -28,6 +28,8 @@ func (p pnpmTool) run(dir string, env []string, args ...string) error {
 
 var pnpmInstalls = map[string]pnpmTool{}
 
+const pnpmRegistry = "https://registry.npmjs.org/"
+
 // installPnpm installs the pnpm release the repository pins into a directory
 // of its own, the first time a fix needs it. It does not depend on Corepack,
 // which newer Node.js releases leave out, and a repository without a pnpm fix
@@ -42,7 +44,9 @@ func installPnpm(env []string, want version, digest pnpmDigest) (pnpmTool, error
 	if err != nil {
 		return pnpmTool{}, err
 	}
-	if err := run(dir, env, "npm", "pack", "--ignore-scripts", "--pack-destination", dir, "pnpm@"+want.String()); err != nil {
+	// Always the public registry, whatever npm configuration is in effect:
+	// the release is the one pnpm published, not one a mirror serves.
+	if err := run(dir, env, "npm", "pack", "--ignore-scripts", "--registry", pnpmRegistry, "--pack-destination", dir, "pnpm@"+want.String()); err != nil {
 		return pnpmTool{}, err
 	}
 	tarball := filepath.Join(dir, "pnpm-"+want.String()+".tgz")
@@ -53,7 +57,7 @@ func installPnpm(env []string, want version, digest pnpmDigest) (pnpmTool, error
 	if err := digest.check(data); err != nil {
 		return pnpmTool{}, err
 	}
-	if err := run(dir, env, "npm", "install", "--prefix", dir, "--ignore-scripts", "--no-audit", "--no-fund", tarball); err != nil {
+	if err := run(dir, env, "npm", "install", "--prefix", dir, "--ignore-scripts", "--no-audit", "--no-fund", "--registry", pnpmRegistry, tarball); err != nil {
 		return pnpmTool{}, err
 	}
 	tool := pnpmTool{script: filepath.Join(dir, "node_modules", "pnpm", "bin", "pnpm.cjs")}
@@ -127,6 +131,13 @@ func applyPnpm(root string, item bump) error {
 				return err
 			}
 		}
+		// A bump can cover several projects. Each is checked against the
+		// worktree as it was before its own pnpm run, so the changes of a
+		// project already verified are kept, and cannot be altered later.
+		start, err := changedFiles(root)
+		if err != nil {
+			return err
+		}
 		lockText, err := os.ReadFile(lockPath)
 		if err != nil {
 			return err
@@ -172,7 +183,7 @@ func applyPnpm(root string, item bump) error {
 		// The files the fix may change. Anything else pnpm writes, such as
 		// the lockfile of another project when the workspace does not share
 		// one, is refused rather than committed unchecked.
-		allowed := []string{lockPath, manifestPath}
+		allowed := []string{lockPath}
 		if overrides.changed {
 			allowed = append(allowed, overrides.path)
 		}
@@ -208,16 +219,48 @@ func applyPnpm(root string, item bump) error {
 		if err := verifyPnpmEdges(before, after, item.name, item.target, plan.moved); err != nil {
 			return err
 		}
-		if err := onlyChanged(root, allowed); err != nil {
+		if err := onlyChanged(root, start, allowed); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-// onlyChanged refuses a tracked change to any file but allowed. The bot
-// commits every tracked change, and the worktree is reset before each fix.
-func onlyChanged(root string, allowed []string) error {
+// changedFiles lists the tracked files that differ from HEAD, by their
+// resolved path, with their contents. The bot commits every tracked change,
+// and the worktree is reset before each fix.
+func changedFiles(root string) (map[string]string, error) {
+	top, err := gitText(root, "rev-parse", "--show-toplevel")
+	if err != nil {
+		return nil, err
+	}
+	changed, err := gitText(root, "diff", "--name-only", "-z", "HEAD")
+	if err != nil {
+		return nil, err
+	}
+	out := map[string]string{}
+	for _, name := range strings.Split(changed, "\x00") {
+		if name == "" {
+			continue
+		}
+		path := filepath.Join(strings.TrimSpace(top), filepath.FromSlash(name))
+		real, err := filepath.EvalSymlinks(path)
+		if err != nil {
+			// Deleted: there is nothing to resolve or read.
+			out[path] = "\x00deleted"
+			continue
+		}
+		data, err := os.ReadFile(real)
+		if err != nil {
+			return nil, err
+		}
+		out[real] = string(data)
+	}
+	return out, nil
+}
+
+// onlyChanged refuses any tracked change since start to a file but allowed.
+func onlyChanged(root string, start map[string]string, allowed []string) error {
 	ok := map[string]bool{}
 	for _, path := range allowed {
 		real, err := filepath.EvalSymlinks(path)
@@ -226,21 +269,28 @@ func onlyChanged(root string, allowed []string) error {
 		}
 		ok[real] = true
 	}
-	top, err := gitText(root, "rev-parse", "--show-toplevel")
+	now, err := changedFiles(root)
 	if err != nil {
 		return err
 	}
-	changed, err := gitText(root, "diff", "--name-only", "-z", "HEAD")
+	realRoot, err := filepath.EvalSymlinks(root)
 	if err != nil {
 		return err
 	}
-	for _, name := range strings.Split(changed, "\x00") {
-		if name == "" {
+	root = realRoot
+	for path, contents := range now {
+		if ok[path] {
 			continue
 		}
-		real, err := filepath.EvalSymlinks(filepath.Join(strings.TrimSpace(top), filepath.FromSlash(name)))
-		if err != nil || !ok[real] {
-			return fmt.Errorf("pnpm changed %s, which the fix does not plan to change", name)
+		if before, was := start[path]; was && before == contents {
+			continue
+		}
+		return fmt.Errorf("pnpm changed %s, which the fix does not plan to change", relPath(root, path))
+	}
+	// A file changed before, and now back as it was in HEAD.
+	for path := range start {
+		if _, still := now[path]; !still && !ok[path] {
+			return fmt.Errorf("pnpm changed %s, which the fix does not plan to change", relPath(root, path))
 		}
 	}
 	return nil

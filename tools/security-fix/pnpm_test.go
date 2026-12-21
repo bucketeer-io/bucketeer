@@ -844,9 +844,10 @@ snapshots:
 	if err := verifyPnpmEdges(mustPnpmLock(t, before), mustPnpmLock(t, after), "dep", target, moved); err != nil {
 		t.Fatal(err)
 	}
-	// A parent that does not have dep as a peer still has to keep it.
-	lost := strings.Replace(before, "db@1.0.0(dep@1.2.3):", "db@1.0.0:", 1)
-	if err := verifyPnpmEdges(mustPnpmLock(t, lost), mustPnpmLock(t, after), "dep", target, moved); err == nil || !strings.Contains(err.Error(), "db@1.0.0 resolves dep to nothing") {
+	// A package the project still uses has to keep its copy: the variant
+	// may only go once nothing points at it.
+	used := strings.Replace(before, "        version: 1.2.3\n", "        version: 1.2.3\n      db:\n        specifier: 1.0.0\n        version: 1.0.0(dep@1.2.3)\n", 1)
+	if err := verifyPnpmEdges(mustPnpmLock(t, used), mustPnpmLock(t, after), "dep", target, moved); err == nil || !strings.Contains(err.Error(), "importer . dependencies resolves db to nothing, not db@1.0.0(dep@1.2.4)") {
 		t.Fatalf("got %v", err)
 	}
 }
@@ -1009,21 +1010,22 @@ func TestRetainedPeerConsumerIsVerified(t *testing.T) {
 		return out
 	}
 	const keep = "  p@1.0.0:\n    dependencies:\n      dep: 1.2.4\n"
-	before := pnpmLock9("    {}\n", packages("1.2.3", "1.2.4", "2.0.0"),
+	const uses = "    dependencies:\n      tool:\n        specifier: 3.0.0\n        version: 3.0.0(dep@1.2.4)\n"
+	before := pnpmLock9(uses, packages("1.2.3", "1.2.4", "2.0.0"),
 		"  dep@1.2.3: {}\n  dep@1.2.4: {}\n  dep@2.0.0: {}\n"+keep+
 			"  q@1.0.0:\n    dependencies:\n      dep: 1.2.3\n"+
 			"  tool@3.0.0(dep@1.2.3):\n    dependencies:\n      dep: 1.2.3\n"+
 			"  tool@3.0.0(dep@1.2.4):\n    dependencies:\n      dep: 1.2.4\n")
 	cases := []struct {
-		name, snapshots string
-		ok              bool
+		name, uses, snapshots string
+		ok                    bool
 	}{
-		{"the moved variant merges into the target's", keep + "  q@1.0.0:\n    dependencies:\n      dep: 1.2.4\n  tool@3.0.0(dep@1.2.4):\n    dependencies:\n      dep: 1.2.4\n", true},
-		{"a retained consumer switches to another version", keep + "  q@1.0.0:\n    dependencies:\n      dep: 1.2.4\n  tool@3.0.0(dep@2.0.0):\n    dependencies:\n      dep: 2.0.0\n", false},
+		{"the moved variant merges into the target's", "3.0.0(dep@1.2.4)", keep + "  q@1.0.0:\n    dependencies:\n      dep: 1.2.4\n  tool@3.0.0(dep@1.2.4):\n    dependencies:\n      dep: 1.2.4\n", true},
+		{"a retained consumer switches to another version", "3.0.0(dep@2.0.0)", keep + "  q@1.0.0:\n    dependencies:\n      dep: 1.2.4\n  tool@3.0.0(dep@2.0.0):\n    dependencies:\n      dep: 2.0.0\n", false},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			after := pnpmLock9("    {}\n", packages("1.2.4", "2.0.0"), "  dep@1.2.4: {}\n  dep@2.0.0: {}\n"+tc.snapshots)
+			after := pnpmLock9(strings.Replace(uses, "3.0.0(dep@1.2.4)", tc.uses, 1), packages("1.2.4", "2.0.0"), "  dep@1.2.4: {}\n  dep@2.0.0: {}\n"+tc.snapshots)
 			err := verifyPnpmEdges(mustPnpmLock(t, before), mustPnpmLock(t, after), "dep", target, moved)
 			if (err == nil) != tc.ok {
 				t.Fatalf("got %v", err)
@@ -1079,17 +1081,107 @@ func TestOnlyChanged(t *testing.T) {
 	git("init", "-q")
 	git("add", ".")
 	git("commit", "-qm", "base")
-	allowed := []string{filepath.Join(root, "pnpm-lock.yaml"), filepath.Join(root, "package.json")}
-	if err := os.WriteFile(filepath.Join(root, "pnpm-lock.yaml"), []byte("b\n"), 0o644); err != nil {
+	write := func(name, text string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(root, name), []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	start, err := changedFiles(root)
+	if err != nil || len(start) != 0 {
+		t.Fatalf("got %v %v", start, err)
+	}
+	rootLock := filepath.Join(root, "pnpm-lock.yaml")
+	write("pnpm-lock.yaml", "b\n")
+	if err := onlyChanged(root, start, []string{rootLock}); err != nil {
 		t.Fatal(err)
 	}
-	if err := onlyChanged(root, allowed); err != nil {
+	write("package.json", "b\n")
+	if err := onlyChanged(root, start, []string{rootLock}); err == nil || !strings.Contains(err.Error(), "package.json") {
+		t.Fatalf("the root manifest is not planned: got %v", err)
+	}
+	write("package.json", "a\n")
+	// A second project starts from the first one's verified changes.
+	second, err := changedFiles(root)
+	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(root, "apps/web/pnpm-lock.yaml"), []byte("b\n"), 0o644); err != nil {
-		t.Fatal(err)
+	webLock := filepath.Join(root, "apps/web/pnpm-lock.yaml")
+	write("apps/web/pnpm-lock.yaml", "b\n")
+	if err := onlyChanged(root, second, []string{webLock}); err != nil {
+		t.Fatalf("the first project's changes are kept: %v", err)
 	}
-	if err := onlyChanged(root, allowed); err == nil || !strings.Contains(err.Error(), "apps/web/pnpm-lock.yaml") {
-		t.Fatalf("got %v", err)
+	write("pnpm-lock.yaml", "c\n")
+	if err := onlyChanged(root, second, []string{webLock}); err == nil || !strings.Contains(err.Error(), "pnpm-lock.yaml") {
+		t.Fatalf("a later run altered a verified file: got %v", err)
+	}
+	write("pnpm-lock.yaml", "a\n")
+	if err := onlyChanged(root, second, []string{webLock}); err == nil {
+		t.Fatal("a later run reverted a verified file")
+	}
+}
+
+func TestVerifyFullSnapshotReferences(t *testing.T) {
+	target, moved := mustVersion(t, "1.2.4"), []version{mustVersion(t, "1.2.3")}
+	pkgs := func(versions ...string) string {
+		out := "  plugin@1.0.0:\n    resolution: {integrity: p}\n    peerDependencies:\n      dep: '*'\n  other@2.0.0:\n    resolution: {integrity: o}\n    peerDependencies:\n      plugin: '*'\n"
+		for _, v := range versions {
+			out += "  dep@" + v + ":\n    resolution: {integrity: " + v + "}\n"
+		}
+		return out
+	}
+	importer := func(plugin, other string) string {
+		return "    dependencies:\n      plugin:\n        specifier: 1.0.0\n        version: " + plugin + "\n      other:\n        specifier: 2.0.0\n        version: " + other + "\n"
+	}
+	before := pnpmLock9(importer("1.0.0(dep@1.2.3)", "2.0.0(plugin@1.0.0(dep@1.2.3))"), pkgs("1.2.3", "2.0.0"),
+		"  dep@1.2.3: {}\n  dep@2.0.0: {}\n  plugin@1.0.0(dep@1.2.3):\n    dependencies:\n      dep: 1.2.3\n  other@2.0.0(plugin@1.0.0(dep@1.2.3)):\n    dependencies:\n      plugin: 1.0.0(dep@1.2.3)\n")
+	good := pnpmLock9(importer("1.0.0(dep@1.2.4)", "2.0.0(plugin@1.0.0(dep@1.2.4))"), pkgs("1.2.4", "2.0.0"),
+		"  dep@1.2.4: {}\n  dep@2.0.0: {}\n  plugin@1.0.0(dep@1.2.4):\n    dependencies:\n      dep: 1.2.4\n  other@2.0.0(plugin@1.0.0(dep@1.2.4)):\n    dependencies:\n      plugin: 1.0.0(dep@1.2.4)\n")
+	cases := []struct {
+		name, after, err string
+	}{
+		{"every reference renamed to the target", good, ""},
+		{
+			"a surviving consumer switches its peer to another copy",
+			strings.ReplaceAll(good, "plugin@1.0.0(dep@1.2.4)", "plugin@1.0.0(dep@2.0.0)") + "  plugin@1.0.0(dep@1.2.4):\n    dependencies:\n      dep: 1.2.4\n",
+			"resolves",
+		},
+		{
+			"an unrelated reference changes its peers",
+			strings.Replace(good, "      plugin: 1.0.0(dep@1.2.4)\n", "      plugin: 1.0.0(dep@2.0.0)\n", 1),
+			"other@2.0.0(plugin@1.0.0(dep@1.2.4)) resolves plugin to plugin@1.0.0(dep@2.0.0), not plugin@1.0.0(dep@1.2.4)",
+		},
+		{
+			"another affected copy is added",
+			strings.Replace(good, "  dep@2.0.0:\n    resolution", "  dep@1.0.0:\n    resolution: {integrity: x}\n  dep@2.0.0:\n    resolution", 1),
+			"dep 1.0.0 was added to the lockfile",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			err := verifyPnpmEdges(mustPnpmLock(t, before), mustPnpmLock(t, tc.after), "dep", target, moved)
+			if tc.err == "" && err != nil || tc.err != "" && (err == nil || !strings.Contains(err.Error(), tc.err)) {
+				t.Fatalf("got %v, want %q", err, tc.err)
+			}
+		})
+	}
+}
+
+func TestPnpmRenamer(t *testing.T) {
+	rename := pnpmRenamer("dep", mustVersion(t, "1.2.4"), []version{mustVersion(t, "1.2.3")})
+	cases := map[string]string{
+		"dep@1.2.3":                     "dep@1.2.4",
+		"dep@1.2.3(p@1.0.0)":            "dep@1.2.4(p@1.0.0)",
+		"x@1.0.0(dep@1.2.3)(dep@1.2.3)": "x@1.0.0(dep@1.2.4)(dep@1.2.4)",
+		"x@1.0.0(p@2.0.0(dep@1.2.3))":   "x@1.0.0(p@2.0.0(dep@1.2.4))",
+		"x@1.0.0(dep@1.2.30)":           "x@1.0.0(dep@1.2.30)",
+		"x@1.0.0(other-dep@1.2.3)":      "x@1.0.0(other-dep@1.2.3)",
+		"importer . dependencies":       "importer . dependencies",
+		"dep@1.2.3-rc.1":                "dep@1.2.3-rc.1",
+	}
+	for in, want := range cases {
+		if got := rename(in); got != want {
+			t.Errorf("rename(%s) = %s, want %s", in, got, want)
+		}
 	}
 }

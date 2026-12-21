@@ -322,7 +322,8 @@ func (l pnpmLock) devOnly(name string, installed version) bool {
 }
 
 // pnpmManagerVersion reads the pnpm version package.json pins in
-// packageManager, such as "pnpm@10.5.2+sha512.abc".
+// packageManager, such as "pnpm@10.5.2+sha512.abc". The digest after the
+// "+" is read by pnpmManagerDigest and checked before pnpm runs.
 func pnpmManagerVersion(manifest map[string]any) (version, error) {
 	spec, _ := manifest["packageManager"].(string)
 	name, rest, ok := strings.Cut(spec, "@")
@@ -626,14 +627,15 @@ func stringSet(values map[string]string) map[string]bool {
 }
 
 // verifyPnpmEdges checks the lockfile after the fix: the target is
-// installed, no moved version is left, no other version of the package was
-// removed, and every dependency on a moved copy now gets the target while
-// every other one resolves as before. Dependencies are compared one by one,
-// by the full key of the parent, peers included; a moved copy named in that
-// key is expected to be the target. A variant that had a moved copy as its
-// declared peer may be gone, its consumers now on the target's variant; any
-// other variant, one whose peer was already the target included, must still
-// resolve as before.
+// installed, no moved version is left, no version of the package was added
+// or removed but those, and every dependency in the lockfile resolves as
+// before once each moved copy is read as the target. Dependencies are
+// compared by their full snapshot reference, peers included, so a consumer
+// cannot switch to another copy or another peer binding unnoticed.
+//
+// A parent key that is gone after the fix, such as a variant that had a
+// moved copy as its peer, is not compared itself: every package that used
+// it still is, and must now use the variant with the target.
 func verifyPnpmEdges(before, after pnpmLock, name string, target version, moved []version) error {
 	if !after.hasVersion(name, target) {
 		return fmt.Errorf("%s %s is not in the lockfile after the upgrade", name, target)
@@ -643,8 +645,8 @@ func verifyPnpmEdges(before, after pnpmLock, name string, target version, moved 
 			return fmt.Errorf("%s %s is still in the lockfile", name, current)
 		}
 	}
-	afterInstalled := after.installed(name)
-	for current := range before.installed(name) {
+	beforeInstalled, afterInstalled := before.installed(name), after.installed(name)
+	for current := range beforeInstalled {
 		parsed, ok := parseVersion(current)
 		if ok && (parsed == target || versionListed(moved, parsed)) {
 			continue
@@ -653,43 +655,133 @@ func verifyPnpmEdges(before, after pnpmLock, name string, target version, moved 
 			return fmt.Errorf("%s %s was removed from the lockfile", name, current)
 		}
 	}
-	movedRef := map[string]bool{}
-	for _, current := range moved {
-		movedRef[name+"@"+current.String()] = true
-	}
-	// renamePeers writes the key a parent has once the moved copies named
-	// in its peers are the target.
-	peerRef := regexp.MustCompile(`\(` + regexp.QuoteMeta(name) + `@([^()]+)([()])`)
-	renamePeers := func(key string) string {
-		return peerRef.ReplaceAllStringFunc(key, func(match string) string {
-			parts := peerRef.FindStringSubmatch(match)
-			if movedRef[name+"@"+parts[1]] {
-				return "(" + name + "@" + target.String() + parts[2]
-			}
-			return match
-		})
-	}
-	afterEdges := map[string]string{}
-	for _, edge := range after.edges(name) {
-		afterEdges[edge.parent+" "+edge.dep] = edge.ref()
-	}
-	for _, edge := range before.edges(name) {
-		parent, want := renamePeers(edge.parent), edge.ref()
-		if edge.release && versionListed(moved, edge.resolved) {
-			want = name + "@" + target.String()
+	for current := range afterInstalled {
+		if !beforeInstalled[current] && current != target.String() {
+			return fmt.Errorf("%s %s was added to the lockfile", name, current)
 		}
-		got, ok := afterEdges[parent+" "+edge.dep]
-		if !ok {
-			if edge.follows(moved) {
+	}
+	rename := pnpmRenamer(name, target, moved)
+	// The bumped package's own peers may differ in the target release, so
+	// a reference to it is compared without them.
+	own := func(ref string) string {
+		if strings.HasPrefix(ref, name+"@") {
+			if i := strings.Index(ref, "("); i >= 0 {
+				return ref[:i]
+			}
+		}
+		return ref
+	}
+	beforeRefs, afterRefs := before.refs(), after.refs()
+	for _, parent := range sortedKeys(stringSetOf(beforeRefs)) {
+		if parentName, parentVersion, _ := splitPnpmKey(parent); parentName == name {
+			// A moved copy's own dependencies are the target release's.
+			if parsed, ok := parseVersion(parentVersion); ok && versionListed(moved, parsed) {
 				continue
 			}
-			got = "nothing"
 		}
-		if got != want {
-			return fmt.Errorf("%s resolves %s to %s, not %s", parent, edge.dep, got, want)
+		renamed := rename(parent)
+		got, ok := afterRefs[renamed]
+		if !ok {
+			if strings.HasPrefix(parent, "importer ") {
+				return fmt.Errorf("%s is not in the lockfile after the upgrade", parent)
+			}
+			continue
+		}
+		deps := beforeRefs[parent]
+		for _, dep := range sortedKeys(stringSet(deps)) {
+			want, have := own(rename(deps[dep])), "nothing"
+			if ref, ok := got[dep]; ok {
+				have = own(ref)
+			}
+			if have != want {
+				return fmt.Errorf("%s resolves %s to %s, not %s", renamed, dep, have, want)
+			}
 		}
 	}
 	return nil
+}
+
+// pnpmRenamer rewrites a snapshot reference as it reads once the moved
+// copies of name are the target: in the key itself and in any peer suffix.
+func pnpmRenamer(name string, target version, moved []version) func(string) string {
+	if len(moved) == 0 {
+		return func(ref string) string { return ref }
+	}
+	var alternatives []string
+	for _, current := range moved {
+		alternatives = append(alternatives, regexp.QuoteMeta(current.String()))
+	}
+	pattern := regexp.MustCompile(`(^|\()` + regexp.QuoteMeta(name) + `@(?:` + strings.Join(alternatives, "|") + `)([()]|$)`)
+	replacement := "${1}" + name + "@" + target.String() + "${2}"
+	return func(ref string) string {
+		for {
+			next := pattern.ReplaceAllString(ref, replacement)
+			if next == ref {
+				return ref
+			}
+			ref = next
+		}
+	}
+}
+
+// refs lists every dependency in the lockfile by parent, as the full
+// snapshot reference it resolves to, such as "a@1.0.0(b@2.0.0)". A parent
+// is a package key or "importer <id> <section>".
+func (l pnpmLock) refs() map[string]map[string]string {
+	out := map[string]map[string]string{}
+	add := func(parent, dep, raw string) {
+		if out[parent] == nil {
+			out[parent] = map[string]string{}
+		}
+		out[parent][dep] = pnpmFullRef(dep, raw)
+	}
+	for key, node := range l.nodes {
+		// A package without dependencies is listed too: it is still there.
+		parent := strings.TrimPrefix(key, "/")
+		if out[parent] == nil {
+			out[parent] = map[string]string{}
+		}
+		for _, deps := range []map[string]string{node.Dependencies, node.OptionalDependencies} {
+			for dep, raw := range deps {
+				add(parent, dep, raw)
+			}
+		}
+	}
+	for id, importer := range l.importers {
+		for section, deps := range importer.sections() {
+			if out["importer "+id+" "+section] == nil {
+				out["importer "+id+" "+section] = map[string]string{}
+			}
+			for dep, entry := range deps {
+				add("importer "+id+" "+section, dep, entry.Version)
+			}
+		}
+	}
+	return out
+}
+
+// pnpmFullRef is the snapshot key a dependency listed as dep resolves to:
+// "1.2.3(p@1.0.0)" is "dep@1.2.3(p@1.0.0)", and an alias keeps its own name.
+func pnpmFullRef(dep, raw string) string {
+	ref := strings.TrimPrefix(strings.TrimPrefix(raw, "npm:"), "/")
+	base := ref
+	if i := strings.Index(ref, "("); i >= 0 {
+		base = ref[:i]
+	}
+	if !strings.Contains(base, ":") {
+		if _, _, ok := splitDescriptor(base); ok {
+			return ref
+		}
+	}
+	return dep + "@" + ref
+}
+
+func stringSetOf[V any](values map[string]V) map[string]bool {
+	set := map[string]bool{}
+	for key := range values {
+		set[key] = true
+	}
+	return set
 }
 
 // verifyPnpmOverrides checks that pnpm read the pins: the lockfile records
