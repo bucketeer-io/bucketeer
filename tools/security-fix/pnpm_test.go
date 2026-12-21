@@ -72,6 +72,8 @@ packages:
 
   tool@3.0.0:
     resolution: {integrity: sha512-g}
+    peerDependencies:
+      lib: ^1.0.0
 
 snapshots:
 
@@ -190,34 +192,37 @@ func TestParsePnpmLock(t *testing.T) {
 	}
 }
 
-func TestPnpmRefAndKey(t *testing.T) {
-	cases := []struct {
-		name, ref, wantName, wantVersion string
-		ok                               bool
+func TestPnpmRefKeyAndPeers(t *testing.T) {
+	refs := []struct {
+		dep, ref, pkg, ver string
 	}{
-		{"dep", "1.2.3", "dep", "1.2.3", true},
-		{"dep", "1.2.3(peer@1.0.0)(other@2.0.0)", "dep", "1.2.3", true},
-		{"alias", "dep@1.2.3", "dep", "1.2.3", true},
-		{"alias", "npm:@scope/dep@1.2.3", "@scope/dep", "1.2.3", true},
-		{"dep", "/dep@1.2.3(peer@1.0.0)", "dep", "1.2.3", true},
-		{"root", "link:../..", "", "", false},
-		{"dep", "1.2.3-beta.1", "", "", false},
+		{"dep", "1.2.3", "dep", "1.2.3"},
+		{"dep", "1.2.3(peer@1.0.0)(other@2.0.0)", "dep", "1.2.3"},
+		{"alias", "dep@1.2.3", "dep", "1.2.3"},
+		{"alias", "npm:@scope/dep@1.2.3", "@scope/dep", "1.2.3"},
+		{"dep", "/dep@1.2.3(peer@1.0.0)", "dep", "1.2.3"},
+		{"root", "link:../..", "root", "link:../.."},
+		{"dep", "1.2.3-beta.1", "dep", "1.2.3-beta.1"},
 	}
-	for _, tc := range cases {
-		gotName, gotVersion, ok := pnpmRef(tc.name, tc.ref)
-		if ok != tc.ok || (ok && (gotName != tc.wantName || gotVersion.String() != tc.wantVersion)) {
-			t.Errorf("pnpmRef(%s, %s) = %s %s %v", tc.name, tc.ref, gotName, gotVersion, ok)
+	for _, tc := range refs {
+		if pkg, ver := pnpmRef(tc.dep, tc.ref); pkg != tc.pkg || ver != tc.ver {
+			t.Errorf("pnpmRef(%s, %s) = %s %s", tc.dep, tc.ref, pkg, ver)
 		}
 	}
-	for key, want := range map[string]string{
-		"@scope/a@1.2.3(b@2.0.0)": "@scope/a 1.2.3",
-		"/a@1.2.3":                "a 1.2.3",
-		"a@1.2.3":                 "a 1.2.3",
-	} {
-		name, parsed, ok := pnpmKey(key)
-		if !ok || name+" "+parsed.String() != want {
-			t.Errorf("pnpmKey(%s) = %s %s %v", key, name, parsed, ok)
+	keys := map[string][3]string{
+		"@scope/a@1.2.3(b@2.0.0)": {"@scope/a", "1.2.3", "(b@2.0.0)"},
+		"/a@1.2.3":                {"a", "1.2.3", ""},
+		"a@2.0.0-rc.1":            {"a", "2.0.0-rc.1", ""},
+		"a@file:../a":             {"a", "file:../a", ""},
+	}
+	for key, want := range keys {
+		name, ver, peers := splitPnpmKey(key)
+		if [3]string{name, ver, peers} != want {
+			t.Errorf("splitPnpmKey(%s) = %s %s %s", key, name, ver, peers)
 		}
+	}
+	if got := topPeers("(a@1.0.0(b@2.0.0))(c@3.0.0)"); !reflect.DeepEqual(got, []string{"a@1.0.0", "c@3.0.0"}) {
+		t.Errorf("topPeers: %v", got)
 	}
 }
 
@@ -466,7 +471,7 @@ snapshots:
       dep: 1.5.0
 `
 	plan, err := planPnpmUpdate(mustPnpmLock(t, lock), "dep", mustVersion(t, "1.2.4"), "patch")
-	if err == nil || !strings.Contains(err.Error(), "q@1.0.0>dep would also change another release line") {
+	if err == nil || !strings.Contains(err.Error(), "q@1.0.0>dep would also change another copy") {
 		t.Fatalf("a peer variant on another line: %v %v", plan, err)
 	}
 	fixed := strings.Replace(lock, "  q@1.0.0(x@2.0.0):\n    dependencies:\n      dep: 1.5.0\n", "", 1)
@@ -610,7 +615,7 @@ func TestUpsertWorkspaceOverrides(t *testing.T) {
 			"# workspace\npackages:\n  - ./\noverrides:\n  vite: ^7.3.8 # keep\n\n# built\nonlyBuiltDependencies:\n  - esbuild\n",
 			"# workspace\npackages:\n  - ./\n" + block + "\n# built\nonlyBuiltDependencies:\n  - esbuild\n",
 		},
-		{"flow style at the end", "packages: ['./']\noverrides: {vite: ^7.3.8}\n", "packages: ['./']\n" + block},
+		{"flow style value at the end", "packages: ['./']\noverrides: {vite: ^7.3.8}\n", "packages: ['./']\n" + block},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -645,8 +650,27 @@ func TestSetDependencySpec(t *testing.T) {
 }
 
 func TestImporterDir(t *testing.T) {
-	for importer, ok := range map[string]bool{".": true, "examples/web": true, "../other": false, "/etc": false} {
-		_, err := importerDir("/repo", importer)
+	root, outside := t.TempDir(), t.TempDir()
+	for _, dir := range []string{"examples/web", "linked-manifest"} {
+		if err := os.MkdirAll(filepath.Join(root, dir), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, dir := range []string{root, filepath.Join(root, "examples/web"), outside} {
+		if err := os.WriteFile(filepath.Join(dir, "package.json"), []byte("{}"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// A project, or only its manifest, that links outside the checkout.
+	if err := os.Symlink(outside, filepath.Join(root, "linked")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(outside, "package.json"), filepath.Join(root, "linked-manifest", "package.json")); err != nil {
+		t.Fatal(err)
+	}
+	cases := map[string]bool{".": true, "examples/web": true, "../other": false, "/etc": false, "linked": false, "linked-manifest": false, "missing": false}
+	for importer, ok := range cases {
+		_, err := importerDir(root, root, importer)
 		if (err == nil) != ok {
 			t.Errorf("%s: %v", importer, err)
 		}
@@ -669,8 +693,8 @@ func TestVerifyPnpmEdges(t *testing.T) {
 		{"target missing", before, "dep 1.2.4 is not in the lockfile"},
 		{"moved copy left", fixed + "\n  dep@1.2.3: {}\n", "dep 1.2.3 is still in the lockfile"},
 		{"unrelated copy removed", strings.NewReplacer("  dep@2.0.0:\n    resolution: {integrity: sha512-b}\n", "", "  dep@2.0.0: {}\n", "").Replace(fixed), "dep 2.0.0 was removed"},
-		{"an unmoved parent changed", strings.Replace(fixed, "      dep: 2.0.0", "      dep: 1.2.4", 1), "old@1.0.0 resolves dep to 1.2.4, not 2.0.0"},
-		{"a parent lost the dependency", strings.Replace(fixed, "  lib@1.0.0:\n    dependencies:\n      dep: 1.2.4\n", "  lib@1.0.0: {}\n", 1), "lib@1.0.0 resolves dep to nothing, not 1.2.4"},
+		{"an unmoved parent changed", strings.Replace(fixed, "      dep: 2.0.0", "      dep: 1.2.4", 1), "old@1.0.0 resolves dep to dep@1.2.4, not dep@2.0.0"},
+		{"a parent lost the dependency", strings.Replace(fixed, "  lib@1.0.0:\n    dependencies:\n      dep: 1.2.4\n", "  lib@1.0.0: {}\n", 1), "lib@1.0.0 resolves dep to nothing, not dep@1.2.4"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -712,7 +736,7 @@ func TestPnpmBumpLabels(t *testing.T) {
 		if got := item.title(); got != tc.title {
 			t.Errorf("title: got %q, want %q", got, tc.title)
 		}
-		if item.branch() != "security-fix/scope-dep-1.2.4" || item.ecosystemLabel() != "npm" {
+		if item.branch() != "security-fix/pnpm/scope-dep-1.2.4" || item.ecosystemLabel() != "npm" {
 			t.Errorf("branch %s label %s", item.branch(), item.ecosystemLabel())
 		}
 		body := item.body()
@@ -749,6 +773,8 @@ packages:
     resolution: {integrity: sha512-a}
   db@1.0.0:
     resolution: {integrity: sha512-b}
+    peerDependencies:
+      dep: ^1.2.0
 
 snapshots:
 
@@ -775,6 +801,8 @@ packages:
     resolution: {integrity: sha512-c}
   db@1.1.0:
     resolution: {integrity: sha512-d}
+    peerDependencies:
+      dep: ^1.2.0
 
 snapshots:
 
@@ -796,6 +824,143 @@ snapshots:
 	// A parent that does not have dep as a peer still has to keep it.
 	lost := strings.Replace(before, "db@1.0.0(dep@1.2.3):", "db@1.0.0:", 1)
 	if err := verifyPnpmEdges(mustPnpmLock(t, lost), mustPnpmLock(t, after), "dep", target, moved); err == nil || !strings.Contains(err.Error(), "db@1.0.0 resolves dep to nothing") {
+		t.Fatalf("got %v", err)
+	}
+}
+
+// pnpmLock9 builds a lockfile 9 with one root project depending on deps, the
+// packages listed (key: peer names), and the snapshots given as YAML.
+func pnpmLock9(rootDeps, packages, snapshots string) string {
+	return "lockfileVersion: '9.0'\n\nimporters:\n\n  .:\n" + rootDeps + "\npackages:\n\n" + packages + "\nsnapshots:\n\n" + snapshots
+}
+
+func TestPnpmReviewedEdgeCases(t *testing.T) {
+	target, moved := mustVersion(t, "1.2.4"), []version{mustVersion(t, "1.2.3")}
+	const depPackages = "  dep@1.2.3:\n    resolution: {integrity: a}\n  dep@2.0.0:\n    resolution: {integrity: b}\n"
+	t.Run("a nested peer is not the parent's own peer", func(t *testing.T) {
+		lock := pnpmLock9("    {}\n", depPackages+"  x@1.0.0:\n    resolution: {integrity: c}\n",
+			"  dep@1.2.3: {}\n  dep@2.0.0: {}\n  x@1.0.0(plugin@2.0.0(dep@1.2.3)):\n    dependencies:\n      dep: 1.2.3\n")
+		plan, err := planPnpmUpdate(mustPnpmLock(t, lock), "dep", target, "patch")
+		if err != nil || !reflect.DeepEqual(plan.overrides, map[string]string{"x>dep": "1.2.4"}) {
+			t.Fatalf("got %v %v", plan.overrides, err)
+		}
+	})
+	t.Run("a fork or a prerelease under the name is not pinned", func(t *testing.T) {
+		snapshots := "  dep@1.2.3: {}\n  dep@2.0.0: {}\n  p@1.0.0:\n    dependencies:\n      dep: 1.2.3\n  p@2.0.0:\n    dependencies:\n      dep: fork@1.0.0\n  p@3.0.0:\n    dependencies:\n      dep: 1.3.0-beta.1\n"
+		plan, err := planPnpmUpdate(mustPnpmLock(t, pnpmLock9("    {}\n", depPackages, snapshots)), "dep", target, "patch")
+		if err != nil || !reflect.DeepEqual(plan.overrides, map[string]string{"p@1.0.0>dep": "1.2.4"}) {
+			t.Fatalf("got %v %v", plan.overrides, err)
+		}
+		same := strings.Replace(snapshots, "  p@2.0.0:\n    dependencies:\n      dep: fork@1.0.0\n", "  p@1.0.0(x@1.0.0):\n    dependencies:\n      dep: fork@1.0.0\n", 1)
+		if _, err := planPnpmUpdate(mustPnpmLock(t, pnpmLock9("    {}\n", depPackages, same)), "dep", target, "patch"); err == nil {
+			t.Fatal("a pin that would replace a fork is refused")
+		}
+	})
+	t.Run("a parent that is not a release still counts", func(t *testing.T) {
+		lock := pnpmLock9("    devDependencies:\n      dep:\n        specifier: 1.2.3\n        version: 1.2.3\n", depPackages,
+			"  dep@1.2.3: {}\n  dep@2.0.0: {}\n  local@file:../local:\n    dependencies:\n      dep: 1.2.3\n")
+		parsed := mustPnpmLock(t, lock)
+		if parsed.devOnly("dep", mustVersion(t, "1.2.3")) {
+			t.Fatal("a copy a local package uses is not dev-only")
+		}
+		if _, err := planPnpmUpdate(parsed, "dep", target, "patch"); err != nil {
+			t.Fatalf("the name selects the local parent: %v", err)
+		}
+	})
+	t.Run("peer contexts are compared one by one", func(t *testing.T) {
+		packages := depPackages + "  dep@1.2.4:\n    resolution: {integrity: d}\n"
+		before := pnpmLock9("    {}\n", packages, "  dep@1.2.3: {}\n  dep@2.0.0: {}\n  p@1.0.0(x@1.0.0):\n    dependencies:\n      dep: 1.2.3\n  p@1.0.0(x@2.0.0):\n    dependencies:\n      dep: 2.0.0\n")
+		good := pnpmLock9("    {}\n", strings.Replace(packages, "  dep@1.2.3:\n    resolution: {integrity: a}\n", "", 1), "  dep@1.2.4: {}\n  dep@2.0.0: {}\n  p@1.0.0(x@1.0.0):\n    dependencies:\n      dep: 1.2.4\n  p@1.0.0(x@2.0.0):\n    dependencies:\n      dep: 2.0.0\n")
+		swapped := strings.NewReplacer("(x@1.0.0):\n    dependencies:\n      dep: 1.2.4", "(x@1.0.0):\n    dependencies:\n      dep: 2.0.0", "(x@2.0.0):\n    dependencies:\n      dep: 2.0.0", "(x@2.0.0):\n    dependencies:\n      dep: 1.2.4").Replace(good)
+		if err := verifyPnpmEdges(mustPnpmLock(t, before), mustPnpmLock(t, good), "dep", target, moved); err != nil {
+			t.Fatal(err)
+		}
+		if err := verifyPnpmEdges(mustPnpmLock(t, before), mustPnpmLock(t, swapped), "dep", target, moved); err == nil {
+			t.Fatal("swapped resolutions pass")
+		}
+	})
+	t.Run("a prerelease of the package is not removed", func(t *testing.T) {
+		before := pnpmLock9("    {}\n", depPackages+"  dep@3.0.0-rc.1:\n    resolution: {integrity: e}\n", "  dep@1.2.3: {}\n  dep@2.0.0: {}\n  dep@3.0.0-rc.1: {}\n")
+		after := pnpmLock9("    {}\n", "  dep@1.2.4:\n    resolution: {integrity: d}\n  dep@2.0.0:\n    resolution: {integrity: b}\n", "  dep@1.2.4: {}\n  dep@2.0.0: {}\n")
+		if err := verifyPnpmEdges(mustPnpmLock(t, before), mustPnpmLock(t, after), "dep", target, moved); err == nil || !strings.Contains(err.Error(), "3.0.0-rc.1 was removed") {
+			t.Fatalf("got %v", err)
+		}
+	})
+}
+
+func TestPnpmFindingsThePlannerRefuses(t *testing.T) {
+	const manifest = `{"packageManager": "pnpm@10.5.2"}`
+	message := "Package: dep\nInstalled Version: 1.2.3\nFixed Version: 1.2.4\n"
+	aliased := pnpmLock9("    dependencies:\n      dep-old:\n        specifier: npm:dep@1.2.3\n        version: dep@1.2.3\n",
+		"  dep@1.2.3:\n    resolution: {integrity: a}\n", "  dep@1.2.3: {}\n")
+	cases := []struct {
+		name, lock, pnpmfile, note string
+	}{
+		{"pnpmfile in the project", pnpmWorkspaceLock, ".pnpmfile.cjs", attentionPrefix + "CVE-1: . uses a pnpmfile, which the bot does not run"},
+		{"pnpmfile in the lockfile", "pnpmfileChecksum: abc\n" + pnpmWorkspaceLock, "", attentionPrefix + "CVE-1: . uses a pnpmfile, which the bot does not run"},
+		{"installed under an alias", aliased, "", attentionPrefix + "dep 1.2.3: the bot cannot update it: dep is installed under the alias dep-old"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			root := writePnpmRepo(t, ".", tc.lock, manifest)
+			if tc.pnpmfile != "" {
+				if err := os.WriteFile(filepath.Join(root, tc.pnpmfile), []byte("module.exports = {}\n"), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			raws, note := rawsFromTrivy(message, "pnpm-lock.yaml", "CVE-1", nil, root, nil)
+			if len(raws) != 0 || note != tc.note {
+				t.Fatalf("got %v %q", raws, note)
+			}
+		})
+	}
+}
+
+func TestExistingPinIsRaisedBeforeADirectUpdate(t *testing.T) {
+	cases := []struct {
+		name, manifest, workspace, pnpm string
+		path, want                      string
+		changed                         bool
+	}{
+		{
+			name:     "a pin to the moving version is raised",
+			manifest: "{\n  \"packageManager\": \"pnpm@10.5.2\",\n  \"pnpm\": {\n    \"overrides\": {\n      \"dep\": \"1.2.3\"\n    }\n  }\n}\n",
+			pnpm:     "10.5.2", path: "package.json", changed: true,
+			want: "{\n  \"packageManager\": \"pnpm@10.5.2\",\n  \"pnpm\": {\n    \"overrides\": {\n      \"dep\": \"1.2.4\"\n    }\n  }\n}\n",
+		},
+		{
+			name: "nothing to change is not written", manifest: "{\n  \"pnpm\": {\"overrides\": {\"vite\": \"^7\"}}\n}\n",
+			pnpm: "10.5.2", path: "package.json", want: "{\n  \"pnpm\": {\"overrides\": {\"vite\": \"^7\"}}\n}\n",
+		},
+		{
+			name: "the workspace file pnpm reads", manifest: "{}\n", workspace: "packages:\n  - ./\noverrides:\n  dep: 1.2.3\n",
+			pnpm: "10.5.2", path: "pnpm-workspace.yaml", changed: true, want: "packages:\n  - ./\noverrides:\n  dep: 1.2.4\n",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			root := writePnpmRepo(t, ".", pnpmWorkspaceLock, tc.manifest)
+			if tc.workspace != "" {
+				if err := os.WriteFile(filepath.Join(root, "pnpm-workspace.yaml"), []byte(tc.workspace), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			before, _ := os.ReadFile(filepath.Join(root, tc.path))
+			plan := pnpmPlan{direct: []pnpmDirect{{".", "dependencies"}}, overrides: map[string]string{}, moved: []version{mustVersion(t, "1.2.3")}}
+			pins, err := writePnpmOverrides(root, root, mustVersion(t, tc.pnpm), "dep", mustVersion(t, "1.2.4"), plan)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, _ := os.ReadFile(filepath.Join(root, tc.path))
+			if string(got) != tc.want || (string(before) != string(got)) != tc.changed {
+				t.Fatalf("got\n%s\npins %v", got, pins)
+			}
+		})
+	}
+}
+
+func TestFlowStyleWorkspaceIsRefused(t *testing.T) {
+	if _, err := upsertWorkspaceOverrides("{packages: ['apps/*'], overrides: {vite: '^7'}}\n", map[string]string{"vite": "^7"}); err == nil || !strings.Contains(err.Error(), "flow style") {
 		t.Fatalf("got %v", err)
 	}
 }

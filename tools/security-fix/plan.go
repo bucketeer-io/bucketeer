@@ -234,6 +234,11 @@ func branchName(ecosystem, name string, target version) string {
 	}
 	slug = strings.ReplaceAll(slug, "/", "-")
 	slug = strings.ReplaceAll(slug, "@", "")
+	// A pnpm fix gets a namespace of its own, so it never shares a branch
+	// with a yarn fix of the same package, which has the same npm header.
+	if ecosystem == "pnpm" {
+		slug = "pnpm/" + slug
+	}
 	return "security-fix/" + slug + "-" + target.String()
 }
 
