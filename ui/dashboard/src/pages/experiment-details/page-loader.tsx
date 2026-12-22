@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { useNavigate, useParams } from 'react-router';
 import { useQueryExperimentDetails } from '@queries/experiment-details';
 import { getCurrentEnvironment, useAuth } from 'auth';
+import { EXPERIMENT_ITERATION_ENABLED } from 'configs';
 import { PAGE_PATH_EXPERIMENTS } from 'constants/routing';
 import { statusChangeDelay } from 'utils/experiment-enrollment';
 import NotFoundPage from 'pages/not-found';
@@ -63,7 +64,7 @@ const PageLoader = () => {
   const isErrorState = !experiment;
 
   const tabs =
-    experiment?.kind === 'HOLDOUT'
+    experiment?.kind === 'HOLDOUT' || !EXPERIMENT_ITERATION_ENABLED
       ? ['results', 'settings']
       : ['results', 'iterations', 'settings'];
   if (params?.tab && !tabs.includes(params.tab)) return <NotFoundPage />;

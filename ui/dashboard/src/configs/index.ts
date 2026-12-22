@@ -20,6 +20,7 @@ declare global {
       SCHEDULED_FLAG_CHANGES_ENABLED?: boolean;
       AI_CHAT_ENABLED?: boolean;
       WALKTHROUGH_ENABLED?: boolean;
+      EXPERIMENT_ITERATION_ENABLED?: boolean;
     };
   }
 }
@@ -77,3 +78,8 @@ export const WALKTHROUGH_ENABLED =
   releaseMode !== 'prod'
     ? import.meta.env.VITE_WALKTHROUGH_ENABLED !== 'false'
     : window.env?.WALKTHROUGH_ENABLED !== false;
+
+export const EXPERIMENT_ITERATION_ENABLED =
+  releaseMode !== 'prod'
+    ? import.meta.env.VITE_EXPERIMENT_ITERATION_ENABLED === 'true'
+    : !!window.env?.EXPERIMENT_ITERATION_ENABLED;

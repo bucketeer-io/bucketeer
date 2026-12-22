@@ -13,6 +13,7 @@ import { yupResolver } from '@hookform/resolvers/yup';
 import { useQueryGoals } from '@queries/goals';
 import { useMutation } from '@tanstack/react-query';
 import { getCurrentEnvironment, hasEditable, useAuth } from 'auth';
+import { EXPERIMENT_ITERATION_ENABLED } from 'configs';
 import {
   PAGE_PATH_FEATURE_TARGETING,
   PAGE_PATH_FEATURES,
@@ -404,7 +405,9 @@ const WaitingSettings = ({
                   }
                 />
               </div>
-              <StopExperimentCard experiment={experiment} />
+              {EXPERIMENT_ITERATION_ENABLED && (
+                <StopExperimentCard experiment={experiment} />
+              )}
             </fieldset>
             <div className="xl:sticky xl:top-6">
               <ExperimentPreview
@@ -479,7 +482,9 @@ const ExperimentSettings = ({
           getGoalName={getGoalName}
         />
       </div>
-      <StopExperimentCard experiment={experiment} />
+      {EXPERIMENT_ITERATION_ENABLED && (
+        <StopExperimentCard experiment={experiment} />
+      )}
     </div>
   );
 };

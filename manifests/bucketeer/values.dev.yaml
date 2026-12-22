@@ -142,6 +142,7 @@ web:
     pprofAddr: 127.0.0.1:6060
     bucketeerTestEnabled: true
     dataDeletionEnabled: true
+    experimentIterationEnabled: true
     auditLogDeletionEnabled: true
     bigqueryQuerierEmulatorHost: http://localenv-bq.default.svc.cluster.local:9050
     project: ${global.pubsub.project}

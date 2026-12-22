@@ -1,5 +1,6 @@
 import { useTranslation } from 'react-i18next';
 import { useNavigate, useParams } from 'react-router';
+import { EXPERIMENT_ITERATION_ENABLED } from 'configs';
 import { PAGE_PATH_EXPERIMENTS } from 'constants/routing';
 import { Experiment } from '@types';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from 'components/tabs';
@@ -26,7 +27,7 @@ const PageContent = ({ experiment }: { experiment: Experiment }) => {
       >
         <TabsList>
           <TabsTrigger value="results">{t(`results`)}</TabsTrigger>
-          {experiment.kind !== 'HOLDOUT' && (
+          {EXPERIMENT_ITERATION_ENABLED && experiment.kind !== 'HOLDOUT' && (
             <TabsTrigger value="iterations">
               {t('table:experiment-iteration.iterations')}
             </TabsTrigger>
