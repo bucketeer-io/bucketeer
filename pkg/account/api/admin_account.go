@@ -89,7 +89,7 @@ func (s *AccountService) GetMe(
 	if err != nil && status.Code(err) != codes.NotFound {
 		return nil, err
 	}
-	if sysAdminAccount != nil && !sysAdminAccount.Disabled {
+	if sysAdminAccount != nil {
 		// Return the pre-update last seen so clients can detect the first login.
 		lastSeen := sysAdminAccount.LastSeen
 
@@ -485,13 +485,16 @@ func (s *AccountService) containsSystemAdminOrganization(
 	return false
 }
 
+// getSystemAdminAccountV2 resolves the caller's system admin account with the
+// authorizer's rule, so an account in a disabled or archived system admin
+// organization is not a system admin here either.
 func (s *AccountService) getSystemAdminAccountV2(
 	ctx context.Context,
 	email string,
-) (*domain.AccountV2, error) {
-	account, err := s.accountStorage.GetSystemAdminAccountV2(ctx, email)
+) (*accountproto.AccountV2, error) {
+	account, err := authz.NewAccountLoader(s.accountStorage).SystemAdmin(ctx, email)
 	if err != nil {
-		if errors.Is(err, v2as.ErrSystemAdminAccountNotFound) {
+		if status.Code(err) == codes.NotFound {
 			return nil, statusAccountNotFound.Err()
 		}
 		s.logger.Error(

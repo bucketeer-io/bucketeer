@@ -119,9 +119,9 @@ func TestGetMeMySQL(t *testing.T) {
 					},
 					nil,
 				)
-				s.accountStorage.(*accstoragemock.MockAccountStorage).EXPECT().GetSystemAdminAccountV2(
+				s.accountStorage.(*accstoragemock.MockAccountStorage).EXPECT().GetAccountsWithOrganization(
 					gomock.Any(), gomock.Any(),
-				).Return(nil, v2as.ErrSystemAdminAccountNotFound)
+				).Return(nil, nil)
 				s.accountStorage.(*accstoragemock.MockAccountStorage).EXPECT().GetAccountV2(
 					gomock.Any(), gomock.Any(), gomock.Any(),
 				).Return(&domain.AccountV2{
@@ -181,9 +181,9 @@ func TestGetMeMySQL(t *testing.T) {
 					},
 					nil,
 				)
-				s.accountStorage.(*accstoragemock.MockAccountStorage).EXPECT().GetSystemAdminAccountV2(
+				s.accountStorage.(*accstoragemock.MockAccountStorage).EXPECT().GetAccountsWithOrganization(
 					gomock.Any(), gomock.Any(),
-				).Return(nil, v2as.ErrSystemAdminAccountNotFound)
+				).Return(nil, nil)
 				s.accountStorage.(*accstoragemock.MockAccountStorage).EXPECT().GetAccountV2(
 					gomock.Any(), gomock.Any(), gomock.Any(),
 				).Return(nil, v2as.ErrAccountNotFound)
@@ -226,9 +226,9 @@ func TestGetMeMySQL(t *testing.T) {
 					},
 					nil,
 				)
-				s.accountStorage.(*accstoragemock.MockAccountStorage).EXPECT().GetSystemAdminAccountV2(
+				s.accountStorage.(*accstoragemock.MockAccountStorage).EXPECT().GetAccountsWithOrganization(
 					gomock.Any(), gomock.Any(),
-				).Return(nil, v2as.ErrSystemAdminAccountNotFound)
+				).Return(nil, nil)
 				s.accountStorage.(*accstoragemock.MockAccountStorage).EXPECT().GetAccountV2(
 					gomock.Any(), gomock.Any(), gomock.Any(),
 				).Return(&domain.AccountV2{
@@ -380,9 +380,9 @@ func TestGetMeMySQL(t *testing.T) {
 						},
 						nil,
 					),
-					accountStorage.EXPECT().GetSystemAdminAccountV2(
+					accountStorage.EXPECT().GetAccountsWithOrganization(
 						gomock.Any(), email,
-					).Return(sysAdminAccount, nil),
+					).Return(inSystemAdminOrg(sysAdminAccount, false, false), nil),
 					accountStorage.EXPECT().GetAccountV2(
 						gomock.Any(), email, org.Id,
 					).Return(orgAccount, nil),
@@ -527,9 +527,9 @@ func TestGetMeMySQL(t *testing.T) {
 						},
 						nil,
 					),
-					accountStorage.EXPECT().GetSystemAdminAccountV2(
+					accountStorage.EXPECT().GetAccountsWithOrganization(
 						gomock.Any(), email,
-					).Return(sysAdminAccount, nil),
+					).Return(inSystemAdminOrg(sysAdminAccount, false, false), nil),
 					accountStorage.EXPECT().GetAccountV2(
 						gomock.Any(), email, org.Id,
 					).Return(nil, v2as.ErrAccountNotFound),
@@ -658,9 +658,9 @@ func TestGetMeMySQL(t *testing.T) {
 						},
 						nil,
 					),
-					accountStorage.EXPECT().GetSystemAdminAccountV2(
+					accountStorage.EXPECT().GetAccountsWithOrganization(
 						gomock.Any(), email,
-					).Return(sysAdminAccount, nil),
+					).Return(inSystemAdminOrg(sysAdminAccount, false, false), nil),
 					accountStorage.EXPECT().GetAccountV2(
 						gomock.Any(), email, org.Id,
 					).Return(nil, v2as.ErrAccountNotFound),
@@ -747,9 +747,9 @@ func TestGetMeMySQL(t *testing.T) {
 						&environmentproto.GetOrganizationResponse{Organization: &org},
 						nil,
 					),
-					accountStorage.EXPECT().GetSystemAdminAccountV2(
+					accountStorage.EXPECT().GetAccountsWithOrganization(
 						gomock.Any(), email,
-					).Return(sysAdminAccount, nil),
+					).Return(inSystemAdminOrg(sysAdminAccount, false, false), nil),
 					accountStorage.EXPECT().GetAccountV2(
 						gomock.Any(), email, org.Id,
 					).Return(memberOrgAccount, nil),
@@ -829,9 +829,9 @@ func TestGetMeMySQL(t *testing.T) {
 
 // getMeLookups serves the lookups GetMe makes for org0: the projects and
 // environments of getProjects / getEnvironments, the organization, the
-// caller's system admin account (nil for none) and the caller's account in
-// org0 (nil for none).
-func getMeLookups(t *testing.T, s *AccountService, sysAdmin, member *domain.AccountV2) {
+// caller's accounts with their organizations (nil for none) and the caller's
+// account in org0 (nil for none).
+func getMeLookups(t *testing.T, s *AccountService, accounts []*domain.AccountWithOrganization, member *domain.AccountV2) {
 	envClient := s.environmentClient.(*ecmock.MockClient)
 	accountStorage := s.accountStorage.(*accstoragemock.MockAccountStorage)
 	envClient.EXPECT().ListProjects(gomock.Any(), gomock.Any()).
@@ -841,13 +841,10 @@ func getMeLookups(t *testing.T, s *AccountService, sysAdmin, member *domain.Acco
 	envClient.EXPECT().GetOrganization(gomock.Any(), gomock.Any()).
 		Return(&environmentproto.GetOrganizationResponse{Organization: &environmentproto.Organization{Id: "org0"}}, nil).
 		AnyTimes()
-	if sysAdmin == nil {
-		accountStorage.EXPECT().GetSystemAdminAccountV2(gomock.Any(), gomock.Any()).
-			Return(nil, v2as.ErrSystemAdminAccountNotFound).AnyTimes()
-	} else {
-		accountStorage.EXPECT().GetSystemAdminAccountV2(gomock.Any(), gomock.Any()).Return(sysAdmin, nil).AnyTimes()
-		accountStorage.EXPECT().GetAccountV2(gomock.Any(), gomock.Any(), sysAdmin.OrganizationId).
-			Return(sysAdmin, nil).AnyTimes()
+	accountStorage.EXPECT().GetAccountsWithOrganization(gomock.Any(), gomock.Any()).Return(accounts, nil).AnyTimes()
+	for _, a := range accounts {
+		accountStorage.EXPECT().GetAccountV2(gomock.Any(), gomock.Any(), a.OrganizationId).
+			Return(&domain.AccountV2{AccountV2: a.AccountV2}, nil).AnyTimes()
 	}
 	if member == nil {
 		accountStorage.EXPECT().GetAccountV2(gomock.Any(), gomock.Any(), "org0").
@@ -856,6 +853,17 @@ func getMeLookups(t *testing.T, s *AccountService, sysAdmin, member *domain.Acco
 		accountStorage.EXPECT().GetAccountV2(gomock.Any(), gomock.Any(), "org0").Return(member, nil).AnyTimes()
 	}
 	accountStorage.EXPECT().UpdateAccountV2(gomock.Any(), gomock.Any()).Return(nil).AnyTimes()
+}
+
+// inSystemAdminOrg lists account as the caller's only account, held in a
+// system admin organization that is disabled or archived as given.
+func inSystemAdminOrg(account *domain.AccountV2, disabled, archived bool) []*domain.AccountWithOrganization {
+	return []*domain.AccountWithOrganization{{
+		AccountV2: account.AccountV2,
+		Organization: &environmentproto.Organization{
+			Id: account.OrganizationId, SystemAdmin: true, Disabled: disabled, Archived: archived,
+		},
+	}}
 }
 
 func TestGetMePermissions(t *testing.T) {
@@ -870,15 +878,16 @@ func TestGetMePermissions(t *testing.T) {
 		EnvironmentId: "ns0", Role: accountproto.AccountV2_Role_Environment_EDITOR,
 	}
 	patterns := []struct {
-		desc         string
-		systemAdmin  bool
-		sysAdmin     *domain.AccountV2
-		member       *domain.AccountV2
-		orgHolds     []string
-		orgLacks     []string
-		envHolds     map[string][]string
-		envLacks     map[string][]string
-		expectedEnvs []string
+		desc          string
+		systemAdmin   bool
+		sysAdmin      []*domain.AccountWithOrganization
+		member        *domain.AccountV2
+		isSystemAdmin bool
+		orgHolds      []string
+		orgLacks      []string
+		envHolds      map[string][]string
+		envLacks      map[string][]string
+		expectedEnvs  []string
 	}{
 		{
 			desc:         "member with an editor role writes only there",
@@ -896,25 +905,47 @@ func TestGetMePermissions(t *testing.T) {
 			expectedEnvs: []string{"ns0", "ns1"},
 		},
 		{
-			desc:         "system admin without an account reads every environment",
-			systemAdmin:  true,
-			sysAdmin:     accountOf("sys-org", accountproto.AccountV2_Role_Organization_ADMIN),
-			orgHolds:     []string{"account:read"},
-			orgLacks:     []string{"account:manage"},
-			envHolds:     map[string][]string{"ns0": {"feature:read"}, "ns1": {"feature:read"}},
-			envLacks:     map[string][]string{"ns0": {"feature:write"}, "ns1": {"feature:write"}},
-			expectedEnvs: []string{"ns0", "ns1"},
+			desc:          "system admin without an account reads every environment",
+			systemAdmin:   true,
+			sysAdmin:      inSystemAdminOrg(accountOf("sys-org", accountproto.AccountV2_Role_Organization_ADMIN), false, false),
+			isSystemAdmin: true,
+			orgHolds:      []string{"account:read"},
+			orgLacks:      []string{"account:manage"},
+			envHolds:      map[string][]string{"ns0": {"feature:read"}, "ns1": {"feature:read"}},
+			envLacks:      map[string][]string{"ns0": {"feature:write"}, "ns1": {"feature:write"}},
+			expectedEnvs:  []string{"ns0", "ns1"},
 		},
 		{
-			desc:         "system admin who is a member writes where the member role allows",
+			desc:          "system admin who is a member writes where the member role allows",
+			systemAdmin:   true,
+			sysAdmin:      inSystemAdminOrg(accountOf("sys-org", accountproto.AccountV2_Role_Organization_ADMIN), false, false),
+			member:        accountOf("org0", accountproto.AccountV2_Role_Organization_MEMBER, ns0Editor),
+			isSystemAdmin: true,
+			orgHolds:      []string{"account:read"},
+			orgLacks:      []string{"account:manage"},
+			envHolds:      map[string][]string{"ns0": {"feature:write"}, "ns1": {"feature:read"}},
+			envLacks:      map[string][]string{"ns1": {"feature:write"}},
+			expectedEnvs:  []string{"ns0", "ns1"},
+		},
+		{
+			desc:         "system admin of a disabled organization is only a member",
 			systemAdmin:  true,
-			sysAdmin:     accountOf("sys-org", accountproto.AccountV2_Role_Organization_ADMIN),
+			sysAdmin:     inSystemAdminOrg(accountOf("sys-org", accountproto.AccountV2_Role_Organization_ADMIN), true, false),
 			member:       accountOf("org0", accountproto.AccountV2_Role_Organization_MEMBER, ns0Editor),
 			orgHolds:     []string{"account:read"},
 			orgLacks:     []string{"account:manage"},
-			envHolds:     map[string][]string{"ns0": {"feature:write"}, "ns1": {"feature:read"}},
-			envLacks:     map[string][]string{"ns1": {"feature:write"}},
-			expectedEnvs: []string{"ns0", "ns1"},
+			envHolds:     map[string][]string{"ns0": {"feature:write"}},
+			expectedEnvs: []string{"ns0"},
+		},
+		{
+			desc:         "system admin of an archived organization is only a member",
+			systemAdmin:  true,
+			sysAdmin:     inSystemAdminOrg(accountOf("sys-org", accountproto.AccountV2_Role_Organization_ADMIN), false, true),
+			member:       accountOf("org0", accountproto.AccountV2_Role_Organization_MEMBER, ns0Editor),
+			orgHolds:     []string{"account:read"},
+			orgLacks:     []string{"account:manage"},
+			envHolds:     map[string][]string{"ns0": {"feature:write"}},
+			expectedEnvs: []string{"ns0"},
 		},
 	}
 	for _, p := range patterns {
@@ -928,6 +959,7 @@ func TestGetMePermissions(t *testing.T) {
 
 			resp, err := service.GetMe(ctx, &accountproto.GetMeRequest{OrganizationId: "org0"})
 			require.NoError(t, err)
+			assert.Equal(t, p.isSystemAdmin, resp.Account.IsSystemAdmin)
 			for _, permission := range p.orgHolds {
 				assert.Contains(t, resp.Account.OrganizationPermissions, permission)
 			}
