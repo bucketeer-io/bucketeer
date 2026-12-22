@@ -451,6 +451,13 @@ func rawsFromTrivy(message, path, vulnID string, versions map[string]map[string]
 			return nil, "skip " + vulnID + ": " + pkg + " is a dev dependency"
 		}
 		found := candidates("yarn", pkg, map[string]version{directory: installed}, fixes, vulnID, false)
+		// The plan only reads the lockfile and package.json, so a fix it
+		// refuses is reported now, not left to fail in every run.
+		for _, item := range found {
+			if _, _, _, err := planYarnUpdate(string(lock), manifest, pkg, item.target, item.action); err != nil {
+				return nil, attentionPrefix + pkg + " " + installedText + ": the bot cannot update it: " + err.Error()
+			}
+		}
 		return found, policyNote(pkg, installedText, map[string]version{directory: installed}, fixes, false, len(found) > 0)
 	}
 	if filepath.Base(path) == pnpmLockName {

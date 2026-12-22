@@ -866,3 +866,49 @@ func TestBodyAutoMergesAndLinksTheScan(t *testing.T) {
 		}
 	}
 }
+
+// A fix the yarn plan refuses is reported as needing a person when the
+// alerts are read. Left to the apply step it would fail every run.
+func TestYarnFindingsThePlannerRefuses(t *testing.T) {
+	manifest := `{"devDependencies": {"bundler": "4.0.0"}}`
+	twoLines := "" +
+		"bundler@4.0.0:\n  version \"4.0.0\"\n  dependencies:\n    watcher \"^2.0.0\"\n    watcher-legacy \"^1.0.0\"\n\n" +
+		"watcher-legacy@^1.0.0:\n  version \"1.0.0\"\n  dependencies:\n    watcher \"^1.0.0\"\n\n" +
+		"watcher@^1.0.0:\n  version \"1.4.0\"\n  dependencies:\n    globber \"^3.1.0\"\n\n" +
+		"watcher@^2.0.0:\n  version \"2.4.0\"\n  dependencies:\n    globber \"~5.1.0\"\n\n" +
+		"globber@^3.1.0:\n  version \"3.1.0\"\n\n" +
+		"globber@~5.1.0:\n  version \"5.1.1\"\n"
+	oneLine := "" +
+		"bundler@4.0.0:\n  version \"4.0.0\"\n  dependencies:\n    watcher \"^2.0.0\"\n\n" +
+		"watcher@^2.0.0:\n  version \"2.4.0\"\n  dependencies:\n    globber \"~5.1.0\"\n\n" +
+		"globber@~5.1.0:\n  version \"5.1.1\"\n"
+	message := "Package: globber\nInstalled Version: 5.1.1\nFixed Version: 5.1.2\n"
+	tests := []struct {
+		desc     string
+		lock     string
+		wantRaws int
+		wantNote string
+	}{
+		{
+			desc:     "one parent name selects two release lines",
+			lock:     twoLines,
+			wantNote: attentionPrefix + "globber 5.1.1: the bot cannot update it: watcher/globber would also change another release line",
+		},
+		{desc: "one release line", lock: oneLine, wantRaws: 1},
+	}
+	for _, tt := range tests {
+		t.Run(tt.desc, func(t *testing.T) {
+			root := t.TempDir()
+			if err := os.WriteFile(filepath.Join(root, "package.json"), []byte(manifest), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(root, "yarn.lock"), []byte(tt.lock), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			raws, note := rawsFromTrivy(message, "yarn.lock", "CVE-1", nil, root, nil)
+			if len(raws) != tt.wantRaws || note != tt.wantNote {
+				t.Fatalf("raws=%v note=%q", raws, note)
+			}
+		})
+	}
+}
