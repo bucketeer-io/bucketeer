@@ -13,6 +13,7 @@ WHERE
     AND feature_version = $3
     AND user_id = $4
     AND "timestamp" BETWEEN $5 AND $6
+    AND "timestamp" <= $7
 ORDER BY
     "timestamp" DESC
 LIMIT 1; 

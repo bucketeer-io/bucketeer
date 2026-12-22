@@ -56,7 +56,6 @@ const (
 	codeGetFeaturesReturnedEmpty            = "GetFeaturesReturnedEmpty"
 	codeEvaluationsAreEmpty                 = "EvaluationsAreEmpty"
 	codeEventIssuedAfterExperimentEnded     = "EventIssuedAfterExperimentEnded"
-	codeGoalEventIssuedBeforeEvaluation     = "GoalEventIssuedBeforeEvaluation"
 	codeEventOlderThanExperiment            = "EventOlderThanExperiment"
 	codeExperimentNotFound                  = "ExperimentNotFound"
 	codeUserEvaluationNotFound              = "UserEvaluationNotFound"

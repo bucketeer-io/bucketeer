@@ -509,11 +509,13 @@ func (w *goalEvtWriter) goalLinks(
 // case nothing of the event is to be written.
 //
 // The experiment of a flag is linked through the latest evaluation of the
-// user for the flag version inside the window of the experiment. When there
-// is none, the link is pending, unless a holdout group held the user out of
-// the flag from the start of the experiment up to the goal event: the
-// evaluation events of such a user are not written for the experiment, so
-// the link can never be made.
+// user for the flag version inside the window of the experiment, at or
+// before the goal event timestamp. A later evaluation does not change that
+// link: the goal belongs to the variation the user had when the goal was
+// issued. When there is no such evaluation, the link is pending, unless a
+// holdout group held the user out of the flag from the start of the
+// experiment up to the goal event: the evaluation events of such a user are
+// not written for the experiment, so the link can never be made.
 //
 // An experiment that is bound to one strategy of its flag has rows for the
 // users that strategy enrolled only, so a goal event is linked to it only for
@@ -527,7 +529,8 @@ func (w *goalEvtWriter) goalLinks(
 // arrived yet, and the goal event cannot tell which.
 //
 // A holdout group is linked through the latest row derived for the user
-// under the ID of the group, inside the windows of its internal experiments.
+// under the ID of the group, inside the windows of its internal experiments
+// and at or before the goal event timestamp.
 // A user who can have no such row is left out of the group; any other user
 // without a row is pending, because the row is written when the user
 // evaluates a target flag.
@@ -573,6 +576,7 @@ func (w *goalEvtWriter) linkGoalEventByExperiment(
 			link.featureVersion,
 			link.startAt,
 			link.stopAt,
+			event.Timestamp,
 		)
 		if err != nil {
 			if !ecdwh.IsNoResultsFound(err) {
@@ -615,20 +619,6 @@ func (w *goalEvtWriter) linkGoalEventByExperiment(
 			zap.Any("goalEvent", event),
 			zap.Any("evaluation", eval),
 		)
-		// Skip goal events older than the evaluation timestamp.
-		// Because the client SDK sets the timestamps when the events are generated,
-		// a goal event older than the user's latest evaluation means the client
-		// sent the goal event before evaluating the user (incorrect implementation),
-		// so it must be discarded instead of retried.
-		if event.Timestamp < eval.Timestamp {
-			subscriberHandledCounter.WithLabelValues(w.subscriberType, codeGoalEventIssuedBeforeEvaluation).Inc()
-			w.logger.Debug("Goal event is older than the user's latest evaluation, discarding it",
-				zap.String("environmentId", environmentID),
-				zap.Any("goalEvent", event),
-				zap.Any("evaluation", eval),
-			)
-			continue
-		}
 		result.linked = append(result.linked, &linkedGoalEvaluation{link: link, evaluation: eval})
 	}
 	return result, nil
@@ -688,7 +678,7 @@ func (w *goalEvtWriter) getUserEvaluation(
 	ctx context.Context,
 	environmentID, userID, featureID string,
 	featureVersion int32,
-	experimentStartAt, experimentEndAt int64,
+	experimentStartAt, experimentEndAt, goalTimestamp int64,
 ) (*ecdwh.UserEvaluation, error) {
 	eval, err := w.eventStorage.QueryUserEvaluation(
 		ctx,
@@ -698,6 +688,7 @@ func (w *goalEvtWriter) getUserEvaluation(
 		featureVersion,
 		time.Unix(experimentStartAt, 0),
 		time.Unix(experimentEndAt, 0),
+		time.Unix(goalTimestamp, 0),
 	)
 	if err != nil {
 		return nil, err

@@ -319,7 +319,7 @@ func TestMySQLEventStorageQueryUserEvaluation(t *testing.T) {
 			if p.setup != nil {
 				p.setup(s)
 			}
-			actual, err := s.QueryUserEvaluation(ctx, "env", "uid", "fid", 1, startAt, endAt)
+			actual, err := s.QueryUserEvaluation(ctx, "env", "uid", "fid", 1, startAt, endAt, endAt)
 			assert.Equal(t, p.expectedErr, err)
 			assert.Equal(t, p.expected, actual)
 		})

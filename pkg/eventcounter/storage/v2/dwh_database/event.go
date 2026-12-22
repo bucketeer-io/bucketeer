@@ -88,7 +88,7 @@ type EventStorage interface {
 		ctx context.Context,
 		environmentID, userID, featureID string,
 		featureVersion int32,
-		experimentStartAt, experimentEndAt time.Time,
+		experimentStartAt, experimentEndAt, asOf time.Time,
 	) (*UserEvaluation, error)
 }
 

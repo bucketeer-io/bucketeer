@@ -184,7 +184,7 @@ func (es *eventStorage) QueryUserEvaluation(
 	ctx context.Context,
 	environmentID, userID, featureID string,
 	featureVersion int32,
-	experimentStartAt, experimentEndAt time.Time,
+	experimentStartAt, experimentEndAt, asOf time.Time,
 ) (*dwhdatabase.UserEvaluation, error) {
 	rows, err := es.qe.QueryContext(
 		ctx,
@@ -195,6 +195,7 @@ func (es *eventStorage) QueryUserEvaluation(
 		userID,
 		experimentStartAt,
 		experimentEndAt,
+		asOf,
 	)
 	if err != nil {
 		es.logger.Error(
@@ -207,6 +208,7 @@ func (es *eventStorage) QueryUserEvaluation(
 				zap.Int32("featureVersion", featureVersion),
 				zap.Time("experimentStartAt", experimentStartAt),
 				zap.Time("experimentEndAt", experimentEndAt),
+				zap.Time("asOf", asOf),
 			)...,
 		)
 		return nil, err

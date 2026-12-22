@@ -206,7 +206,7 @@ func TestMeasurementOfGroupWithGoals(t *testing.T) {
 	// to the stopped experiment and not to what was cached while it ran.
 	refreshExperimentCaches(t)
 	lateGoalAt := stopped.StoppedAt - 1
-	require.GreaterOrEqual(t, lateGoalAt, evaluatedAt, "a goal event older than the evaluation of its user is dropped")
+	require.GreaterOrEqual(t, lateGoalAt, evaluatedAt, "a goal event older than the evaluation of its user has no row to link to")
 	lateGoals := []*eventproto.Event{
 		newGoalEvent(t, goal, heldOut[1], tag, lateGoalAt),
 		newGoalEvent(t, goal, compared[1], tag, lateGoalAt),
