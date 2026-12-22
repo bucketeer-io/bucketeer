@@ -395,3 +395,65 @@ func TestRefreshTellsApartPackagesWithTheSameBranch(t *testing.T) {
 		t.Fatalf("closed for another package's pull request: %+v", result.closed)
 	}
 }
+
+func openAlert(tool, id, path string) codeAlert {
+	var alert codeAlert
+	alert.Tool.Name = tool
+	alert.Rule.ID = id
+	alert.MostRecentInstance.Location.Path = path
+	return alert
+}
+
+func TestOpenAlertsTheBotCanClose(t *testing.T) {
+	tests := []struct {
+		desc   string
+		alerts []codeAlert
+		want   []string
+	}{
+		{"go.mod", []codeAlert{openAlert("Trivy", "CVE-1", "go.mod")}, []string{"CVE-1"}},
+		{"nested go.mod", []codeAlert{openAlert("Trivy", "CVE-1", "tools/x/go.mod")}, []string{"CVE-1"}},
+		{"yarn lockfile", []codeAlert{openAlert("Trivy", "CVE-1", "ui/yarn.lock")}, []string{"CVE-1"}},
+		{"pnpm lockfile", []codeAlert{openAlert("Trivy", "CVE-1", "pnpm-lock.yaml")}, []string{"CVE-1"}},
+		{"npm lockfile", []codeAlert{openAlert("Trivy", "CVE-1", "examples/app/package-lock.json")}, nil},
+		{"file that only ends like a pnpm lockfile", []codeAlert{openAlert("Trivy", "CVE-1", "old-pnpm-lock.yaml")}, nil},
+		{"lower case tool name", []codeAlert{openAlert("trivy", "CVE-1", "Gemfile.lock")}, nil},
+		{"govulncheck anywhere", []codeAlert{openAlert("govulncheck", "GO-2026-0001", "pkg/a/b.go")}, []string{"GO-2026-0001"}},
+		{"another tool", []codeAlert{openAlert("CodeQL", "go/x", "pkg/a/b.go")}, []string{"go/x"}},
+		{"no id", []codeAlert{openAlert("Trivy", "", "go.mod")}, nil},
+		{
+			"same advisory in both lockfiles",
+			[]codeAlert{openAlert("Trivy", "CVE-1", "examples/app/package-lock.json"), openAlert("Trivy", "CVE-1", "pnpm-lock.yaml")},
+			[]string{"CVE-1"},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.desc, func(t *testing.T) {
+			got := sortedKeys(openAlertIDs(tt.alerts))
+			if strings.Join(got, ",") != strings.Join(tt.want, ",") {
+				t.Fatalf("got %v, want %v", got, tt.want)
+			}
+		})
+	}
+}
+
+// A fix is resolved once its advisories are open only for a lockfile the bot
+// does not update: the base branch already has the fix.
+func TestFixIsResolvedWhenOnlyAnotherLockfileStillHasTheAdvisory(t *testing.T) {
+	pr := pullRequest{Body: "Security-Fix: patch\nAdvisory: CVE-1\nAdvisory: CVE-2\nDirectory: .\n"}
+	tests := []struct {
+		desc   string
+		alerts []codeAlert
+		want   bool
+	}{
+		{"only the npm lockfile", []codeAlert{openAlert("Trivy", "CVE-1", "examples/app/package-lock.json"), openAlert("Trivy", "CVE-2", "examples/app/package-lock.json")}, true},
+		{"one advisory still in the pnpm lockfile", []codeAlert{openAlert("Trivy", "CVE-1", "examples/app/package-lock.json"), openAlert("Trivy", "CVE-2", "pnpm-lock.yaml")}, false},
+		{"no alerts", nil, true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.desc, func(t *testing.T) {
+			if got := resolved(pr, openAlertIDs(tt.alerts)); got != tt.want {
+				t.Fatalf("got %v, want %v", got, tt.want)
+			}
+		})
+	}
+}
