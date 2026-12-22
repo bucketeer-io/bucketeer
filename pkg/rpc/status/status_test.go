@@ -40,11 +40,17 @@ func assertDetails(t *testing.T, expected []proto.Message, actual []any) {
 
 func TestWithDetails(t *testing.T) {
 	t.Parallel()
+	existing, err := WithDetails(
+		gstatus.New(codes.FailedPrecondition, "precondition failed"),
+		wrapperspb.String("existing"),
+	)
+	require.NoError(t, err)
 	patterns := []struct {
-		desc        string
-		status      *gstatus.Status
-		details     []proto.Message
-		expectedErr string
+		desc            string
+		status          *gstatus.Status
+		details         []proto.Message
+		expectedDetails []proto.Message
+		expectedErr     string
 	}{
 		{
 			desc:        "error: status with code OK",
@@ -72,6 +78,19 @@ func TestWithDetails(t *testing.T) {
 				wrapperspb.String("b"),
 			},
 		},
+		{
+			desc:   "success: appends to existing details",
+			status: existing,
+			details: []proto.Message{
+				wrapperspb.Int32(1),
+				wrapperspb.String("new"),
+			},
+			expectedDetails: []proto.Message{
+				wrapperspb.String("existing"),
+				wrapperspb.Int32(1),
+				wrapperspb.String("new"),
+			},
+		},
 	}
 	for _, p := range patterns {
 		t.Run(p.desc, func(t *testing.T) {
@@ -87,7 +106,11 @@ func TestWithDetails(t *testing.T) {
 			require.NotNil(t, st)
 			assert.Equal(t, p.status.Code(), st.Code())
 			assert.Equal(t, p.status.Message(), st.Message())
-			assertDetails(t, p.details, st.Details())
+			expected := p.details
+			if p.expectedDetails != nil {
+				expected = p.expectedDetails
+			}
+			assertDetails(t, expected, st.Details())
 		})
 	}
 }
