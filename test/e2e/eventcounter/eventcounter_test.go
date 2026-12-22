@@ -249,6 +249,284 @@ func TestExperimentGoalCount(t *testing.T) {
 		variations[variationVarA].Id, variations[variationVarB].Id)
 }
 
+// A delayed goal is linked to the evaluation that was current when the goal
+// was issued. A later evaluation of the same user must not hide that row.
+func TestGrpcDelayedGoalCountAfterLaterEvaluation(t *testing.T) {
+	t.Parallel()
+	runDelayedGoalCountAfterLaterEvaluation(t, true)
+}
+
+func TestDelayedGoalCountAfterLaterEvaluation(t *testing.T) {
+	t.Parallel()
+	runDelayedGoalCountAfterLaterEvaluation(t, false)
+}
+
+func runDelayedGoalCountAfterLaterEvaluation(t *testing.T, grpc bool) {
+	t.Helper()
+	featureClient := newFeatureClient(t)
+	defer featureClient.Close()
+	experimentClient := newExperimentClient(t)
+	defer experimentClient.Close()
+	ecClient := newEventCounterClient(t)
+	defer ecClient.Close()
+	uuid := newUUID(t)
+
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+
+	tag := fmt.Sprintf("%s-tag-%s", prefixTestName, uuid)
+	userID := createUserID(t, uuid)
+	featureID := createFeatureID(t, uuid)
+
+	variationVarA := "a"
+	variationVarB := "b"
+	createFeature(t, featureClient, featureID, tag, variationVarA, variationVarB)
+	f, err := getFeature(t, featureClient, featureID)
+	if err != nil {
+		t.Fatalf("Failed to get feature. ID: %s. Error: %v", featureID, err)
+	}
+	reason := &featureproto.Reason{
+		Type: featureproto.Reason_TARGET,
+	}
+	addFeatureIndividualTargeting(t, featureID, userID, f.Variations[0].Id, featureClient)
+	updateFeatueFlagCache(t)
+
+	f, err = getFeature(t, featureClient, featureID)
+	if err != nil {
+		t.Fatalf("Failed to get feature. ID: %s. Error: %v", featureID, err)
+	}
+
+	goalIDs := createGoals(ctx, t, experimentClient, 1)
+	startAt := time.Now().Add(-time.Hour)
+	stopAt := startAt.Add(time.Hour * 2)
+	experiment := createExperimentWithMultiGoals(
+		ctx, t, experimentClient, t.Name(), featureID, goalIDs, f.Variations[0].Id, startAt, stopAt)
+	t.Cleanup(func() {
+		cleanupCtx, cleanupCancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cleanupCancel()
+		stopExperiment(cleanupCtx, t, experimentClient, experiment.Id)
+	})
+	variationIDs := []string{}
+	variations := make(map[string]*featureproto.Variation)
+	for _, v := range experiment.Variations {
+		variationIDs = append(variationIDs, v.Id)
+		variations[v.Value] = v
+	}
+
+	time.Sleep(15 * time.Second)
+
+	earlierEvalAt, goalAt, laterEvalAt := delayedGoalEventTimes(t, experimentClient, experiment.Id)
+
+	registerEvaluationEventAt(
+		t, grpc, featureID, experiment.FeatureVersion, userID, f.Variations[0].Id, tag, reason, earlierEvalAt,
+	)
+	waitForEvaluationEventCount(
+		t, ecClient, featureID, experiment.FeatureVersion, variationIDs, variations[variationVarA].Id, 1,
+	)
+
+	registerEvaluationEventAt(
+		t, grpc, featureID, experiment.FeatureVersion, userID, f.Variations[0].Id, tag, reason, laterEvalAt,
+	)
+	waitForEvaluationEventCount(
+		t, ecClient, featureID, experiment.FeatureVersion, variationIDs, variations[variationVarA].Id, 2,
+	)
+
+	registerGoalEventAt(t, grpc, goalIDs[0], userID, tag, 1, goalAt)
+	waitForGoalUserCount(
+		t, ecClient, goalIDs[0], featureID, experiment.FeatureVersion, variationIDs,
+		variations[variationVarA].Id, variations[variationVarB].Id, 1, 1,
+	)
+}
+
+// A goal whose only evaluation so far is later than the goal is retried.
+// When the earlier evaluation arrives, the goal is linked.
+func TestGrpcGoalCountWhenEarlierEvaluationArrivesAfterLaterOne(t *testing.T) {
+	t.Parallel()
+	runGoalCountWhenEarlierEvaluationArrivesAfterLaterOne(t, true)
+}
+
+func TestGoalCountWhenEarlierEvaluationArrivesAfterLaterOne(t *testing.T) {
+	t.Parallel()
+	runGoalCountWhenEarlierEvaluationArrivesAfterLaterOne(t, false)
+}
+
+func runGoalCountWhenEarlierEvaluationArrivesAfterLaterOne(t *testing.T, grpc bool) {
+	t.Helper()
+	featureClient := newFeatureClient(t)
+	defer featureClient.Close()
+	experimentClient := newExperimentClient(t)
+	defer experimentClient.Close()
+	ecClient := newEventCounterClient(t)
+	defer ecClient.Close()
+	uuid := newUUID(t)
+
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+
+	tag := fmt.Sprintf("%s-tag-%s", prefixTestName, uuid)
+	userID := createUserID(t, uuid)
+	featureID := createFeatureID(t, uuid)
+
+	variationVarA := "a"
+	variationVarB := "b"
+	createFeature(t, featureClient, featureID, tag, variationVarA, variationVarB)
+	f, err := getFeature(t, featureClient, featureID)
+	if err != nil {
+		t.Fatalf("Failed to get feature. ID: %s. Error: %v", featureID, err)
+	}
+	reason := &featureproto.Reason{
+		Type: featureproto.Reason_TARGET,
+	}
+	addFeatureIndividualTargeting(t, featureID, userID, f.Variations[0].Id, featureClient)
+	updateFeatueFlagCache(t)
+
+	f, err = getFeature(t, featureClient, featureID)
+	if err != nil {
+		t.Fatalf("Failed to get feature. ID: %s. Error: %v", featureID, err)
+	}
+
+	goalIDs := createGoals(ctx, t, experimentClient, 1)
+	startAt := time.Now().Add(-time.Hour)
+	stopAt := startAt.Add(time.Hour * 2)
+	experiment := createExperimentWithMultiGoals(
+		ctx, t, experimentClient, t.Name(), featureID, goalIDs, f.Variations[0].Id, startAt, stopAt)
+	t.Cleanup(func() {
+		cleanupCtx, cleanupCancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cleanupCancel()
+		stopExperiment(cleanupCtx, t, experimentClient, experiment.Id)
+	})
+	variationIDs := []string{}
+	variations := make(map[string]*featureproto.Variation)
+	for _, v := range experiment.Variations {
+		variationIDs = append(variationIDs, v.Id)
+		variations[v.Value] = v
+	}
+
+	time.Sleep(15 * time.Second)
+
+	earlierEvalAt, goalAt, laterEvalAt := delayedGoalEventTimes(t, experimentClient, experiment.Id)
+
+	registerEvaluationEventAt(
+		t, grpc, featureID, experiment.FeatureVersion, userID, f.Variations[0].Id, tag, reason, laterEvalAt,
+	)
+	waitForEvaluationEventCount(
+		t, ecClient, featureID, experiment.FeatureVersion, variationIDs, variations[variationVarA].Id, 1,
+	)
+
+	registerGoalEventAt(t, grpc, goalIDs[0], userID, tag, 1, goalAt)
+	registerEvaluationEventAt(
+		t, grpc, featureID, experiment.FeatureVersion, userID, f.Variations[0].Id, tag, reason, earlierEvalAt,
+	)
+	waitForGoalUserCount(
+		t, ecClient, goalIDs[0], featureID, experiment.FeatureVersion, variationIDs,
+		variations[variationVarA].Id, variations[variationVarB].Id, 1, 1,
+	)
+}
+
+// delayedGoalEventTimes returns evaluation and goal timestamps inside the
+// running window. Starting an experiment sets StartAt to the start instant,
+// so a timestamp a few seconds before that is dropped and never linked.
+func delayedGoalEventTimes(
+	t *testing.T,
+	experimentClient experimentclient.Client,
+	experimentID string,
+) (earlierEvalAt, goalAt, laterEvalAt int64) {
+	t.Helper()
+	resp, err := getExperiment(t, experimentClient, experimentID)
+	if err != nil {
+		t.Fatalf("Failed to get experiment. ID: %s. Error: %v", experimentID, err)
+	}
+	startAt := resp.Experiment.StartAt
+	earlierEvalAt = startAt + 1
+	goalAt = startAt + 2
+	laterEvalAt = startAt + 3
+	for time.Now().Unix() < laterEvalAt {
+		time.Sleep(time.Second)
+	}
+	return earlierEvalAt, goalAt, laterEvalAt
+}
+
+func waitForEvaluationEventCount(
+	t *testing.T,
+	ecClient ecclient.Client,
+	featureID string,
+	featureVersion int32,
+	variationIDs []string,
+	variationAID string,
+	wantEvents int64,
+) {
+	t.Helper()
+	for i := 0; i < retryTimes; i++ {
+		if i == retryTimes-1 {
+			t.Fatalf("retry timeout after %d attempts waiting for %d evaluation events", retryTimes, wantEvents)
+		}
+		time.Sleep(10 * time.Second)
+		resp, err := getExperimentEvaluationCount(t, ecClient, featureID, featureVersion, variationIDs)
+		if err != nil {
+			st, _ := status.FromError(err)
+			if st.Code() != codes.NotFound {
+				t.Fatalf("Failed to get the experiment evaluation count. Error code: %d. Error: %v\n", st.Code(), err)
+			}
+			t.Logf("Retry %d/%d: experiment evaluation count not found yet", i+1, retryTimes)
+			continue
+		}
+		vcA := getVariationCount(resp.VariationCounts, variationAID)
+		if vcA == nil {
+			t.Logf("Retry %d/%d: variation a is missing", i+1, retryTimes)
+			continue
+		}
+		if vcA.EventCount > wantEvents {
+			t.Fatalf("evaluation event count exceeds the expected total (A=%d/%d)", vcA.EventCount, wantEvents)
+		}
+		if vcA.EventCount == wantEvents && vcA.UserCount == 1 {
+			return
+		}
+		t.Logf("Retry %d/%d: waiting for evaluation counts: A{users=%d/1 events=%d/%d}",
+			i+1, retryTimes, vcA.UserCount, vcA.EventCount, wantEvents)
+	}
+}
+
+func waitForGoalUserCount(
+	t *testing.T,
+	ecClient ecclient.Client,
+	goalID, featureID string,
+	featureVersion int32,
+	variationIDs []string,
+	variationAID, variationBID string,
+	wantUsers, wantEvents int64,
+) {
+	t.Helper()
+	for i := 0; i < retryTimes; i++ {
+		if i == retryTimes-1 {
+			t.Fatalf("retry timeout after %d attempts", retryTimes)
+		}
+		time.Sleep(10 * time.Second)
+		resp, err := getExperimentGoalCount(t, ecClient, goalID, featureID, featureVersion, variationIDs)
+		if err != nil {
+			st, _ := status.FromError(err)
+			if st.Code() != codes.NotFound {
+				t.Fatalf("Failed to get the experiment goal count. Error code: %d. Error: %v\n", st.Code(), err)
+			}
+			t.Logf("Retry %d/%d: experiment goal count not found yet (NotFound error)", i+1, retryTimes)
+			continue
+		}
+		vcA := getVariationCount(resp.VariationCounts, variationAID)
+		vcB := getVariationCount(resp.VariationCounts, variationBID)
+		if vcA == nil || vcB == nil {
+			t.Fatalf("variation counts are missing")
+		}
+		if vcA.EventCount > wantEvents || vcB.EventCount > 0 {
+			t.Fatalf("goal event count exceeds the expected total (A=%d/%d B=%d/0)",
+				vcA.EventCount, wantEvents, vcB.EventCount)
+		}
+		if vcA.UserCount == wantUsers && vcA.EventCount == wantEvents && vcB.UserCount == 0 && vcB.EventCount == 0 {
+			return
+		}
+		t.Logf("Retry %d/%d: waiting for goal counts: A{users=%d/%d events=%d/%d} B{users=%d/0 events=%d/0}",
+			i+1, retryTimes, vcA.UserCount, wantUsers, vcA.EventCount, wantEvents, vcB.UserCount, vcB.EventCount)
+	}
+}
+
 // waitForSingleUserGoalCount polls the experiment goal count until it matches
 // the shared fixture of TestGrpcExperimentGoalCount / TestExperimentGoalCount:
 // one user with two goal events (values 0.2 + 0.3) on variation A and nothing
@@ -2048,12 +2326,56 @@ func sendHTTPTrack(t *testing.T, userID, goalID, tag string, value float64) {
 	}
 }
 
+func registerEvaluationEventAt(
+	t *testing.T,
+	grpc bool,
+	featureID string,
+	featureVersion int32,
+	userID, variationID, tag string,
+	reason *featureproto.Reason,
+	timestamp int64,
+) {
+	t.Helper()
+	if grpc {
+		grpcRegisterEvaluationEventAt(t, featureID, featureVersion, userID, variationID, tag, reason, timestamp)
+		return
+	}
+	registerEvaluationEventAtREST(t, featureID, featureVersion, userID, variationID, tag, reason, timestamp)
+}
+
+func registerGoalEventAt(
+	t *testing.T,
+	grpc bool,
+	goalID, userID, tag string,
+	value float64,
+	timestamp int64,
+) {
+	t.Helper()
+	if grpc {
+		grpcRegisterGoalEvent(t, goalID, userID, tag, value, timestamp)
+		return
+	}
+	registerGoalEvent(t, goalID, userID, tag, value, timestamp)
+}
+
 func grpcRegisterEvaluationEvent(
 	t *testing.T,
 	featureID string,
 	featureVersion int32,
 	userID, variationID, tag string,
 	reason *featureproto.Reason,
+) {
+	t.Helper()
+	grpcRegisterEvaluationEventAt(t, featureID, featureVersion, userID, variationID, tag, reason, time.Now().Unix())
+}
+
+func grpcRegisterEvaluationEventAt(
+	t *testing.T,
+	featureID string,
+	featureVersion int32,
+	userID, variationID, tag string,
+	reason *featureproto.Reason,
+	timestamp int64,
 ) {
 	t.Helper()
 	c := newGatewayClient(t)
@@ -2064,7 +2386,7 @@ func grpcRegisterEvaluationEvent(
 		reason = &featureproto.Reason{}
 	}
 	evaluation, err := anypb.New(&eventproto.EvaluationEvent{
-		Timestamp:      time.Now().Unix(),
+		Timestamp:      timestamp,
 		FeatureId:      featureID,
 		FeatureVersion: featureVersion,
 		UserId:         userID,
@@ -2193,11 +2515,25 @@ func registerEvaluationEvent(
 	reason *featureproto.Reason,
 ) {
 	t.Helper()
+	registerEvaluationEventAtREST(
+		t, featureID, featureVersion, userID, variationID, tag, reason, time.Now().Unix(),
+	)
+}
+
+func registerEvaluationEventAtREST(
+	t *testing.T,
+	featureID string,
+	featureVersion int32,
+	userID, variationID, tag string,
+	reason *featureproto.Reason,
+	timestamp int64,
+) {
+	t.Helper()
 	if reason == nil {
 		reason = &featureproto.Reason{}
 	}
 	evaluation, err := protojson.Marshal(&eventproto.EvaluationEvent{
-		Timestamp:      time.Now().Unix(),
+		Timestamp:      timestamp,
 		FeatureId:      featureID,
 		FeatureVersion: featureVersion,
 		UserId:         userID,

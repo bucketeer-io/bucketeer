@@ -195,7 +195,7 @@ func TestMeasurementOfGroupWithGoals(t *testing.T) {
 
 	// The other two users reach the goal one second before the stop, and
 	// their SDKs send the goal events after it. The stop is later than the
-	// goal events above, so that second is not before the evaluations.
+	// goal events above, so that second is at or after the evaluations.
 	waitUntilUnix(t, goalAt)
 	stopped := stopHoldoutGroup(t, client, group.Id)
 	internal = getExperiment(t, experimentClient, running.ExperimentId)
@@ -206,7 +206,7 @@ func TestMeasurementOfGroupWithGoals(t *testing.T) {
 	// to the stopped experiment and not to what was cached while it ran.
 	refreshExperimentCaches(t)
 	lateGoalAt := stopped.StoppedAt - 1
-	require.GreaterOrEqual(t, lateGoalAt, evaluatedAt, "a goal event older than the evaluation of its user has no row to link to")
+	require.GreaterOrEqual(t, lateGoalAt, evaluatedAt, "a goal event is linked through an evaluation at or before its timestamp")
 	lateGoals := []*eventproto.Event{
 		newGoalEvent(t, goal, heldOut[1], tag, lateGoalAt),
 		newGoalEvent(t, goal, compared[1], tag, lateGoalAt),
