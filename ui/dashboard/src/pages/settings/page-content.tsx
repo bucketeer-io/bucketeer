@@ -186,7 +186,7 @@ const PageContent = ({ organization }: { organization: Organization }) => {
             />
             <DisabledButtonTooltip
               align="start"
-              type="admin"
+              type="owner"
               hidden={!disabled}
               trigger={
                 <Button

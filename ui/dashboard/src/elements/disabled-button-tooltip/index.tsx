@@ -2,8 +2,14 @@ import { useTranslation } from 'i18n';
 import { Tooltip, TooltipProps } from 'components/tooltip';
 
 interface Props extends TooltipProps {
-  type?: 'editor' | 'admin';
+  type?: 'editor' | 'admin' | 'owner';
 }
+
+const TOOLTIP_KEYS = {
+  editor: 'disabled-button-tooltip',
+  admin: 'need-admin-access-tooltip',
+  owner: 'need-owner-access-tooltip'
+} as const;
 
 const DisabledButtonTooltip = ({
   align = 'end',
@@ -17,11 +23,7 @@ const DisabledButtonTooltip = ({
     <Tooltip
       align={align}
       hidden={hidden}
-      content={t(
-        type === 'editor'
-          ? 'disabled-button-tooltip'
-          : 'need-admin-access-tooltip'
-      )}
+      content={t(TOOLTIP_KEYS[type])}
       trigger={trigger}
       className="max-w-[300px]"
       {...props}

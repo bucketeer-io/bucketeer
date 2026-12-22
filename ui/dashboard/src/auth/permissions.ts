@@ -14,10 +14,15 @@ export const canInOrganization = (
   permission: Permission
 ): boolean => account.organizationPermissions.includes(permission);
 
-// requiredAccess names the access that explains a missing permission: the
-// admin roles grant the manage permissions, the editor role the write ones.
-export const requiredAccess = (permission: Permission): 'editor' | 'admin' =>
-  permission.endsWith(':manage') ? 'admin' : 'editor';
+// requiredAccess names the access that explains a missing permission: only
+// the owner role grants organization:manage, the admin roles grant the other
+// manage permissions, and the editor role the write ones.
+export const requiredAccess = (
+  permission: Permission
+): 'editor' | 'admin' | 'owner' => {
+  if (permission === 'organization:manage') return 'owner';
+  return permission.endsWith(':manage') ? 'admin' : 'editor';
+};
 
 // getEnvironments lists the environments, and their projects, where the
 // account holds permission, or every one it has a role in when permission is

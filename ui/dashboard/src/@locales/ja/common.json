@@ -308,6 +308,7 @@
   "go-back-home": "ホームに戻る",
   "disabled-button-tooltip": "エントリーを作成または更新するには編集者アクセスが必要です。",
   "need-admin-access-tooltip": "エントリーを作成または更新するには管理者アクセスが必要です。",
+  "need-owner-access-tooltip": "組織を更新するにはオーナーアクセスが必要です。",
   "operation": "オペレーション",
   "uploading": "アップロード中",
   "loading": "読み込み中...",

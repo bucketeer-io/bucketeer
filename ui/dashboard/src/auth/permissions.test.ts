@@ -49,7 +49,8 @@ describe('canInOrganization', () => {
 });
 
 describe('requiredAccess', () => {
-  it('names admin for manage and editor otherwise', () => {
+  it('names owner for the organization, admin for manage and editor otherwise', () => {
+    expect(requiredAccess('organization:manage')).toBe('owner');
     expect(requiredAccess('account:manage')).toBe('admin');
     expect(requiredAccess('feature:write')).toBe('editor');
   });
