@@ -203,9 +203,6 @@ var (
 			"segment rule clause values must not be empty",
 			"SegmentRuleClauseValues",
 		))
-	statusWaitingOrRunningExperimentExists = api.NewGRPCStatus(
-		pkgErr.NewErrorFailedPrecondition(pkgErr.FeaturePackageName, "experiment in waiting or running status exists").
-			WithMessageKey("HasWaitingOrRunningExperiment"))
 	statusInvalidArchive = api.NewGRPCStatus(
 		pkgErr.NewErrorFailedPrecondition(
 			pkgErr.FeaturePackageName,
