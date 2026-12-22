@@ -27,8 +27,10 @@ export const MEMBER_API_KEYS_QUERY_KEY = 'api-keys';
 
 // useMemberAPIKeys loads every API key the member maintains in their
 // organization, and the organization environments used to resolve the
-// environment id each key update needs.
-export const useMemberAPIKeys = (member: Account) => {
+// environment id each key update needs. The key list is refetched every time
+// the modal opens, and is paused while keys are being updated so that each
+// update does not refetch the whole list; it is refetched once afterwards.
+export const useMemberAPIKeys = (member: Account, paused = false) => {
   const organizationId = member.organizationId;
   const maintainerEmail = member.email;
 
@@ -44,7 +46,9 @@ export const useMemberAPIKeys = (member: Account) => {
         organizationId,
         maintainerEmail
       }),
-    enabled: !!organizationId && !!maintainerEmail
+    enabled: !!organizationId && !!maintainerEmail && !paused,
+    staleTime: 0,
+    refetchOnMount: 'always'
   });
 
   const apiKeys = apiKeysQuery.data ?? [];
@@ -60,7 +64,10 @@ export const useMemberAPIKeys = (member: Account) => {
     environments: environmentsQuery.data?.environments ?? [],
     isLoading:
       apiKeysQuery.isLoading || (hasAPIKeys && environmentsQuery.isLoading),
-    isError: apiKeysQuery.isError || environmentsQuery.isError
+    // isFetching stays true while cached keys are being refreshed, so the
+    // admin cannot confirm with a list that may miss newly created keys.
+    isFetching: apiKeysQuery.isFetching,
+    isError: apiKeysQuery.isError || (hasAPIKeys && environmentsQuery.isError)
   };
 };
 
@@ -69,10 +76,11 @@ export const useMemberAPIKeys = (member: Account) => {
 // remembered so that a retry only updates keys that are still enabled.
 export const useMemberAPIKeyChoices = (
   member: Account,
-  result?: MemberAccountChangeResult
+  result?: MemberAccountChangeResult,
+  paused = false
 ) => {
-  const { apiKeys, environments, isLoading, isError } =
-    useMemberAPIKeys(member);
+  const { apiKeys, environments, isLoading, isFetching, isError } =
+    useMemberAPIKeys(member, paused);
   const [actions, setActions] = useState<Record<string, MemberAPIKeyAction>>(
     {}
   );
@@ -105,6 +113,7 @@ export const useMemberAPIKeyChoices = (
     apiKeys,
     environments,
     isLoading,
+    isFetching,
     isError,
     hasAPIKeys: apiKeys.length > 0,
     actions,
@@ -230,6 +239,10 @@ export const MemberAPIKeysTable = ({
                       </span>
                     ) : (
                       <RadioGroup
+                        aria-label={t('table:members.api-key-action-label', {
+                          name: apiKey.name,
+                          environment: apiKey.environmentName
+                        })}
                         value={action}
                         disabled={disabled}
                         className="flex gap-x-4"

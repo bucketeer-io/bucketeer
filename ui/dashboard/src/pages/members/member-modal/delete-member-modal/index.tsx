@@ -30,7 +30,7 @@ const DeleteMemberModal = ({
   result
 }: DeleteMemberProps) => {
   const { t } = useTranslation(['common']);
-  const choices = useMemberAPIKeyChoices(member, result);
+  const choices = useMemberAPIKeyChoices(member, result, loading);
 
   return (
     <DialogModal
@@ -56,7 +56,9 @@ const DeleteMemberModal = ({
           <Button
             variant="negative"
             loading={loading}
-            disabled={choices.isLoading || choices.isError}
+            disabled={
+              choices.isLoading || choices.isFetching || choices.isError
+            }
             className="w-24"
             onClick={() => onSubmit(choices.getTargets())}
           >

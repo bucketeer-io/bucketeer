@@ -97,6 +97,7 @@
     "api-keys-warning-title_other": "This member maintains {{count}} API keys",
     "api-keys-warning-desc": "API keys keep working after the member is disabled or deleted, and can still be used to read or change data. Disable the keys the member should no longer use. A key you keep stays valid.",
     "api-key-action": "Action",
+    "api-key-action-label": "Action for API key {{name}} in {{environment}}",
     "api-key-keep": "Keep",
     "api-key-disable": "Disable",
     "api-key-already-disabled": "Disabled",

@@ -31,7 +31,7 @@ const DisableMemberModal = ({
   onSubmit
 }: DisableMemberModalProps) => {
   const { t } = useTranslation(['common', 'table']);
-  const choices = useMemberAPIKeyChoices(member, result);
+  const choices = useMemberAPIKeyChoices(member, result, loading);
 
   return (
     <DialogModal
@@ -55,7 +55,9 @@ const DisableMemberModal = ({
         secondaryButton={
           <Button
             loading={loading}
-            disabled={choices.isLoading || choices.isError}
+            disabled={
+              choices.isLoading || choices.isFetching || choices.isError
+            }
             onClick={() => onSubmit(choices.getTargets())}
           >
             {t('submit')}

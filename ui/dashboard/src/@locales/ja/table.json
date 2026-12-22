@@ -96,6 +96,7 @@
     "api-keys-warning-title_other": "このメンバーは{{count}}件のAPIキーを管理しています",
     "api-keys-warning-desc": "APIキーはメンバーを無効化または削除した後も有効なままで、データの読み取りや変更に使用できます。メンバーが今後使用しないキーは無効化してください。保持したキーは有効なままです。",
     "api-key-action": "アクション",
+    "api-key-action-label": "{{environment}}のAPIキー「{{name}}」のアクション",
     "api-key-keep": "保持",
     "api-key-disable": "無効化",
     "api-key-already-disabled": "無効",
