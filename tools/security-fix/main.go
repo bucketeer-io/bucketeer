@@ -244,12 +244,7 @@ func collect(root, repo, alertToken string, now time.Time, newWithin time.Durati
 	if err != nil {
 		return nil, nil, nil, found, err
 	}
-	openAlerts := map[string]bool{}
-	for _, alert := range alerts {
-		if alert.Rule.ID != "" {
-			openAlerts[alert.Rule.ID] = true
-		}
-	}
+	openAlerts := openAlertIDs(alerts)
 	for _, alert := range alerts {
 		tool := strings.ToLower(alert.Tool.Name)
 		message := alert.MostRecentInstance.Message.Text
@@ -308,6 +303,31 @@ func collect(root, repo, alertToken string, now time.Time, newWithin time.Durati
 		}
 	}
 	return consolidate(raws), openAlerts, notes, found, nil
+}
+
+// openAlertIDs returns the ids of the open alerts that a fix of the bot can
+// still close. A Trivy alert on a file the bot does not update, such as the
+// lockfile of another package manager, stays open whatever the bot merges.
+// Counting it would keep a fix open after the base branch has it, when the
+// same advisory is reported for both files.
+func openAlertIDs(alerts []codeAlert) map[string]bool {
+	ids := map[string]bool{}
+	for _, alert := range alerts {
+		if alert.Rule.ID == "" {
+			continue
+		}
+		if strings.EqualFold(alert.Tool.Name, "trivy") && !botUpdates(alert.MostRecentInstance.Location.Path) {
+			continue
+		}
+		ids[alert.Rule.ID] = true
+	}
+	return ids
+}
+
+// botUpdates tells whether a Trivy alert on path is one rawsFromTrivy plans
+// a fix for: a go.mod, a yarn lockfile or a pnpm lockfile.
+func botUpdates(path string) bool {
+	return strings.HasSuffix(path, "go.mod") || strings.HasSuffix(path, "yarn.lock") || filepath.Base(path) == pnpmLockName
 }
 
 // report is what the Slack messages are built from: how many findings are
