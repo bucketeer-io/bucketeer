@@ -5,6 +5,7 @@ import { useQueryExperimentResultDetails } from '@queries/experiment-result';
 import { useQueryFeature } from '@queries/feature-details';
 import { getCurrentEnvironment, useAuth } from 'auth';
 import { AxiosError } from 'axios';
+import { EXPERIMENT_ITERATION_ENABLED } from 'configs';
 import { Experiment } from '@types';
 import { latestIteration } from 'utils/experiment-iteration';
 import { HoldoutExperimentNotice } from 'elements/holdout-indicator/experiment-indicators';
@@ -13,6 +14,7 @@ import ExperimentIterations from './iterations';
 import Results from './results';
 import ExperimentSettings from './settings';
 import ExperimentState from './settings/experiment-state';
+import LegacyExperimentState from './settings/experiment-state/legacy';
 
 // A result is created by the next calculation after an iteration starts.
 const isResultNotFound = (error: unknown) =>
@@ -31,7 +33,9 @@ const CollectionLoader = ({
   const { consoleAccount } = useAuth();
   const currentEnvironment = getCurrentEnvironment(consoleAccount!);
 
-  const isHoldout = experiment.kind === 'HOLDOUT';
+  // Holdouts have no iterations; with iterations off, the page is as before them.
+  const noIterations =
+    experiment.kind === 'HOLDOUT' || !EXPERIMENT_ITERATION_ENABLED;
   const {
     data: iterationCollection,
     isLoading: isLoadingIterations,
@@ -39,16 +43,16 @@ const CollectionLoader = ({
     refetch: refetchIterations
   } = useQueryExperimentIterations({
     params: { id: experiment.id, environmentId: currentEnvironment.id },
-    enabled: !isHoldout
+    enabled: !noIterations
   });
   const iterations = iterationCollection?.iterations;
   const latest = latestIteration(iterations);
   // Results are keyed by the latest iteration, once it is known.
-  const iterationsReady = isHoldout || !isLoadingIterations;
+  const iterationsReady = noIterations || !isLoadingIterations;
 
   const isCollecting =
     experiment.status === 'RUNNING' &&
-    (isHoldout || latest?.status === 'RUNNING');
+    (noIterations || latest?.status === 'RUNNING');
 
   const {
     data: experimentResultCollection,
@@ -60,13 +64,21 @@ const CollectionLoader = ({
     params: {
       experimentId: params?.experimentId || '',
       environmentId: currentEnvironment.id,
-      iterationId: isHoldout ? undefined : latest?.id
+      iterationId: noIterations ? undefined : latest?.id
     },
     enabled: iterationsReady,
-    retry: (count, error) =>
-      experiment.status !== 'WAITING' && !isResultNotFound(error) && count < 3,
+    retry: EXPERIMENT_ITERATION_ENABLED
+      ? (count, error) =>
+          experiment.status !== 'WAITING' &&
+          !isResultNotFound(error) &&
+          count < 3
+      : experiment.status !== 'WAITING'
+        ? 3
+        : false,
     refetchInterval: query =>
-      isCollecting && isResultNotFound(query.state.error)
+      EXPERIMENT_ITERATION_ENABLED &&
+      isCollecting &&
+      isResultNotFound(query.state.error)
         ? RESULT_POLL_INTERVAL
         : false
   });
@@ -76,14 +88,20 @@ const CollectionLoader = ({
     (experiment.status === 'RUNNING' &&
       !!latest &&
       latest.status !== 'RUNNING');
-  const endedWithoutResult = !isHoldout && hasEnded && isResultNotFound(error);
+  const endedWithoutResult =
+    !noIterations && hasEnded && isResultNotFound(error);
 
   const experimentResult = experimentResultCollection?.experimentResult;
 
   // Iterations change with the experiment's status and stop time.
   useEffect(() => {
-    if (!isHoldout) refetchIterations({ cancelRefetch: false });
-  }, [isHoldout, experiment.status, experiment.updatedAt, refetchIterations]);
+    if (!noIterations) refetchIterations({ cancelRefetch: false });
+  }, [
+    noIterations,
+    experiment.status,
+    experiment.updatedAt,
+    refetchIterations
+  ]);
 
   const {
     data: featureResultCollection,
@@ -119,28 +137,38 @@ const CollectionLoader = ({
 
   return (
     <div className="flex flex-col size-full gap-y-6">
-      {currentTab === 'results' && (
-        <ExperimentState
+      {!EXPERIMENT_ITERATION_ENABLED ? (
+        <LegacyExperimentState
           experiment={experiment}
           experimentResult={experimentResult}
           feature={feature}
-          iterations={iterations}
         />
+      ) : (
+        currentTab === 'results' && (
+          <ExperimentState
+            experiment={experiment}
+            experimentResult={experimentResult}
+            feature={feature}
+            iterations={iterations}
+          />
+        )
       )}
       <HoldoutExperimentNotice experiment={experiment} />
       {currentTab === 'results' && (
         <Results
           isLoading={shouldShowLoading}
           isErrorState={isErrorState}
-          awaitingResult={awaitingResult}
-          endedWithoutResult={endedWithoutResult}
-          hasEnded={hasEnded}
+          {...(EXPERIMENT_ITERATION_ENABLED && {
+            awaitingResult,
+            endedWithoutResult,
+            hasEnded
+          })}
           experiment={experiment}
           experimentResult={experimentResult}
           feature={resultFeature}
         />
       )}
-      {currentTab === 'iterations' && (
+      {EXPERIMENT_ITERATION_ENABLED && currentTab === 'iterations' && (
         <ExperimentIterations
           experiment={experiment}
           feature={feature}

@@ -1,6 +1,7 @@
 import { experimentIterationsFetcher } from '@api/experiment';
 import { EXPERIMENT_ITERATIONS_QUERY_KEY } from '@queries/experiment-iterations';
 import { useQueries } from '@tanstack/react-query';
+import { EXPERIMENT_ITERATION_ENABLED } from 'configs';
 import { Experiment } from '@types';
 import { splitRunningExperiments } from 'utils/experiment-iteration';
 
@@ -11,7 +12,8 @@ export const useRunningExperiments = (
   environmentId: string
 ) => {
   const results = useQueries({
-    queries: running.map(experiment => {
+    // With iterations off, every running experiment locks the flag.
+    queries: (EXPERIMENT_ITERATION_ENABLED ? running : []).map(experiment => {
       const params = { id: experiment.id, environmentId };
       return {
         queryKey: [EXPERIMENT_ITERATIONS_QUERY_KEY, params],
