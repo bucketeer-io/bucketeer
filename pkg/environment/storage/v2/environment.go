@@ -69,11 +69,12 @@ var TargetTablesInEnvironment = map[string]bool{
 	"monthly_summary": true,
 	"feature":         true,
 	"api_key":         true,
+	"audit_log":       true,
 }
 
 // TargetTablesInOrganization are the tables the delete API may clear by organization_id.
 var TargetTablesInOrganization = map[string]bool{
-	"account_v2": true, "team": true,
+	"account_v2": true, "team": true, "audit_log": true,
 }
 
 type EnvironmentStorage interface {

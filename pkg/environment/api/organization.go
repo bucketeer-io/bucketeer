@@ -18,6 +18,7 @@ import (
 	"context"
 	"errors"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -76,6 +77,24 @@ var (
 		"team",
 	}
 )
+
+const auditLogTarget = "audit_log"
+
+// environmentDeletionTargets adds the audit logs to the per-environment targets when the server allows it.
+func (s *EnvironmentService) environmentDeletionTargets() []string {
+	if !s.opts.isAuditLogDeletionEnabled {
+		return targetEntitiesInEnvironment
+	}
+	return append(slices.Clone(targetEntitiesInEnvironment), auditLogTarget)
+}
+
+// organizationDeletionTargets adds the audit logs to the per-organization targets when the server allows it.
+func (s *EnvironmentService) organizationDeletionTargets() []string {
+	if !s.opts.isAuditLogDeletionEnabled {
+		return targetEntitiesInOrganization
+	}
+	return append(slices.Clone(targetEntitiesInOrganization), auditLogTarget)
+}
 
 func (s *EnvironmentService) GetOrganization(
 	ctx context.Context,
@@ -1287,7 +1306,7 @@ func (s *EnvironmentService) DeleteOrganizationData(
 
 		// 4. Delete all target entities from the environments
 		for _, environmentID := range environmentIDs {
-			for _, target := range targetEntitiesInEnvironment {
+			for _, target := range s.environmentDeletionTargets() {
 				err := s.environmentStorage.DeleteTargetFromEnvironmentV2(ctxWithTx, environmentID, target)
 				if err != nil {
 					s.logger.Error("Could not delete target from environment",
@@ -1574,7 +1593,7 @@ func (s *EnvironmentService) countTargetDeletionEntitiesInOrganizations(
 
 // deleteOrganizations deletes organizations and their related data from various target entities.
 func (s *EnvironmentService) deleteOrganizations(ctx context.Context, organizationIDs []string) error {
-	for _, target := range targetEntitiesInOrganization {
+	for _, target := range s.organizationDeletionTargets() {
 		err := s.orgStorage.DeleteOrganizationData(ctx, target, organizationIDs)
 		if err != nil {
 			s.logger.Error("Failed to delete data from organization",
