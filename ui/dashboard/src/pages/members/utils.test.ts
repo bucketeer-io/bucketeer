@@ -6,6 +6,7 @@ import {
   disableAPIKeys,
   fetchAllMaintainerAPIKeys,
   getAPIKeysToDisable,
+  MemberAPIKeyAction,
   resolveAPIKeyEnvironmentId,
   UnresolvedEnvironmentError
 } from './utils';
@@ -99,7 +100,7 @@ describe('getAPIKeysToDisable', () => {
   ])('$desc', ({ actions, alreadyDisabled, expected }) => {
     const targets = getAPIKeysToDisable(
       keys,
-      actions,
+      actions as Record<string, MemberAPIKeyAction>,
       environments,
       alreadyDisabled
     );
