@@ -256,3 +256,36 @@ func TestUpdateExperimentIteration(t *testing.T) {
 		})
 	}
 }
+
+func TestGetExperimentIteration(t *testing.T) {
+	t.Parallel()
+	errQuery := errors.New("query failed")
+	fail := func(err error) func(...interface{}) error {
+		return func(...interface{}) error { return err }
+	}
+	patterns := []struct {
+		desc        string
+		scan        func(...interface{}) error
+		expected    *proto.ExperimentIteration
+		expectedErr error
+	}{
+		{desc: "err: not found", scan: fail(mysql.ErrNoRows), expectedErr: v2es.ErrExperimentIterationNotFound},
+		{desc: "err: the query fails", scan: fail(errQuery), expectedErr: errQuery},
+		{desc: "success", scan: iterationRow(t, testIterations()[0]), expected: testIterations()[0]},
+	}
+	for _, p := range patterns {
+		t.Run(p.desc, func(t *testing.T) {
+			t.Parallel()
+			c := gomock.NewController(t)
+			s := newExperimentStorageWithMock(t, c)
+			row := mock.NewMockRow(c)
+			row.EXPECT().Scan(gomock.Any()).DoAndReturn(p.scan)
+			s.qe.(*mock.MockQueryExecer).EXPECT().QueryRowContext(
+				gomock.Any(), selectIterationSQL, "it-1", "ns0",
+			).Return(row)
+			actual, err := s.GetExperimentIteration(context.Background(), "it-1", "ns0")
+			assert.Equal(t, p.expectedErr, err)
+			assert.True(t, goproto.Equal(p.expected, actual))
+		})
+	}
+}
