@@ -222,7 +222,7 @@ const LegacyExperimentState = ({
             }
           />
         )}
-        {(isRunning || isWaiting) && (
+        {(isRunning || isWaiting) && experiment.kind !== 'HOLDOUT' && (
           <DisabledButtonTooltip
             hidden={editable}
             trigger={

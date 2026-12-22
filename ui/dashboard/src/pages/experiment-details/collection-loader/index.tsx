@@ -160,9 +160,9 @@ const CollectionLoader = ({
           isErrorState={isErrorState}
           {...(EXPERIMENT_ITERATION_ENABLED && {
             awaitingResult,
-            endedWithoutResult,
-            hasEnded
+            endedWithoutResult
           })}
+          hasEnded={hasEnded}
           experiment={experiment}
           experimentResult={experimentResult}
           feature={resultFeature}
