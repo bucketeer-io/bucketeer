@@ -76,7 +76,7 @@ func (c Caller) Relayed(ctx context.Context) Caller {
 	if publicAPI == nil {
 		return c
 	}
-	return Caller{Email: publicAPI.Maintainer, PublicAPI: publicAPI}
+	return Caller{Email: publicAPI.Maintainer, PublicAPI: publicAPI, Key: c.Key}
 }
 
 func apiKeyEditorFromContext(ctx context.Context) *eventproto.Editor_PublicAPIEditor {

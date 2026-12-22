@@ -1020,6 +1020,11 @@ func TestCallerRelayed(t *testing.T) {
 			caller: Caller{Service: LegacyService}, expected: relayed("editor@example.com"),
 		},
 		{
+			desc: "service with an API key keeps the key", ctx: withKey,
+			caller:   serviceWithKey("editor@example.com", ReadOnlyKey),
+			expected: keyed("editor@example.com", ReadOnlyKey),
+		},
+		{
 			desc: "other services do not relay", ctx: withKey,
 			caller: Caller{Service: "batch"}, expected: Caller{Service: "batch"},
 		},
