@@ -59,6 +59,14 @@ func TestWithDetails(t *testing.T) {
 			expectedErr: okStatusErrMsg,
 		},
 		{
+			// A typed nil (e.g. (*wrapperspb.StringValue)(nil)) is accepted by
+			// anypb.New, so an untyped nil message is used to trigger the error.
+			desc:        "error: nil detail message",
+			status:      gstatus.New(codes.InvalidArgument, "bad request"),
+			details:     []proto.Message{wrapperspb.String("a"), nil},
+			expectedErr: "proto: invalid nil source message",
+		},
+		{
 			desc:    "success: no details",
 			status:  gstatus.New(codes.InvalidArgument, "bad request"),
 			details: nil,
