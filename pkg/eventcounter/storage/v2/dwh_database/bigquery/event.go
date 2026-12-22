@@ -172,7 +172,7 @@ func (es *eventStorage) QueryUserEvaluation(
 	ctx context.Context,
 	environmentID, userID, featureID string,
 	featureVersion int32,
-	experimentStartAt, experimentEndAt time.Time,
+	experimentStartAt, experimentEndAt, asOf time.Time,
 ) (*dwhdatabase.UserEvaluation, error) {
 	datasource := fmt.Sprintf("%s.%s", es.dataset, dwhdatabase.DataTypeEvaluationEvent)
 	query := fmt.Sprintf(userEvaluationSQL, datasource)
@@ -183,6 +183,7 @@ func (es *eventStorage) QueryUserEvaluation(
 		{Name: "featureVersion", Value: featureVersion},
 		{Name: "experimentStartAt", Value: experimentStartAt},
 		{Name: "experimentEndAt", Value: experimentEndAt},
+		{Name: "asOf", Value: asOf},
 	}
 	es.logger.Debug("Query user evaluation",
 		zap.String("query", query),

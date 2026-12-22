@@ -25,6 +25,7 @@ import (
 	"go.uber.org/zap"
 
 	dwhdatabase "github.com/bucketeer-io/bucketeer/v2/pkg/eventcounter/storage/v2/dwh_database"
+	"github.com/bucketeer-io/bucketeer/v2/pkg/storage/v2/postgres"
 	"github.com/bucketeer-io/bucketeer/v2/pkg/storage/v2/postgres/mock"
 )
 
@@ -214,6 +215,7 @@ func TestPostgresEventStorageQueryUserEvaluation(t *testing.T) {
 	ctx := context.Background()
 	startAt := time.Unix(100, 0)
 	endAt := time.Unix(200, 0)
+	asOf := time.Unix(150, 0)
 
 	patterns := []struct {
 		desc        string
@@ -243,7 +245,7 @@ func TestPostgresEventStorageQueryUserEvaluation(t *testing.T) {
 				rows.EXPECT().Next().Return(false)
 				rows.EXPECT().Err().Return(nil)
 				s.qe.(*mock.MockTransaction).EXPECT().QueryContext(
-					gomock.Any(), gomock.Any(), gomock.Any(),
+					gomock.Any(), userEvaluationSQL, "env", "fid", int32(1), "uid", startAt, endAt, asOf,
 				).Return(rows, nil)
 			},
 			expected: &dwhdatabase.UserEvaluation{
@@ -260,7 +262,7 @@ func TestPostgresEventStorageQueryUserEvaluation(t *testing.T) {
 			desc: "error: query",
 			setup: func(s *eventStorage) {
 				s.qe.(*mock.MockTransaction).EXPECT().QueryContext(
-					gomock.Any(), gomock.Any(), gomock.Any(),
+					gomock.Any(), userEvaluationSQL, "env", "fid", int32(1), "uid", startAt, endAt, asOf,
 				).Return(nil, errors.New("query error"))
 			},
 			expectedErr: errors.New("query error"),
@@ -272,7 +274,7 @@ func TestPostgresEventStorageQueryUserEvaluation(t *testing.T) {
 				rows.EXPECT().Close().Return(nil)
 				rows.EXPECT().Next().Return(false)
 				s.qe.(*mock.MockTransaction).EXPECT().QueryContext(
-					gomock.Any(), gomock.Any(), gomock.Any(),
+					gomock.Any(), userEvaluationSQL, "env", "fid", int32(1), "uid", startAt, endAt, asOf,
 				).Return(rows, nil)
 			},
 			expectedErr: dwhdatabase.ErrPostgresNoResultsFound,
@@ -287,7 +289,7 @@ func TestPostgresEventStorageQueryUserEvaluation(t *testing.T) {
 					gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(),
 				).Return(errors.New("scan error"))
 				s.qe.(*mock.MockTransaction).EXPECT().QueryContext(
-					gomock.Any(), gomock.Any(), gomock.Any(),
+					gomock.Any(), userEvaluationSQL, "env", "fid", int32(1), "uid", startAt, endAt, asOf,
 				).Return(rows, nil)
 			},
 			expectedErr: errors.New("scan error"),
@@ -303,7 +305,7 @@ func TestPostgresEventStorageQueryUserEvaluation(t *testing.T) {
 				).Return(nil)
 				rows.EXPECT().Next().Return(true)
 				s.qe.(*mock.MockTransaction).EXPECT().QueryContext(
-					gomock.Any(), gomock.Any(), gomock.Any(),
+					gomock.Any(), userEvaluationSQL, "env", "fid", int32(1), "uid", startAt, endAt, asOf,
 				).Return(rows, nil)
 			},
 			expectedErr: dwhdatabase.ErrPostgresUnexpectedMultipleResults,
@@ -319,9 +321,155 @@ func TestPostgresEventStorageQueryUserEvaluation(t *testing.T) {
 			if p.setup != nil {
 				p.setup(s)
 			}
-			actual, err := s.QueryUserEvaluation(ctx, "env", "uid", "fid", 1, startAt, endAt)
+			actual, err := s.QueryUserEvaluation(ctx, "env", "uid", "fid", 1, startAt, endAt, asOf)
 			assert.Equal(t, p.expectedErr, err)
 			assert.Equal(t, p.expected, actual)
 		})
 	}
+}
+
+func TestPostgresEventStorageQueryUserEvaluationAsOfCutoff(t *testing.T) {
+	t.Parallel()
+
+	startAt := time.Unix(100, 0)
+	endAt := time.Unix(200, 0)
+	asOf := time.Unix(150, 0)
+	earlier := dwhdatabase.UserEvaluation{
+		UserID: "uid", FeatureID: "fid", FeatureVersion: 1,
+		VariationID: "variation-early", Reason: "TARGET", Timestamp: 120,
+	}
+	equal := dwhdatabase.UserEvaluation{
+		UserID: "uid", FeatureID: "fid", FeatureVersion: 1,
+		VariationID: "variation-equal", Reason: "TARGET", Timestamp: 150,
+	}
+	later := dwhdatabase.UserEvaluation{
+		UserID: "uid", FeatureID: "fid", FeatureVersion: 1,
+		VariationID: "variation-late", Reason: "TARGET", Timestamp: 180,
+	}
+
+	patterns := []struct {
+		desc        string
+		rows        []dwhdatabase.UserEvaluation
+		expected    *dwhdatabase.UserEvaluation
+		expectedErr error
+	}{
+		{
+			desc:     "evaluation earlier than asOf",
+			rows:     []dwhdatabase.UserEvaluation{earlier},
+			expected: &earlier,
+		},
+		{
+			desc:     "evaluation at asOf",
+			rows:     []dwhdatabase.UserEvaluation{equal},
+			expected: &equal,
+		},
+		{
+			desc:        "only later evaluations",
+			rows:        []dwhdatabase.UserEvaluation{later},
+			expectedErr: dwhdatabase.ErrPostgresNoResultsFound,
+		},
+		{
+			desc:     "later evaluation does not hide the earlier one",
+			rows:     []dwhdatabase.UserEvaluation{earlier, later},
+			expected: &earlier,
+		},
+	}
+
+	for _, p := range patterns {
+		t.Run(p.desc, func(t *testing.T) {
+			s := &eventStorage{
+				qe: &postgresCutoffQueryExecer{
+					t:           t,
+					evaluations: p.rows,
+				},
+				logger: zap.NewNop(),
+			}
+			actual, err := s.QueryUserEvaluation(
+				context.Background(), "env", "uid", "fid", 1, startAt, endAt, asOf,
+			)
+			assert.Equal(t, p.expectedErr, err)
+			assert.Equal(t, p.expected, actual)
+		})
+	}
+}
+
+type postgresCutoffQueryExecer struct {
+	t           *testing.T
+	evaluations []dwhdatabase.UserEvaluation
+}
+
+func (f *postgresCutoffQueryExecer) QueryContext(
+	_ context.Context,
+	query string,
+	args ...interface{},
+) (postgres.Rows, error) {
+	f.t.Helper()
+	assert.Contains(f.t, query, `"timestamp" <= $7`)
+	requirePostgresQueryArgs(f.t, args)
+	startAt := args[4].(time.Time)
+	endAt := args[5].(time.Time)
+	asOf := args[6].(time.Time)
+	var matched *dwhdatabase.UserEvaluation
+	for i := range f.evaluations {
+		row := f.evaluations[i]
+		ts := time.Unix(row.Timestamp, 0)
+		if ts.Before(startAt) || ts.After(endAt) || ts.After(asOf) {
+			continue
+		}
+		if matched == nil || row.Timestamp > matched.Timestamp {
+			copied := row
+			matched = &copied
+		}
+	}
+	return &postgresEvaluationRows{evaluation: matched}, nil
+}
+
+func (f *postgresCutoffQueryExecer) QueryRowContext(
+	context.Context, string, ...interface{},
+) postgres.Row {
+	return nil
+}
+
+func (f *postgresCutoffQueryExecer) ExecContext(
+	context.Context, string, ...interface{},
+) (postgres.Result, error) {
+	return nil, errors.New("unused")
+}
+
+type postgresEvaluationRows struct {
+	evaluation *dwhdatabase.UserEvaluation
+	consumed   bool
+}
+
+func (r *postgresEvaluationRows) Close() error { return nil }
+func (r *postgresEvaluationRows) Err() error   { return nil }
+
+func (r *postgresEvaluationRows) Next() bool {
+	if r.evaluation == nil || r.consumed {
+		return false
+	}
+	r.consumed = true
+	return true
+}
+
+func (r *postgresEvaluationRows) Scan(dest ...interface{}) error {
+	*(dest[0].(*string)) = r.evaluation.UserID
+	*(dest[1].(*string)) = r.evaluation.FeatureID
+	*(dest[2].(*int32)) = r.evaluation.FeatureVersion
+	*(dest[3].(*string)) = r.evaluation.VariationID
+	*(dest[4].(*string)) = r.evaluation.Reason
+	*(dest[5].(*int64)) = r.evaluation.Timestamp
+	return nil
+}
+
+func requirePostgresQueryArgs(t *testing.T, args []interface{}) {
+	t.Helper()
+	assert.Equal(t, 7, len(args))
+	assert.Equal(t, "env", args[0])
+	assert.Equal(t, "fid", args[1])
+	assert.Equal(t, int32(1), args[2])
+	assert.Equal(t, "uid", args[3])
+	assert.Equal(t, time.Unix(100, 0), args[4])
+	assert.Equal(t, time.Unix(200, 0), args[5])
+	assert.Equal(t, time.Unix(150, 0), args[6])
 }

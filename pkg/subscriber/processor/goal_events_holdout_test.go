@@ -117,13 +117,14 @@ type userEvaluationQuery struct {
 	featureVersion int32
 	startAt        int64
 	stopAt         int64
+	asOf           int64
 }
 
 // fakeUserEvaluations is the evaluation_event table as the linker reads it:
-// the latest row of a user under a feature ID.
+// the latest row of a user under a feature ID, at or before asOf.
 type fakeUserEvaluations struct {
 	mu      sync.Mutex
-	rows    map[string]*ecdwh.UserEvaluation
+	rows    map[string][]*ecdwh.UserEvaluation
 	errs    map[string]error
 	queries []userEvaluationQuery
 }
@@ -132,18 +133,19 @@ func (f *fakeUserEvaluations) key(featureID, userID string) string {
 	return featureID + "/" + userID
 }
 
-// add stores the latest row of the user under the feature ID.
+// add stores a row of the user under the feature ID.
 func (f *fakeUserEvaluations) add(featureID string, version int32, userID, variationID string, timestamp int64) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.rows[f.key(featureID, userID)] = &ecdwh.UserEvaluation{
+	key := f.key(featureID, userID)
+	f.rows[key] = append(f.rows[key], &ecdwh.UserEvaluation{
 		UserID:         userID,
 		FeatureID:      featureID,
 		FeatureVersion: version,
 		VariationID:    variationID,
 		Reason:         "DEFAULT",
 		Timestamp:      timestamp,
-	}
+	})
 }
 
 // addFlag stores the evaluation of the user for the flag experiment.
@@ -170,13 +172,13 @@ func (f *fakeUserEvaluations) queried(featureID string) []userEvaluationQuery {
 
 func (f *fakeUserEvaluations) attach(storage *ecdwhmock.MockEventStorage) {
 	storage.EXPECT().QueryUserEvaluation(
-		gomock.Any(), exposureEnvID, gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(),
+		gomock.Any(), exposureEnvID, gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(),
 	).DoAndReturn(
 		func(
 			_ context.Context,
 			_, userID, featureID string,
 			featureVersion int32,
-			startAt, stopAt time.Time,
+			startAt, stopAt, asOf time.Time,
 		) (*ecdwh.UserEvaluation, error) {
 			f.mu.Lock()
 			defer f.mu.Unlock()
@@ -186,15 +188,24 @@ func (f *fakeUserEvaluations) attach(storage *ecdwhmock.MockEventStorage) {
 				featureVersion: featureVersion,
 				startAt:        startAt.Unix(),
 				stopAt:         stopAt.Unix(),
+				asOf:           asOf.Unix(),
 			})
 			if err, ok := f.errs[featureID]; ok {
 				return nil, err
 			}
-			row, ok := f.rows[f.key(featureID, userID)]
-			if !ok || row.FeatureVersion != featureVersion {
+			var latest *ecdwh.UserEvaluation
+			for _, row := range f.rows[f.key(featureID, userID)] {
+				if row.FeatureVersion != featureVersion || row.Timestamp > asOf.Unix() {
+					continue
+				}
+				if latest == nil || row.Timestamp > latest.Timestamp {
+					latest = row
+				}
+			}
+			if latest == nil {
 				return nil, ecdwh.ErrMySQLNoResultsFound
 			}
-			return row, nil
+			return latest, nil
 		},
 	).AnyTimes()
 }
@@ -235,7 +246,7 @@ func newGoalWriterHarness(t *testing.T) *goalWriterHarness {
 		redis:               redismock.NewMockClient(controller),
 		dwh:                 dwhstoragemock.NewMockGoalEventWriter(controller),
 		evaluations: &fakeUserEvaluations{
-			rows: map[string]*ecdwh.UserEvaluation{},
+			rows: map[string][]*ecdwh.UserEvaluation{},
 			errs: map[string]error{},
 		},
 	}
@@ -499,6 +510,7 @@ func TestGoalEvtWriterLinksHoldoutGroup(t *testing.T) {
 				featureVersion: holdoutdomain.InternalExperimentFeatureVersion,
 				startAt:        exposureGroupStartAt,
 				stopAt:         exposureGroupStopAt,
+				asOf:           holdoutGoalAt,
 			},
 			{
 				userID:         users.comparison,
@@ -506,6 +518,7 @@ func TestGoalEvtWriterLinksHoldoutGroup(t *testing.T) {
 				featureVersion: holdoutdomain.InternalExperimentFeatureVersion,
 				startAt:        exposureGroupStartAt,
 				stopAt:         exposureGroupStopAt,
+				asOf:           holdoutGoalAt,
 			},
 		}
 		sort.Slice(expected, func(i, j int) bool { return expected[i].userID < expected[j].userID })
@@ -618,6 +631,7 @@ func TestGoalEvtWriterLinksHoldoutGroup(t *testing.T) {
 			featureVersion: holdoutdomain.InternalExperimentFeatureVersion,
 			startAt:        exposureGroupStartAt,
 			stopAt:         exposureGroupStopAt,
+			asOf:           goalAt,
 		}}, h.evaluations.queries)
 		require.Len(t, h.appended, 1)
 		require.Len(t, h.appended[0], 1)
@@ -637,14 +651,32 @@ func TestGoalEvtWriterLinksHoldoutGroup(t *testing.T) {
 		assert.Len(t, h.rows(), 1)
 	})
 
-	t.Run("a goal event issued before the row of the user is discarded", func(t *testing.T) {
+	t.Run("a goal event issued before the row of the user is retried", func(t *testing.T) {
+		t.Parallel()
+		h := newGoalWriterHarness(t).withExperiments(goalMeasurementExperiment()).
+			withMeasuredGroups(exposureHashGroup()).withAppend(nil, nil).withRetryStore()
+		h.evaluations.addExposure(users.comparison, holdoutdomain.NotInHoldoutVariationID)
+		fails := h.write(eventDWHMap{holdoutGoalEvent: holdoutGoal(users.comparison, holdoutExposedAt-1)})
+		assert.Equal(t, map[string]bool{holdoutGoalEvent: false}, fails)
+		assert.Empty(t, h.rows())
+		assert.Equal(t, map[string][]string{holdoutGoalEvent: {exposureGroupID}}, h.pendingByEvent())
+	})
+
+	t.Run("a later exposure does not discard a goal issued after the earlier one", func(t *testing.T) {
 		t.Parallel()
 		h := newGoalWriterHarness(t).withExperiments(goalMeasurementExperiment()).
 			withMeasuredGroups(exposureHashGroup()).withAppend(nil, nil)
 		h.evaluations.addExposure(users.comparison, holdoutdomain.NotInHoldoutVariationID)
-		fails := h.write(eventDWHMap{holdoutGoalEvent: holdoutGoal(users.comparison, holdoutExposedAt-1)})
+		h.evaluations.add(
+			exposureGroupID,
+			holdoutdomain.InternalExperimentFeatureVersion,
+			users.comparison,
+			holdoutdomain.NotInHoldoutVariationID,
+			holdoutGoalAt+50,
+		)
+		fails := h.write(eventDWHMap{holdoutGoalEvent: holdoutGoal(users.comparison, holdoutGoalAt)})
 		assert.Empty(t, fails)
-		assert.Empty(t, h.rows())
+		require.Len(t, h.rows(), 1)
 	})
 
 	t.Run("a goal event in the last second of the internal experiment is linked", func(t *testing.T) {

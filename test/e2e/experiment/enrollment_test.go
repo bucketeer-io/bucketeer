@@ -786,8 +786,8 @@ func (s *enrollmentScenario) requireCounts(
 	require.NoError(t, err)
 	assert.Equal(t, want, got, "evaluation rows after %v, users: %v", enrollmentQuietWindow, s.users)
 
-	// Every user reaches the goal, after the evaluation: a goal event older
-	// than the evaluation of its user is dropped.
+	// Every user reaches the goal after the evaluation, so the goal can
+	// link to the evaluation of its user.
 	goalAt := max(time.Now().Unix(), evaluatedAt)
 	goals := make([]*eventproto.Event, 0, len(s.users))
 	for _, u := range s.users {

@@ -14,6 +14,7 @@ WHERE
     AND user_id = @userId
     AND timestamp BETWEEN @experimentStartAt
     AND @experimentEndAt
+    AND timestamp <= @asOf
 ORDER BY
     timestamp DESC
 LIMIT 1;

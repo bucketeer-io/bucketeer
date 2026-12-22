@@ -13,6 +13,7 @@ WHERE
     AND feature_version = ?
     AND user_id = ?
     AND timestamp BETWEEN ? AND ?
+    AND timestamp <= ?
 ORDER BY
     timestamp DESC
 LIMIT 1; 
