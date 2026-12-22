@@ -1,17 +1,24 @@
 import { Trans } from 'react-i18next';
 import { useTranslation } from 'i18n';
 import { Account } from '@types';
+import { cn } from 'utils/style';
 import { IconDelete } from '@icons';
 import Button from 'components/button';
 import { ButtonBar } from 'components/button-bar';
 import DialogModal from 'components/modal/dialog';
+import { APIKeyDisableTarget, MemberAccountChangeResult } from '../../utils';
+import {
+  MemberAPIKeysSection,
+  useMemberAPIKeyChoices
+} from '../member-api-keys';
 
 export type DeleteMemberProps = {
-  onSubmit: () => void;
+  onSubmit: (targets: APIKeyDisableTarget[]) => void;
   isOpen: boolean;
   onClose: () => void;
   member: Account;
   loading: boolean;
+  result?: MemberAccountChangeResult;
 };
 
 const DeleteMemberModal = ({
@@ -19,13 +26,15 @@ const DeleteMemberModal = ({
   isOpen,
   onClose,
   member,
-  loading
+  loading,
+  result
 }: DeleteMemberProps) => {
   const { t } = useTranslation(['common']);
+  const choices = useMemberAPIKeyChoices(member, result);
 
   return (
     <DialogModal
-      className="w-[500px]"
+      className={cn(choices.hasAPIKeys ? 'w-[700px]' : 'w-[500px]')}
       title={t(`delete-member`)}
       isOpen={isOpen}
       onClose={onClose}
@@ -39,6 +48,7 @@ const DeleteMemberModal = ({
             components={{ bold: <strong /> }}
           />
         </div>
+        <MemberAPIKeysSection choices={choices} disabled={loading} />
       </div>
 
       <ButtonBar
@@ -46,8 +56,9 @@ const DeleteMemberModal = ({
           <Button
             variant="negative"
             loading={loading}
+            disabled={choices.isLoading || choices.isError}
             className="w-24"
-            onClick={onSubmit}
+            onClick={() => onSubmit(choices.getTargets())}
           >
             {t(`delete`)}
           </Button>
