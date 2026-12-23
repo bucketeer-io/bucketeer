@@ -324,6 +324,11 @@ func TestEnforcedWebRules(t *testing.T) {
 			expectedCode: codes.PermissionDenied,
 		},
 		{
+			desc: "experiment: a viewer updates an experiment", method: "/bucketeer.experiment.ExperimentService/UpdateExperiment",
+			ctx: userCtx("viewer@example.com"), req: &experimentproto.UpdateExperimentRequest{EnvironmentId: "env-1"},
+			expectedCode: codes.PermissionDenied,
+		},
+		{
 			desc: "experiment: an editor updates an experiment", method: "/bucketeer.experiment.ExperimentService/UpdateExperiment",
 			ctx: userCtx("editor@example.com"), req: &experimentproto.UpdateExperimentRequest{EnvironmentId: "env-1"},
 		},
