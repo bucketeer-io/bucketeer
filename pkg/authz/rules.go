@@ -57,6 +57,7 @@ var WebServices = []string{
 // so the interceptor denies for them (RFC 0049 step 3); the others stay in shadow mode.
 var EnforcedWebServices = []string{
 	AutoOpsService,
+	TagService,
 	TeamService,
 }
 
