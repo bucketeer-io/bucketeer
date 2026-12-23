@@ -34,6 +34,9 @@ var (
 	ErrInternal         = status.Error(codes.Internal, "authz: internal")
 	// ErrNoRule is returned for a method Table 2 has no row for.
 	ErrNoRule = status.Error(codes.PermissionDenied, "authz: no rule for method")
+	// ErrKeyScope is returned for a request that reaches outside the environment
+	// or organization its API key was issued for.
+	ErrKeyScope = status.Error(codes.PermissionDenied, "authz: outside the scope of the API key")
 	// ErrRule marks a rule that cannot be applied to its request, such as a
 	// scope field the request does not have.
 	ErrRule = errors.New("authz: invalid rule")
@@ -130,11 +133,16 @@ func (a *Authorizer) Authorize(
 	if rule.kind == requirePublic {
 		return nil, nil
 	}
+	if rule.kind == requireAPIKey {
+		return authorizeKey(caller, rule)
+	}
 	if caller.Email == "" && caller.Service == "" {
 		return nil, ErrUnauthenticated
 	}
-	if caller.PublicAPI != nil && rule.kind != requirePermission {
-		return nil, ErrPermissionDenied
+	if caller.keyed() {
+		if err := admitRelayed(caller, rule); err != nil {
+			return nil, err
+		}
 	}
 	hasFullAccess := caller.HasFullAccess()
 	access := &Access{
@@ -145,7 +153,7 @@ func (a *Authorizer) Authorize(
 		accounts:             &accountCache{accountLoader: a.accounts},
 	}
 	var admin *Account
-	if !hasFullAccess && caller.PublicAPI == nil {
+	if !hasFullAccess && !caller.keyed() {
 		var err error
 		if admin, err = access.accounts.systemAdmin(ctx, caller.Email); err != nil {
 			return nil, err
@@ -156,6 +164,9 @@ func (a *Authorizer) Authorize(
 	case requireAuthenticated:
 		return editorOf(access, admin, nil), nil
 	case requireSystemAdmin:
+		if caller.Key != nil {
+			return a.authorizeKeyScope(ctx, access, rule.keyScope)
+		}
 		if !access.HasSystemAdminAccess {
 			return nil, ErrPermissionDenied
 		}
@@ -183,6 +194,9 @@ func (a *Authorizer) Authorize(
 			if err != nil {
 				return nil, err
 			}
+			if caller.Key != nil && !caller.Key.covers(scope, acc) {
+				return nil, ErrKeyScope
+			}
 			if acc != nil {
 				target = acc
 			}
@@ -197,6 +211,59 @@ func (a *Authorizer) Authorize(
 		}
 	}
 	return editorOf(access, admin, target), nil
+}
+
+// authorizeKey decides a row the gateway serves itself: the request needs a
+// key of one of the row's roles, and no account.
+func authorizeKey(caller Caller, rule Requirement) (*eventproto.Editor, error) {
+	if caller.Key == nil {
+		return nil, ErrUnauthenticated
+	}
+	if !rule.AcceptsKey(caller.Key.Role) {
+		return nil, ErrPermissionDenied
+	}
+	return &eventproto.Editor{Email: caller.Email, PublicApiEditor: caller.PublicAPI}, nil
+}
+
+// admitRelayed decides whether a request the gateway relayed may go on to
+// the checks of the maintainer. With the key known, the row must list a role
+// the key passes; without it (before RFC 0050 step 8) only a Need row can be
+// judged as the maintainer.
+func admitRelayed(caller Caller, rule Requirement) error {
+	if caller.Key == nil {
+		if rule.kind != requirePermission {
+			return ErrPermissionDenied
+		}
+		return nil
+	}
+	if !rule.AcceptsKey(caller.Key.Role) {
+		return ErrPermissionDenied
+	}
+	return nil
+}
+
+// authorizeKeyScope decides a SystemAdminOnly row for a key: the key stands
+// in for the system admin within its scope, and the maintainer must be an
+// active member there.
+func (a *Authorizer) authorizeKeyScope(ctx context.Context, access *Access, scope Scope) (*eventproto.Editor, error) {
+	scopes, err := scope.Resolve(ctx, access.Request, a.lookups)
+	if err != nil {
+		return nil, statusOf(err)
+	}
+	if len(scopes) == 0 {
+		return nil, ErrMissingScope
+	}
+	access.Scopes = scopes
+	var target *Account
+	for _, s := range scopes {
+		if target, err = access.Account(ctx, s); err != nil {
+			return nil, err
+		}
+		if !access.Caller.Key.covers(s, target) {
+			return nil, ErrKeyScope
+		}
+	}
+	return editorOf(access, nil, target), nil
 }
 
 // check decides one need in one scope. A member's account is loaded first

@@ -1288,7 +1288,6 @@ func (s *server) Run(ctx context.Context, metrics metrics.Metrics, logger *zap.L
 		dbClient,
 		tagStorage,
 		featureStorage,
-		accountClient,
 		domainTopicPublisher,
 		tagapi.WithLogger(logger),
 	)
@@ -1305,7 +1304,6 @@ func (s *server) Run(ctx context.Context, metrics metrics.Metrics, logger *zap.L
 
 	// codeReferenceService
 	codeReferenceService := coderefapi.NewCodeReferenceService(
-		accountClient,
 		dbClient,
 		codeRefStorage,
 		domainTopicPublisher,

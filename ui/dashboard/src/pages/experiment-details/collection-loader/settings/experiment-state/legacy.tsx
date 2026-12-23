@@ -2,7 +2,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Trans } from 'react-i18next';
 import { experimentUpdater, ExperimentUpdaterParams } from '@api/experiment';
-import { useMutation } from '@tanstack/react-query';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { can, getCurrentEnvironment, useAuth } from 'auth';
 import { useToast, useToggleOpen } from 'hooks';
 import { useTranslation } from 'i18n';
@@ -96,6 +96,7 @@ const LegacyExperimentState = ({
     onOpenToggleExperimentModal();
   };
 
+  const queryClient = useQueryClient();
   const mutation = useMutation({
     mutationFn: async (params: ExperimentUpdaterParams) => {
       return experimentUpdater(params);
@@ -115,7 +116,12 @@ const LegacyExperimentState = ({
         })
       });
     },
-    onError: error => errorNotify(error)
+    onError: error => {
+      errorNotify(error);
+      onCloseToggleExperimentModal();
+      // The experiment may have changed since the page loaded.
+      queryClient.invalidateQueries({ queryKey: ['experiment-details'] });
+    }
   });
 
   const onToggleExperiment = (ruleVariationId?: string) => {
