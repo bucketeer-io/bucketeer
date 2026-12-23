@@ -14,7 +14,7 @@ export interface APIKey {
   apiKeyPrefix: string;
   name: string;
   role: APIKeyRole;
-  disabled: true;
+  disabled: boolean;
   description: string;
   environmentName: string;
   maintainer: string;
