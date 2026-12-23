@@ -28,6 +28,8 @@ var (
 		pkgErr.NewErrorInvalidArgEmpty(pkgErr.ExperimentPackageName, "feature id must be specified", "FeatureFlagID"))
 	statusExperimentIDRequired = api.NewGRPCStatus(
 		pkgErr.NewErrorInvalidArgEmpty(pkgErr.ExperimentPackageName, "experiment id must be specified", "Experiment"))
+	statusIterationIDRequired = api.NewGRPCStatus(
+		pkgErr.NewErrorInvalidArgEmpty(pkgErr.ExperimentPackageName, "iteration id must be specified", "Iteration"))
 	statusExperimentNameRequired = api.NewGRPCStatus(
 		pkgErr.NewErrorInvalidArgEmpty(pkgErr.ExperimentPackageName, "experiment name must be specified", "Experiment"))
 	statusGoalIDRequired = api.NewGRPCStatus(
@@ -52,6 +54,8 @@ var (
 		pkgErr.NewErrorInvalidArgNotMatchFormat(pkgErr.ExperimentPackageName, "order_by is invalid", "OrderBy"))
 	statusExperimentNotFound = api.NewGRPCStatus(
 		pkgErr.NewErrorNotFound(pkgErr.ExperimentPackageName, "experiment not found", "Experiment"))
+	statusIterationNotFound = api.NewGRPCStatus(
+		pkgErr.NewErrorNotFound(pkgErr.ExperimentPackageName, "iteration not found", "Iteration"))
 	statusGoalNotFound = api.NewGRPCStatus(
 		pkgErr.NewErrorNotFound(pkgErr.ExperimentPackageName, "goal not found", "Goal"))
 	statusFeatureNotFound = api.NewGRPCStatus(

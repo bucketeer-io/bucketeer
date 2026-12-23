@@ -8,6 +8,7 @@ export interface APIKeysFetcherParams extends CollectionParams {
   environmentId?: string;
   environmentIds?: string[];
   organizationId?: string;
+  maintainerEmail?: string;
 }
 
 export const apiKeysFetcher = async (

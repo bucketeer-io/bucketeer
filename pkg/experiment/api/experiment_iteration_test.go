@@ -394,69 +394,83 @@ func TestCreateFirstIteration(t *testing.T) {
 func TestStopExperimentIteration(t *testing.T) {
 	t.Parallel()
 	stopAt := time.Now().Unix() + 3600
+	stoppedExperiment := runningExperiment(stopAt)
+	stoppedExperiment.Status = experimentproto.Experiment_STOPPED
+	running, stopped := experimentproto.Experiment_RUNNING, experimentproto.Experiment_FORCE_STOPPED
 	patterns := []struct {
 		desc       string
 		experiment *domain.Experiment
-		iterations []*experimentproto.ExperimentIteration
-		wantSeed   string
-		wantErr    error
+		// first is read before the lock, and locked under it.
+		first    *experimentproto.ExperimentIteration
+		locked   *experimentproto.ExperimentIteration
+		wantSeed string
+		wantErr  error
 	}{
 		{
-			desc:       "no iteration",
+			desc:    "not found",
+			wantErr: statusIterationNotFound.Err(),
+		},
+		{
+			desc:       "already stopped",
 			experiment: runningExperiment(stopAt),
+			first:      iteration(2, stopped),
+			locked:     iteration(2, stopped),
+			wantErr:    statusIterationNotRunning.Err(),
+		},
+		{
+			desc:       "stopped by another request before the lock",
+			experiment: runningExperiment(stopAt),
+			first:      iteration(2, running),
+			locked:     iteration(2, stopped),
+			wantErr:    statusIterationNotRunning.Err(),
+		},
+		{
+			desc:       "experiment not running",
+			experiment: stoppedExperiment,
+			first:      iteration(2, running),
+			locked:     iteration(2, running),
 			wantErr:    statusIterationNotRunning.Err(),
 		},
 		{
 			desc:       "backfilled iteration gets the flag snapshot",
 			experiment: runningExperiment(stopAt),
-			iterations: []*experimentproto.ExperimentIteration{
-				iteration(1, experimentproto.Experiment_FORCE_STOPPED),
-				iteration(2, experimentproto.Experiment_RUNNING),
-			},
-			wantSeed: "current-seed",
-		},
-		{
-			desc:       "last iteration already stopped",
-			experiment: runningExperiment(stopAt),
-			iterations: []*experimentproto.ExperimentIteration{iteration(1, experimentproto.Experiment_FORCE_STOPPED)},
-			wantErr:    statusIterationNotRunning.Err(),
-		},
-		{
-			desc: "experiment not running",
-			experiment: func() *domain.Experiment {
-				e := runningExperiment(stopAt)
-				e.Status = experimentproto.Experiment_STOPPED
-				return e
-			}(),
-			iterations: []*experimentproto.ExperimentIteration{iteration(1, experimentproto.Experiment_RUNNING)},
-			wantErr:    statusIterationNotRunning.Err(),
+			first:      iteration(2, running),
+			locked:     iteration(2, running),
+			wantSeed:   "current-seed",
 		},
 		{
 			desc:       "success",
 			experiment: runningExperiment(stopAt),
-			iterations: []*experimentproto.ExperimentIteration{
-				snapshotted(iteration(1, experimentproto.Experiment_FORCE_STOPPED)),
-				snapshotted(iteration(2, experimentproto.Experiment_RUNNING)),
-			},
-			wantSeed: "seed",
+			first:      snapshotted(iteration(2, running)),
+			locked:     snapshotted(iteration(2, running)),
+			wantSeed:   "seed",
 		},
 	}
 	for _, p := range patterns {
 		t.Run(p.desc, func(t *testing.T) {
 			t.Parallel()
 			s, es, fs, pub := iterationTestService(t)
-			es.EXPECT().GetExperiment(gomock.Any(), "exp-1", "ns0").Return(p.experiment, nil)
-			fs.EXPECT().GetFeatureForUpdate(gomock.Any(), "fid", "ns0").Return(&featuredomain.Feature{
-				Feature: &featureproto.Feature{Id: "fid", SamplingSeed: "current-seed"},
-			}, nil)
-			es.EXPECT().GetExperimentForUpdate(gomock.Any(), "exp-1", "ns0").Return(p.experiment, nil)
-			es.EXPECT().ListExperimentIterations(gomock.Any(), "exp-1", "ns0").Return(p.iterations, nil)
+			if p.first == nil {
+				es.EXPECT().GetExperimentIteration(gomock.Any(), "it-2", "ns0").Return(
+					nil, v2es.ErrExperimentIterationNotFound,
+				)
+			} else {
+				gomock.InOrder(
+					es.EXPECT().GetExperimentIteration(gomock.Any(), "it-2", "ns0").Return(p.first, nil),
+					es.EXPECT().GetExperiment(gomock.Any(), "exp-1", "ns0").Return(p.experiment, nil),
+					fs.EXPECT().GetFeatureForUpdate(gomock.Any(), "fid", "ns0").Return(&featuredomain.Feature{
+						Feature: &featureproto.Feature{Id: "fid", SamplingSeed: "current-seed"},
+					}, nil),
+					es.EXPECT().GetExperimentForUpdate(gomock.Any(), "exp-1", "ns0").Return(p.experiment, nil),
+					es.EXPECT().GetExperimentIteration(gomock.Any(), "it-2", "ns0").Return(p.locked, nil),
+				)
+			}
 			if p.wantErr == nil {
 				es.EXPECT().UpdateExperimentIteration(gomock.Any(), gomock.Any(), "ns0").Return(nil)
 				pub.EXPECT().Publish(gomock.Any(), gomock.Any()).Return(nil)
 			}
 			resp, err := s.StopExperimentIteration(createContextWithEditor(), &experimentproto.StopExperimentIterationRequest{
-				Id:            "exp-1",
+				Id:            "it-2",
 				EnvironmentId: "ns0",
 			})
 			if p.wantErr != nil {

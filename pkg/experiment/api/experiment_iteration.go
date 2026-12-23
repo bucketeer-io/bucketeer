@@ -329,14 +329,15 @@ func (s *experimentService) StopExperimentIteration(
 ) (*proto.StopExperimentIterationResponse, error) {
 	editor := authz.EditorFrom(ctx)
 	if req.Id == "" {
-		return nil, statusExperimentIDRequired.Err()
+		return nil, statusIterationIDRequired.Err()
 	}
-	current, err := s.experimentStorage.GetExperiment(ctx, req.Id, req.EnvironmentId)
+	iteration, err := s.experimentStorage.GetExperimentIteration(ctx, req.Id, req.EnvironmentId)
 	if err != nil {
 		return nil, s.iterationError(ctx, err, req.EnvironmentId)
 	}
-	if current.Kind == proto.Experiment_HOLDOUT {
-		return nil, statusExperimentOwnedByHoldoutGroup.Err()
+	current, err := s.experimentStorage.GetExperiment(ctx, iteration.ExperimentId, req.EnvironmentId)
+	if err != nil {
+		return nil, s.iterationError(ctx, err, req.EnvironmentId)
 	}
 	var stopped *proto.ExperimentIteration
 	var event *eventproto.Event
@@ -346,35 +347,32 @@ func (s *experimentService) StopExperimentIteration(
 		if err != nil {
 			return err
 		}
-		experiment, err := s.experimentStorage.GetExperimentForUpdate(ctxWithTx, req.Id, req.EnvironmentId)
+		experiment, err := s.experimentStorage.GetExperimentForUpdate(ctxWithTx, current.Id, req.EnvironmentId)
 		if err != nil {
 			return err
 		}
-		if experiment.Kind == proto.Experiment_HOLDOUT {
-			return statusExperimentOwnedByHoldoutGroup.Err()
-		}
-		iterations, err := s.experimentStorage.ListExperimentIterations(ctxWithTx, req.Id, req.EnvironmentId)
+		// Read again under the lock: another request may have stopped it.
+		iteration, err := s.experimentStorage.GetExperimentIteration(ctxWithTx, req.Id, req.EnvironmentId)
 		if err != nil {
 			return err
 		}
-		last := latestIteration(iterations)
-		if experiment.Status != proto.Experiment_RUNNING || last == nil || last.Status != proto.Experiment_RUNNING {
+		if experiment.Status != proto.Experiment_RUNNING || iteration.Status != proto.Experiment_RUNNING {
 			return statusIterationNotRunning.Err()
 		}
 		now := time.Now().Unix()
-		last.Status = proto.Experiment_FORCE_STOPPED
-		last.StoppedAt = now
-		last.UpdatedAt = now
+		iteration.Status = proto.Experiment_FORCE_STOPPED
+		iteration.StoppedAt = now
+		iteration.UpdatedAt = now
 		// A backfilled iteration has no snapshot, and the flag can change once it stops.
-		if last.FeatureSnapshot == nil && feature != nil {
-			last.FeatureSnapshot = snapshotOf(feature.Feature)
+		if iteration.FeatureSnapshot == nil && feature != nil {
+			iteration.FeatureSnapshot = snapshotOf(feature.Feature)
 		}
-		if err := s.experimentStorage.UpdateExperimentIteration(ctxWithTx, last, req.EnvironmentId); err != nil {
+		if err := s.experimentStorage.UpdateExperimentIteration(ctxWithTx, iteration, req.EnvironmentId); err != nil {
 			return err
 		}
-		stopped = last
+		stopped = iteration
 		event, err = s.iterationEvent(editor, experiment, experiment, req.EnvironmentId,
-			fmt.Sprintf("Iteration %d stopped", last.Sequence))
+			fmt.Sprintf("Iteration %d stopped", iteration.Sequence))
 		return err
 	})
 	if err != nil {
@@ -442,6 +440,9 @@ func (s *experimentService) iterationEvent(
 func (s *experimentService) iterationError(ctx context.Context, err error, environmentID string) error {
 	if errors.Is(err, v2es.ErrExperimentNotFound) || errors.Is(err, v2es.ErrExperimentUnexpectedAffectedRows) {
 		return statusExperimentNotFound.Err()
+	}
+	if errors.Is(err, v2es.ErrExperimentIterationNotFound) {
+		return statusIterationNotFound.Err()
 	}
 	for _, st := range []error{
 		statusIterationNotPaused.Err(),
