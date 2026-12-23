@@ -31,6 +31,8 @@ var (
 	updateIterationSQL string
 	//go:embed sql/iteration/select_iterations.sql
 	selectIterationsSQL string
+	//go:embed sql/iteration/select_iteration.sql
+	selectIterationSQL string
 )
 
 func (s *experimentStorage) CreateExperimentIteration(
@@ -96,6 +98,38 @@ func (s *experimentStorage) UpdateExperimentIteration(
 		return v2es.ErrExperimentUnexpectedAffectedRows
 	}
 	return nil
+}
+
+func (s *experimentStorage) GetExperimentIteration(
+	ctx context.Context,
+	id, environmentID string,
+) (*proto.ExperimentIteration, error) {
+	it := &proto.ExperimentIteration{}
+	var status int32
+	err := s.qe.QueryRowContext(ctx, selectIterationSQL, id, environmentID).Scan(
+		&it.Id,
+		&it.ExperimentId,
+		&it.Sequence,
+		&it.FeatureVersion,
+		v2es.SnapshotJSONScanner{Val: &it.FeatureSnapshot},
+		v2es.EnrollmentJSONScanner{Val: &it.Enrollment},
+		&it.ResetSamplingSeed,
+		&status,
+		&it.StartAt,
+		&it.StopAt,
+		&it.StoppedAt,
+		&it.CreatedBy,
+		&it.CreatedAt,
+		&it.UpdatedAt,
+	)
+	if err != nil {
+		if errors.Is(err, mysqlstorage.ErrNoRows) {
+			return nil, v2es.ErrExperimentIterationNotFound
+		}
+		return nil, err
+	}
+	it.Status = proto.Experiment_Status(status)
+	return it, nil
 }
 
 func (s *experimentStorage) ListExperimentIterations(
