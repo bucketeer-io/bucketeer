@@ -148,6 +148,7 @@ type fakeRepo struct {
 	files     map[string]string // of the default branch
 	branch    map[string]string // of the bump branch, nil when there is none
 	author    string            // of the commit on the bump branch
+	committer string
 	prs       []map[string]any
 	broken    bool
 	mergeable string
@@ -201,6 +202,15 @@ func (f *fakeGitHub) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 		return
 	case path == "/graphql":
 		variables := in["variables"].(map[string]any)
+		if input, ok := variables["input"].(map[string]any); ok {
+			update := input["refUpdates"].([]any)[0].(map[string]any)
+			if update["name"] != "refs/heads/"+branchName || update["afterOid"] != "new" {
+				f.t.Errorf("ref update: %v", update)
+			}
+			f.writes = append(f.writes, fmt.Sprintf("%s: move %s", input["repositoryId"], update["beforeOid"]))
+			reply(map[string]any{"data": nil})
+			return
+		}
 		if id, ok := variables["id"]; ok {
 			f.writes = append(f.writes, "disable auto-merge "+id.(string))
 			reply(map[string]any{"data": nil})
@@ -247,12 +257,14 @@ func (f *fakeGitHub) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	switch {
 	case call == "GET git/ref/heads/main":
 		reply(map[string]any{"object": map[string]string{"sha": "base-head"}})
-	case strings.HasPrefix(call, "GET compare/"):
+	case call == "GET git/ref/heads/"+branchName:
 		if r.branch == nil {
 			missing()
 			return
 		}
-		reply(map[string]any{"total_commits": 1, "commits": []any{map[string]any{"author": map[string]string{"login": r.author}}}})
+		reply(map[string]any{"object": map[string]string{"sha": "branch-head"}})
+	case call == "GET compare/main...branch-head":
+		reply(map[string]any{"total_commits": 1, "commits": []any{map[string]any{"author": map[string]string{"login": r.author}, "committer": map[string]string{"login": r.committer}}}})
 	case call == "GET pulls":
 		out := []map[string]any{}
 		for _, pr := range r.prs {
@@ -267,7 +279,7 @@ func (f *fakeGitHub) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 		reply(pr)
 	case strings.HasPrefix(call, "GET git/commits/"):
 		reply(map[string]any{"tree": map[string]string{"sha": "base-tree"}})
-	case call == "POST git/trees", call == "POST git/commits", call == "POST git/refs", call == "POST pulls",
+	case call == "POST git/trees", call == "POST git/commits", call == "POST pulls",
 		strings.HasPrefix(call, "PATCH "):
 		reply(map[string]any{"sha": "new", "number": 9})
 	default:
@@ -281,7 +293,7 @@ func uses(sha string) string {
 }
 
 func newRepo(name string, files map[string]string) *fakeRepo {
-	return &fakeRepo{repository: repository{Name: name, FullName: owner + "/" + name, DefaultBranch: "main"}, files: files, author: bot}
+	return &fakeRepo{repository: repository{Name: name, FullName: owner + "/" + name, DefaultBranch: "main", NodeID: name}, files: files, author: bot, committer: bot}
 }
 
 func openPR(sha, marker string) map[string]any {
@@ -340,7 +352,7 @@ func TestUpdate(t *testing.T) {
 	}{
 		"opens a pull request": {
 			want:   "opened #9: " + short(sha["v1"]) + " to " + short(sha["v3"]),
-			writes: []string{"POST git/trees", "POST git/commits", "POST git/refs", "POST pulls"},
+			writes: []string{"POST git/trees", "POST git/commits", "move 0000000000000000000000000000000000000000", "POST pulls"},
 		},
 		"already on the version": {repo: func(r *fakeRepo) { r.files = files("v3") }, want: "up to date"},
 		"no change of the shared code in between": {
@@ -357,14 +369,14 @@ func TestUpdate(t *testing.T) {
 				r.branch, r.prs = files("v2"), []map[string]any{openPR(sha["v2"], autoMarker)}
 			},
 			want:   "updated #5",
-			writes: []string{"POST git/trees", "POST git/commits", "disable auto-merge N", "PATCH pulls/5", "PATCH git/refs/heads/" + branchName},
+			writes: []string{"POST git/trees", "POST git/commits", "disable auto-merge N", "PATCH pulls/5", "move branch-head"},
 		},
 		"rebuilds a conflicting one": {
 			repo: func(r *fakeRepo) {
 				r.branch, r.prs, r.mergeable = files("v3"), []map[string]any{openPR(sha["v3"], autoMarker)}, "dirty"
 			},
 			want:   "updated #5",
-			writes: []string{"POST git/trees", "POST git/commits", "disable auto-merge N", "PATCH pulls/5", "PATCH git/refs/heads/" + branchName},
+			writes: []string{"POST git/trees", "POST git/commits", "disable auto-merge N", "PATCH pulls/5", "move branch-head"},
 		},
 		"does not push the same version again": {
 			repo: func(r *fakeRepo) {
@@ -384,6 +396,12 @@ func TestUpdate(t *testing.T) {
 			},
 			want: "commits from a person",
 		},
+		"keeps a commit a person amended": {
+			repo: func(r *fakeRepo) {
+				r.branch, r.committer, r.prs = files("v2"), "someone", []map[string]any{openPR(sha["v2"], manualMarker)}
+			},
+			want: "commits from a person",
+		},
 		"does not open a closed one again": {
 			repo: func(r *fakeRepo) {
 				pr := openPR(sha["v3"], autoMarker)
@@ -399,18 +417,18 @@ func TestUpdate(t *testing.T) {
 				r.prs = []map[string]any{pr}
 			},
 			event: "workflow_dispatch", want: "opened #9",
-			writes: []string{"POST git/trees", "POST git/commits", "POST git/refs", "POST pulls"},
+			writes: []string{"POST git/trees", "POST git/commits", "move 0000000000000000000000000000000000000000", "POST pulls"},
 		},
 		"a label on an earlier version still counts": {
 			labels: map[string]string{sha["v2"]: "## Caller changes\nAdd actions: read."},
 			want:   "without auto-merge",
-			writes: []string{"POST git/trees", "POST git/commits", "POST git/refs", "POST pulls"},
+			writes: []string{"POST git/trees", "POST git/commits", "move 0000000000000000000000000000000000000000", "POST pulls"},
 		},
 		"a label on a version it already has does not": {
 			repo:   func(r *fakeRepo) { r.files = files("v2") },
 			labels: map[string]string{sha["v2"]: "## Caller changes\nAdd actions: read."},
 			want:   "to " + short(sha["v3"]) + "\n",
-			writes: []string{"POST git/trees", "POST git/commits", "POST git/refs", "POST pulls"},
+			writes: []string{"POST git/trees", "POST git/commits", "move 0000000000000000000000000000000000000000", "POST pulls"},
 		},
 	} {
 		t.Run(name, func(t *testing.T) {

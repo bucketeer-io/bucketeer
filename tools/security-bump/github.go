@@ -100,7 +100,7 @@ func (c client) send(method, path string, in, out any) error {
 	return json.Unmarshal(data, out)
 }
 
-func (c client) graphql(query string, variables map[string]string, out any) error {
+func (c client) graphql(query string, variables map[string]any, out any) error {
 	reply := struct {
 		Data   any
 		Errors []struct{ Message string }
@@ -115,6 +115,7 @@ func (c client) graphql(query string, variables map[string]string, out any) erro
 }
 
 type repository struct {
+	NodeID        string `json:"node_id"`
 	Name          string `json:"name"`
 	FullName      string `json:"full_name"`
 	Private       bool   `json:"private"`

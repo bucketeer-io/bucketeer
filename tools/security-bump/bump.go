@@ -69,7 +69,7 @@ func readWorkflows(c client, repo, sha string) (map[string]file, error) {
 		repository(owner: $owner, name: $name) { object(expression: $path) { ... on Tree { entries {
 			name mode object { ... on Blob { text isTruncated } }
 		} } } }
-	}`, map[string]string{"owner": owner, "name": name, "path": sha + ":" + workflows}, &data)
+	}`, map[string]any{"owner": owner, "name": name, "path": sha + ":" + workflows}, &data)
 	if err != nil {
 		return nil, err
 	}
@@ -317,7 +317,7 @@ func (b *bumper) update(c client, repo repository) (string, error) {
 		}
 	}
 
-	exists, own, err := branchState(c, repo)
+	tip, own, err := branchState(c, repo)
 	if err != nil {
 		return "", err
 	}
@@ -338,7 +338,7 @@ func (b *bumper) update(c client, repo repository) (string, error) {
 			return fmt.Sprintf("#%d is already open", pr.Number), nil
 		}
 	}
-	if exists && !own {
+	if !own {
 		return "", errors.New("the bump branch has commits from a person, so it was left as it is")
 	}
 	if !b.apply {
@@ -359,12 +359,7 @@ func (b *bumper) update(c client, repo repository) (string, error) {
 			return "", err
 		}
 	}
-	if exists {
-		err = c.send(http.MethodPatch, path+"/git/refs/heads/"+branchName, map[string]any{"sha": head, "force": true}, nil)
-	} else {
-		err = c.send(http.MethodPost, path+"/git/refs", map[string]any{"ref": "refs/heads/" + branchName, "sha": head}, nil)
-	}
-	if err != nil {
+	if err := moveBranch(c, repo, tip, head); err != nil {
 		return "", err
 	}
 	if pr.Number > 0 {
@@ -384,7 +379,7 @@ func (b *bumper) update(c client, repo repository) (string, error) {
 func (b *bumper) describe(c client, path string, pr pullRequest, title, body string, stopAutoMerge bool) error {
 	if stopAutoMerge && pr.AutoMerge != nil {
 		err := c.graphql("mutation($id: ID!) { disablePullRequestAutoMerge(input: {pullRequestId: $id}) { clientMutationId } }",
-			map[string]string{"id": pr.NodeID}, nil)
+			map[string]any{"id": pr.NodeID}, nil)
 		if err != nil {
 			return fmt.Errorf("auto-merge could not be turned off: %w", err)
 		}
@@ -392,26 +387,49 @@ func (b *bumper) describe(c client, path string, pr pullRequest, title, body str
 	return c.send(http.MethodPatch, fmt.Sprintf("%s/pulls/%d", path, pr.Number), map[string]string{"title": title, "body": body}, nil)
 }
 
-// branchState tells whether the bump branch exists, and whether every commit
-// it adds is the bot's, so it can be replaced.
-func branchState(c client, repo repository) (exists, own bool, err error) {
-	var compare struct {
-		TotalCommits int `json:"total_commits"`
-		Commits      []struct{ Author struct{ Login string } }
-	}
-	err = c.get("/repos/"+repo.FullName+"/compare/"+repo.DefaultBranch+"..."+branchName, &compare)
+// noCommit stands for a branch that does not exist.
+const noCommit = "0000000000000000000000000000000000000000"
+
+// branchState returns the commit the bump branch is on, and whether every
+// commit it adds is the bot's, so it can be replaced.
+func branchState(c client, repo repository) (tip string, own bool, err error) {
+	path := "/repos/" + repo.FullName
+	var ref struct{ Object struct{ SHA string } }
+	err = c.get(path+"/git/ref/heads/"+branchName, &ref)
 	if hasStatus(err, http.StatusNotFound) {
-		return false, true, nil
+		return noCommit, true, nil
 	}
 	if err != nil {
-		return false, false, err
+		return "", false, err
+	}
+	tip = ref.Object.SHA
+	var compare struct {
+		TotalCommits int `json:"total_commits"`
+		Commits      []struct{ Author, Committer struct{ Login string } }
+	}
+	if err := c.get(path+"/compare/"+repo.DefaultBranch+"..."+tip, &compare); err != nil {
+		return "", false, err
 	}
 	for _, commit := range compare.Commits {
-		if commit.Author.Login != bot {
-			return true, false, nil
+		// A person who amends the bot's commit is only its committer. web-flow
+		// is GitHub itself, for a commit made through its API.
+		committer := commit.Committer.Login
+		if commit.Author.Login != bot || committer != bot && committer != "web-flow" {
+			return tip, false, nil
 		}
 	}
-	return true, len(compare.Commits) == compare.TotalCommits, nil
+	return tip, len(compare.Commits) == compare.TotalCommits, nil
+}
+
+// moveBranch points the bump branch at head, only if it is still on tip, so a
+// commit pushed since it was checked is not lost.
+func moveBranch(c client, repo repository, tip, head string) error {
+	return c.graphql("mutation($input: UpdateRefsInput!) { updateRefs(input: $input) { clientMutationId } }", map[string]any{
+		"input": map[string]any{
+			"repositoryId": repo.NodeID,
+			"refUpdates":   []map[string]any{{"name": "refs/heads/" + branchName, "beforeOid": tip, "afterOid": head, "force": true}},
+		},
+	}, nil)
 }
 
 // commit creates one commit on base with the new SHA. It has no author, so

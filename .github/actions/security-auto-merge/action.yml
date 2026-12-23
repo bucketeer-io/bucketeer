@@ -1,6 +1,6 @@
 name: security-auto-merge
 description: >-
-  Approves and auto-merges a pull request from the security-fix action, or from
+  Approves and merges a pull request from the security-fix action, or from
   bucketeer's security-bump workflow, once the other checks pass. Anything else
   is left alone.
 
@@ -101,11 +101,29 @@ runs:
         PR_URL: ${{ github.event.pull_request.html_url }}
         GH_TOKEN: ${{ inputs.github-token }}
     - name: Enable auto-merge with the release app
-      if: ${{ steps.check.outputs.kind == 'fix' || steps.verify.outputs.merge == 'true' }}
+      if: ${{ steps.check.outputs.kind == 'fix' }}
       shell: bash
-      # Only the commit whose checks passed, not one pushed since.
-      run: gh pr merge --auto --squash --match-head-commit "$HEAD_SHA" "$PR_URL"
+      run: gh pr merge --auto --squash "$PR_URL"
       env:
-        HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         PR_URL: ${{ github.event.pull_request.html_url }}
+        GH_TOKEN: ${{ steps.app-token.outputs.token }}
+    # Merged at once, and only at the commit that was checked. An auto-merge
+    # that stays pending would also merge what a person pushes later.
+    - name: Merge the bump with the release app
+      if: ${{ steps.verify.outputs.merge == 'true' }}
+      shell: bash
+      run: |
+        # GitHub can need a moment to see the approval.
+        for _ in 1 2 3 4 5; do
+          if gh api -X PUT "repos/${REPO}/pulls/${NUMBER}/merge" -f merge_method=squash -f sha="$HEAD_SHA"; then
+            exit 0
+          fi
+          sleep 10
+        done
+        echo "::error::The bump could not be merged. It stays open."
+        exit 1
+      env:
+        REPO: ${{ github.repository }}
+        NUMBER: ${{ github.event.pull_request.number }}
+        HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         GH_TOKEN: ${{ steps.app-token.outputs.token }}
