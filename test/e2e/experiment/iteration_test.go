@@ -132,6 +132,13 @@ func TestExperimentIterationLifecycle(t *testing.T) {
 	assert.True(t, proto.Equal(feature.DefaultStrategy, iterations[0].FeatureSnapshot.DefaultStrategy))
 	assert.Equal(t, feature.Version, iterations[0].FeatureVersion)
 
+	// A stop for the first iteration leaves the second one running.
+	_, err = c.StopExperimentIteration(ctx, &experimentproto.StopExperimentIterationRequest{
+		Id:            first.Id,
+		EnvironmentId: *environmentID,
+	})
+	requireIterationRejected(t, err, "no iteration of the experiment is running")
+
 	stopExperiment(ctx, t, c, experiment.Id)
 	iterations = listIterations(ctx, t, c, experiment.Id)
 	require.Len(t, iterations, 2)
@@ -179,6 +186,7 @@ func TestStartIterationWithResetSamplingSeed(t *testing.T) {
 	iterations := listIterations(ctx, t, c, experiment.Id)
 	require.Len(t, iterations, 2)
 	assert.Equal(t, feature.SamplingSeed, iterations[0].FeatureSnapshot.SamplingSeed)
+	assert.Equal(t, second.Id, stopIteration(ctx, t, c, second.Id).Id)
 }
 
 // Each iteration counts the events of its own flag version and period, an
