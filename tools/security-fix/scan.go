@@ -34,23 +34,27 @@ type scanRun struct {
 	Conclusion string `json:"conclusion"`
 }
 
-// loadScanAlerts returns the findings of a scan run as alerts, and the URL of
-// that run. Without a run id it uses the latest completed scan of the base
-// branch. A finding the previous scheduled scan did not have is dated now,
-// which makes it new; the others get no date.
+// loadScanAlerts returns the findings of the latest scan of the base branch as
+// alerts, and the URL of that scan. runID is the scan that started this run,
+// or empty in a manual run. A finding is dated now, which makes it new, when
+// the scheduled scan before runID did not have it; the others get no date.
 func loadScanAlerts(get apiGet, repo, runID string, now time.Time) ([]codeAlert, string, error) {
-	run, err := findScan(get, repo, runID)
+	trigger, scan, err := findScans(get, repo, runID)
 	if err != nil {
 		return nil, "", err
 	}
-	alerts, ok, err := runAlerts(get, repo, run)
+	// A failed rerun keeps the artifact of the attempt before it.
+	if scan.Conclusion != "success" {
+		return nil, "", fmt.Errorf("scan run %s did not succeed: %s", scan.HTMLURL, scan.Conclusion)
+	}
+	alerts, ok, err := runAlerts(get, repo, scan)
 	if err != nil {
 		return nil, "", err
 	}
 	if !ok {
-		return nil, "", fmt.Errorf("scan run %s has no usable %s artifact: the scan failed or the artifact expired", run.HTMLURL, scanArtifact)
+		return nil, "", fmt.Errorf("scan run %s has no usable %s artifact", scan.HTMLURL, scanArtifact)
 	}
-	known, err := previousFindings(get, repo, run)
+	known, err := previousFindings(get, repo, trigger)
 	if err != nil {
 		return nil, "", err
 	}
@@ -59,30 +63,49 @@ func loadScanAlerts(get apiGet, repo, runID string, now time.Time) ([]codeAlert,
 			alerts[i].CreatedAt = now.UTC().Format(time.RFC3339)
 		}
 	}
-	return alerts, run.HTMLURL, nil
+	return alerts, scan.HTMLURL, nil
 }
 
-func findScan(get apiGet, repo, runID string) (scanRun, error) {
-	var run scanRun
-	if runID != "" {
-		err := getJSON(get, "repos/"+repo+"/actions/runs/"+url.PathEscape(runID), &run)
-		return run, err
+// findScans returns the scan that started this run and the one to read the
+// findings from. They differ when a scheduled scan finishes after a newer
+// push scan: its findings are out of date, and using them would close a fix
+// the newer scan has just opened.
+func findScans(get apiGet, repo, runID string) (trigger, scan scanRun, err error) {
+	if runID == "" {
+		scan, err = latestScan(get, repo, scanWorkflow)
+		return scan, scan, err
 	}
-	runs, err := completedScans(get, repo, scanWorkflow, "")
-	if err != nil {
-		return run, err
+	if err = getJSON(get, "repos/"+repo+"/actions/runs/"+url.PathEscape(runID), &trigger); err != nil {
+		return trigger, scan, err
 	}
-	for _, run := range runs {
-		// A newer scan replaced a cancelled one.
-		if run.Conclusion != "cancelled" {
-			return run, nil
+	scan, err = latestScan(get, repo, fmt.Sprint(trigger.WorkflowID))
+	if err == nil && scan.CreatedAt < trigger.CreatedAt {
+		scan = trigger
+	}
+	return trigger, scan, err
+}
+
+// latestScan returns the latest completed scan that was not cancelled. A
+// newer scan replaces a cancelled one.
+func latestScan(get apiGet, repo, workflow string) (scanRun, error) {
+	for page := 1; ; page++ {
+		runs, err := completedScans(get, repo, workflow, fmt.Sprintf("&page=%d", page))
+		if err != nil {
+			return scanRun{}, err
+		}
+		if len(runs) == 0 {
+			return scanRun{}, fmt.Errorf("no completed scan on %s", baseBranch)
+		}
+		for _, run := range runs {
+			if run.Conclusion != "cancelled" {
+				return run, nil
+			}
 		}
 	}
-	return run, fmt.Errorf("no completed %s run on %s", scanWorkflow, baseBranch)
 }
 
-// completedScans lists the latest completed runs of the scan workflow on the
-// base branch, newest first.
+// completedScans lists one page of the completed runs of the scan workflow on
+// the base branch, newest first.
 func completedScans(get apiGet, repo, workflow, filter string) ([]scanRun, error) {
 	var list struct {
 		Runs []scanRun `json:"workflow_runs"`
@@ -92,7 +115,8 @@ func completedScans(get apiGet, repo, workflow, filter string) ([]scanRun, error
 }
 
 // previousFindings returns the findings of the last scheduled scan before
-// run that still has its artifact, or none when there is no such scan.
+// run that still has its artifact, or none when there is no such scan. One
+// page of daily scans goes back further than the artifacts are kept.
 func previousFindings(get apiGet, repo string, run scanRun) (map[string]bool, error) {
 	runs, err := completedScans(get, repo, fmt.Sprint(run.WorkflowID), "&event=schedule&created="+url.QueryEscape("<"+run.CreatedAt))
 	if err != nil {

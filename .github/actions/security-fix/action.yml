@@ -12,11 +12,11 @@ description: >-
 # token needs nothing else.
 #
 # A private repository has no alerts without GitHub Code Security. There the
-# findings come from the SARIF artifact of the scan run, and the job needs
-# `actions: read` instead. A run started by hand uses the latest completed run
-# of security-scan.yaml on the base branch. A finding is new when the previous
-# scheduled scan did not have it. A missing or unreadable artifact fails the
-# run, so it is never taken for "no findings".
+# findings come from the SARIF artifact of the latest completed scan of the
+# base branch, and the job needs `actions: read` instead. That is the scan that
+# started the run, unless a newer one has finished since. A finding is new when
+# the previous scheduled scan did not have it. A failed scan, or a missing or
+# unreadable artifact, fails the run, so it is never taken for "no findings".
 #
 # Fixes all change go.mod, go.sum or a lockfile, so merging one leaves the
 # others conflicting or behind. Each run rebuilds the bot's own fixes that

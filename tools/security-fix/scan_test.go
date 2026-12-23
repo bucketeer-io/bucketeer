@@ -82,16 +82,20 @@ func TestAlertsFromSARIF(t *testing.T) {
 	}
 }
 
-// fakeScans serves scan runs newest first, with their artifact when they have
-// one. Run 3 is a push scan, the others are scheduled.
-func fakeScans(t *testing.T, artifacts map[int][]byte, expired int) apiGet {
+// fakeScans serves the scan runs 1 (oldest) to 4 on the second page of the
+// workflow's runs, after a page of cancelled ones. Run 3 is a push scan, the
+// others are scheduled, and conclusion is the one of run 4.
+func fakeScans(t *testing.T, artifacts map[int][]byte, expired int, conclusion string) apiGet {
+	run := func(id int, conclusion string) string {
+		return fmt.Sprintf(`{"id":%d,"workflow_id":7,"created_at":"2026-12-0%dT01:00:00Z","html_url":"https://run/%d","conclusion":%q}`, id, id, id, conclusion)
+	}
+	list := func(runs ...string) ([]byte, error) {
+		return []byte(`{"workflow_runs":[` + strings.Join(runs, ",") + `]}`), nil
+	}
 	return func(path string) ([]byte, error) {
 		parsed, err := url.Parse(path)
 		if err != nil {
 			t.Fatal(err)
-		}
-		run := func(id int, conclusion string) string {
-			return fmt.Sprintf(`{"id":%d,"workflow_id":7,"created_at":"2026-12-0%dT01:00:00Z","html_url":"https://run/%d","conclusion":%q}`, id, id, id, conclusion)
 		}
 		query := parsed.Query()
 		var id int
@@ -105,15 +109,29 @@ func fakeScans(t *testing.T, artifacts map[int][]byte, expired int) apiGet {
 				return []byte(`{"artifacts":[]}`), nil
 			}
 			return []byte(fmt.Sprintf(`{"artifacts":[{"id":%d,"expired":%t}]}`, id, id == expired)), nil
+		case parsed.Path == "repos/o/r/actions/runs/2":
+			return []byte(run(2, "success")), nil
 		case parsed.Path == "repos/o/r/actions/runs/4":
-			return []byte(run(4, "success")), nil
-		case query.Get("status") != "completed" || query.Get("branch") != "main":
-		case parsed.Path == "repos/o/r/actions/workflows/security-scan.yaml/runs":
-			return []byte(`{"workflow_runs":[` + run(5, "cancelled") + "," + run(4, "success") + `]}`), nil
-		case parsed.Path == "repos/o/r/actions/workflows/7/runs" && query.Get("event") == "schedule" && query.Get("created") == "<2026-12-04T01:00:00Z":
-			return []byte(`{"workflow_runs":[` + run(2, "failure") + "," + run(1, "success") + `]}`), nil
+			return []byte(run(4, conclusion)), nil
+		case parsed.Path != "repos/o/r/actions/workflows/security-scan.yaml/runs" && parsed.Path != "repos/o/r/actions/workflows/7/runs",
+			query.Get("status") != "completed", query.Get("branch") != "main":
+		case query.Get("event") == "schedule" && query.Get("created") == "<2026-12-04T01:00:00Z":
+			return list(run(2, "failure"), run(1, "success"))
+		case query.Get("event") == "schedule" && query.Get("created") == "<2026-12-02T01:00:00Z":
+			return list(run(1, "success"))
+		case query.Get("page") == "1":
+			return list(run(6, "cancelled"), run(5, "cancelled"))
+		case query.Get("page") == "2":
+			return list(run(4, conclusion), run(3, "success"))
 		}
 		return nil, fmt.Errorf("unexpected request %s", path)
+	}
+}
+
+func TestLatestScanWithoutRuns(t *testing.T) {
+	empty := func(string) ([]byte, error) { return []byte(`{"workflow_runs":[]}`), nil }
+	if _, err := latestScan(empty, "o/r", scanWorkflow); err == nil {
+		t.Fatal("expected an error")
 	}
 }
 
@@ -134,6 +152,8 @@ func TestLoadScanAlerts(t *testing.T) {
 		{"no earlier artifact", "4", map[int][]byte{4: current}, 0, "a,b", ""},
 		{"expired earlier artifact", "4", map[int][]byte{4: current, 2: current}, 2, "a,b", ""},
 		{"manual run uses the latest scan that was not cancelled", "", map[int][]byte{4: current, 2: scanZip(t, "a")}, 0, "b", ""},
+		{"a newer scan replaces the findings, not what is new", "2", map[int][]byte{4: current, 2: scanZip(t, "a"), 1: scanZip(t, "a")}, 0, "b", ""},
+		{"a newer scan without an artifact", "2", map[int][]byte{2: current}, 0, "", "no usable"},
 		{"missing artifact", "4", map[int][]byte{2: current}, 0, "", "no usable"},
 		{"missing artifact in a manual run", "", map[int][]byte{2: current}, 0, "", "no usable"},
 		{"expired artifact", "4", map[int][]byte{4: current}, 4, "", "no usable"},
@@ -143,7 +163,7 @@ func TestLoadScanAlerts(t *testing.T) {
 		{"API error", "9", nil, 0, "", "unexpected request"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			alerts, scanURL, err := loadScanAlerts(fakeScans(t, c.artifacts, c.expired), "o/r", c.runID, now)
+			alerts, scanURL, err := loadScanAlerts(fakeScans(t, c.artifacts, c.expired, "success"), "o/r", c.runID, now)
 			if c.wantErr != "" {
 				if err == nil || !strings.Contains(err.Error(), c.wantErr) || alerts != nil {
 					t.Fatalf("got %v, %v", alerts, err)
@@ -167,5 +187,15 @@ func TestLoadScanAlerts(t *testing.T) {
 				t.Errorf("new: got %s, want %s", got, c.wantNew)
 			}
 		})
+	}
+}
+
+// A failed rerun leaves the artifact of the attempt before it.
+func TestLoadScanAlertsRejectsAFailedScan(t *testing.T) {
+	for _, runID := range []string{"4", "2", ""} {
+		scans := fakeScans(t, map[int][]byte{4: scanZip(t, "a"), 2: scanZip(t, "a")}, 0, "failure")
+		if alerts, _, err := loadScanAlerts(scans, "o/r", runID, time.Now()); err == nil || !strings.Contains(err.Error(), "did not succeed") || alerts != nil {
+			t.Errorf("run %q: got %v, %v", runID, alerts, err)
+		}
 	}
 }
