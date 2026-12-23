@@ -138,6 +138,7 @@
   },
   "resolutions": {
     "dompurify": "^3.4.17",
+    "parse5": "^8.1.1",
     "seroval": "^1.6.3",
     "seroval-plugins": "^1.6.3"
   }
