@@ -34,7 +34,7 @@ import (
 	_ "github.com/bucketeer-io/bucketeer/v2/proto/auditlog"
 	_ "github.com/bucketeer-io/bucketeer/v2/proto/auth"
 	_ "github.com/bucketeer-io/bucketeer/v2/proto/autoops"
-	_ "github.com/bucketeer-io/bucketeer/v2/proto/coderef"
+	coderefproto "github.com/bucketeer-io/bucketeer/v2/proto/coderef"
 	_ "github.com/bucketeer-io/bucketeer/v2/proto/environment"
 	_ "github.com/bucketeer-io/bucketeer/v2/proto/eventcounter"
 	experimentproto "github.com/bucketeer-io/bucketeer/v2/proto/experiment"
@@ -368,6 +368,66 @@ func TestEnforcedWebRules(t *testing.T) {
 			desc: "experiment: a caller without a role in the environment lists the experiment iterations", method: "/bucketeer.experiment.ExperimentService/ListExperimentIterations",
 			ctx: userCtx("member@example.com"), req: &experimentproto.ListExperimentIterationsRequest{EnvironmentId: "env-1"},
 			expectedCode: codes.PermissionDenied,
+		},
+		{
+			desc: "coderef: no token", method: "/bucketeer.coderef.CodeReferenceService/GetCodeReference",
+			ctx: context.Background(), req: &coderefproto.GetCodeReferenceRequest{EnvironmentId: "env-1"},
+			expectedCode: codes.Unauthenticated,
+		},
+		{
+			desc: "coderef: a viewer reads a code reference", method: "/bucketeer.coderef.CodeReferenceService/GetCodeReference",
+			ctx: userCtx("viewer@example.com"), req: &coderefproto.GetCodeReferenceRequest{EnvironmentId: "env-1"},
+		},
+		{
+			desc: "coderef: a viewer lists the code references", method: "/bucketeer.coderef.CodeReferenceService/ListCodeReferences",
+			ctx: userCtx("viewer@example.com"), req: &coderefproto.ListCodeReferencesRequest{EnvironmentId: "env-1"},
+		},
+		{
+			desc: "coderef: a viewer calls CreateCodeReference", method: "/bucketeer.coderef.CodeReferenceService/CreateCodeReference",
+			ctx: userCtx("viewer@example.com"), req: &coderefproto.CreateCodeReferenceRequest{EnvironmentId: "env-1"},
+			expectedCode: codes.PermissionDenied,
+		},
+		{
+			desc: "coderef: an editor calls CreateCodeReference", method: "/bucketeer.coderef.CodeReferenceService/CreateCodeReference",
+			ctx: userCtx("editor@example.com"), req: &coderefproto.CreateCodeReferenceRequest{EnvironmentId: "env-1"},
+		},
+		{
+			desc: "coderef: a viewer calls UpdateCodeReference", method: "/bucketeer.coderef.CodeReferenceService/UpdateCodeReference",
+			ctx: userCtx("viewer@example.com"), req: &coderefproto.UpdateCodeReferenceRequest{EnvironmentId: "env-1"},
+			expectedCode: codes.PermissionDenied,
+		},
+		{
+			desc: "coderef: an editor calls UpdateCodeReference", method: "/bucketeer.coderef.CodeReferenceService/UpdateCodeReference",
+			ctx: userCtx("editor@example.com"), req: &coderefproto.UpdateCodeReferenceRequest{EnvironmentId: "env-1"},
+		},
+		{
+			desc: "coderef: a viewer calls DeleteCodeReference", method: "/bucketeer.coderef.CodeReferenceService/DeleteCodeReference",
+			ctx: userCtx("viewer@example.com"), req: &coderefproto.DeleteCodeReferenceRequest{EnvironmentId: "env-1"},
+			expectedCode: codes.PermissionDenied,
+		},
+		{
+			desc: "coderef: an editor calls DeleteCodeReference", method: "/bucketeer.coderef.CodeReferenceService/DeleteCodeReference",
+			ctx: userCtx("editor@example.com"), req: &coderefproto.DeleteCodeReferenceRequest{EnvironmentId: "env-1"},
+		},
+		{
+			desc: "coderef: a caller without a role in the environment reads a code reference", method: "/bucketeer.coderef.CodeReferenceService/GetCodeReference",
+			ctx: userCtx("member@example.com"), req: &coderefproto.GetCodeReferenceRequest{EnvironmentId: "env-1"},
+			expectedCode: codes.PermissionDenied,
+		},
+		{
+			desc: "coderef: an editor creates a code reference in an environment where it is a viewer", method: "/bucketeer.coderef.CodeReferenceService/CreateCodeReference",
+			ctx: userCtx("editor@example.com"), req: &coderefproto.CreateCodeReferenceRequest{EnvironmentId: "env-2"},
+			expectedCode: codes.PermissionDenied,
+		},
+		{
+			desc: "coderef: a viewer lists the code references of another environment", method: "/bucketeer.coderef.CodeReferenceService/ListCodeReferences",
+			ctx: userCtx("viewer@example.com"), req: &coderefproto.ListCodeReferencesRequest{EnvironmentId: "env-2"},
+			expectedCode: codes.PermissionDenied,
+		},
+		{
+			desc: "coderef: the environment is missing", method: "/bucketeer.coderef.CodeReferenceService/ListCodeReferences",
+			ctx: userCtx("viewer@example.com"), req: &coderefproto.ListCodeReferencesRequest{},
+			expectedCode: codes.InvalidArgument,
 		},
 		{
 			desc: "tag: no token", method: "/bucketeer.tag.TagService/ListTags",
