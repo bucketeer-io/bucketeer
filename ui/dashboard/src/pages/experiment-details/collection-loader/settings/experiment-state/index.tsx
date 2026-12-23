@@ -81,7 +81,8 @@ const ExperimentState = ({
   const iterationMutation = useMutation({
     mutationFn: async (start: boolean) => {
       const base = { id: experiment.id, environmentId: currentEnvironment.id };
-      if (!start) return experimentIterationStopper(base);
+      if (!start)
+        return experimentIterationStopper({ ...base, id: latest!.id });
       // Same audience as the previous iteration, sampling seed kept.
       return experimentIterationStarter({
         ...base,
@@ -190,7 +191,12 @@ const ExperimentState = ({
         })
       });
     },
-    onError: error => errorNotify(error)
+    onError: error => {
+      errorNotify(error);
+      onCloseToggleExperimentModal();
+      // The experiment may have changed since the page loaded.
+      queryClient.invalidateQueries({ queryKey: ['experiment-details'] });
+    }
   });
 
   const onStartExperiment = () => {
