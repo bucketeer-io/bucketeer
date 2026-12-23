@@ -105,6 +105,17 @@ export const getAPIKeysToDisable = (
       environmentId: resolveAPIKeyEnvironmentId(apiKey, environments)
     }));
 
+// reconcileDisabledIds returns the ids of keys disabled by an earlier attempt
+// that the key list does not reflect yet. Once the list has been fetched again
+// after those keys were recorded, the server state wins, so a key re-enabled
+// in the meantime is shown and handled as enabled again.
+export const reconcileDisabledIds = (
+  disabledIds: ReadonlySet<string>,
+  recordedAt: number,
+  keysUpdatedAt: number
+): ReadonlySet<string> =>
+  keysUpdatedAt > recordedAt ? new Set() : disabledIds;
+
 // disableAPIKeys disables the keys one after the other, so a large number of
 // keys does not send many requests at once, and reports which succeeded and
 // which failed.

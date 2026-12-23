@@ -1,4 +1,4 @@
-import { useCallback, useState } from 'react';
+import { useCallback, useRef, useState } from 'react';
 import { Trans, useTranslation } from 'react-i18next';
 import { accountDisable, accountEnable } from '@api/account';
 import { accountDeleter } from '@api/account/account-deleter';
@@ -42,6 +42,13 @@ const PageLoader = () => {
   const [openConfirmModal, onOpenConfirmModal, onCloseConfirmModal] =
     useToggleOpen(false);
 
+  // These refs are set as soon as a change is submitted and cleared when it
+  // settles. The modals cannot be closed in between: closing would reset the
+  // mutation while the key updates and the account change keep running.
+  // Refs are used because the dialog keeps the first onClose it receives.
+  const isDeletingRef = useRef(false);
+  const isChangingStateRef = useRef(false);
+
   const mutation = useMutation({
     mutationFn: async ({
       member,
@@ -71,16 +78,21 @@ const PageLoader = () => {
         })
       });
       mutation.reset();
+    },
+    onSettled: () => {
+      isDeletingRef.current = false;
     }
   });
 
   const onDeleteMember = (targets: APIKeyDisableTarget[]) => {
-    if (selectedMember) {
+    if (selectedMember && !isDeletingRef.current) {
+      isDeletingRef.current = true;
       mutation.mutate({ member: selectedMember, targets });
     }
   };
 
   const onCloseDeleteMemberModal = () => {
+    if (isDeletingRef.current) return;
     onCloseDeleteModal();
     mutation.reset();
   };
@@ -111,16 +123,21 @@ const PageLoader = () => {
       if (!result.accountChanged) return;
       onCloseConfirmModal();
       mutationState.reset();
+    },
+    onSettled: () => {
+      isChangingStateRef.current = false;
     }
   });
 
   const onHandleDisable = (targets: APIKeyDisableTarget[] = []) => {
-    if (selectedMember?.email) {
+    if (selectedMember?.email && !isChangingStateRef.current) {
+      isChangingStateRef.current = true;
       mutationState.mutate({ email: selectedMember.email, targets });
     }
   };
 
   const onCloseStateModal = () => {
+    if (isChangingStateRef.current) return;
     onCloseConfirmModal();
     mutationState.reset();
   };

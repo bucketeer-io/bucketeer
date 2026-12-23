@@ -39,6 +39,8 @@ const DisableMemberModal = ({
       title={t('table:popover.disable-member')}
       isOpen={isOpen}
       onClose={onClose}
+      closeOnPressEscape={!loading}
+      closeOnClickOutside={!loading}
     >
       <div className="flex flex-col w-full items-start gap-y-6 px-5 py-8">
         <div className="typo-para-medium text-gray-700 w-full">
@@ -64,7 +66,7 @@ const DisableMemberModal = ({
           </Button>
         }
         primaryButton={
-          <Button onClick={onClose} variant="secondary">
+          <Button onClick={onClose} variant="secondary" disabled={loading}>
             {t('cancel')}
           </Button>
         }

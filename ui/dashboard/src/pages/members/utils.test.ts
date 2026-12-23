@@ -7,6 +7,7 @@ import {
   fetchAllMaintainerAPIKeys,
   getAPIKeysToDisable,
   MemberAPIKeyAction,
+  reconcileDisabledIds,
   resolveAPIKeyEnvironmentId,
   UnresolvedEnvironmentError
 } from './utils';
@@ -110,6 +111,35 @@ describe('getAPIKeysToDisable', () => {
         environmentId
       }))
     ).toEqual(expected);
+  });
+});
+
+describe('reconcileDisabledIds', () => {
+  const ids: ReadonlySet<string> = new Set(['1', '2']);
+
+  it.each([
+    {
+      desc: 'keeps the ids while the list was fetched before they were recorded',
+      recordedAt: 200,
+      keysUpdatedAt: 100,
+      expected: ['1', '2']
+    },
+    {
+      desc: 'keeps the ids while the list was not fetched again',
+      recordedAt: 200,
+      keysUpdatedAt: 200,
+      expected: ['1', '2']
+    },
+    {
+      desc: 'drops the ids once the list was fetched again',
+      recordedAt: 200,
+      keysUpdatedAt: 300,
+      expected: []
+    }
+  ])('$desc', ({ recordedAt, keysUpdatedAt, expected }) => {
+    expect([...reconcileDisabledIds(ids, recordedAt, keysUpdatedAt)]).toEqual(
+      expected
+    );
   });
 });
 

@@ -38,6 +38,8 @@ const DeleteMemberModal = ({
       title={t(`delete-member`)}
       isOpen={isOpen}
       onClose={onClose}
+      closeOnPressEscape={!loading}
+      closeOnClickOutside={!loading}
     >
       <div className="py-8 px-5 flex flex-col gap-6 items-center justify-center">
         <IconDelete />
@@ -66,7 +68,7 @@ const DeleteMemberModal = ({
           </Button>
         }
         primaryButton={
-          <Button onClick={onClose} variant="secondary">
+          <Button onClick={onClose} variant="secondary" disabled={loading}>
             {t(`cancel`)}
           </Button>
         }

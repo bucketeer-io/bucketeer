@@ -17,6 +17,7 @@ import {
   getAPIKeysToDisable,
   MemberAccountChangeResult,
   MemberAPIKeyAction,
+  reconcileDisabledIds,
   resolveAPIKeyEnvironmentId,
   UnresolvedEnvironmentError
 } from '../../utils';
@@ -67,35 +68,50 @@ export const useMemberAPIKeys = (member: Account, paused = false) => {
     // isFetching stays true while cached keys are being refreshed, so the
     // admin cannot confirm with a list that may miss newly created keys.
     isFetching: apiKeysQuery.isFetching,
+    // keysUpdatedAt is when the key list was last fetched successfully.
+    keysUpdatedAt: apiKeysQuery.dataUpdatedAt,
     isError: apiKeysQuery.isError || (hasAPIKeys && environmentsQuery.isError)
   };
 };
 
 // useMemberAPIKeyChoices keeps the Keep or Disable choice per key and the
 // result of the last attempt. Keys disabled by an earlier attempt are
-// remembered so that a retry only updates keys that are still enabled.
+// remembered so that a retry only updates keys that are still enabled, until
+// the key list is fetched again and the server state takes over.
 export const useMemberAPIKeyChoices = (
   member: Account,
   result?: MemberAccountChangeResult,
   paused = false
 ) => {
-  const { apiKeys, environments, isLoading, isFetching, isError } =
-    useMemberAPIKeys(member, paused);
+  const {
+    apiKeys,
+    environments,
+    isLoading,
+    isFetching,
+    keysUpdatedAt,
+    isError
+  } = useMemberAPIKeys(member, paused);
   const [actions, setActions] = useState<Record<string, MemberAPIKeyAction>>(
     {}
   );
-  const [disabledIds, setDisabledIds] = useState<ReadonlySet<string>>(
-    new Set()
-  );
+  const [recorded, setRecorded] = useState<{
+    ids: ReadonlySet<string>;
+    at: number;
+  }>({ ids: new Set(), at: 0 });
 
   useEffect(() => {
     if (result?.report.disabled.length) {
-      setDisabledIds(
-        prev =>
-          new Set([...prev, ...result.report.disabled.map(item => item.id)])
-      );
+      setRecorded({
+        ids: new Set(result.report.disabled.map(item => item.id)),
+        at: Date.now()
+      });
     }
   }, [result]);
+
+  const disabledIds = useMemo(
+    () => reconcileDisabledIds(recorded.ids, recorded.at, keysUpdatedAt),
+    [recorded, keysUpdatedAt]
+  );
 
   const onChangeAction = useCallback(
     (id: string, action: MemberAPIKeyAction) =>
