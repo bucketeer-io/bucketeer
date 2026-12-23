@@ -34,6 +34,11 @@ var (
 		"not found",
 		"experiment",
 	)
+	ErrExperimentIterationNotFound = pkgErr.NewErrorNotFound(
+		pkgErr.ExperimentPackageName,
+		"not found",
+		"iteration",
+	)
 	ErrExperimentUnexpectedAffectedRows = pkgErr.NewErrorUnexpectedAffectedRows(
 		pkgErr.ExperimentPackageName,
 		"unexpected affected rows",
@@ -73,6 +78,7 @@ type ExperimentStorage interface {
 	) (*ExperimentSummary, error)
 	CreateExperimentIteration(ctx context.Context, it *proto.ExperimentIteration, environmentID string) error
 	UpdateExperimentIteration(ctx context.Context, it *proto.ExperimentIteration, environmentID string) error
+	GetExperimentIteration(ctx context.Context, id, environmentID string) (*proto.ExperimentIteration, error)
 	// ListExperimentIterations returns the iterations ordered by sequence.
 	ListExperimentIterations(
 		ctx context.Context,

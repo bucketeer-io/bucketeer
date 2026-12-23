@@ -101,6 +101,21 @@ func (mr *MockExperimentStorageMockRecorder) GetExperimentForUpdate(ctx, id, env
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetExperimentForUpdate", reflect.TypeOf((*MockExperimentStorage)(nil).GetExperimentForUpdate), ctx, id, environmentId)
 }
 
+// GetExperimentIteration mocks base method.
+func (m *MockExperimentStorage) GetExperimentIteration(ctx context.Context, id, environmentID string) (*experiment.ExperimentIteration, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "GetExperimentIteration", ctx, id, environmentID)
+	ret0, _ := ret[0].(*experiment.ExperimentIteration)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// GetExperimentIteration indicates an expected call of GetExperimentIteration.
+func (mr *MockExperimentStorageMockRecorder) GetExperimentIteration(ctx, id, environmentID any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetExperimentIteration", reflect.TypeOf((*MockExperimentStorage)(nil).GetExperimentIteration), ctx, id, environmentID)
+}
+
 // GetExperimentSummary mocks base method.
 func (m *MockExperimentStorage) GetExperimentSummary(ctx context.Context, environmentID string, kinds []experiment.Experiment_Kind) (*v2.ExperimentSummary, error) {
 	m.ctrl.T.Helper()

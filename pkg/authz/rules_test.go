@@ -44,7 +44,7 @@ import (
 	_ "github.com/bucketeer-io/bucketeer/v2/proto/notification"
 	_ "github.com/bucketeer-io/bucketeer/v2/proto/push"
 	_ "github.com/bucketeer-io/bucketeer/v2/proto/subscription"
-	_ "github.com/bucketeer-io/bucketeer/v2/proto/tag"
+	tagproto "github.com/bucketeer-io/bucketeer/v2/proto/tag"
 	teamproto "github.com/bucketeer-io/bucketeer/v2/proto/team"
 )
 
@@ -351,6 +351,43 @@ func TestEnforcedWebRules(t *testing.T) {
 		{
 			desc: "environment: the public API relays an admin creating a project", method: "/bucketeer.environment.EnvironmentService/CreateProject",
 			ctx: serviceCtx("admin@example.com"), req: &environmentproto.CreateProjectRequest{OrganizationId: "org-1"},
+		},
+		{
+			desc: "tag: no token", method: "/bucketeer.tag.TagService/ListTags",
+			ctx: context.Background(), req: &tagproto.ListTagsRequest{EnvironmentId: "env-1"},
+			expectedCode: codes.Unauthenticated,
+		},
+		{
+			desc:   "tag: a caller without a role in the environment lists its tags",
+			method: "/bucketeer.tag.TagService/ListTags",
+			ctx:    userCtx("member@example.com"), req: &tagproto.ListTagsRequest{EnvironmentId: "env-1"},
+			expectedCode: codes.PermissionDenied,
+		},
+		{
+			desc: "tag: a member lists the organization's tags", method: "/bucketeer.tag.TagService/ListTags",
+			ctx: userCtx("member@example.com"), req: &tagproto.ListTagsRequest{OrganizationId: "org-1"},
+		},
+		{
+			desc: "tag: a viewer lists the environment's tags", method: "/bucketeer.tag.TagService/ListTags",
+			ctx: userCtx("viewer@example.com"), req: &tagproto.ListTagsRequest{EnvironmentId: "env-1"},
+		},
+		{
+			desc: "tag: a viewer creates a tag", method: "/bucketeer.tag.TagService/CreateTag",
+			ctx: userCtx("viewer@example.com"), req: &tagproto.CreateTagRequest{EnvironmentId: "env-1"},
+			expectedCode: codes.PermissionDenied,
+		},
+		{
+			desc: "tag: an editor creates a tag", method: "/bucketeer.tag.TagService/CreateTag",
+			ctx: userCtx("editor@example.com"), req: &tagproto.CreateTagRequest{EnvironmentId: "env-1"},
+		},
+		{
+			desc: "tag: a viewer deletes a tag", method: "/bucketeer.tag.TagService/DeleteTag",
+			ctx: userCtx("viewer@example.com"), req: &tagproto.DeleteTagRequest{EnvironmentId: "env-1"},
+			expectedCode: codes.PermissionDenied,
+		},
+		{
+			desc: "tag: an editor deletes a tag", method: "/bucketeer.tag.TagService/DeleteTag",
+			ctx: userCtx("editor@example.com"), req: &tagproto.DeleteTagRequest{EnvironmentId: "env-1"},
 		},
 	}
 	for _, p := range patterns {
