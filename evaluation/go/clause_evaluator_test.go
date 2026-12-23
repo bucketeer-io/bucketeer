@@ -274,6 +274,16 @@ func TestGreaterString(t *testing.T) {
 			values:      []string{"v1.0.0", "v1.0.9", "v0.0.9"},
 			expected:    true,
 		},
+		{
+			targetValue: "Nan",
+			values:      []string{"M"},
+			expected:    true,
+		},
+		{
+			targetValue: "inf",
+			values:      []string{"a"},
+			expected:    true,
+		},
 	}
 	clauseEvaluator := &clauseEvaluator{}
 	for i, tc := range testcases {
@@ -876,6 +886,11 @@ func TestLessString(t *testing.T) {
 		{
 			targetValue: "v2.0.0",
 			values:      []string{"v1.0.0", "v1.0.9", "v2.1.0"},
+			expected:    true,
+		},
+		{
+			targetValue: "nan",
+			values:      []string{"z"},
 			expected:    true,
 		},
 	}
