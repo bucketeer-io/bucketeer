@@ -59,6 +59,7 @@ var EnforcedWebServices = []string{
 	AccountService,
 	TagService,
 	TeamService,
+	CodeReferenceService,
 }
 
 // WebRules is Table 2 for the web gateway: what each handler checks today,
