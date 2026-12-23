@@ -11,6 +11,13 @@ description: >-
 # the alerts. The pull requests are opened with the app token, so the built-in
 # token needs nothing else.
 #
+# A private repository has no alerts without GitHub Code Security. There the
+# findings come from the SARIF artifact of the scan run, and the job needs
+# `actions: read` instead. A run started by hand uses the latest completed run
+# of security-scan.yaml on the base branch. A finding is new when the previous
+# scheduled scan did not have it. A missing or unreadable artifact fails the
+# run, so it is never taken for "no findings".
+#
 # Fixes all change go.mod, go.sum or a lockfile, so merging one leaves the
 # others conflicting or behind. Each run rebuilds the bot's own fixes that
 # are, force-pushing them on the current base branch, and closes the ones the
@@ -73,7 +80,7 @@ inputs:
       subdirectory, so the checkout does not replace the action.
     default: "."
   github-token:
-    description: "Token that reads the code scanning alerts"
+    description: "Token that reads the code scanning alerts, or the scan artifact in a private repository"
     default: ${{ github.token }}
 
 runs:
@@ -133,6 +140,8 @@ runs:
         DRY_RUN: ${{ inputs.dry-run }}
         ROOT: ${{ github.workspace }}/${{ inputs.path }}
         SCAN_RUN_URL: ${{ inputs.scan-run-url }}
+        SCAN_RUN_ID: ${{ github.event.workflow_run.id }}
+        PRIVATE_REPOSITORY: ${{ github.event.repository.private }}
       run: |
         apply=-apply
         if [ "$DRY_RUN" = "true" ]; then
