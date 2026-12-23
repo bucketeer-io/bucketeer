@@ -92,7 +92,22 @@
   "members": {
     "delete-member-desc": "The member \"<bold>{{email}}</bold>\" will be deleted permanently. Are you sure you want to proceed?",
     "confirm-enable-desc": "The member \"<bold>{{email}}</bold>\" will be enabled. Are you sure you want to proceed?",
-    "confirm-disable-desc": "The member \"<bold>{{email}}</bold>\" will be disabled. Are you sure you want to proceed?"
+    "confirm-disable-desc": "The member \"<bold>{{email}}</bold>\" will be disabled. Are you sure you want to proceed?",
+    "api-keys-warning-title_one": "This member maintains {{count}} API key",
+    "api-keys-warning-title_other": "This member maintains {{count}} API keys",
+    "api-keys-warning-desc": "API keys keep working after the member is disabled or deleted, and can still be used to read or change data. Disable the keys the member should no longer use. A key you keep stays valid.",
+    "api-key-action": "Action",
+    "api-key-action-label": "Action for API key {{name}} in {{environment}}",
+    "api-key-keep": "Keep",
+    "api-key-disable": "Disable",
+    "api-key-already-disabled": "Disabled",
+    "api-key-environment-unresolved": "The environment of this key could not be found, so it cannot be disabled here.",
+    "api-key-disable-failed": "Failed to disable this key.",
+    "api-keys-failed_one": "{{count}} API key could not be disabled, so the member was not changed. Choose Keep for it or try again.",
+    "api-keys-failed_other": "{{count}} API keys could not be disabled, so the member was not changed. Choose Keep for them or try again.",
+    "api-keys-partially-disabled_one": "{{count}} API key was disabled and stays disabled.",
+    "api-keys-partially-disabled_other": "{{count}} API keys were disabled and stay disabled.",
+    "api-keys-load-failed": "Failed to load the API keys of this member. Close this dialog and try again."
   },
   "api-key": {
     "confirm-enable-desc": "The API key \"<bold>{{name}}</bold>\" will be enabled. Are you sure you want to proceed?",
