@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { APIKey, APIKeyCollection } from '@types';
+import { APIKey } from '@types';
 import {
   APIKeyDisableTarget,
   changeMemberAccount,
@@ -250,36 +250,29 @@ describe('changeMemberAccount', () => {
 });
 
 describe('fetchAllMaintainerAPIKeys', () => {
-  it('follows the cursor until every key is read', async () => {
-    const pages: Record<string, APIKeyCollection> = {
-      '0': {
-        apiKeys: [makeKey('1'), makeKey('2')],
-        cursor: '2',
-        totalCount: '3'
-      },
-      '2': { apiKeys: [makeKey('3')], cursor: '3', totalCount: '3' }
-    };
-    const fetcher = vi.fn(
-      async ({ cursor }: { cursor: string }) => pages[cursor]
-    );
+  it('reads every key in one request without a page limit', async () => {
+    const fetcher = vi.fn(async () => ({
+      apiKeys: [makeKey('1'), makeKey('2'), makeKey('3')],
+      cursor: '3',
+      totalCount: '3'
+    }));
 
     const keys = await fetchAllMaintainerAPIKeys(fetcher, {
       organizationId: 'org',
-      maintainerEmail: 'member@example.com',
-      pageSize: 2
+      maintainerEmail: 'member@example.com'
     });
 
     expect(keys.map(item => item.id)).toEqual(['1', '2', '3']);
-    expect(fetcher).toHaveBeenCalledTimes(2);
+    expect(fetcher).toHaveBeenCalledTimes(1);
     expect(fetcher).toHaveBeenCalledWith({
       cursor: '0',
-      pageSize: 2,
+      pageSize: 0,
       organizationId: 'org',
       maintainerEmail: 'member@example.com'
     });
   });
 
-  it('stops on an empty page', async () => {
+  it('returns an empty list when the member has no keys', async () => {
     const fetcher = vi.fn(async () => ({
       apiKeys: [],
       cursor: '0',

@@ -1,8 +1,6 @@
 import { APIKeysFetcherParams, APIKeyUpdaterPayload } from '@api/api-key';
 import { APIKey, APIKeyCollection, APIKeyRole, Environment } from '@types';
 
-export const MEMBER_API_KEYS_PAGE_SIZE = 50;
-
 // MemberAPIKeyAction is what the admin chose for a key the member maintains,
 // before the member is disabled or deleted.
 export type MemberAPIKeyAction = 'KEEP' | 'DISABLE';
@@ -38,37 +36,22 @@ export class UnresolvedEnvironmentError extends Error {
 }
 
 // fetchAllMaintainerAPIKeys lists every API key the member maintains in the
-// organization, following the cursor until all pages are read.
+// organization in one request. A page size of 0 asks the server for every
+// key, so no key can be skipped across page boundaries.
 export const fetchAllMaintainerAPIKeys = async (
   fetcher: (params: APIKeysFetcherParams) => Promise<APIKeyCollection>,
   {
     organizationId,
-    maintainerEmail,
-    pageSize = MEMBER_API_KEYS_PAGE_SIZE
-  }: { organizationId: string; maintainerEmail: string; pageSize?: number }
+    maintainerEmail
+  }: { organizationId: string; maintainerEmail: string }
 ): Promise<APIKey[]> => {
-  const apiKeys: APIKey[] = [];
-  let cursor = '0';
-  for (;;) {
-    const response = await fetcher({
-      cursor,
-      pageSize,
-      organizationId,
-      maintainerEmail
-    });
-    const page = response.apiKeys ?? [];
-    apiKeys.push(...page);
-    const totalCount = Number(response.totalCount);
-    if (
-      page.length === 0 ||
-      !response.cursor ||
-      response.cursor === cursor ||
-      (Number.isFinite(totalCount) && apiKeys.length >= totalCount)
-    ) {
-      return apiKeys;
-    }
-    cursor = response.cursor;
-  }
+  const response = await fetcher({
+    cursor: '0',
+    pageSize: 0,
+    organizationId,
+    maintainerEmail
+  });
+  return response.apiKeys ?? [];
 };
 
 // resolveAPIKeyEnvironmentId returns the id of the environment the key belongs
