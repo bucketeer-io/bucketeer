@@ -397,6 +397,12 @@ func TestUpdate(t *testing.T) {
 			},
 			event: "workflow_dispatch", target: "v2", want: "#5 already moves to the newer",
 		},
+		"does not move an open one back when its text was edited": {
+			repo: func(r *fakeRepo) {
+				r.branch, r.prs = files("v3"), []map[string]any{openPR("", "edited")}
+			},
+			event: "workflow_dispatch", target: "v2", want: "#5 already moves to the newer",
+		},
 		"keeps the commits of a person": {
 			repo: func(r *fakeRepo) {
 				r.branch, r.author, r.prs = files("v2"), "someone", []map[string]any{openPR(sha["v2"], manualMarker)}

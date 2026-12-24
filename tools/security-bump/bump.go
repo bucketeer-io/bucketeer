@@ -298,13 +298,6 @@ func (b *bumper) update(c client, repo repository) (string, error) {
 		if err := c.get(fmt.Sprintf("%s/pulls/%d", path, open[0].Number), &pr); err != nil {
 			return "", err
 		}
-		if current := pr.target(); current != "" && current != b.target {
-			if newer, err := b.history.contains(current, b.target); err != nil {
-				return "", err
-			} else if newer {
-				return fmt.Sprintf("#%d already moves to the newer %s", pr.Number, short(current)), nil
-			}
-		}
 	} else if b.automatic {
 		closed, err := bumpPRs(c, repo, "closed")
 		if err != nil {
@@ -327,6 +320,14 @@ func (b *bumper) update(c client, repo repository) (string, error) {
 			return "", err
 		}
 		onTarget := pinned(current)
+		// Read from the files: a person can edit the text of the pull request.
+		for _, pin := range onTarget {
+			if older, err := b.history.contains(b.target, pin); err != nil {
+				return "", err
+			} else if !older {
+				return fmt.Sprintf("#%d already moves to the newer %s", pr.Number, short(pin)), nil
+			}
+		}
 		done := len(onTarget) == 1 && onTarget[0] == b.target
 		stuck := pr.MergeableState == "dirty" || pr.MergeableState == "behind"
 		if done && (!stuck || !own) {
