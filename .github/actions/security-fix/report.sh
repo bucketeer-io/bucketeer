@@ -17,7 +17,14 @@
 # GitHub API calls with saved responses, for testing.
 set -euo pipefail
 
-security_tab="${SERVER_URL}/${REPOSITORY}/security/code-scanning"
+# Where the findings are: the scan run in a private repository, else the
+# Security tab.
+findings_url=$(jq -r '.scan_url // ""' "$REPORT_FILE")
+findings_label="Security scan"
+if [ -z "$findings_url" ]; then
+  findings_url="${SERVER_URL}/${REPOSITORY}/security/code-scanning"
+  findings_label="Security tab"
+fi
 repo_url="${SERVER_URL}/${REPOSITORY}"
 output="${GITHUB_OUTPUT:-/dev/null}"
 mkdir -p "$OUT_DIR"
@@ -57,7 +64,7 @@ def listed($title; $lines):
 
 if [ "$MODE" = "daily" ] || [ "$MODE" = "both" ]; then
   jq -n --slurpfile report "$REPORT_FILE" --argjson stuck "$stuck" \
-    --arg repo "$REPOSITORY" --arg tab "$security_tab" "$helpers"'
+    --arg repo "$REPOSITORY" --arg tab "$findings_url" "$helpers"'
     ($report[0].attention | map(select(.new))) as $new
     | if ($new | length) == 0 and ($stuck | length) == 0 then empty else
       {
@@ -94,7 +101,7 @@ if [ "$MODE" = "weekly" ] || [ "$MODE" = "both" ]; then
       -f per_page=100 --jq '.items[]' | jq -s .)
   fi
   jq -n --slurpfile report "$REPORT_FILE" --argjson stuck "$stuck" --argjson merged "$merged" \
-    --arg repo "$REPOSITORY" --arg repo_url "$repo_url" --arg tab "$security_tab" "$helpers"'
+    --arg repo "$REPOSITORY" --arg repo_url "$repo_url" --arg tab "$findings_url" --arg tab_label "$findings_label" "$helpers"'
     def header_value($body; $key): ($body | split("\n\n")[0] | split("\n")
       | map(select(startswith($key + ": ")) | ltrimstr($key + ": ")) | .[0] // "");
     def merged_line:
@@ -134,7 +141,7 @@ if [ "$MODE" = "weekly" ] || [ "$MODE" = "both" ]; then
         blocks: [
           {type: "header", text: {type: "plain_text", text: $header, emoji: true}},
           ($sections[] | {type: "section", text: {type: "mrkdwn", text: .}}),
-          {type: "context", elements: [{type: "mrkdwn", text: "<\($repo_url)|\($repo)> · <\($tab)|Security tab>"}]}
+          {type: "context", elements: [{type: "mrkdwn", text: "<\($repo_url)|\($repo)> · <\($tab)|\($tab_label)>"}]}
         ]
       }' > "$OUT_DIR/weekly.json"
   echo "weekly=true" >> "$output"
