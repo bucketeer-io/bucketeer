@@ -39,6 +39,7 @@ type event struct {
 		Repository string `json:"repository"`
 	} `json:"inputs"`
 	WorkflowRun struct {
+		ID      int64  `json:"id"`
 		HeadSHA string `json:"head_sha"`
 	} `json:"workflow_run"`
 }
@@ -200,6 +201,7 @@ func (r *runner) tested(sha string) (bool, error) {
 	for _, workflow := range []string{"security-scan.yaml", "security-fix.yaml"} {
 		var reply struct {
 			Runs []struct {
+				ID      int64  `json:"id"`
 				Event   string `json:"event"`
 				HeadSHA string `json:"head_sha"`
 			} `json:"workflow_runs"`
@@ -210,7 +212,11 @@ func (r *runner) tested(sha string) (bool, error) {
 		// The list can be a moment behind the run that started this one.
 		if workflow == "security-fix.yaml" && r.eventName == "workflow_run" {
 			if last, err := r.history.lastShared(r.event.WorkflowRun.HeadSHA); err == nil && last == want {
-				continue
+				if ran, err := r.fixerRan(r.event.WorkflowRun.ID); err != nil {
+					return false, err
+				} else if ran {
+					continue
+				}
 			}
 		}
 		found := false
@@ -225,16 +231,42 @@ func (r *runner) tested(sha string) (bool, error) {
 			} else if !ok {
 				continue
 			}
-			if last, err := r.history.lastShared(run.HeadSHA); err == nil && last == want {
-				found = true
-				break
+			if last, err := r.history.lastShared(run.HeadSHA); err != nil || last != want {
+				continue
 			}
+			if workflow == "security-fix.yaml" {
+				if ran, err := r.fixerRan(run.ID); err != nil {
+					return false, err
+				} else if !ran {
+					continue
+				}
+			}
+			found = true
+			break
 		}
 		if !found {
 			return false, nil
 		}
 	}
 	return true, nil
+}
+
+// fixerRan tells whether the job that runs the fixer succeeded in a run of
+// security-fix. The result of the run alone does not say that it was not
+// skipped.
+func (r *runner) fixerRan(id int64) (bool, error) {
+	var reply struct {
+		Jobs []struct{ Name, Conclusion string }
+	}
+	if err := r.source.get(fmt.Sprintf("/repos/%s/actions/runs/%d/jobs?per_page=100", source, id), &reply); err != nil {
+		return false, err
+	}
+	for _, job := range reply.Jobs {
+		if job.Name == "open-prs" {
+			return job.Conclusion == "success", nil
+		}
+	}
+	return false, nil
 }
 
 // targets lists the repositories to look at, and hides the names of the

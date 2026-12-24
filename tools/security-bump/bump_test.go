@@ -159,10 +159,10 @@ type fakeGitHub struct {
 	t       *testing.T
 	repos   []*fakeRepo
 	labels  map[string]string // commit: body of its labelled pull request
-	runs    map[string][]map[string]string
+	runs    map[string][]map[string]any
 	writes  []string
 	bodies  map[string]map[string]any
-	pending map[string]string
+	skipped bool // the fixer job was skipped in every run
 	minted  []map[string]any
 }
 
@@ -191,6 +191,13 @@ func (f *fakeGitHub) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 		return
 	case strings.HasPrefix(path, "/repos/bucketeer-io/bucketeer/actions/workflows/"):
 		reply(map[string]any{"workflow_runs": f.runs[strings.Split(path, "/")[6]]})
+		return
+	case path == "/repos/bucketeer-io/bucketeer/actions/runs/42/jobs":
+		conclusion := "success"
+		if f.skipped {
+			conclusion = "skipped"
+		}
+		reply(map[string]any{"jobs": []map[string]string{{"name": "report", "conclusion": "success"}, {"name": "open-prs", "conclusion": conclusion}}})
 		return
 	case strings.HasPrefix(path, "/repos/bucketeer-io/bucketeer/commits/"):
 		prs := []map[string]any{}
@@ -323,7 +330,7 @@ func run(t *testing.T, f *fakeGitHub, h history, eventName, input string, apply 
 	var out bytes.Buffer
 	r := &runner{eventName: eventName, history: h, source: client{server.URL, "t"}, access: a, apply: apply, out: &out, hide: strings.NewReplacer()}
 	if eventName == "workflow_run" {
-		r.event.WorkflowRun.HeadSHA = input
+		r.event.WorkflowRun.ID, r.event.WorkflowRun.HeadSHA = 42, input
 	} else {
 		r.event.Inputs.SHA = input
 	}
@@ -331,10 +338,10 @@ func run(t *testing.T, f *fakeGitHub, h history, eventName, input string, apply 
 	return out.String(), problems, err
 }
 
-func testedRuns(sha string) map[string][]map[string]string {
-	return map[string][]map[string]string{
+func testedRuns(sha string) map[string][]map[string]any {
+	return map[string][]map[string]any{
 		"security-scan.yaml": {{"event": "push", "head_sha": sha}},
-		"security-fix.yaml":  {{"event": "workflow_run", "head_sha": sha}},
+		"security-fix.yaml":  {{"id": 42, "event": "workflow_run", "head_sha": sha}},
 	}
 }
 
@@ -550,22 +557,34 @@ func TestTested(t *testing.T) {
 	t.Parallel()
 	h, sha := testHistory(t)
 	for name, test := range map[string]struct {
-		runs map[string][]map[string]string
+		runs map[string][]map[string]any
 		want bool
 	}{
 		"both":                      {testedRuns(sha["v2"]), true},
 		"on a later, equal version": {testedRuns(sha["other"]), true},
 		"on the version before":     {testedRuns(sha["v1"]), false},
 		"on a newer version":        {testedRuns(sha["v3"]), false},
-		"no scan":                   {map[string][]map[string]string{"security-fix.yaml": {{"event": "workflow_run", "head_sha": sha["v2"]}}}, false},
-		"no fix":                    {map[string][]map[string]string{"security-scan.yaml": {{"event": "push", "head_sha": sha["v2"]}}}, false},
-		"only the tests of a pull request": {map[string][]map[string]string{
+		"no scan":                   {map[string][]map[string]any{"security-fix.yaml": {{"event": "workflow_run", "head_sha": sha["v2"]}}}, false},
+		"no fix":                    {map[string][]map[string]any{"security-scan.yaml": {{"event": "push", "head_sha": sha["v2"]}}}, false},
+		"only the tests of a pull request": {map[string][]map[string]any{
 			"security-scan.yaml": {{"event": "push", "head_sha": sha["v2"]}}, "security-fix.yaml": {{"event": "pull_request", "head_sha": sha["v2"]}}}, false},
 	} {
 		f := &fakeGitHub{repos: []*fakeRepo{newRepo("sdk", map[string]string{"a.yaml": uses(sha["v1"])})}, runs: test.runs}
 		_, _, err := run(t, f, h, "workflow_dispatch", sha["v2"], true)
 		if (err == nil) != test.want || (len(f.writes) > 0) != test.want {
 			t.Errorf("%s: err %v, writes %v", name, err, f.writes)
+		}
+	}
+}
+
+func TestSkippedFixer(t *testing.T) {
+	t.Parallel()
+	h, sha := testHistory(t)
+	for _, eventName := range []string{"workflow_run", "workflow_dispatch"} {
+		f := &fakeGitHub{repos: []*fakeRepo{newRepo("sdk", map[string]string{"a.yaml": uses(sha["v1"])})}, runs: testedRuns(sha["v3"]), skipped: true}
+		out, _, _ := run(t, f, h, eventName, sha["v3"], true)
+		if len(f.writes) > 0 || !strings.Contains(out, "have not both succeeded") && eventName == "workflow_run" {
+			t.Errorf("%s: wrote %v, printed %q", eventName, f.writes, out)
 		}
 	}
 }
