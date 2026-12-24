@@ -1266,7 +1266,6 @@ func (s *server) Run(ctx context.Context, metrics metrics.Metrics, logger *zap.L
 		pushStorage,
 		featureClient,
 		experimentClient,
-		accountClient,
 		domainTopicPublisher,
 		pushapi.WithLogger(logger),
 	)
