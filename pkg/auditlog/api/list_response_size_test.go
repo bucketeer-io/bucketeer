@@ -33,9 +33,8 @@ import (
 
 	v2asmock "github.com/bucketeer-io/bucketeer/v2/pkg/account/storage/v2/mock"
 	v2alsmock "github.com/bucketeer-io/bucketeer/v2/pkg/auditlog/storage/v2/mock"
-	"github.com/bucketeer-io/bucketeer/v2/pkg/rpc"
+	"github.com/bucketeer-io/bucketeer/v2/pkg/authz"
 	"github.com/bucketeer-io/bucketeer/v2/pkg/rpc/gateway"
-	"github.com/bucketeer-io/bucketeer/v2/pkg/token"
 	accountproto "github.com/bucketeer-io/bucketeer/v2/proto/account"
 	proto "github.com/bucketeer-io/bucketeer/v2/proto/auditlog"
 	domaineventproto "github.com/bucketeer-io/bucketeer/v2/proto/event/domain"
@@ -65,8 +64,7 @@ func TestListAuditLogsThroughGateway(t *testing.T) {
 		t.Run(p.desc, func(t *testing.T) {
 			t.Parallel()
 			mockController := gomock.NewController(t)
-			s := newAuditLogServiceWithGetAccountByEnvironmentMock(t, mockController,
-				accountproto.AccountV2_Role_Organization_OWNER, accountproto.AccountV2_Role_Environment_EDITOR)
+			s := newAuditLogService(t, mockController)
 			auditlogs := make([]*proto.AuditLog, 0, rows)
 			for i := 0; i < rows; i++ {
 				auditlogs = append(auditlogs, &proto.AuditLog{
@@ -124,17 +122,14 @@ func startAuditLogGateway(t *testing.T, s *auditlogService) string {
 	t.Helper()
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	require.NoError(t, err)
-	// Stands in for the server's auth interceptor, which puts the verified token in the context.
+	// Stands in for the authz interceptor, which puts the editor in the context.
 	withToken := func(
 		ctx context.Context,
 		req interface{},
 		_ *grpc.UnaryServerInfo,
 		handler grpc.UnaryHandler,
 	) (interface{}, error) {
-		ctx = context.WithValue(ctx, rpc.AccessTokenKey, &token.AccessToken{
-			Email:         "test@example.com",
-			IsSystemAdmin: true,
-		})
+		ctx = authz.WithEditor(ctx, &domaineventproto.Editor{Email: "test@example.com", IsAdmin: true})
 		return handler(ctx, req)
 	}
 	server := grpc.NewServer(grpc.UnaryInterceptor(withToken))
