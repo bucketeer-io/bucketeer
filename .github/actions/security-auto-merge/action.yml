@@ -100,38 +100,22 @@ runs:
       env:
         PR_URL: ${{ github.event.pull_request.html_url }}
         GH_TOKEN: ${{ inputs.github-token }}
-    - name: Enable auto-merge with the release app
-      if: ${{ steps.check.outputs.kind == 'fix' }}
-      shell: bash
-      run: |
-        # Just after another merge, GitHub is still working out whether this
-        # one can merge, and refuses both the merge and the auto-merge.
-        for _ in 1 2 3 4 5; do
-          if gh pr merge --auto --squash --match-head-commit "$HEAD_SHA" "$PR_URL"; then
-            exit 0
-          fi
-          sleep 10
-        done
-        echo "::error::The fix could not be merged. It stays open."
-        exit 1
-      env:
-        PR_URL: ${{ github.event.pull_request.html_url }}
-        HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-        GH_TOKEN: ${{ steps.app-token.outputs.token }}
     # Merged at once, and only at the commit that was checked. An auto-merge
-    # that stays pending would also merge what a person pushes later.
-    - name: Merge the bump with the release app
-      if: ${{ steps.verify.outputs.merge == 'true' }}
+    # that stays pending would also merge what is pushed later, such as a fix
+    # rebuilt after a conflict, before its checks finish.
+    - name: Merge with the release app
+      if: ${{ steps.check.outputs.kind == 'fix' || steps.verify.outputs.merge == 'true' }}
       shell: bash
       run: |
-        # GitHub can need a moment to see the approval.
+        # GitHub can need a moment to see the approval, or to work out whether
+        # this can still merge just after another merge.
         for _ in 1 2 3 4 5; do
           if gh api -X PUT "repos/${REPO}/pulls/${NUMBER}/merge" -f merge_method=squash -f sha="$HEAD_SHA"; then
             exit 0
           fi
           sleep 10
         done
-        echo "::error::The bump could not be merged. It stays open."
+        echo "::error::The pull request could not be merged. It stays open."
         exit 1
       env:
         REPO: ${{ github.repository }}
