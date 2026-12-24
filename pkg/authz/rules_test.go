@@ -29,9 +29,9 @@ import (
 	"google.golang.org/protobuf/reflect/protoreflect"
 	"google.golang.org/protobuf/reflect/protoregistry"
 
-	_ "github.com/bucketeer-io/bucketeer/v2/proto/account"
+	accountproto "github.com/bucketeer-io/bucketeer/v2/proto/account"
 	_ "github.com/bucketeer-io/bucketeer/v2/proto/aichat"
-	_ "github.com/bucketeer-io/bucketeer/v2/proto/auditlog"
+	auditlogproto "github.com/bucketeer-io/bucketeer/v2/proto/auditlog"
 	_ "github.com/bucketeer-io/bucketeer/v2/proto/auth"
 	_ "github.com/bucketeer-io/bucketeer/v2/proto/autoops"
 	coderefproto "github.com/bucketeer-io/bucketeer/v2/proto/coderef"
@@ -353,6 +353,97 @@ func TestEnforcedWebRules(t *testing.T) {
 			ctx: serviceCtx("admin@example.com"), req: &environmentproto.CreateProjectRequest{OrganizationId: "org-1"},
 		},
 		{
+			desc: "auditlog: no token", method: "/bucketeer.auditlog.AuditLogService/ListAuditLogs",
+			ctx: context.Background(), req: &auditlogproto.ListAuditLogsRequest{EnvironmentId: "env-1"},
+			expectedCode: codes.Unauthenticated,
+		},
+		{
+			desc: "auditlog: a viewer lists the environment's logs", method: "/bucketeer.auditlog.AuditLogService/ListAuditLogs",
+			ctx: userCtx("viewer@example.com"), req: &auditlogproto.ListAuditLogsRequest{EnvironmentId: "env-1"},
+		},
+		{
+			desc: "auditlog: a caller without a role in the environment lists its logs", method: "/bucketeer.auditlog.AuditLogService/ListAuditLogs",
+			ctx: userCtx("member@example.com"), req: &auditlogproto.ListAuditLogsRequest{EnvironmentId: "env-1"},
+			expectedCode: codes.PermissionDenied,
+		},
+		{
+			desc: "auditlog: an admin lists the organization's logs", method: "/bucketeer.auditlog.AuditLogService/ListAuditLogs",
+			ctx: userCtx("admin@example.com"), req: &auditlogproto.ListAuditLogsRequest{OrganizationId: "org-1"},
+		},
+		{
+			desc: "auditlog: a member lists the organization's logs", method: "/bucketeer.auditlog.AuditLogService/ListAuditLogs",
+			ctx: userCtx("member@example.com"), req: &auditlogproto.ListAuditLogsRequest{OrganizationId: "org-1"},
+			expectedCode: codes.PermissionDenied,
+		},
+		{
+			desc: "auditlog: an admin reads a log of the organization's environment", method: "/bucketeer.auditlog.AuditLogService/GetAuditLog",
+			ctx: userCtx("admin@example.com"), req: &auditlogproto.GetAuditLogRequest{OrganizationId: "org-1", EnvironmentId: "env-1"},
+		},
+		{
+			desc: "auditlog: an admin reads a log of another organization's environment", method: "/bucketeer.auditlog.AuditLogService/GetAuditLog",
+			ctx: userCtx("admin@example.com"), req: &auditlogproto.GetAuditLogRequest{OrganizationId: "org-1", EnvironmentId: "env-9"},
+			expectedCode: codes.Unauthenticated,
+		},
+		{
+			desc: "auditlog: an admin lists the logs of another organization's environment", method: "/bucketeer.auditlog.AuditLogService/ListAuditLogs",
+			ctx: userCtx("admin@example.com"), req: &auditlogproto.ListAuditLogsRequest{OrganizationId: "org-1", EnvironmentId: "env-9"},
+			expectedCode: codes.Unauthenticated,
+		},
+		{
+			desc: "auditlog: a member of the other organization reads a log with the organization's scope", method: "/bucketeer.auditlog.AuditLogService/GetAuditLog",
+			ctx: userCtx("member@other.example.com"), req: &auditlogproto.GetAuditLogRequest{OrganizationId: "org-2", EnvironmentId: "env-9"},
+			expectedCode: codes.PermissionDenied,
+		},
+		{
+			desc: "auditlog: a member of the other organization lists the logs of its environment", method: "/bucketeer.auditlog.AuditLogService/ListAuditLogs",
+			ctx: userCtx("member@other.example.com"), req: &auditlogproto.ListAuditLogsRequest{EnvironmentId: "env-9"},
+			expectedCode: codes.PermissionDenied,
+		},
+		{
+			desc: "auditlog: a viewer of the other organization reads a log of its environment", method: "/bucketeer.auditlog.AuditLogService/GetAuditLog",
+			ctx: userCtx("viewer@other.example.com"), req: &auditlogproto.GetAuditLogRequest{EnvironmentId: "env-9"},
+		},
+		{
+			desc: "auditlog: a viewer of the other organization lists the logs of its environment", method: "/bucketeer.auditlog.AuditLogService/ListAuditLogs",
+			ctx: userCtx("viewer@other.example.com"), req: &auditlogproto.ListAuditLogsRequest{EnvironmentId: "env-9"},
+		},
+		{
+			desc: "auditlog: a viewer of the other organization lists the logs of this organization's environment", method: "/bucketeer.auditlog.AuditLogService/ListAuditLogs",
+			ctx: userCtx("viewer@other.example.com"), req: &auditlogproto.ListAuditLogsRequest{EnvironmentId: "env-1"},
+			expectedCode: codes.Unauthenticated,
+		},
+		{
+			desc: "auditlog: an admin who is a member of the other organization reads its environment's log", method: "/bucketeer.auditlog.AuditLogService/GetAuditLog",
+			ctx: userCtx("multi-member@example.com"), req: &auditlogproto.GetAuditLogRequest{OrganizationId: "org-1", EnvironmentId: "env-9"},
+			expectedCode: codes.PermissionDenied,
+		},
+		{
+			desc: "auditlog: an admin who is a member of the other organization lists its environment's logs", method: "/bucketeer.auditlog.AuditLogService/ListAuditLogs",
+			ctx: userCtx("multi-member@example.com"), req: &auditlogproto.ListAuditLogsRequest{OrganizationId: "org-1", EnvironmentId: "env-9"},
+			expectedCode: codes.PermissionDenied,
+		},
+		{
+			desc: "auditlog: an admin who is a viewer of the other organization's environment reads its log", method: "/bucketeer.auditlog.AuditLogService/GetAuditLog",
+			ctx: userCtx("multi-viewer@example.com"), req: &auditlogproto.GetAuditLogRequest{OrganizationId: "org-1", EnvironmentId: "env-9"},
+		},
+		{
+			desc: "auditlog: an admin who is a viewer of the other organization's environment lists its logs", method: "/bucketeer.auditlog.AuditLogService/ListAuditLogs",
+			ctx: userCtx("multi-viewer@example.com"), req: &auditlogproto.ListAuditLogsRequest{OrganizationId: "org-1", EnvironmentId: "env-9"},
+		},
+		{
+			desc: "auditlog: a system admin lists the organization's logs", method: "/bucketeer.auditlog.AuditLogService/ListAuditLogs",
+			ctx: userCtx("root@example.com"), req: &auditlogproto.ListAuditLogsRequest{OrganizationId: "org-1"},
+		},
+		{
+			desc: "auditlog: a viewer lists the feature history", method: "/bucketeer.auditlog.AuditLogService/ListFeatureHistory",
+			ctx: userCtx("viewer@example.com"), req: &auditlogproto.ListFeatureHistoryRequest{EnvironmentId: "env-1"},
+		},
+		{
+			desc: "auditlog: a caller without a role in the environment lists the feature history", method: "/bucketeer.auditlog.AuditLogService/ListFeatureHistory",
+			ctx: userCtx("member@example.com"), req: &auditlogproto.ListFeatureHistoryRequest{EnvironmentId: "env-1"},
+			expectedCode: codes.PermissionDenied,
+		},
+		{
 			desc: "coderef: no token", method: "/bucketeer.coderef.CodeReferenceService/GetCodeReference",
 			ctx: context.Background(), req: &coderefproto.GetCodeReferenceRequest{EnvironmentId: "env-1"},
 			expectedCode: codes.Unauthenticated,
@@ -452,7 +543,12 @@ func TestEnforcedWebRules(t *testing.T) {
 	}
 	for _, p := range patterns {
 		t.Run(p.desc, func(t *testing.T) {
-			accounts := &fakeAccounts{accounts: testAccounts(), systemAdmins: map[string]bool{"root@example.com": true}}
+			accounts := &fakeAccounts{
+				accounts:             otherOrganizationAccounts(testAccounts()),
+				organizationAccounts: multiOrganizationAccounts(),
+				environments:         map[string]string{"env-9": "org-2"},
+				systemAdmins:         map[string]bool{"root@example.com": true},
+			}
 			authorizer := New(WebRules, accounts, WithLookups(fakeLookups{"proj-1": "org-1"}))
 			interceptor := NewInterceptor(authorizer, EnforcedWebServices, zap.NewNop())
 			handled := false
@@ -466,4 +562,57 @@ func TestEnforcedWebRules(t *testing.T) {
 			assert.Equal(t, p.expectedCode == codes.OK, handled)
 		})
 	}
+}
+
+// multiOrganizationAccounts are callers who are admins of org-1 and, in org-2,
+// a member without a role in env-9 or a viewer of env-9.
+func multiOrganizationAccounts() map[string]map[string]*accountproto.AccountV2 {
+	admin := func(email string) *accountproto.AccountV2 {
+		return &accountproto.AccountV2{
+			Email:            email,
+			Name:             email,
+			OrganizationId:   "org-1",
+			OrganizationRole: accountproto.AccountV2_Role_Organization_ADMIN,
+		}
+	}
+	return map[string]map[string]*accountproto.AccountV2{
+		"org-1": {
+			"multi-member@example.com": admin("multi-member@example.com"),
+			"multi-viewer@example.com": admin("multi-viewer@example.com"),
+		},
+		"org-2": {
+			"multi-member@example.com": {
+				Email:            "multi-member@example.com",
+				Name:             "multi-member@example.com",
+				OrganizationId:   "org-2",
+				OrganizationRole: accountproto.AccountV2_Role_Organization_MEMBER,
+			},
+			"multi-viewer@example.com": {
+				Email:            "multi-viewer@example.com",
+				Name:             "multi-viewer@example.com",
+				OrganizationId:   "org-2",
+				OrganizationRole: accountproto.AccountV2_Role_Organization_MEMBER,
+				EnvironmentRoles: []*accountproto.AccountV2_EnvironmentRole{envRole("env-9", accountproto.AccountV2_Role_Environment_VIEWER)},
+			},
+		},
+	}
+}
+
+// otherOrganizationAccounts adds a member and a viewer of org-2, whose
+// environment is env-9, to accounts.
+func otherOrganizationAccounts(accounts map[string]*accountproto.AccountV2) map[string]*accountproto.AccountV2 {
+	accounts["member@other.example.com"] = &accountproto.AccountV2{
+		Email:            "member@other.example.com",
+		Name:             "Other Member",
+		OrganizationId:   "org-2",
+		OrganizationRole: accountproto.AccountV2_Role_Organization_MEMBER,
+	}
+	accounts["viewer@other.example.com"] = &accountproto.AccountV2{
+		Email:            "viewer@other.example.com",
+		Name:             "Other Viewer",
+		OrganizationId:   "org-2",
+		OrganizationRole: accountproto.AccountV2_Role_Organization_MEMBER,
+		EnvironmentRoles: []*accountproto.AccountV2_EnvironmentRole{envRole("env-9", accountproto.AccountV2_Role_Environment_VIEWER)},
+	}
+	return accounts
 }

@@ -24,6 +24,14 @@ on:
       - "osv-scanner.toml"
       - ".github/workflows/security-scan.yaml"
       - ".github/workflows/security-scan-shared.yaml"
+      # The rest of what the other repositories load from this one. A scan and
+      # the fixer run after it have to succeed with a change before
+      # security-bump.yaml passes it on. See tools/security-bump/history.go.
+      - ".github/actions/security-fix/**"
+      - ".github/actions/security-notify/**"
+      - ".github/actions/security-auto-merge/**"
+      - "tools/security-fix/**"
+      - "!tools/security-fix/**/*_test.go"
   workflow_dispatch:
 
 permissions:
