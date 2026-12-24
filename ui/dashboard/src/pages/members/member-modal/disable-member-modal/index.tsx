@@ -35,7 +35,7 @@ const DisableMemberModal = ({
 
   return (
     <DialogModal
-      className={cn(choices.hasAPIKeys ? 'w-[700px]' : 'w-[500px]')}
+      className={cn(choices.hasAPIKeys ? 'w-[800px]' : 'w-[500px]')}
       title={t('table:popover.disable-member')}
       isOpen={isOpen}
       onClose={onClose}

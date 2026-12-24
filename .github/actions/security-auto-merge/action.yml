@@ -1,7 +1,8 @@
 name: security-auto-merge
 description: >-
-  Approves and auto-merges a pull request from the security-fix action once
-  the other checks pass. Anything else is left alone.
+  Approves and merges a pull request from the security-fix action, or from
+  bucketeer's security-bump workflow, once the other checks pass. Anything else
+  is left alone.
 
 # Runs on `pull_request`, in a job that has `contents: write`,
 # `pull-requests: write` and `checks: read` (to wait for the other checks)
@@ -11,6 +12,11 @@ description: >-
 # The bot only opens patch and minor fixes; anything bigger is reported to
 # Slack for a person instead. A fix whose checks fail stays open, and the
 # daily report mentions it after a day.
+#
+# A pull request of the security-bump workflow starts with "Security-Bump:"
+# instead of "Security-Fix:". It is only merged when verify-bump.sh finds that
+# it does nothing but move the pinned SHA forward. The job condition of the
+# caller has to let both markers through.
 #
 # The release app opened the pull request, so it cannot approve it. Approving
 # with the built-in token and merging with that same token would push as
@@ -44,13 +50,19 @@ runs:
         BOT: ${{ inputs.bot-login }}
         HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
         REPO: ${{ github.repository }}
-        MARKED: "${{ startsWith(github.event.pull_request.body, 'Security-Fix:') }}"
+        FIX: "${{ startsWith(github.event.pull_request.body, 'Security-Fix:') }}"
+        BUMP: "${{ startsWith(github.event.pull_request.body, 'Security-Bump:') }}"
       run: |
-        if [ "$AUTHOR" = "$BOT" ] && [ "$HEAD_REPO" = "$REPO" ] && [ "$MARKED" = "true" ]; then
-          echo "merge=true" >> "$GITHUB_OUTPUT"
+        if [ "$AUTHOR" != "$BOT" ] || [ "$HEAD_REPO" != "$REPO" ]; then
+          exit 0
+        fi
+        if [ "$FIX" = "true" ]; then
+          echo "kind=fix" >> "$GITHUB_OUTPUT"
+        elif [ "$BUMP" = "true" ]; then
+          echo "kind=bump" >> "$GITHUB_OUTPUT"
         fi
     - name: Wait for other checks to succeed
-      if: ${{ steps.check.outputs.merge == 'true' }}
+      if: ${{ steps.check.outputs.kind != '' }}
       uses: lewagon/wait-on-check-action@369769072fe522a3a8a85c03c96af1e5242a1994 # v1.9.1
       with:
         ref: ${{ github.event.pull_request.head.sha }}
@@ -58,26 +70,60 @@ runs:
         repo-token: ${{ inputs.github-token }}
         wait-interval: 120
         # A job that does not apply to this pull request is skipped.
-        allowed-conclusions: success,skipped
+        # A bump only changes workflows, for which Netlify answers "neutral".
+        allowed-conclusions: success,skipped${{ steps.check.outputs.kind == 'bump' && ',neutral' || '' }}
+    - name: Check that a bump only changes the pinned SHAs
+      id: verify
+      if: ${{ steps.check.outputs.kind == 'bump' }}
+      shell: bash
+      run: '"$GITHUB_ACTION_PATH/verify-bump.sh"'
+      env:
+        REPO: ${{ github.repository }}
+        NUMBER: ${{ github.event.pull_request.number }}
+        HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        BOT: ${{ inputs.bot-login }}
+        GH_TOKEN: ${{ inputs.github-token }}
     - uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
-      if: ${{ steps.check.outputs.merge == 'true' }}
+      if: ${{ steps.check.outputs.kind == 'fix' || steps.verify.outputs.merge == 'true' }}
       id: app-token
       with:
         client-id: ${{ inputs.app-client-id }}
         private-key: ${{ inputs.app-private-key }}
         permission-contents: write
         permission-pull-requests: write
+        # GitHub asks for this to merge a change of a workflow file.
+        permission-workflows: ${{ steps.check.outputs.kind == 'bump' && 'write' || '' }}
     - name: Approve with the built-in token
-      if: ${{ steps.check.outputs.merge == 'true' }}
+      if: ${{ steps.check.outputs.kind == 'fix' || steps.verify.outputs.merge == 'true' }}
       shell: bash
       run: gh pr review --approve "$PR_URL"
       env:
         PR_URL: ${{ github.event.pull_request.html_url }}
         GH_TOKEN: ${{ inputs.github-token }}
     - name: Enable auto-merge with the release app
-      if: ${{ steps.check.outputs.merge == 'true' }}
+      if: ${{ steps.check.outputs.kind == 'fix' }}
       shell: bash
       run: gh pr merge --auto --squash "$PR_URL"
       env:
         PR_URL: ${{ github.event.pull_request.html_url }}
+        GH_TOKEN: ${{ steps.app-token.outputs.token }}
+    # Merged at once, and only at the commit that was checked. An auto-merge
+    # that stays pending would also merge what a person pushes later.
+    - name: Merge the bump with the release app
+      if: ${{ steps.verify.outputs.merge == 'true' }}
+      shell: bash
+      run: |
+        # GitHub can need a moment to see the approval.
+        for _ in 1 2 3 4 5; do
+          if gh api -X PUT "repos/${REPO}/pulls/${NUMBER}/merge" -f merge_method=squash -f sha="$HEAD_SHA"; then
+            exit 0
+          fi
+          sleep 10
+        done
+        echo "::error::The bump could not be merged. It stays open."
+        exit 1
+      env:
+        REPO: ${{ github.repository }}
+        NUMBER: ${{ github.event.pull_request.number }}
+        HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         GH_TOKEN: ${{ steps.app-token.outputs.token }}
