@@ -56,7 +56,8 @@ runs:
         URL: ${{ github.event.pull_request.html_url }}
         SENDER: ${{ github.event.sender.login }}
         REPOSITORY: ${{ github.repository }}
-        SECURITY_TAB: ${{ github.server_url }}/${{ github.repository }}/security/code-scanning
+        REPO_URL: ${{ github.server_url }}/${{ github.repository }}
+        PRIVATE: ${{ github.event.repository.private }}
       run: |
         set -euo pipefail
         # Only the header, up to the first blank line, is read.
@@ -79,10 +80,18 @@ runs:
           change="$TITLE"
         fi
 
+        # A private repository has no Security tab, so link the scan run named
+        # in the pull request, or the scan workflow when there is none.
+        findings="${REPO_URL}/security/code-scanning"
+        if [ "$PRIVATE" = "true" ]; then
+          findings=$(printf '%s\n' "$BODY" | grep -oE "${REPO_URL}/actions/runs/[0-9]+" | head -n 1 || true)
+          findings="${findings:-${REPO_URL}/actions/workflows/security-scan.yaml}"
+        fi
+
         title="${REPOSITORY}: security fix closed without merging"
         color="danger"
         mention="<!here>"
-        outcome="*Closed by:* @${SENDER}. The vulnerability is still open: ${SECURITY_TAB}"
+        outcome="*Closed by:* @${SENDER}. The vulnerability is still open: ${findings}"
 
         lines=("$change")
         [ -n "$advisories" ] && lines+=("*Advisories:* ${advisories}")
