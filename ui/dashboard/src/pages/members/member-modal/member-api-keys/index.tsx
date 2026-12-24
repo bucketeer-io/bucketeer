@@ -1,20 +1,26 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { IconLaunchOutlined } from 'react-icons-material-design';
+import { Link } from 'react-router';
 import { apiKeysFetcher } from '@api/api-key';
 import { useQueryEnvironments } from '@queries/environments';
 import { useQuery } from '@tanstack/react-query';
 import { useTranslation } from 'i18n';
-import { Account, APIKey } from '@types';
+import { Account, APIKey, Environment } from '@types';
 import { cn } from 'utils/style';
+import Icon from 'components/icon';
 import InfoMessage from 'components/info-message';
 import { RadioGroup, RadioGroupItem } from 'components/radio';
 import Spinner from 'components/spinner';
+import FeatureFlagStatus from 'elements/feature-flag-status';
 import {
   APIKeyDisableReport,
   APIKeyDisableTarget,
   DEFAULT_MEMBER_API_KEY_ACTION,
   fetchAllMaintainerAPIKeys,
+  getAPIKeyPageUrl,
   getAPIKeyRoleLabelKey,
   getAPIKeysToDisable,
+  isAPIKeyDisabled,
   MemberAccountChangeResult,
   MemberAPIKeyAction,
   reconcileDisabledIds,
@@ -142,7 +148,7 @@ export const useMemberAPIKeyChoices = (
 
 type MemberAPIKeysTableProps = {
   apiKeys: APIKey[];
-  environments: { id: string; name: string }[];
+  environments: Pick<Environment, 'id' | 'name' | 'urlCode'>[];
   actions: Record<string, MemberAPIKeyAction>;
   disabledIds: ReadonlySet<string>;
   report?: APIKeyDisableReport;
@@ -207,6 +213,7 @@ export const MemberAPIKeysTable = ({
               <th className="py-2 pr-2 font-normal">
                 {t('common:environment')}
               </th>
+              <th className="py-2 pr-2 font-normal">{t('common:status')}</th>
               <th className="py-2 font-normal">
                 {t('table:members.api-key-action')}
               </th>
@@ -214,8 +221,8 @@ export const MemberAPIKeysTable = ({
           </thead>
           <tbody>
             {apiKeys.map(apiKey => {
-              const isKeyDisabled =
-                apiKey.disabled || disabledIds.has(apiKey.id);
+              const isKeyDisabled = isAPIKeyDisabled(apiKey, disabledIds);
+              const pageUrl = getAPIKeyPageUrl(apiKey, environments);
               const isUnresolved =
                 !isKeyDisabled &&
                 !resolveAPIKeyEnvironmentId(apiKey, environments);
@@ -228,7 +235,19 @@ export const MemberAPIKeysTable = ({
                   className="border-b border-gray-200 align-top"
                 >
                   <td className="py-2 pr-2 break-all">
-                    <p>{apiKey.name}</p>
+                    {pageUrl ? (
+                      <Link
+                        to={pageUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-x-1 text-primary-500 hover:underline"
+                      >
+                        <span>{apiKey.name}</span>
+                        <Icon icon={IconLaunchOutlined} size="xs" />
+                      </Link>
+                    ) : (
+                      <p>{apiKey.name}</p>
+                    )}
                     {(isUnresolved ||
                       error instanceof UnresolvedEnvironmentError) && (
                       <p className="text-accent-red-500">
@@ -248,11 +267,19 @@ export const MemberAPIKeysTable = ({
                   <td className="py-2 pr-2 break-all">
                     {apiKey.environmentName}
                   </td>
+                  <td className="py-2 pr-2">
+                    <FeatureFlagStatus
+                      status={t(
+                        isKeyDisabled
+                          ? 'form:experiments.off'
+                          : 'form:experiments.on'
+                      )}
+                      enabled={!isKeyDisabled}
+                    />
+                  </td>
                   <td className="py-2 whitespace-nowrap">
                     {isKeyDisabled ? (
-                      <span className="text-gray-500">
-                        {t('table:members.api-key-already-disabled')}
-                      </span>
+                      <span className="text-gray-500">-</span>
                     ) : (
                       <RadioGroup
                         aria-label={t('table:members.api-key-action-label', {
