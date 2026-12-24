@@ -214,42 +214,52 @@ class ClauseEvaluator {
   }
 
   private before(targetValue: string, values: string[]): boolean {
-    const intTarget = validateAndParseInt(targetValue);
-    if (isNaN(intTarget)) {
+    const intTarget = parseInt64(targetValue);
+    if (intTarget === null) {
       return false;
     }
-    const intValues = values.map((value) => parseInt(value, 10)).filter((value) => !isNaN(value));
-    if (intValues.length == 0) {
-      return false;
-    }
-
-    return intValues.some((value) => intTarget < value);
+    return values.some((value) => {
+      const intValue = parseInt64(value);
+      return intValue !== null && intTarget < intValue;
+    });
   }
 
   private after(targetValue: string, values: string[]): boolean {
-    const intTarget = parseInt(targetValue, 10);
-    const intValues = values.map((value) => parseInt(value, 10)).filter((value) => !isNaN(value));
-
-    return intValues.some((value) => intTarget > value);
+    const intTarget = parseInt64(targetValue);
+    if (intTarget === null) {
+      return false;
+    }
+    return values.some((value) => {
+      const intValue = parseInt64(value);
+      return intValue !== null && intTarget > intValue;
+    });
   }
+}
+
+const INT64_MIN = BigInt('-9223372036854775808');
+const INT64_MAX = BigInt('9223372036854775807');
+// The longest int64 has 19 digits.
+const INT64_MAX_DIGITS = 19;
+
+// Reads a base-10 int64 the way strconv.ParseInt(input, 10, 64) does in the Go
+// evaluator: an optional sign followed by digits only. Anything else, and any
+// value outside the int64 range, is null.
+function parseInt64(input: string): bigint | null {
+  if (!/^[+-]?\d+$/.test(input)) {
+    return null;
+  }
+  // Drop the sign and the leading zeros, so a value with too many digits to be
+  // an int64 is rejected without parsing it.
+  const digits = input.replace(/^[+-]?0*(?=\d)/, '');
+  if (digits.length > INT64_MAX_DIGITS) {
+    return null;
+  }
+  const result = BigInt(input.startsWith('-') ? `-${digits}` : digits);
+  return result < INT64_MIN || result > INT64_MAX ? null : result;
 }
 
 function isNumericString(input: string): boolean {
   return /^-?\d*\.?\d+$/.test(input);
-}
-
-function validateAndParseInt(input: string): number {
-  // Check if the string is a valid number using regex
-  if (!isNumericString(input)) {
-    // Will not allow a string like `1a`, `0b`
-    return NaN;
-  }
-
-  // Parse the string to float
-  const result = parseInt(input, 10);
-
-  // If parsing fails, return NaN
-  return isNaN(result) ? NaN : result;
 }
 
 function validateAndParseFloat(input: string): number {
@@ -262,8 +272,10 @@ function validateAndParseFloat(input: string): number {
   // Parse the string to float
   const result = parseFloat(input);
 
-  // If parsing fails, return NaN
-  return isNaN(result) ? NaN : result;
+  // A digits-only string can still be too large for a float64, and parseFloat
+  // then returns Infinity. strconv.ParseFloat rejects such a string in the Go
+  // evaluator, so it is not a number here either.
+  return Number.isFinite(result) ? result : NaN;
 }
 
 export { ClauseEvaluator };

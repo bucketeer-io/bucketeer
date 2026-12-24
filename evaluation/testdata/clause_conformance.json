@@ -1,0 +1,221 @@
+{
+  "cases": [
+    {
+      "desc": "AFTER: a later integer target matches",
+      "operator": "AFTER",
+      "targetValue": "1519223320",
+      "values": ["1419223320"],
+      "expected": true
+    },
+    {
+      "desc": "BEFORE: an earlier integer target matches",
+      "operator": "BEFORE",
+      "targetValue": "1519223320",
+      "values": ["1619223320"],
+      "expected": true
+    },
+    {
+      "desc": "AFTER: a target with trailing characters is not an integer",
+      "operator": "AFTER",
+      "targetValue": "12abc",
+      "values": ["5"],
+      "expected": false
+    },
+    {
+      "desc": "BEFORE: a target with trailing characters is not an integer",
+      "operator": "BEFORE",
+      "targetValue": "12abc",
+      "values": ["50"],
+      "expected": false
+    },
+    {
+      "desc": "AFTER: a value with trailing characters is skipped",
+      "operator": "AFTER",
+      "targetValue": "10",
+      "values": ["5abc"],
+      "expected": false
+    },
+    {
+      "desc": "BEFORE: a value with trailing characters is skipped",
+      "operator": "BEFORE",
+      "targetValue": "10",
+      "values": ["50abc"],
+      "expected": false
+    },
+    {
+      "desc": "AFTER: a fractional target is not an integer",
+      "operator": "AFTER",
+      "targetValue": "1519223320.5",
+      "values": ["1419223320"],
+      "expected": false
+    },
+    {
+      "desc": "BEFORE: a fractional target is not an integer",
+      "operator": "BEFORE",
+      "targetValue": "1519223320.5",
+      "values": ["1619223320"],
+      "expected": false
+    },
+    {
+      "desc": "AFTER: a fractional value is skipped",
+      "operator": "AFTER",
+      "targetValue": "10",
+      "values": ["5.9"],
+      "expected": false
+    },
+    {
+      "desc": "BEFORE: a fractional value is skipped",
+      "operator": "BEFORE",
+      "targetValue": "10",
+      "values": ["50.9"],
+      "expected": false
+    },
+    {
+      "desc": "AFTER: a target with leading whitespace is not an integer",
+      "operator": "AFTER",
+      "targetValue": " 10",
+      "values": ["5"],
+      "expected": false
+    },
+    {
+      "desc": "BEFORE: a value with trailing whitespace is skipped",
+      "operator": "BEFORE",
+      "targetValue": "10",
+      "values": ["50 "],
+      "expected": false
+    },
+    {
+      "desc": "AFTER: a skipped value does not hide a valid one",
+      "operator": "AFTER",
+      "targetValue": "10",
+      "values": ["5abc", "5"],
+      "expected": true
+    },
+    {
+      "desc": "BEFORE: a target with a plus sign is an integer",
+      "operator": "BEFORE",
+      "targetValue": "+10",
+      "values": ["50"],
+      "expected": true
+    },
+    {
+      "desc": "AFTER: a value with a plus sign is an integer",
+      "operator": "AFTER",
+      "targetValue": "10",
+      "values": ["+5"],
+      "expected": true
+    },
+    {
+      "desc": "BEFORE: negative integers compare as numbers",
+      "operator": "BEFORE",
+      "targetValue": "-10",
+      "values": ["-5"],
+      "expected": true
+    },
+    {
+      "desc": "AFTER: leading zeros are allowed",
+      "operator": "AFTER",
+      "targetValue": "0010",
+      "values": ["9"],
+      "expected": true
+    },
+    {
+      "desc": "AFTER: integers above 2^53 compare exactly",
+      "operator": "AFTER",
+      "targetValue": "9007199254740993",
+      "values": ["9007199254740992"],
+      "expected": true
+    },
+    {
+      "desc": "BEFORE: the largest int64 is a valid value",
+      "operator": "BEFORE",
+      "targetValue": "9223372036854775806",
+      "values": ["9223372036854775807"],
+      "expected": true
+    },
+    {
+      "desc": "AFTER: the smallest int64 is a valid value",
+      "operator": "AFTER",
+      "targetValue": "-9223372036854775807",
+      "values": ["-9223372036854775808"],
+      "expected": true
+    },
+    {
+      "desc": "AFTER: a target above the int64 range is not an integer",
+      "operator": "AFTER",
+      "targetValue": "9223372036854775808",
+      "values": ["1"],
+      "expected": false
+    },
+    {
+      "desc": "BEFORE: a target below the int64 range is not an integer",
+      "operator": "BEFORE",
+      "targetValue": "-9223372036854775809",
+      "values": ["1"],
+      "expected": false
+    },
+    {
+      "desc": "BEFORE: a value above the int64 range is skipped",
+      "operator": "BEFORE",
+      "targetValue": "1",
+      "values": ["9223372036854775808"],
+      "expected": false
+    },
+    {
+      "desc": "AFTER: a value below the int64 range is skipped",
+      "operator": "AFTER",
+      "targetValue": "1",
+      "values": ["-9223372036854775809"],
+      "expected": false
+    },
+    {
+      "desc": "LESS: a value too large for a float64 is skipped",
+      "operator": "LESS",
+      "targetValue": "1",
+      "values": ["10000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"],
+      "expected": false
+    },
+    {
+      "desc": "LESS_OR_EQUAL: a value too large for a float64 is skipped",
+      "operator": "LESS_OR_EQUAL",
+      "targetValue": "1",
+      "values": ["10000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"],
+      "expected": false
+    },
+    {
+      "desc": "GREATER: a negative value too large for a float64 is skipped",
+      "operator": "GREATER",
+      "targetValue": "1",
+      "values": ["-10000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"],
+      "expected": false
+    },
+    {
+      "desc": "GREATER_OR_EQUAL: a negative value too large for a float64 is skipped",
+      "operator": "GREATER_OR_EQUAL",
+      "targetValue": "1",
+      "values": ["-10000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"],
+      "expected": false
+    },
+    {
+      "desc": "LESS: a skipped value does not hide a finite one",
+      "operator": "LESS",
+      "targetValue": "1",
+      "values": ["10000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000", "2"],
+      "expected": true
+    },
+    {
+      "desc": "LESS: a target too large for a float64 is compared as a string",
+      "operator": "LESS",
+      "targetValue": "10000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+      "values": ["A"],
+      "expected": true
+    },
+    {
+      "desc": "GREATER: a target too large for a float64 is compared as a string",
+      "operator": "GREATER",
+      "targetValue": "10000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+      "values": ["2"],
+      "expected": false
+    }
+  ]
+}
