@@ -103,9 +103,20 @@ runs:
     - name: Enable auto-merge with the release app
       if: ${{ steps.check.outputs.kind == 'fix' }}
       shell: bash
-      run: gh pr merge --auto --squash "$PR_URL"
+      run: |
+        # Just after another merge, GitHub is still working out whether this
+        # one can merge, and refuses both the merge and the auto-merge.
+        for _ in 1 2 3 4 5; do
+          if gh pr merge --auto --squash --match-head-commit "$HEAD_SHA" "$PR_URL"; then
+            exit 0
+          fi
+          sleep 10
+        done
+        echo "::error::The fix could not be merged. It stays open."
+        exit 1
       env:
         PR_URL: ${{ github.event.pull_request.html_url }}
+        HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         GH_TOKEN: ${{ steps.app-token.outputs.token }}
     # Merged at once, and only at the commit that was checked. An auto-merge
     # that stays pending would also merge what a person pushes later.
