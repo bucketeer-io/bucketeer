@@ -42,7 +42,7 @@ import (
 	_ "github.com/bucketeer-io/bucketeer/v2/proto/gateway"
 	_ "github.com/bucketeer-io/bucketeer/v2/proto/insights"
 	_ "github.com/bucketeer-io/bucketeer/v2/proto/notification"
-	_ "github.com/bucketeer-io/bucketeer/v2/proto/push"
+	pushproto "github.com/bucketeer-io/bucketeer/v2/proto/push"
 	_ "github.com/bucketeer-io/bucketeer/v2/proto/subscription"
 	tagproto "github.com/bucketeer-io/bucketeer/v2/proto/tag"
 	teamproto "github.com/bucketeer-io/bucketeer/v2/proto/team"
@@ -267,6 +267,52 @@ func TestEnforcedWebRules(t *testing.T) {
 		{
 			desc: "team: a request without an organization", method: "/bucketeer.team.TeamService/ListTeams",
 			ctx: userCtx("member@example.com"), req: &teamproto.ListTeamsRequest{},
+			expectedCode: codes.InvalidArgument,
+		},
+		{
+			desc: "push: no token", method: "/bucketeer.push.PushService/ListPushes",
+			ctx: context.Background(), req: &pushproto.ListPushesRequest{EnvironmentId: "env-1"},
+			expectedCode: codes.Unauthenticated,
+		},
+		{
+			desc: "push: a caller without a role in the environment lists its pushes", method: "/bucketeer.push.PushService/ListPushes",
+			ctx: userCtx("member@example.com"), req: &pushproto.ListPushesRequest{EnvironmentId: "env-1"},
+			expectedCode: codes.PermissionDenied,
+		},
+		{
+			desc: "push: a member lists the organization's pushes", method: "/bucketeer.push.PushService/ListPushes",
+			ctx: userCtx("member@example.com"), req: &pushproto.ListPushesRequest{OrganizationId: "org-1"},
+		},
+		{
+			desc: "push: a viewer lists the environment's pushes", method: "/bucketeer.push.PushService/ListPushes",
+			ctx: userCtx("viewer@example.com"), req: &pushproto.ListPushesRequest{EnvironmentId: "env-1"},
+		},
+		{
+			desc: "push: a viewer reads a push of another environment", method: "/bucketeer.push.PushService/GetPush",
+			ctx: userCtx("viewer@example.com"), req: &pushproto.GetPushRequest{EnvironmentId: "env-2"},
+			expectedCode: codes.PermissionDenied,
+		},
+		{
+			desc: "push: a viewer creates a push", method: "/bucketeer.push.PushService/CreatePush",
+			ctx: userCtx("viewer@example.com"), req: &pushproto.CreatePushRequest{EnvironmentId: "env-1"},
+			expectedCode: codes.PermissionDenied,
+		},
+		{
+			desc: "push: an editor creates a push", method: "/bucketeer.push.PushService/CreatePush",
+			ctx: userCtx("editor@example.com"), req: &pushproto.CreatePushRequest{EnvironmentId: "env-1"},
+		},
+		{
+			desc: "push: an editor updates a push", method: "/bucketeer.push.PushService/UpdatePush",
+			ctx: userCtx("editor@example.com"), req: &pushproto.UpdatePushRequest{EnvironmentId: "env-1"},
+		},
+		{
+			desc: "push: an editor deletes a push of an environment it only views", method: "/bucketeer.push.PushService/DeletePush",
+			ctx: userCtx("editor@example.com"), req: &pushproto.DeletePushRequest{EnvironmentId: "env-2"},
+			expectedCode: codes.PermissionDenied,
+		},
+		{
+			desc: "push: a request without a scope", method: "/bucketeer.push.PushService/ListPushes",
+			ctx: userCtx("viewer@example.com"), req: &pushproto.ListPushesRequest{},
 			expectedCode: codes.InvalidArgument,
 		},
 		{
