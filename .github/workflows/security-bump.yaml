@@ -1,0 +1,149 @@
+name: security-bump
+
+# Moves the repositories that pin the shared security code of this one (see
+# sharedCode in tools/security-bump/history.go) to its newest commit, with one
+# pull request each, which security-auto-merge merges once its checks pass.
+#
+# Starts when security-fix succeeds on main. The tool then checks that
+# security-scan succeeded with the same shared code too, and does nothing in a
+# repository that already has it. Only this repository's own runs start it, and
+# it never updates this repository, so a merged bump cannot start another one.
+#
+# When a version needs more than a new SHA in the other repositories, such as a
+# permission or an input, add the label security-caller-changes to the pull
+# request here, with a "## Caller changes" section that says what to change.
+# The bumps that include it are then opened without auto-merge.
+#
+# The automatic runs are off until the repository variable
+# SECURITY_BUMP_ENABLED is "true".
+#
+# Slack gets a message, with @here, when a repository could not be updated or
+# a bump is still open after a day. The logs here are public, so the tool never
+# prints the name of a private repository.
+on:
+  workflow_run:
+    workflows: ["security-fix"]
+    types: [completed]
+  schedule:
+    - cron: "0 3 * * *" # 12:00 JST, every day: bumps still open after a day
+  workflow_dispatch:
+    inputs:
+      sha:
+        description: "Full SHA of a commit on main (default: the last one that changed the shared code)"
+        type: string
+      repository:
+        description: "Update only this repository"
+        type: string
+      dry_run:
+        description: "Print what would change, without changing it"
+        type: boolean
+        default: true
+  pull_request:
+    paths:
+      - ".github/workflows/security-bump.yaml"
+      - ".github/actions/security-auto-merge/**"
+      - "tools/security-bump/**"
+
+permissions: {}
+
+jobs:
+  test:
+    if: ${{ github.event_name == 'pull_request' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    concurrency:
+      group: security-bump-test-${{ github.ref }}
+      cancel-in-progress: true
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
+        with:
+          go-version-file: tools/security-bump/go.mod
+          cache: false
+      - working-directory: tools/security-bump
+        run: go test ./...
+
+  bump:
+    if: >-
+      ${{ github.event_name == 'workflow_dispatch' ||
+      (vars.SECURITY_BUMP_ENABLED == 'true' &&
+      (github.event_name == 'schedule' ||
+      (github.event_name == 'workflow_run' &&
+      github.event.workflow_run.event == 'workflow_run' &&
+      github.event.workflow_run.head_branch == 'main' &&
+      github.event.workflow_run.conclusion == 'success'))) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    # Runs that push share one group. The others get a group of their own, so
+    # they cannot take the place of a waiting run that does.
+    concurrency:
+      group: ${{ (github.event_name == 'schedule' || inputs.dry_run) && format('security-bump-read-{0}', github.run_id) || 'security-bump' }}
+      cancel-in-progress: false
+    permissions:
+      actions: read # the runs of security-scan and security-fix
+      contents: read
+      pull-requests: read # the label
+    outputs:
+      message: ${{ steps.bump.outputs.message }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          fetch-depth: 0
+          filter: blob:none
+          persist-credentials: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
+        with:
+          go-version-file: tools/security-bump/go.mod
+          cache: false
+      # The tool makes the app tokens itself, one for each repository. It reads
+      # the inputs from the event file, because the environment is in the log.
+      - name: Update the repositories
+        id: bump
+        working-directory: tools/security-bump
+        env:
+          GH_TOKEN: ${{ github.token }}
+          APP_CLIENT_ID: ${{ secrets.RELEASE_BOT_APP_ID }}
+          APP_PRIVATE_KEY: ${{ secrets.RELEASE_BOT_PRIVATE_KEY }}
+          DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run }}
+          SLACK_FILE: ${{ runner.temp }}/slack.json
+        run: |
+          args=(-apply -slack "$SLACK_FILE")
+          if [ "$DRY_RUN" = "true" ]; then
+            args=()
+          fi
+          code=0
+          go run . -root "$GITHUB_WORKSPACE" "${args[@]}" || code=$?
+          if [ -f "$SLACK_FILE" ]; then
+            echo "message=true" >> "$GITHUB_OUTPUT"
+          fi
+          exit "$code"
+      - name: Slack message
+        if: ${{ !cancelled() && steps.bump.outputs.message == 'true' }}
+        uses: slackapi/slack-github-action@91efab103c0de0a537f72a35f6b8cda0ee76bf0a # v2.1.1
+        with:
+          webhook: ${{ secrets.SLACK_WEBHOOK_URL_DEV_OPS_CI }}
+          webhook-type: incoming-webhook
+          payload-file-path: ${{ runner.temp }}/slack.json
+
+  # A separate job, so a failed checkout or a timeout is reported too.
+  notify-failure-to-slack:
+    needs: [bump]
+    if: ${{ failure() && !inputs.dry_run && needs.bump.outputs.message != 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - uses: slackapi/slack-github-action@91efab103c0de0a537f72a35f6b8cda0ee76bf0a # v2.1.1
+        with:
+          webhook: ${{ secrets.SLACK_WEBHOOK_URL_DEV_OPS_CI }}
+          webhook-type: incoming-webhook
+          payload: |
+            text: "<!here>"
+            attachments:
+              - title: "${{ github.repository }}: security bump could not complete"
+                title_link: "${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+                color: "danger"

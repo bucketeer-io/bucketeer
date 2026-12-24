@@ -90,12 +90,18 @@ func testRules(guard Guard) Rules {
 	}
 }
 
-// fakeAccounts answers by email; every environment belongs to org-1.
+// fakeAccounts answers by email; an environment belongs to org-1 unless
+// environments names its organization. A caller who belongs to several
+// organizations has the account of the other ones in organizationAccounts.
 type fakeAccounts struct {
-	accounts     map[string]*accountproto.AccountV2
-	systemAdmins map[string]bool
-	err          error
-	calls        int
+	accounts map[string]*accountproto.AccountV2
+	// organizationAccounts holds the accounts of a caller in an organization by
+	// organization ID and email; it is read before accounts.
+	organizationAccounts map[string]map[string]*accountproto.AccountV2
+	environments         map[string]string
+	systemAdmins         map[string]bool
+	err                  error
+	calls                int
 }
 
 func (f *fakeAccounts) Account(_ context.Context, email string, scope ScopeID) (*accountproto.AccountV2, error) {
@@ -106,6 +112,12 @@ func (f *fakeAccounts) Account(_ context.Context, email string, scope ScopeID) (
 	organizationID := scope.ID
 	if scope.Kind != OrganizationScope {
 		organizationID = "org-1"
+		if org, ok := f.environments[scope.ID]; ok {
+			organizationID = org
+		}
+	}
+	if account, ok := f.organizationAccounts[organizationID][email]; ok {
+		return account, nil
 	}
 	account, ok := f.accounts[email]
 	if !ok || account.OrganizationId != organizationID {
