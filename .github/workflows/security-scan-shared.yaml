@@ -8,7 +8,7 @@ name: security-scan-shared
 #     scan:
 #       uses: bucketeer-io/bucketeer/.github/workflows/security-scan-shared.yaml@<commit sha>
 #       permissions:
-#         actions: read # the SARIF upload needs it in private repositories
+#         actions: read
 #         contents: read
 #         security-events: write
 #       secrets:
@@ -24,6 +24,11 @@ name: security-scan-shared
 # Security tab, where the security-fix action picks them up: it opens the
 # fixes, posts what needs a person, and posts the weekly summary. Slack only
 # hears from this workflow, with @here, when the scan itself is broken.
+#
+# A private repository has no Security tab without GitHub Code Security. There
+# the SARIF files are kept in the security-scan-sarif artifact of the run
+# instead, and the security-fix action reads that. A public repository never
+# gets the artifact, because anyone could download it.
 #
 # OSV-Scanner results are for reference only: it cannot tell the
 # development-only packages in a yarn.lock from the ones that ship, so its
@@ -66,9 +71,30 @@ env:
   GOVULNCHECK_VERSION: v1.10.0
 
 jobs:
+  # Asked from the API, because the payload of a schedule event is not
+  # documented to describe the repository.
+  visibility:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      private: ${{ steps.repository.outputs.private }}
+    steps:
+      - id: repository
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          private=$(gh api "repos/${GITHUB_REPOSITORY}" --jq .private)
+          case "$private" in
+            true|false) echo "private=${private}" >> "$GITHUB_OUTPUT" ;;
+            *) echo "::error::could not read the repository visibility"; exit 1 ;;
+          esac
+
   trivy:
+    needs: visibility
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    env:
+      FINDINGS: ${{ needs.visibility.outputs.private == 'true' && 'the security-scan-sarif artifact of this run' || 'the Security tab' }}
     permissions:
       actions: read
       contents: read
@@ -99,18 +125,30 @@ jobs:
         run: |
           count=$(jq '[.runs[] | (.results // [])[]] | length' trivy.sarif)
           if [ "$count" -gt 0 ]; then
-            echo "::warning::Trivy reported ${count} fixable high or critical finding(s). See the Security tab (tool: Trivy)."
+            echo "::warning::Trivy reported ${count} fixable high or critical finding(s). See ${FINDINGS} (tool: Trivy)."
           fi
       - name: Upload results to the Security tab
-        if: ${{ !cancelled() && hashFiles('trivy.sarif') != '' }}
+        if: ${{ !cancelled() && needs.visibility.outputs.private == 'false' && hashFiles('trivy.sarif') != '' }}
         uses: github/codeql-action/upload-sarif@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
         with:
           sarif_file: trivy.sarif
           category: trivy
+      - name: Keep the results for the security-fix action
+        if: ${{ needs.visibility.outputs.private == 'true' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sarif-part-trivy
+          path: trivy.sarif
+          if-no-files-found: error
+          retention-days: 1
+          overwrite: true
 
   osv-scanner:
+    needs: visibility
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    env:
+      FINDINGS: ${{ needs.visibility.outputs.private == 'true' && 'the security-scan-sarif artifact of this run' || 'the Security tab' }}
     permissions:
       actions: read
       contents: read
@@ -154,11 +192,20 @@ jobs:
             exit "$code"
           fi
       - name: Upload results to the Security tab
-        if: ${{ !cancelled() && hashFiles('osv-scanner.sarif') != '' }}
+        if: ${{ !cancelled() && needs.visibility.outputs.private == 'false' && hashFiles('osv-scanner.sarif') != '' }}
         uses: github/codeql-action/upload-sarif@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
         with:
           sarif_file: osv-scanner.sarif
           category: osv-scanner
+      - name: Keep the results for the security-fix action
+        if: ${{ needs.visibility.outputs.private == 'true' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sarif-part-osv-scanner
+          path: osv-scanner.sarif
+          if-no-files-found: error
+          retention-days: 1
+          overwrite: true
       # For reference only. Every finding is uploaded above. yarn.lock does
       # not record which packages are development-only, so OSV-Scanner cannot
       # leave them out the way Trivy does. The number of CRITICAL and HIGH findings (CVSS 7.0
@@ -175,7 +222,7 @@ jobs:
               | select(($severity[.ruleId] // 0) >= 7)
             ] | length' osv-scanner.sarif)
           if [ "$count" -gt 0 ]; then
-            echo "::notice::OSV-Scanner reported ${count} high or critical finding(s). See the Security tab (tool: osv-scanner)."
+            echo "::notice::OSV-Scanner reported ${count} high or critical finding(s). See ${FINDINGS} (tool: osv-scanner)."
           fi
 
   go-modules:
@@ -208,10 +255,12 @@ jobs:
 
   govulncheck:
     name: govulncheck (${{ matrix.module }})
-    needs: go-modules
+    needs: [visibility, go-modules]
     if: ${{ needs.go-modules.outputs.dirs != '[]' }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    env:
+      FINDINGS: ${{ needs.visibility.outputs.private == 'true' && 'the security-scan-sarif artifact of this run' || 'the Security tab' }}
     permissions:
       actions: read
       contents: read
@@ -256,11 +305,20 @@ jobs:
                      then .uri = "\($dir)/\(.uri)" else . end)
               end' "$RUNNER_TEMP/govulncheck.sarif" > govulncheck.sarif
       - name: Upload results to the Security tab
-        if: ${{ !cancelled() && hashFiles('govulncheck.sarif') != '' }}
+        if: ${{ !cancelled() && needs.visibility.outputs.private == 'false' && hashFiles('govulncheck.sarif') != '' }}
         uses: github/codeql-action/upload-sarif@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
         with:
           sarif_file: govulncheck.sarif
           category: ${{ matrix.category }}
+      - name: Keep the results for the security-fix action
+        if: ${{ needs.visibility.outputs.private == 'true' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sarif-part-govulncheck-${{ strategy.job-index }}
+          path: govulncheck.sarif
+          if-no-files-found: error
+          retention-days: 1
+          overwrite: true
       # Every finding is uploaded above. Only vulnerabilities whose affected
       # code is actually reachable from this module (SARIF level "error") are
       # counted. govulncheck has no ignore file of its own, so the accepted
@@ -286,12 +344,47 @@ jobs:
               | select((($ids[.ruleId] // [.ruleId]) | any(. as $id | $ignored | index($id) != null)) | not)
             ] | length' govulncheck.sarif)
           if [ "$count" -gt 0 ]; then
-            echo "::warning::govulncheck reported ${count} reachable vulnerability(ies). See the Security tab (tool: govulncheck)."
+            echo "::warning::govulncheck reported ${count} reachable vulnerability(ies). See ${FINDINGS} (tool: govulncheck)."
           fi
+
+  # One artifact with every SARIF file, in private repositories only. It is
+  # created only when every scanner succeeded, so a partial scan never looks
+  # like findings that are gone.
+  sarif-artifact:
+    needs: [visibility, trivy, osv-scanner, go-modules, govulncheck]
+    # govulncheck is skipped when there is no Go module.
+    if: ${{ !cancelled() && !failure() && needs.visibility.outputs.private == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: sarif-part-*
+          path: sarif
+      # Running only the failed jobs again after a day finds the parts of the
+      # other jobs expired.
+      - name: Check that every scanner is included
+        env:
+          MODULES: ${{ needs.go-modules.outputs.dirs }}
+        run: |
+          expected=$(jq 'length + 2' <<<"$MODULES") # and Trivy and OSV-Scanner
+          count=$(find sarif -type f -name '*.sarif' | wc -l)
+          if [ "$count" -ne "$expected" ]; then
+            echo "::error::found ${count} of ${expected} SARIF files. Run every job of this scan again."
+            exit 1
+          fi
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: security-scan-sarif
+          path: sarif
+          if-no-files-found: error
+          retention-days: 14
+          overwrite: true
 
   # The scan itself is broken: a scanner could not run or an upload failed.
   notify-failure-to-slack:
-    needs: [trivy, osv-scanner, go-modules, govulncheck]
+    needs: [visibility, trivy, osv-scanner, go-modules, govulncheck, sarif-artifact]
     if: ${{ failure() }}
     runs-on: ubuntu-latest
     timeout-minutes: 5

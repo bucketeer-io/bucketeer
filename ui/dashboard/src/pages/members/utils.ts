@@ -1,4 +1,5 @@
 import { APIKeysFetcherParams, APIKeyUpdaterPayload } from '@api/api-key';
+import { PAGE_PATH_APIKEYS } from 'constants/routing';
 import { APIKey, APIKeyCollection, APIKeyRole, Environment } from '@types';
 
 // MemberAPIKeyAction is what the admin chose for a key the member maintains,
@@ -65,6 +66,29 @@ export const resolveAPIKeyEnvironmentId = (
     item => item.name === apiKey.environmentName
   );
   return matches.length === 1 ? matches[0].id : undefined;
+};
+
+// isAPIKeyDisabled reports whether the key is off, either on the server or
+// because an earlier attempt disabled it and the key list does not reflect it
+// yet.
+export const isAPIKeyDisabled = (
+  apiKey: Pick<APIKey, 'id' | 'disabled'>,
+  disabledIds: ReadonlySet<string>
+): boolean => apiKey.disabled || disabledIds.has(apiKey.id);
+
+// getAPIKeyPageUrl returns the URL of the key on the API Keys page, in the
+// environment the key belongs to. It is undefined when that environment cannot
+// be resolved from the key's environment name.
+export const getAPIKeyPageUrl = (
+  apiKey: Pick<APIKey, 'id' | 'environmentName'>,
+  environments: Pick<Environment, 'id' | 'name' | 'urlCode'>[]
+): string | undefined => {
+  const environmentId = resolveAPIKeyEnvironmentId(apiKey, environments);
+  const environment = environments.find(item => item.id === environmentId);
+  if (!environmentId || !environment?.urlCode) {
+    return undefined;
+  }
+  return `/${encodeURIComponent(environment.urlCode)}${PAGE_PATH_APIKEYS}/${encodeURIComponent(apiKey.id)}?environmentId=${encodeURIComponent(environmentId)}`;
 };
 
 // getAPIKeysToDisable returns the enabled keys the admin chose to disable.

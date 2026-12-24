@@ -5,7 +5,9 @@ import {
   changeMemberAccount,
   disableAPIKeys,
   fetchAllMaintainerAPIKeys,
+  getAPIKeyPageUrl,
   getAPIKeysToDisable,
+  isAPIKeyDisabled,
   MemberAPIKeyAction,
   reconcileDisabledIds,
   resolveAPIKeyEnvironmentId,
@@ -286,5 +288,75 @@ describe('fetchAllMaintainerAPIKeys', () => {
 
     expect(keys).toEqual([]);
     expect(fetcher).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('isAPIKeyDisabled', () => {
+  it.each([
+    {
+      name: 'disabled on the server',
+      apiKey: makeKey('1', { disabled: true }),
+      disabledIds: new Set<string>(),
+      expected: true
+    },
+    {
+      name: 'disabled by an earlier attempt',
+      apiKey: makeKey('1'),
+      disabledIds: new Set(['1']),
+      expected: true
+    },
+    {
+      name: 'enabled',
+      apiKey: makeKey('1'),
+      disabledIds: new Set(['2']),
+      expected: false
+    }
+  ])('$name', ({ apiKey, disabledIds, expected }) => {
+    expect(isAPIKeyDisabled(apiKey, disabledIds)).toBe(expected);
+  });
+});
+
+describe('getAPIKeyPageUrl', () => {
+  const envsWithUrlCode = [
+    { id: 'env-prod', name: 'production', urlCode: 'prod' },
+    { id: 'env-dev', name: 'development', urlCode: 'dev' },
+    { id: 'env-a', name: 'shared', urlCode: 'shared-a' },
+    { id: 'env-b', name: 'shared', urlCode: 'shared-b' },
+    { id: 'env/x y', name: 'special', urlCode: 'code/x y' },
+    { id: 'env-none', name: 'no-code', urlCode: '' }
+  ];
+
+  it.each([
+    {
+      name: 'resolved environment',
+      apiKey: makeKey('key-1', { environmentName: 'development' }),
+      expected: '/dev/api-keys/key-1?environmentId=env-dev'
+    },
+    {
+      name: 'unknown environment',
+      apiKey: makeKey('key-1', { environmentName: 'missing' }),
+      expected: undefined
+    },
+    {
+      name: 'duplicate environment names',
+      apiKey: makeKey('key-1', { environmentName: 'shared' }),
+      expected: undefined
+    },
+    {
+      name: 'environment without url code',
+      apiKey: makeKey('key-1', { environmentName: 'no-code' }),
+      expected: undefined
+    },
+    {
+      name: 'encodes url code, id and environment id',
+      apiKey: makeKey('a/b c', { environmentName: 'special' }),
+      expected: '/code%2Fx%20y/api-keys/a%2Fb%20c?environmentId=env%2Fx%20y'
+    }
+  ])('$name', ({ apiKey, expected }) => {
+    expect(getAPIKeyPageUrl(apiKey, envsWithUrlCode)).toBe(expected);
+  });
+
+  it('returns undefined when environments are not loaded', () => {
+    expect(getAPIKeyPageUrl(makeKey('key-1'), [])).toBeUndefined();
   });
 });
