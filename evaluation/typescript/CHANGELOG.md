@@ -4,7 +4,7 @@
 
 ### Fix
 
-- fix(evaluation): read numbers in the TypeScript clause evaluator the way the Go evaluator does
+- fix(evaluation): read numbers in the TypeScript clause evaluator the way the Go evaluator does [#3213](https://github.com/bucketeer-io/bucketeer/pull/3213)
 
 ## [0.0.11] (2026-12-08)
 
