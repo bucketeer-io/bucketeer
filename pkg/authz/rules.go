@@ -59,6 +59,7 @@ var EnforcedWebServices = []string{
 	TagService,
 	TeamService,
 	SubscriptionService,
+	InsightsService,
 	PushService,
 	AuditLogService,
 	CodeReferenceService,
