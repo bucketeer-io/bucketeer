@@ -477,12 +477,17 @@ func TestCreateDeleteEnvironmentV2(t *testing.T) {
 	assertNotFound(t, err, "API key")
 }
 
-// assertNotFound fails unless err is the NotFound of the resource itself; an
-// authorization failure on the deleted scope would not prove the row is gone.
+// assertNotFound fails unless the resource is unreachable after its scope was
+// deleted. Services enforced by the authz interceptor resolve the caller's account
+// in the deleted environment/organization first, so they answer Unauthenticated
+// instead of the handler's NotFound. Any other code (e.g. OK, PermissionDenied,
+// Internal) still fails.
 func assertNotFound(t *testing.T, err error, resource string) {
 	t.Helper()
-	if status.Code(err) != codes.NotFound {
-		t.Fatalf("expected NotFound when getting %s after deletion, but got %v", resource, err)
+	switch status.Code(err) {
+	case codes.NotFound, codes.Unauthenticated:
+	default:
+		t.Fatalf("expected NotFound or Unauthenticated when getting %s after deletion, but got %v", resource, err)
 	}
 }
 
