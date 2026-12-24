@@ -40,7 +40,7 @@ import (
 	_ "github.com/bucketeer-io/bucketeer/v2/proto/experiment"
 	_ "github.com/bucketeer-io/bucketeer/v2/proto/feature"
 	_ "github.com/bucketeer-io/bucketeer/v2/proto/gateway"
-	_ "github.com/bucketeer-io/bucketeer/v2/proto/insights"
+	insightsproto "github.com/bucketeer-io/bucketeer/v2/proto/insights"
 	_ "github.com/bucketeer-io/bucketeer/v2/proto/notification"
 	pushproto "github.com/bucketeer-io/bucketeer/v2/proto/push"
 	_ "github.com/bucketeer-io/bucketeer/v2/proto/subscription"
@@ -322,6 +322,42 @@ func TestEnforcedWebRules(t *testing.T) {
 		{
 			desc: "account: an admin lists the API keys", method: "/bucketeer.account.AccountService/ListAPIKeys",
 			ctx: userCtx("admin@example.com"), req: &accountproto.ListAPIKeysRequest{OrganizationId: "org-1"},
+		},
+		{
+			desc: "insights: no token", method: "/bucketeer.insights.InsightsService/GetInsightsMonthlySummary",
+			ctx: context.Background(), req: &insightsproto.GetInsightsMonthlySummaryRequest{EnvironmentIds: []string{"env-1"}},
+			expectedCode: codes.Unauthenticated,
+		},
+		{
+			desc: "insights: a viewer reads the monthly summary", method: "/bucketeer.insights.InsightsService/GetInsightsMonthlySummary",
+			ctx: userCtx("viewer@example.com"), req: &insightsproto.GetInsightsMonthlySummaryRequest{EnvironmentIds: []string{"env-1"}},
+		},
+		{
+			desc: "insights: a caller without a role in the environment reads the monthly summary", method: "/bucketeer.insights.InsightsService/GetInsightsMonthlySummary",
+			ctx: userCtx("member@example.com"), req: &insightsproto.GetInsightsMonthlySummaryRequest{EnvironmentIds: []string{"env-1"}},
+			expectedCode: codes.PermissionDenied,
+		},
+		{
+			desc: "insights: an editor reads the latency of both environments", method: "/bucketeer.insights.InsightsService/GetInsightsLatency",
+			ctx: userCtx("editor@example.com"), req: &insightsproto.GetInsightsTimeSeriesRequest{EnvironmentIds: []string{"env-1", "env-2"}},
+		},
+		{
+			desc: "insights: a viewer reads the requests of an environment it cannot see", method: "/bucketeer.insights.InsightsService/GetInsightsRequests",
+			ctx: userCtx("viewer@example.com"), req: &insightsproto.GetInsightsTimeSeriesRequest{EnvironmentIds: []string{"env-1", "env-2"}},
+			expectedCode: codes.PermissionDenied,
+		},
+		{
+			desc: "insights: a viewer reads the evaluations", method: "/bucketeer.insights.InsightsService/GetInsightsEvaluations",
+			ctx: userCtx("viewer@example.com"), req: &insightsproto.GetInsightsTimeSeriesRequest{EnvironmentIds: []string{"env-1"}},
+		},
+		{
+			desc: "insights: a viewer reads the error rates", method: "/bucketeer.insights.InsightsService/GetInsightsErrorRates",
+			ctx: userCtx("viewer@example.com"), req: &insightsproto.GetInsightsTimeSeriesRequest{EnvironmentIds: []string{"env-1"}},
+		},
+		{
+			desc: "insights: a request without environments", method: "/bucketeer.insights.InsightsService/GetInsightsErrorRates",
+			ctx: userCtx("viewer@example.com"), req: &insightsproto.GetInsightsTimeSeriesRequest{},
+			expectedCode: codes.InvalidArgument,
 		},
 		{
 			desc: "push: no token", method: "/bucketeer.push.PushService/ListPushes",
