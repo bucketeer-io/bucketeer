@@ -24,7 +24,7 @@ var baseBranch = "main"
 var baseBranchName = regexp.MustCompile(`^[A-Za-z0-9._/-]+$`)
 
 // foundBy is the line in each pull request that links the scan run that
-// found the issue and the Security tab.
+// found the issue and where all open findings are.
 var foundBy string
 
 var runURL = regexp.MustCompile(`^https://github\.com/[A-Za-z0-9._-]+/[A-Za-z0-9._-]+/actions/runs/\d+$`)
@@ -97,11 +97,25 @@ func main() {
 		}
 	}
 
-	planned, openAlerts, notes, found, err := collect(root, repo, alertToken, time.Now(), *newWithin)
+	var alerts []codeAlert
+	var scanURL string
+	if os.Getenv("PRIVATE_REPOSITORY") == "true" {
+		get := func(path string) ([]byte, error) { return ghJSON(alertToken, "api", path) }
+		alerts, scanURL, err = loadScanAlerts(get, repo, os.Getenv("SCAN_RUN_ID"), time.Now())
+		foundBy = "Found by [this security scan run](" + scanURL + "). All open findings are in its " + scanArtifact + " artifact."
+	} else {
+		alerts, err = loadAlerts(repo, alertToken)
+	}
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
+	planned, openAlerts, notes, found, err := collect(root, alerts, time.Now(), *newWithin)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+	found.ScanURL = scanURL
 	if *reportPath != "" {
 		if err := writeReport(*reportPath, found); err != nil {
 			fmt.Fprintln(os.Stderr, err)
@@ -225,10 +239,10 @@ func exitOnFailures(failures int) {
 	}
 }
 
-// collect reads the open alerts and plans the version each finding needs,
+// collect takes the open alerts and plans the version each finding needs,
 // before open pull requests are taken into account. It also returns the ids
 // of every open alert.
-func collect(root, repo, alertToken string, now time.Time, newWithin time.Duration) ([]raw, map[string]bool, []string, report, error) {
+func collect(root string, alerts []codeAlert, now time.Time, newWithin time.Duration) ([]raw, map[string]bool, []string, report, error) {
 	ignored := map[string]bool{}
 	if text, err := os.ReadFile(filepath.Join(root, ".trivyignore")); err == nil {
 		for _, id := range ignoreID.FindAllString(string(text), -1) {
@@ -240,10 +254,6 @@ func collect(root, repo, alertToken string, now time.Time, newWithin time.Durati
 	var raws []raw
 	var notes []string
 	var found report
-	alerts, err := loadAlerts(repo, alertToken)
-	if err != nil {
-		return nil, nil, nil, found, err
-	}
 	openAlerts := openAlertIDs(alerts)
 	for _, alert := range alerts {
 		tool := strings.ToLower(alert.Tool.Name)
@@ -279,6 +289,7 @@ func collect(root, repo, alertToken string, now time.Time, newWithin time.Durati
 			}
 			advisory, ok := advisories[vulnID]
 			if !ok {
+				var err error
 				advisory, err = loadOSV(vulnID)
 				if err != nil {
 					return nil, nil, nil, found, err
@@ -331,10 +342,12 @@ func botUpdates(path string) bool {
 }
 
 // report is what the Slack messages are built from: how many findings are
-// open, and which of them the bot cannot fix.
+// open, and which of them the bot cannot fix. ScanURL is the scan run they
+// come from in a private repository, which has no Security tab to link.
 type report struct {
 	OpenFindings int       `json:"open_findings"`
 	Attention    []finding `json:"attention"`
+	ScanURL      string    `json:"scan_url,omitempty"`
 }
 
 // finding is one or more alerts for the same package and reason that need a

@@ -34,7 +34,7 @@ const DeleteMemberModal = ({
 
   return (
     <DialogModal
-      className={cn(choices.hasAPIKeys ? 'w-[700px]' : 'w-[500px]')}
+      className={cn(choices.hasAPIKeys ? 'w-[800px]' : 'w-[500px]')}
       title={t(`delete-member`)}
       isOpen={isOpen}
       onClose={onClose}

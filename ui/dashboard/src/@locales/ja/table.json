@@ -99,7 +99,6 @@
     "api-key-action-label": "{{environment}}のAPIキー「{{name}}」のアクション",
     "api-key-keep": "保持",
     "api-key-disable": "無効化",
-    "api-key-already-disabled": "無効",
     "api-key-environment-unresolved": "このキーの環境が見つからないため、ここでは無効化できません。",
     "api-key-disable-failed": "このキーの無効化に失敗しました。",
     "api-keys-failed_other": "{{count}}件のAPIキーを無効化できなかったため、メンバーは変更されていません。該当キーで「保持」を選択するか、再度お試しください。",
