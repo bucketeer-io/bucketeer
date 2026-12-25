@@ -55,9 +55,6 @@ func (s *EnvironmentService) GetEnvironmentV2(
 	if err != nil {
 		return nil, err
 	}
-	if err := validateGetEnvironmentV2Request(req); err != nil {
-		return nil, err
-	}
 	environment, err := s.environmentStorage.GetEnvironmentV2(ctx, req.Id)
 	if err != nil {
 		if err == v2es.ErrEnvironmentNotFound {
@@ -68,15 +65,6 @@ func (s *EnvironmentService) GetEnvironmentV2(
 	return &environmentproto.GetEnvironmentV2Response{
 		Environment: environment.EnvironmentV2,
 	}, nil
-}
-
-func validateGetEnvironmentV2Request(
-	req *environmentproto.GetEnvironmentV2Request,
-) error {
-	if req.Id == "" {
-		return statusEnvironmentIDRequired.Err()
-	}
-	return nil
 }
 
 func (s *EnvironmentService) ListEnvironmentsV2(

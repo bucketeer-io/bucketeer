@@ -86,11 +86,6 @@ func TestGetEnvironmentV2(t *testing.T) {
 		expectedErr error
 	}{
 		{
-			desc:        "err: missing id",
-			id:          "",
-			expectedErr: statusEnvironmentIDRequired.Err(),
-		},
-		{
 			desc: "err: ErrEnvironmentNotFound",
 			setup: func(s *EnvironmentService) {
 				s.environmentStorage.(*storagemock.MockEnvironmentStorage).EXPECT().GetEnvironmentV2(

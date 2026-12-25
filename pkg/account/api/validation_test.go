@@ -324,21 +324,13 @@ func TestValidateGetAccountV2ByEnvironmentIDRequest(t *testing.T) {
 		expected error
 	}{
 		{
-			desc:     "err: missing environment id",
-			req:      &accountproto.GetAccountV2ByEnvironmentIDRequest{Email: "email@example.com"},
-			expected: statusMissingEnvironmentID.Err(),
-		},
-		{
 			desc:     "err: missing email",
-			req:      &accountproto.GetAccountV2ByEnvironmentIDRequest{EnvironmentId: "env-id"},
+			req:      &accountproto.GetAccountV2ByEnvironmentIDRequest{},
 			expected: statusEmailIsEmpty.Err(),
 		},
 		{
-			desc: "success",
-			req: &accountproto.GetAccountV2ByEnvironmentIDRequest{
-				EnvironmentId: "env-id",
-				Email:         "email@example.com",
-			},
+			desc:     "success",
+			req:      &accountproto.GetAccountV2ByEnvironmentIDRequest{Email: "email@example.com"},
 			expected: nil,
 		},
 	}
