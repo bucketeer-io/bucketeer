@@ -43,7 +43,7 @@ import (
 	insightsproto "github.com/bucketeer-io/bucketeer/v2/proto/insights"
 	_ "github.com/bucketeer-io/bucketeer/v2/proto/notification"
 	pushproto "github.com/bucketeer-io/bucketeer/v2/proto/push"
-	_ "github.com/bucketeer-io/bucketeer/v2/proto/subscription"
+	subscriptionproto "github.com/bucketeer-io/bucketeer/v2/proto/subscription"
 	tagproto "github.com/bucketeer-io/bucketeer/v2/proto/tag"
 	teamproto "github.com/bucketeer-io/bucketeer/v2/proto/team"
 )
@@ -351,6 +351,57 @@ func TestEnforcedWebRules(t *testing.T) {
 		{
 			desc: "environment: the public API relays an admin creating a project", method: "/bucketeer.environment.EnvironmentService/CreateProject",
 			ctx: serviceCtx("admin@example.com"), req: &environmentproto.CreateProjectRequest{OrganizationId: "org-1"},
+		},
+		{
+			desc: "subscription: no token", method: "/bucketeer.subscription.SubscriptionService/GetSubscription",
+			ctx: context.Background(), req: &subscriptionproto.GetSubscriptionRequest{EnvironmentId: "env-1"},
+			expectedCode: codes.Unauthenticated,
+		},
+		{
+			desc: "subscription: an admin lists the admin subscriptions", method: "/bucketeer.subscription.SubscriptionService/ListAdminSubscriptions",
+			ctx: userCtx("admin@example.com"), req: &subscriptionproto.ListAdminSubscriptionsRequest{},
+			expectedCode: codes.PermissionDenied,
+		},
+		{
+			desc: "subscription: a system admin lists the admin subscriptions", method: "/bucketeer.subscription.SubscriptionService/ListAdminSubscriptions",
+			ctx: userCtx("root@example.com"), req: &subscriptionproto.ListAdminSubscriptionsRequest{},
+		},
+		{
+			desc: "subscription: an admin creates an admin subscription", method: "/bucketeer.subscription.SubscriptionService/CreateAdminSubscription",
+			ctx: userCtx("admin@example.com"), req: &subscriptionproto.CreateAdminSubscriptionRequest{},
+			expectedCode: codes.PermissionDenied,
+		},
+		{
+			desc: "subscription: a viewer reads a subscription", method: "/bucketeer.subscription.SubscriptionService/GetSubscription",
+			ctx: userCtx("viewer@example.com"), req: &subscriptionproto.GetSubscriptionRequest{EnvironmentId: "env-1"},
+		},
+		{
+			desc: "subscription: a caller without a role in the environment reads a subscription", method: "/bucketeer.subscription.SubscriptionService/GetSubscription",
+			ctx: userCtx("member@example.com"), req: &subscriptionproto.GetSubscriptionRequest{EnvironmentId: "env-1"},
+			expectedCode: codes.PermissionDenied,
+		},
+		{
+			desc: "subscription: a member lists the organization's subscriptions", method: "/bucketeer.subscription.SubscriptionService/ListSubscriptions",
+			ctx: userCtx("member@example.com"), req: &subscriptionproto.ListSubscriptionsRequest{OrganizationId: "org-1"},
+		},
+		{
+			desc: "subscription: a viewer creates a subscription", method: "/bucketeer.subscription.SubscriptionService/CreateSubscription",
+			ctx: userCtx("viewer@example.com"), req: &subscriptionproto.CreateSubscriptionRequest{EnvironmentId: "env-1"},
+			expectedCode: codes.PermissionDenied,
+		},
+		{
+			desc: "subscription: an editor creates a subscription", method: "/bucketeer.subscription.SubscriptionService/CreateSubscription",
+			ctx: userCtx("editor@example.com"), req: &subscriptionproto.CreateSubscriptionRequest{EnvironmentId: "env-1"},
+		},
+		{
+			desc: "subscription: an editor deletes a subscription of an environment it only views", method: "/bucketeer.subscription.SubscriptionService/DeleteSubscription",
+			ctx: userCtx("editor@example.com"), req: &subscriptionproto.DeleteSubscriptionRequest{EnvironmentId: "env-2"},
+			expectedCode: codes.PermissionDenied,
+		},
+		{
+			desc: "subscription: a request without a scope", method: "/bucketeer.subscription.SubscriptionService/GetSubscription",
+			ctx: userCtx("viewer@example.com"), req: &subscriptionproto.GetSubscriptionRequest{},
+			expectedCode: codes.InvalidArgument,
 		},
 		{
 			desc: "insights: no token", method: "/bucketeer.insights.InsightsService/GetInsightsMonthlySummary",
