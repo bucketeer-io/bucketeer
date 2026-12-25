@@ -1,5 +1,70 @@
 # Changelog
 
+## [2.6.0](https://github.com/bucketeer-io/bucketeer/compare/v2.5.0...v2.6.0) (2026-12-25)
+
+
+### Features
+
+* **account:** return the effective permissions from GetMe ([#3090](https://github.com/bucketeer-io/bucketeer/issues/3090)) ([43d26d3](https://github.com/bucketeer-io/bucketeer/commit/43d26d30ebaecc3362d4888bbcf5a4a7f344bd7e))
+* allow flag updates between experiment iterations ([#3174](https://github.com/bucketeer-io/bucketeer/issues/3174)) ([2a95ffe](https://github.com/bucketeer-io/bucketeer/commit/2a95ffe35e4911cc0b324267ef4919288f9cf199))
+* **api:** report the public API reads that would be denied as the maintainer ([#3031](https://github.com/bucketeer-io/bucketeer/issues/3031)) ([ca807bd](https://github.com/bucketeer-io/bucketeer/commit/ca807bd88ddb82a222af1ee7bafe42f17a47aafa))
+* **authz:** name the API key role of every RPC the public API relays ([#3074](https://github.com/bucketeer-io/bucketeer/issues/3074)) ([72b532f](https://github.com/bucketeer-io/bucketeer/commit/72b532f687248df5c15c81cb7609444ca7965c3c))
+* **chart:** attach a Cloud Armor security policy to the api and web backend services ([#3218](https://github.com/bucketeer-io/bucketeer/issues/3218)) ([1e1ddf9](https://github.com/bucketeer-io/bucketeer/commit/1e1ddf986b9439e23346fe14c3a24bd9589e8db0))
+* **environment:** add a web server flag that deletes audit logs with the data ([#3188](https://github.com/bucketeer-io/bucketeer/issues/3188)) ([101e842](https://github.com/bucketeer-io/bucketeer/commit/101e84245b35204b688603fa467a1a8ea882f66d))
+* **environment:** evict the caches of a deleted environment ([#3173](https://github.com/bucketeer-io/bucketeer/issues/3173)) ([a3394f7](https://github.com/bucketeer-io/bucketeer/commit/a3394f73301c3560eeb426b33e4f858c26cba2fc))
+* **environment:** lock the data deletion APIs behind a web server flag ([#3186](https://github.com/bucketeer-io/bucketeer/issues/3186)) ([9ea731f](https://github.com/bucketeer-io/bucketeer/commit/9ea731fc900b308f3397ed35e1a69c9648f71d46))
+* **experiment:** add experiment_iteration table and backfill existing experiments ([#3139](https://github.com/bucketeer-io/bucketeer/issues/3139)) ([c3a46aa](https://github.com/bucketeer-io/bucketeer/commit/c3a46aafec9a9fdd84c84e27f339bd481bc1648e))
+* **experiment:** add list experiment iterations API ([#3149](https://github.com/bucketeer-io/bucketeer/issues/3149)) ([503b720](https://github.com/bucketeer-io/bucketeer/commit/503b720681c5999489673606ddf5d10fb388fc98))
+* **experiment:** add proto definitions for experiment iterations ([#3138](https://github.com/bucketeer-io/bucketeer/issues/3138)) ([30a700e](https://github.com/bucketeer-io/bucketeer/commit/30a700e6db0df924bacc2c3d01552ff1d3316839))
+* **experiment:** add start experiment iteration API ([#3167](https://github.com/bucketeer-io/bucketeer/issues/3167)) ([1895d6d](https://github.com/bucketeer-io/bucketeer/commit/1895d6d0821513f5cc5e2502b21a13fc1375b84c))
+* **experiment:** add stop experiment iteration API ([#3168](https://github.com/bucketeer-io/bucketeer/issues/3168)) ([d81fe9c](https://github.com/bucketeer-io/bucketeer/commit/d81fe9c320df7d3450f69e6f5b5de9eaa66c6191))
+* **experiment:** calculate and read results per iteration ([#3170](https://github.com/bucketeer-io/bucketeer/issues/3170)) ([e362c18](https://github.com/bucketeer-io/bucketeer/commit/e362c18763c603ff0106225b6a0918a0a018958b))
+* implement delete org and env data API ([#2271](https://github.com/bucketeer-io/bucketeer/issues/2271)) ([2465402](https://github.com/bucketeer-io/bucketeer/commit/24654021db7f7632a6de07dba91c9d2642285da0))
+* **migration:** add environment_id indexes to the environment-scoped tables ([#3172](https://github.com/bucketeer-io/bucketeer/issues/3172)) ([cf64110](https://github.com/bucketeer-io/bucketeer/commit/cf64110a2182d82193afcd77e1637350e5675dad))
+* show the status and a link for each API key when disabling or deleting a member ([#3207](https://github.com/bucketeer-io/bucketeer/issues/3207)) ([2df3892](https://github.com/bucketeer-io/bucketeer/commit/2df389251ff96c7fc0c05ec608b5c4833be81da2))
+* **ui:** add experiment iterations ([#3175](https://github.com/bucketeer-io/bucketeer/issues/3175)) ([e047edb](https://github.com/bucketeer-io/bucketeer/commit/e047edb986844449138e53015c9a410ffebde9ab))
+* **ui:** turn experiment iterations off by default ([#3199](https://github.com/bucketeer-io/bucketeer/issues/3199)) ([b5d5d79](https://github.com/bucketeer-io/bucketeer/commit/b5d5d7915496e1bc492072604e24be3396509b7e))
+* warn about api keys when disabling or deleting a member ([#3203](https://github.com/bucketeer-io/bucketeer/issues/3203)) ([b796167](https://github.com/bucketeer-io/bucketeer/commit/b79616758d1496f839c8b2d0a20c963133cc04a6))
+
+
+### Bug Fixes
+
+* **account:** downscale uploaded avatars, cap their size, and keep them out of audit logs ([#3146](https://github.com/bucketeer-io/bucketeer/issues/3146)) ([1d276e7](https://github.com/bucketeer-io/bucketeer/commit/1d276e775a754871d47658e6e0820a6ce2872b14))
+* **api:** do not cancel metrics event publish on client disconnect ([#3147](https://github.com/bucketeer-io/bucketeer/issues/3147)) ([5915c2c](https://github.com/bucketeer-io/bucketeer/commit/5915c2c645a2c71828b5e1919c4daeb4af308af8))
+* **auditlog:** send each editor's avatar once per audit log list page ([#3134](https://github.com/bucketeer-io/bucketeer/issues/3134)) ([821fc95](https://github.com/bucketeer-io/bucketeer/commit/821fc95084a01ec79d787c9efe427a1d6390c66b))
+* **cache:** evict the generation key with the auto ops rules and experiments caches ([#3191](https://github.com/bucketeer-io/bucketeer/issues/3191)) ([5a3b6fb](https://github.com/bucketeer-io/bucketeer/commit/5a3b6fb28067578ffaea941aa45ecb335ff52030))
+* **environment:** speed up the list organizations query ([#3201](https://github.com/bucketeer-io/bucketeer/issues/3201)) ([f4f53e5](https://github.com/bucketeer-io/bucketeer/commit/f4f53e5f1b1c47e930aba6524b4eac3b5c7cf302))
+* **evaluation:** read numbers in the TypeScript clause evaluator as Go does ([#3213](https://github.com/bucketeer-io/bucketeer/issues/3213)) ([4cc27c2](https://github.com/bucketeer-io/bucketeer/commit/4cc27c20a1b4f58ef6cc425ad626651cbf871517))
+* **experiment:** stop an iteration by its own ID ([#3202](https://github.com/bucketeer-io/bucketeer/issues/3202)) ([67f3b93](https://github.com/bucketeer-io/bucketeer/commit/67f3b93053e437f13c4513596c7ba0c4cc8416bd))
+* **pubsub:** log only the message ID when a message can't be encoded ([#3222](https://github.com/bucketeer-io/bucketeer/issues/3222)) ([c5d1f3f](https://github.com/bucketeer-io/bucketeer/commit/c5d1f3fb1885de4bb7cd4f3487454b84f2e71111))
+* show a clear message when experiment periods overlap ([#3143](https://github.com/bucketeer-io/bucketeer/issues/3143)) ([25850f5](https://github.com/bucketeer-io/bucketeer/commit/25850f5bb42235e908ece949d9312dda1ed4b59c))
+* **storage:** count matched rows as affected rows on MySQL ([#3160](https://github.com/bucketeer-io/bucketeer/issues/3160)) ([77da61b](https://github.com/bucketeer-io/bucketeer/commit/77da61b440f791d222a6bcf17dd08af86980d27d))
+* **subscriber:** count events when an earlier experiment shares the flag version ([#3190](https://github.com/bucketeer-io/bucketeer/issues/3190)) ([5d9a14a](https://github.com/bucketeer-io/bucketeer/commit/5d9a14a704c62eb3dde8fcca511f3a07e655abab))
+* **subscriber:** link delayed goals to the evaluation at or before the goal ([#3198](https://github.com/bucketeer-io/bucketeer/issues/3198)) ([4122c93](https://github.com/bucketeer-io/bucketeer/commit/4122c93818bf11f3679487537c763cc6080e584a))
+* **subscription:** skip invalid slack webhook recipients in notification sender ([#3148](https://github.com/bucketeer-io/bucketeer/issues/3148)) ([928908b](https://github.com/bucketeer-io/bucketeer/commit/928908be0b2348e646953d65d14896faf5a148fc))
+
+
+### Miscellaneous
+
+* **batch:** mount only the OAuth public key ([#3095](https://github.com/bucketeer-io/bucketeer/issues/3095)) ([daa1e8c](https://github.com/bucketeer-io/bucketeer/commit/daa1e8c1c62633863b4c90aa9dbf9aba8c703a1c))
+* **feature:** drop the feature_last_used_info table ([#2988](https://github.com/bucketeer-io/bucketeer/issues/2988)) ([407b5a6](https://github.com/bucketeer-io/bucketeer/commit/407b5a6638b53a6c126cda75e5d7184334f685f7))
+* **feature:** expose last_used_at on Feature and deprecate last_used_info ([#2989](https://github.com/bucketeer-io/bucketeer/issues/2989)) ([c97e36b](https://github.com/bucketeer-io/bucketeer/commit/c97e36b12e4942fbadb4e48a62952824b63db7e0))
+* move the in-cluster service token callers off the public listener ([#3102](https://github.com/bucketeer-io/bucketeer/issues/3102)) ([c562f4b](https://github.com/bucketeer-io/bucketeer/commit/c562f4b13a7a3ae84064fbecf0ba3a2ca1902f80))
+
+
+### Build System
+
+* bump Go to 1.26.12 and golang.org/x/net to v0.64.0 for security fixes ([#3152](https://github.com/bucketeer-io/bucketeer/issues/3152)) ([e3b0851](https://github.com/bucketeer-io/bucketeer/commit/e3b08519217b44a3a6d397f2384a5e0ce3ce4ece))
+* **deps:** bump i18next from 23.16.8 to 26.3.4 in /ui/dashboard ([#3039](https://github.com/bucketeer-io/bucketeer/issues/3039)) ([7df26ab](https://github.com/bucketeer-io/bucketeer/commit/7df26aba050e97fc1ab478d1da7cf0713b44b474))
+* **deps:** bump parse5 from 7.3.0 to 8.1.1 ([#3209](https://github.com/bucketeer-io/bucketeer/issues/3209)) ([83ecccc](https://github.com/bucketeer-io/bucketeer/commit/83eccccd61375ef20bb0587d5f44f844bf16adf1))
+* **deps:** bump postcss-selector-parser in /ui/dashboard ([#3204](https://github.com/bucketeer-io/bucketeer/issues/3204)) ([d17e49d](https://github.com/bucketeer-io/bucketeer/commit/d17e49da7edaa9207dc36ec4431a6a2b2203b371))
+* **deps:** bump the dependencies group ([#3162](https://github.com/bucketeer-io/bucketeer/issues/3162)) ([3df03ae](https://github.com/bucketeer-io/bucketeer/commit/3df03aece57779fc1511c8356a405ea2c7ec6204))
+* **deps:** bump the dependencies group across 1 directory with 10 updates ([#3155](https://github.com/bucketeer-io/bucketeer/issues/3155)) ([a6f6884](https://github.com/bucketeer-io/bucketeer/commit/a6f6884e913ba626b6ff21631a601c35c68a0a08))
+* **deps:** bump the dependencies group across 1 directory with 25 updates ([#3163](https://github.com/bucketeer-io/bucketeer/issues/3163)) ([0b9a73b](https://github.com/bucketeer-io/bucketeer/commit/0b9a73b15f47e462a502b7129136b5f823f665e2))
+* **deps:** bump the dependencies group with 2 updates ([#3161](https://github.com/bucketeer-io/bucketeer/issues/3161)) ([21885cd](https://github.com/bucketeer-io/bucketeer/commit/21885cdec67bd5aab5064b1c447d568c989851bb))
+* **deps:** fix the open security findings in the npm packages ([#3219](https://github.com/bucketeer-io/bucketeer/issues/3219)) ([84b8fc0](https://github.com/bucketeer-io/bucketeer/commit/84b8fc0b7ea536fb60a915bda7ccd13c0c93e113))
+* **deps:** upgrade prometheus to v0.311.3 and klauspost/compress to v1.20.2 ([#3153](https://github.com/bucketeer-io/bucketeer/issues/3153)) ([8228daf](https://github.com/bucketeer-io/bucketeer/commit/8228daf538906c8e0cec1b065402c13420161cc7))
+
 ## [2.5.0](https://github.com/bucketeer-io/bucketeer/compare/v2.4.0...v2.5.0) (2026-12-11)
 
 
