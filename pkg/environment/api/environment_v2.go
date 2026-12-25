@@ -73,7 +73,9 @@ func (s *EnvironmentService) GetEnvironmentV2(
 func validateGetEnvironmentV2Request(
 	req *environmentproto.GetEnvironmentV2Request,
 ) error {
-	// Essentially, the id field is required, but no validation is performed because some older services do not have ID.
+	if req.Id == "" {
+		return statusEnvironmentIDRequired.Err()
+	}
 	return nil
 }
 

@@ -27,6 +27,7 @@ var (
 	statusInvalidPageSize                  = api.NewGRPCStatus(pkgErr.NewErrorInvalidArgNotMatchFormat(pkgErr.AccountPackageName, "page_size is invalid", "PageSize"))
 	statusNoCommand                        = api.NewGRPCStatus(pkgErr.NewErrorInvalidArgEmpty(pkgErr.AccountPackageName, "command must not be empty", "Command"))
 	statusMissingOrganizationID            = api.NewGRPCStatus(pkgErr.NewErrorInvalidArgEmpty(pkgErr.AccountPackageName, "organization id must be specified", "Organization"))
+	statusMissingEnvironmentID             = api.NewGRPCStatus(pkgErr.NewErrorInvalidArgEmpty(pkgErr.AccountPackageName, "environment id must be specified", "EnvironmentId"))
 	statusEmailIsEmpty                     = api.NewGRPCStatus(pkgErr.NewErrorInvalidArgEmpty(pkgErr.AccountPackageName, "email is empty", "Email"))
 	statusInvalidEmail                     = api.NewGRPCStatus(pkgErr.NewErrorInvalidArgNotMatchFormat(pkgErr.AccountPackageName, "invalid email format", "Email"))
 	statusFirstNameIsEmpty                 = api.NewGRPCStatus(pkgErr.NewErrorInvalidArgEmpty(pkgErr.AccountPackageName, "first name is empty", "MemberFirstName"))

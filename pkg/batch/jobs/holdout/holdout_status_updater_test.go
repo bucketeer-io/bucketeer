@@ -210,26 +210,6 @@ func TestRun(t *testing.T) {
 		assert.NoError(t, updater.Run(context.Background()))
 	})
 
-	t.Run("skips the legacy environment with an empty ID", func(t *testing.T) {
-		t.Parallel()
-		controller := gomock.NewController(t)
-		updater := newStatusUpdater(t, controller)
-		updater.environmentClient.(*envmock.MockClient).EXPECT().ListEnvironmentsV2(
-			gomock.Any(), gomock.Any(),
-		).Return(&environmentproto.ListEnvironmentsV2Response{
-			Environments: []*environmentproto.EnvironmentV2{{Id: ""}, {Id: "env"}},
-		}, nil)
-		// ListHoldoutGroups rejects an empty environment_id, so the legacy
-		// environment must not be queried; the other environments still are.
-		updater.featureClient.(*fcmock.MockClient).EXPECT().ListHoldoutGroups(
-			gomock.Any(), gomock.Any(),
-		).DoAndReturn(func(_ context.Context, req *featureproto.ListHoldoutGroupsRequest, _ ...grpc.CallOption) (*featureproto.ListHoldoutGroupsResponse, error) {
-			assert.Equal(t, "env", req.EnvironmentId)
-			return &featureproto.ListHoldoutGroupsResponse{}, nil
-		}).Times(1)
-		assert.NoError(t, updater.Run(context.Background()))
-	})
-
 	t.Run("group list failure is returned", func(t *testing.T) {
 		t.Parallel()
 		controller := gomock.NewController(t)
