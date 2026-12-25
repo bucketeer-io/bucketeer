@@ -21,7 +21,6 @@ import (
 	"google.golang.org/grpc/metadata"
 
 	"github.com/bucketeer-io/bucketeer/v2/pkg/log"
-	accountproto "github.com/bucketeer-io/bucketeer/v2/proto/account"
 	gwproto "github.com/bucketeer-io/bucketeer/v2/proto/gateway"
 	teamproto "github.com/bucketeer-io/bucketeer/v2/proto/team"
 )
@@ -30,10 +29,7 @@ func (s *grpcGatewayService) CreateTeam(
 	ctx context.Context,
 	req *gwproto.CreateTeamRequest,
 ) (*gwproto.CreateTeamResponse, error) {
-	envAPIKey, err := s.checkRequest(ctx, []accountproto.APIKey_Role{
-		accountproto.APIKey_PUBLIC_API_WRITE,
-		accountproto.APIKey_PUBLIC_API_ADMIN,
-	})
+	envAPIKey, err := s.checkRequest(ctx, "CreateTeam")
 	if err != nil {
 		s.logger.Error("Failed to check CreatePush request",
 			log.FieldsFromIncomingContext(ctx).AddFields(
@@ -90,10 +86,7 @@ func (s *grpcGatewayService) DeleteTeam(
 	ctx context.Context,
 	req *gwproto.DeleteTeamRequest,
 ) (*gwproto.DeleteTeamResponse, error) {
-	envAPIKey, err := s.checkRequest(ctx, []accountproto.APIKey_Role{
-		accountproto.APIKey_PUBLIC_API_WRITE,
-		accountproto.APIKey_PUBLIC_API_ADMIN,
-	})
+	envAPIKey, err := s.checkRequest(ctx, "DeleteTeam")
 	if err != nil {
 		s.logger.Error("Failed to check DeleteTeam request",
 			log.FieldsFromIncomingContext(ctx).AddFields(
@@ -139,11 +132,7 @@ func (s *grpcGatewayService) ListTeams(
 	ctx context.Context,
 	req *gwproto.ListTeamsRequest,
 ) (*gwproto.ListTeamsResponse, error) {
-	envAPIKey, err := s.checkRequest(ctx, []accountproto.APIKey_Role{
-		accountproto.APIKey_PUBLIC_API_READ_ONLY,
-		accountproto.APIKey_PUBLIC_API_WRITE,
-		accountproto.APIKey_PUBLIC_API_ADMIN,
-	})
+	envAPIKey, err := s.checkRequest(ctx, "ListTeams")
 	if err != nil {
 		s.logger.Error("Failed to check ListTeams request",
 			log.FieldsFromIncomingContext(ctx).AddFields(

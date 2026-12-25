@@ -21,7 +21,6 @@ import (
 	"google.golang.org/grpc/metadata"
 
 	"github.com/bucketeer-io/bucketeer/v2/pkg/log"
-	accountproto "github.com/bucketeer-io/bucketeer/v2/proto/account"
 	featureproto "github.com/bucketeer-io/bucketeer/v2/proto/feature"
 	gwproto "github.com/bucketeer-io/bucketeer/v2/proto/gateway"
 )
@@ -30,10 +29,7 @@ func (s *grpcGatewayService) CreateSegment(
 	ctx context.Context,
 	req *gwproto.CreateSegmentRequest,
 ) (*gwproto.CreateSegmentResponse, error) {
-	envAPIKey, err := s.checkRequest(ctx, []accountproto.APIKey_Role{
-		accountproto.APIKey_PUBLIC_API_WRITE,
-		accountproto.APIKey_PUBLIC_API_ADMIN,
-	})
+	envAPIKey, err := s.checkRequest(ctx, "CreateSegment")
 	if err != nil {
 		s.logger.Error("Failed to check CreateSegment request",
 			log.FieldsFromIncomingContext(ctx).AddFields(
@@ -75,11 +71,7 @@ func (s *grpcGatewayService) GetSegment(
 	ctx context.Context,
 	req *gwproto.GetSegmentRequest,
 ) (*gwproto.GetSegmentResponse, error) {
-	envAPIKey, err := s.checkRequest(ctx, []accountproto.APIKey_Role{
-		accountproto.APIKey_PUBLIC_API_READ_ONLY,
-		accountproto.APIKey_PUBLIC_API_WRITE,
-		accountproto.APIKey_PUBLIC_API_ADMIN,
-	})
+	envAPIKey, err := s.checkRequest(ctx, "GetSegment")
 	if err != nil {
 		s.logger.Error("Failed to check GetSegment request",
 			log.FieldsFromIncomingContext(ctx).AddFields(
@@ -122,11 +114,7 @@ func (s *grpcGatewayService) ListSegments(
 	ctx context.Context,
 	req *gwproto.ListSegmentsRequest,
 ) (*gwproto.ListSegmentsResponse, error) {
-	envAPIKey, err := s.checkRequest(ctx, []accountproto.APIKey_Role{
-		accountproto.APIKey_PUBLIC_API_READ_ONLY,
-		accountproto.APIKey_PUBLIC_API_WRITE,
-		accountproto.APIKey_PUBLIC_API_ADMIN,
-	})
+	envAPIKey, err := s.checkRequest(ctx, "ListSegments")
 	if err != nil {
 		s.logger.Error("Failed to check ListSegments request",
 			log.FieldsFromIncomingContext(ctx).AddFields(
@@ -176,10 +164,7 @@ func (s *grpcGatewayService) DeleteSegment(
 	ctx context.Context,
 	req *gwproto.DeleteSegmentRequest,
 ) (*gwproto.DeleteSegmentResponse, error) {
-	envAPIKey, err := s.checkRequest(ctx, []accountproto.APIKey_Role{
-		accountproto.APIKey_PUBLIC_API_WRITE,
-		accountproto.APIKey_PUBLIC_API_ADMIN,
-	})
+	envAPIKey, err := s.checkRequest(ctx, "DeleteSegment")
 	if err != nil {
 		s.logger.Error("Failed to check DeleteSegment request",
 			log.FieldsFromIncomingContext(ctx).AddFields(
@@ -213,10 +198,7 @@ func (s *grpcGatewayService) UpdateSegment(
 	ctx context.Context,
 	req *gwproto.UpdateSegmentRequest,
 ) (*gwproto.UpdateSegmentResponse, error) {
-	envAPIKey, err := s.checkRequest(ctx, []accountproto.APIKey_Role{
-		accountproto.APIKey_PUBLIC_API_WRITE,
-		accountproto.APIKey_PUBLIC_API_ADMIN,
-	})
+	envAPIKey, err := s.checkRequest(ctx, "UpdateSegment")
 	if err != nil {
 		s.logger.Error("Failed to check UpdateSegment request",
 			log.FieldsFromIncomingContext(ctx).AddFields(
@@ -262,10 +244,7 @@ func (s *grpcGatewayService) BulkUploadSegmentUsers(
 	ctx context.Context,
 	req *gwproto.BulkUploadSegmentUsersRequest,
 ) (*gwproto.BulkUploadSegmentUsersResponse, error) {
-	envAPIKey, err := s.checkRequest(ctx, []accountproto.APIKey_Role{
-		accountproto.APIKey_PUBLIC_API_WRITE,
-		accountproto.APIKey_PUBLIC_API_ADMIN,
-	})
+	envAPIKey, err := s.checkRequest(ctx, "BulkUploadSegmentUsers")
 	if err != nil {
 		s.logger.Error("Failed to check BulkUploadSegmentUsers request",
 			log.FieldsFromIncomingContext(ctx).AddFields(

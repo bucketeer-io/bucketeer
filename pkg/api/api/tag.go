@@ -21,7 +21,6 @@ import (
 	"google.golang.org/grpc/metadata"
 
 	"github.com/bucketeer-io/bucketeer/v2/pkg/log"
-	accountproto "github.com/bucketeer-io/bucketeer/v2/proto/account"
 	gwproto "github.com/bucketeer-io/bucketeer/v2/proto/gateway"
 	tagproto "github.com/bucketeer-io/bucketeer/v2/proto/tag"
 )
@@ -30,10 +29,7 @@ func (s *grpcGatewayService) CreateTag(
 	ctx context.Context,
 	req *gwproto.CreateTagRequest,
 ) (*gwproto.CreateTagResponse, error) {
-	envAPIKey, err := s.checkRequest(ctx, []accountproto.APIKey_Role{
-		accountproto.APIKey_PUBLIC_API_WRITE,
-		accountproto.APIKey_PUBLIC_API_ADMIN,
-	})
+	envAPIKey, err := s.checkRequest(ctx, "CreateTag")
 	if err != nil {
 		s.logger.Error("Failed to check CreatePush request",
 			log.FieldsFromIncomingContext(ctx).AddFields(
@@ -84,10 +80,7 @@ func (s *grpcGatewayService) DeleteTag(
 	ctx context.Context,
 	req *gwproto.DeleteTagRequest,
 ) (*gwproto.DeleteTagResponse, error) {
-	envAPIKey, err := s.checkRequest(ctx, []accountproto.APIKey_Role{
-		accountproto.APIKey_PUBLIC_API_WRITE,
-		accountproto.APIKey_PUBLIC_API_ADMIN,
-	})
+	envAPIKey, err := s.checkRequest(ctx, "DeleteTag")
 	if err != nil {
 		s.logger.Error("Failed to check DeleteTag request",
 			log.FieldsFromIncomingContext(ctx).AddFields(
@@ -127,11 +120,7 @@ func (s *grpcGatewayService) ListTags(
 	ctx context.Context,
 	req *gwproto.ListTagsRequest,
 ) (*gwproto.ListTagsResponse, error) {
-	envAPIKey, err := s.checkRequest(ctx, []accountproto.APIKey_Role{
-		accountproto.APIKey_PUBLIC_API_READ_ONLY,
-		accountproto.APIKey_PUBLIC_API_WRITE,
-		accountproto.APIKey_PUBLIC_API_ADMIN,
-	})
+	envAPIKey, err := s.checkRequest(ctx, "ListTags")
 	if err != nil {
 		s.logger.Error("Failed to check ListTags request",
 			log.FieldsFromIncomingContext(ctx).AddFields(
