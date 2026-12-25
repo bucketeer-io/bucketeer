@@ -37,12 +37,12 @@ import (
 	_ "github.com/bucketeer-io/bucketeer/v2/proto/auth"
 	autoopsproto "github.com/bucketeer-io/bucketeer/v2/proto/autoops"
 	coderefproto "github.com/bucketeer-io/bucketeer/v2/proto/coderef"
+	_ "github.com/bucketeer-io/bucketeer/v2/proto/environment"
 	environmentproto "github.com/bucketeer-io/bucketeer/v2/proto/environment"
 	_ "github.com/bucketeer-io/bucketeer/v2/proto/eventcounter"
-	experimentproto "github.com/bucketeer-io/bucketeer/v2/proto/experiment"
-	_ "github.com/bucketeer-io/bucketeer/v2/proto/environment"
 	eventcounterproto "github.com/bucketeer-io/bucketeer/v2/proto/eventcounter"
 	_ "github.com/bucketeer-io/bucketeer/v2/proto/experiment"
+	experimentproto "github.com/bucketeer-io/bucketeer/v2/proto/experiment"
 	_ "github.com/bucketeer-io/bucketeer/v2/proto/feature"
 	featureproto "github.com/bucketeer-io/bucketeer/v2/proto/feature"
 	_ "github.com/bucketeer-io/bucketeer/v2/proto/gateway"
@@ -631,6 +631,9 @@ func TestEnforcedWebRules(t *testing.T) {
 		{
 			desc: "autoops: a request without an environment", method: "/bucketeer.autoops.AutoOpsService/GetProgressiveRollout",
 			ctx: userCtx("viewer@example.com"), req: &autoopsproto.GetProgressiveRolloutRequest{},
+			expectedCode: codes.InvalidArgument,
+		},
+		{
 			desc: "eventcounter: no token", method: "/bucketeer.eventcounter.EventCounterService/GetExperimentResult",
 			ctx: context.Background(), req: &eventcounterproto.GetExperimentResultRequest{EnvironmentId: "env-1"},
 			expectedCode: codes.Unauthenticated,
@@ -672,6 +675,9 @@ func TestEnforcedWebRules(t *testing.T) {
 		{
 			desc: "eventcounter: a request without an environment", method: "/bucketeer.eventcounter.EventCounterService/GetOpsGoalUserCount",
 			ctx: userCtx("viewer@example.com"), req: &eventcounterproto.GetOpsGoalUserCountRequest{},
+			expectedCode: codes.InvalidArgument,
+		},
+		{
 			desc: "feature: no token", method: "/bucketeer.feature.FeatureService/GetFeature",
 			ctx: context.Background(), req: &featureproto.GetFeatureRequest{EnvironmentId: "env-1"},
 			expectedCode: codes.Unauthenticated,
@@ -734,6 +740,9 @@ func TestEnforcedWebRules(t *testing.T) {
 		{
 			desc: "feature: a request without an environment", method: "/bucketeer.feature.FeatureService/GetFeature",
 			ctx: userCtx("viewer@example.com"), req: &featureproto.GetFeatureRequest{},
+			expectedCode: codes.InvalidArgument,
+		},
+		{
 			desc: "aichat: no token", method: "/bucketeer.aichat.AIChatService/GetSuggestions",
 			ctx: context.Background(), req: &aichatproto.GetSuggestionsRequest{EnvironmentId: "env-1"},
 			expectedCode: codes.Unauthenticated,
