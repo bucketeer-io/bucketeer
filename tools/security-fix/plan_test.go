@@ -799,11 +799,18 @@ func TestAttentionFinding(t *testing.T) {
 		t.Fatal("an alert from two days ago is not new")
 	}
 
+	for severity, want := range map[string]bool{"CRITICAL": true, "HIGH": false} {
+		alert.MostRecentInstance.Message.Text = "Package: undici\nInstalled Version: 5.28.4\nVulnerability CVE-2026-1\nSeverity: " + severity + "\nFixed Version: 7.5.0\n"
+		if item, _ := attentionFinding(alert, attentionPrefix+"x: y", now, 24*time.Hour); item.Critical != want {
+			t.Fatalf("%s: critical is %v", severity, item.Critical)
+		}
+	}
+
 	var found report
-	found.add(finding{Ecosystem: "npm", Package: "undici", Installed: "5.28.4", Reason: "r", IDs: []string{"CVE-1"}})
+	found.add(finding{Ecosystem: "npm", Package: "undici", Installed: "5.28.4", Reason: "r", IDs: []string{"CVE-1"}, Critical: true})
 	found.add(finding{Ecosystem: "npm", Package: "undici", Installed: "5.28.4", Reason: "r", IDs: []string{"GHSA-1"}, New: true})
 	found.add(finding{Ecosystem: "npm", Package: "undici", Installed: "5.28.4", Reason: "r", IDs: []string{"CVE-1"}})
-	if len(found.Attention) != 1 || strings.Join(found.Attention[0].IDs, ",") != "CVE-1,GHSA-1" || !found.Attention[0].New {
+	if len(found.Attention) != 1 || strings.Join(found.Attention[0].IDs, ",") != "CVE-1,GHSA-1" || !found.Attention[0].New || !found.Attention[0].Critical {
 		t.Fatalf("%+v", found.Attention)
 	}
 	found.add(finding{Ecosystem: "npm", Package: "undici", Installed: "5.28.4", Fixed: "8.0.0", Reason: "r", IDs: []string{"CVE-2"}})

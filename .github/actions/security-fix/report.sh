@@ -4,7 +4,9 @@
 #
 #   MODE=daily   a message, with @here, only when something needs a person:
 #                a finding the bot cannot fix that first appeared within the
-#                last day, or a fix pull request still open after a day.
+#                last day, a critical one for as long as it is open, or a fix
+#                pull request still open after a day. It ends with the number
+#                of open findings.
 #   MODE=weekly  the summary of the last seven days: what was merged, what
 #                still needs a person, and how many findings are open.
 #   MODE=both    both of the above.
@@ -66,7 +68,9 @@ if [ "$MODE" = "daily" ] || [ "$MODE" = "both" ]; then
   jq -n --slurpfile report "$REPORT_FILE" --argjson stuck "$stuck" \
     --arg repo "$REPOSITORY" --arg tab "$findings_url" "$helpers"'
     ($report[0].attention | map(select(.new))) as $new
-    | if ($new | length) == 0 and ($stuck | length) == 0 then empty else
+    | ($report[0].attention | map(select(.critical and (.new | not)))) as $critical
+    | $report[0].open_findings as $open
+    | if ($new | length) == 0 and ($critical | length) == 0 and ($stuck | length) == 0 then empty else
       {
         text: "<!here>",
         attachments: [{
@@ -78,9 +82,13 @@ if [ "$MODE" = "daily" ] || [ "$MODE" = "both" ]; then
             (if ($new | length) > 0 then
               listed("*New vulnerabilities the bot can'"'"'t fix:*"; $new | map(attention_line))
              else empty end),
+            (if ($critical | length) > 0 then
+              listed("*Critical vulnerabilities still open:* the bot can'"'"'t fix them."; $critical | map(attention_line))
+             else empty end),
             (if ($stuck | length) > 0 then
               listed("*Security fixes not merged after a day:* check their CI, then fix or close them."; $stuck | map(stuck_line))
-             else empty end)
+             else empty end),
+            (if $open > 0 then "*Open findings:* \($open)" else empty end)
           ] | join("\n\n"))
         }]
       } end' > "$OUT_DIR/daily.json"

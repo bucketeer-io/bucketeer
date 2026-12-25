@@ -351,7 +351,8 @@ type report struct {
 }
 
 // finding is one or more alerts for the same package and reason that need a
-// person. New means one of them first appeared within the -new-within window.
+// person. New means one of them first appeared within the -new-within window,
+// and Critical that Trivy rates one of them critical.
 type finding struct {
 	Ecosystem string   `json:"ecosystem"`
 	Package   string   `json:"package"`
@@ -361,6 +362,7 @@ type finding struct {
 	IDs       []string `json:"ids"`
 	URL       string   `json:"url"`
 	New       bool     `json:"new"`
+	Critical  bool     `json:"critical"`
 }
 
 func (r *report) add(item finding) {
@@ -374,6 +376,7 @@ func (r *report) add(item finding) {
 				}
 			}
 			existing.New = existing.New || item.New
+			existing.Critical = existing.Critical || item.Critical
 			return
 		}
 	}
@@ -388,6 +391,10 @@ func containsString(list []string, want string) bool {
 	}
 	return false
 }
+
+// trivyCritical matches the severity line of a Trivy message. The severity of
+// the rule cannot tell critical from high: both are "error".
+var trivyCritical = regexp.MustCompile(`(?m)^Severity: CRITICAL\s*$`)
 
 // attentionFinding turns a "needs a person" note into a finding for Slack.
 func attentionFinding(alert codeAlert, note string, now time.Time, newWithin time.Duration) (finding, bool) {
@@ -408,6 +415,7 @@ func attentionFinding(alert codeAlert, note string, now time.Time, newWithin tim
 		item.IDs = []string{alert.Rule.ID}
 	}
 	if strings.EqualFold(alert.Tool.Name, "trivy") {
+		item.Critical = trivyCritical.MatchString(alert.MostRecentInstance.Message.Text)
 		if pkg, installed, fixed, ok := parseTrivy(alert.MostRecentInstance.Message.Text); ok {
 			item.Package, item.Installed, item.Fixed = pkg, installed, fixed
 			if pkg == "stdlib" || pkg == "std" {

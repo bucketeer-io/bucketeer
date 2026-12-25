@@ -70,8 +70,10 @@ runs:
         repo-token: ${{ inputs.github-token }}
         wait-interval: 120
         # A job that does not apply to this pull request is skipped.
-        # A bump only changes workflows, for which Netlify answers "neutral".
-        allowed-conclusions: success,skipped${{ steps.check.outputs.kind == 'bump' && ',neutral' || '' }}
+        # Netlify answers "neutral" when a pull request changes no pages, headers
+        # or redirects. GitHub counts it as passed too. A failed deploy preview
+        # is "failure".
+        allowed-conclusions: success,skipped,neutral
     - name: Check that a bump only changes the pinned SHAs
       id: verify
       if: ${{ steps.check.outputs.kind == 'bump' }}

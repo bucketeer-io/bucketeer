@@ -26,7 +26,8 @@ description: >-
 #
 # Slack (see report.sh for the messages):
 #   - after a scheduled scan, a message with @here only when something needs a
-#     person: a new finding the bot cannot fix, or a fix still open after a day;
+#     person: a new finding the bot cannot fix, a critical one every day until
+#     it is gone, or a fix still open after a day;
 #   - on the summary day (Monday by default), the summary of the last week,
 #     when the scan succeeded.
 # Scans started by a push post nothing.
