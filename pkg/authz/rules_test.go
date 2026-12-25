@@ -17,6 +17,7 @@ package authz
 import (
 	"context"
 	"errors"
+	"io"
 	"strings"
 	"testing"
 
@@ -26,11 +27,12 @@ import (
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/reflect/protoreflect"
 	"google.golang.org/protobuf/reflect/protoregistry"
 
 	accountproto "github.com/bucketeer-io/bucketeer/v2/proto/account"
-	_ "github.com/bucketeer-io/bucketeer/v2/proto/aichat"
+	aichatproto "github.com/bucketeer-io/bucketeer/v2/proto/aichat"
 	auditlogproto "github.com/bucketeer-io/bucketeer/v2/proto/auditlog"
 	_ "github.com/bucketeer-io/bucketeer/v2/proto/auth"
 	autoopsproto "github.com/bucketeer-io/bucketeer/v2/proto/autoops"
@@ -732,6 +734,22 @@ func TestEnforcedWebRules(t *testing.T) {
 		{
 			desc: "feature: a request without an environment", method: "/bucketeer.feature.FeatureService/GetFeature",
 			ctx: userCtx("viewer@example.com"), req: &featureproto.GetFeatureRequest{},
+			desc: "aichat: no token", method: "/bucketeer.aichat.AIChatService/GetSuggestions",
+			ctx: context.Background(), req: &aichatproto.GetSuggestionsRequest{EnvironmentId: "env-1"},
+			expectedCode: codes.Unauthenticated,
+		},
+		{
+			desc: "aichat: a caller without a role in the environment reads the suggestions", method: "/bucketeer.aichat.AIChatService/GetSuggestions",
+			ctx: userCtx("member@example.com"), req: &aichatproto.GetSuggestionsRequest{EnvironmentId: "env-1"},
+			expectedCode: codes.PermissionDenied,
+		},
+		{
+			desc: "aichat: a viewer reads the suggestions", method: "/bucketeer.aichat.AIChatService/GetSuggestions",
+			ctx: userCtx("viewer@example.com"), req: &aichatproto.GetSuggestionsRequest{EnvironmentId: "env-1"},
+		},
+		{
+			desc: "aichat: a request without an environment", method: "/bucketeer.aichat.AIChatService/GetSuggestions",
+			ctx: userCtx("viewer@example.com"), req: &aichatproto.GetSuggestionsRequest{},
 			expectedCode: codes.InvalidArgument,
 		},
 		{
@@ -1075,6 +1093,47 @@ func TestEnforcedWebRules(t *testing.T) {
 			_, err := interceptor.Unary()(p.ctx, p.req, &grpc.UnaryServerInfo{FullMethod: p.method}, handler)
 			assert.Equal(t, p.expectedCode, status.Code(err))
 			assert.Equal(t, p.expectedCode == codes.OK, handled)
+		})
+	}
+}
+
+// TestEnforcedWebRulesStream checks the stream RPCs of the enforced services:
+// the first received message is authorized before the handler sees it.
+func TestEnforcedWebRulesStream(t *testing.T) {
+	t.Parallel()
+	req := &aichatproto.ChatRequest{EnvironmentId: "env-1"}
+	patterns := []struct {
+		desc         string
+		ctx          context.Context
+		expectedRecv int
+		expectedCode codes.Code
+	}{
+		{desc: "aichat: no token", ctx: context.Background(), expectedCode: codes.Unauthenticated},
+		{desc: "aichat: a caller without a role in the environment chats", ctx: userCtx("member@example.com"),
+			expectedCode: codes.PermissionDenied},
+		{desc: "aichat: a viewer chats", ctx: userCtx("viewer@example.com"), expectedRecv: 1},
+	}
+	for _, p := range patterns {
+		t.Run(p.desc, func(t *testing.T) {
+			accounts := &fakeAccounts{accounts: testAccounts()}
+			interceptor := NewInterceptor(New(WebRules, accounts), EnforcedWebServices, zap.NewNop())
+			received := 0
+			handler := func(_ interface{}, ss grpc.ServerStream) error {
+				for {
+					if err := ss.RecvMsg(&aichatproto.ChatRequest{}); err != nil {
+						if errors.Is(err, io.EOF) {
+							return nil
+						}
+						return err
+					}
+					received++
+					assert.Equal(t, CallerFromContext(ss.Context()).Email, EditorFrom(ss.Context()).GetEmail())
+				}
+			}
+			stream := &fakeStream{ctx: p.ctx, msgs: []proto.Message{req}}
+			err := interceptor.Stream()(nil, stream, &grpc.StreamServerInfo{FullMethod: "/bucketeer.aichat.AIChatService/Chat"}, handler)
+			assert.Equal(t, p.expectedCode, status.Code(err))
+			assert.Equal(t, p.expectedRecv, received)
 		})
 	}
 }
