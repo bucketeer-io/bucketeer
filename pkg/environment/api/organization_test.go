@@ -1095,16 +1095,6 @@ func TestValidateOwnershipTransfer(t *testing.T) {
 				).Return(&accountdomain.AccountV2{
 					AccountV2: &accountproto.AccountV2{Email: "email"},
 				}, nil).AnyTimes()
-				s.accountStorage.(*accstoragemock.MockAccountStorage).EXPECT().GetAccountV2ForUpdate(
-					gomock.Any(), "Email", "org-1",
-				).Return(&accountdomain.AccountV2{
-					AccountV2: &accountproto.AccountV2{Email: "email"},
-				}, nil)
-				s.accountStorage.(*accstoragemock.MockAccountStorage).EXPECT().GetAccountV2ForUpdate(
-					gomock.Any(), "new-owner@example.com", "org-1",
-				).Return(&accountdomain.AccountV2{
-					AccountV2: &accountproto.AccountV2{Email: "new-owner@example.com"},
-				}, nil)
 				s.accountStorage.(*accstoragemock.MockAccountStorage).EXPECT().GetAccountV2(
 					gomock.Any(), "new-owner@example.com", "org-1",
 				).Return(&accountdomain.AccountV2{
@@ -1158,12 +1148,7 @@ func TestValidateOwnershipTransfer(t *testing.T) {
 					gomock.Any(), "new-owner@example.com", "org-1",
 				).Return(&accountdomain.AccountV2{
 					AccountV2: &accountproto.AccountV2{Email: "new-owner@example.com"},
-				}, nil)
-				s.accountStorage.(*accstoragemock.MockAccountStorage).EXPECT().GetAccountV2ForUpdate(
-					gomock.Any(), "new-owner@example.com", "org-1",
-				).Return(&accountdomain.AccountV2{
-					AccountV2: &accountproto.AccountV2{Email: "new-owner@example.com"},
-				}, nil)
+				}, nil).Times(2)
 				s.dbClient.(*dbmock.MockClient).EXPECT().RunInTransactionV2(
 					gomock.Any(), gomock.Any(),
 				).DoAndReturn(func(ctx context.Context, fn func(ctx context.Context) error) error {
@@ -1196,19 +1181,14 @@ func TestValidateOwnershipTransfer(t *testing.T) {
 				).Return(&domain.Organization{
 					Organization: &proto.Organization{Id: "org-1", OwnerEmail: "ghost@example.com"},
 				}, nil).AnyTimes()
-				s.accountStorage.(*accstoragemock.MockAccountStorage).EXPECT().GetAccountV2ForUpdate(
+				s.accountStorage.(*accstoragemock.MockAccountStorage).EXPECT().GetAccountV2(
 					gomock.Any(), "ghost@example.com", "org-1",
 				).Return(nil, v2acc.ErrAccountNotFound)
 				s.accountStorage.(*accstoragemock.MockAccountStorage).EXPECT().GetAccountV2(
 					gomock.Any(), "new-owner@example.com", "org-1",
 				).Return(&accountdomain.AccountV2{
 					AccountV2: &accountproto.AccountV2{Email: "new-owner@example.com"},
-				}, nil)
-				s.accountStorage.(*accstoragemock.MockAccountStorage).EXPECT().GetAccountV2ForUpdate(
-					gomock.Any(), "new-owner@example.com", "org-1",
-				).Return(&accountdomain.AccountV2{
-					AccountV2: &accountproto.AccountV2{Email: "new-owner@example.com"},
-				}, nil)
+				}, nil).Times(2)
 				s.dbClient.(*dbmock.MockClient).EXPECT().RunInTransactionV2(
 					gomock.Any(), gomock.Any(),
 				).DoAndReturn(func(ctx context.Context, fn func(ctx context.Context) error) error {
@@ -1231,40 +1211,6 @@ func TestValidateOwnershipTransfer(t *testing.T) {
 				OwnerEmail: wrapperspb.String("new-owner@example.com"),
 			},
 			expectedErr: nil,
-		},
-		{
-			desc: "err: the new owner is disabled after validation, so the locked read rejects the transfer",
-			ctx:  ctxAdmin,
-			setup: func(s *EnvironmentService) {
-				s.orgStorage.(*storagemock.MockOrganizationStorage).EXPECT().GetOrganization(
-					gomock.Any(), "org-1",
-				).Return(&domain.Organization{
-					Organization: &proto.Organization{Id: "org-1"},
-				}, nil).AnyTimes()
-				s.accountStorage.(*accstoragemock.MockAccountStorage).EXPECT().GetAccountV2(
-					gomock.Any(), "new-owner@example.com", "org-1",
-				).Return(&accountdomain.AccountV2{
-					AccountV2: &accountproto.AccountV2{Email: "new-owner@example.com"},
-				}, nil)
-				s.accountStorage.(*accstoragemock.MockAccountStorage).EXPECT().GetAccountV2ForUpdate(
-					gomock.Any(), "new-owner@example.com", "org-1",
-				).Return(&accountdomain.AccountV2{
-					AccountV2: &accountproto.AccountV2{Email: "new-owner@example.com", Disabled: true},
-				}, nil)
-				s.dbClient.(*dbmock.MockClient).EXPECT().RunInTransactionV2(
-					gomock.Any(), gomock.Any(),
-				).DoAndReturn(func(ctx context.Context, fn func(ctx context.Context) error) error {
-					return fn(ctx)
-				})
-				s.orgStorage.(*storagemock.MockOrganizationStorage).EXPECT().UpdateOrganization(
-					gomock.Any(), gomock.Any(),
-				).Return(nil)
-			},
-			req: &proto.UpdateOrganizationRequest{
-				Id:         "org-1",
-				OwnerEmail: wrapperspb.String("new-owner@example.com"),
-			},
-			expectedErr: statusPermissionDenied.Err(),
 		},
 		{
 			desc: "err: non-owner trying to transfer ownership",

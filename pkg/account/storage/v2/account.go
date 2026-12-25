@@ -52,7 +52,6 @@ type AccountStorage interface {
 	UpdateAccountV2(ctx context.Context, a *domain.AccountV2) error
 	DeleteAccountV2(ctx context.Context, a *domain.AccountV2) error
 	GetAccountV2(ctx context.Context, email, organizationID string) (*domain.AccountV2, error)
-	GetAccountV2ForUpdate(ctx context.Context, email, organizationID string) (*domain.AccountV2, error)
 	GetAccountV2ByEnvironmentID(ctx context.Context, email, environmentID string) (*domain.AccountV2, error)
 	GetSystemAdminAccountV2(ctx context.Context, email string) (*domain.AccountV2, error)
 	GetAccountsWithOrganization(ctx context.Context, email string) ([]*domain.AccountWithOrganization, error)
