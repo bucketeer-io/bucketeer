@@ -35,7 +35,7 @@ import (
 	_ "github.com/bucketeer-io/bucketeer/v2/proto/auth"
 	_ "github.com/bucketeer-io/bucketeer/v2/proto/autoops"
 	coderefproto "github.com/bucketeer-io/bucketeer/v2/proto/coderef"
-	_ "github.com/bucketeer-io/bucketeer/v2/proto/environment"
+	environmentproto "github.com/bucketeer-io/bucketeer/v2/proto/environment"
 	_ "github.com/bucketeer-io/bucketeer/v2/proto/eventcounter"
 	_ "github.com/bucketeer-io/bucketeer/v2/proto/experiment"
 	_ "github.com/bucketeer-io/bucketeer/v2/proto/feature"
@@ -201,6 +201,7 @@ func TestWebRulesSpotChecks(t *testing.T) {
 		{method: "/bucketeer.account.AccountService/GetEnvironmentAPIKey", kind: requireSystemAdmin},
 		{method: "/bucketeer.environment.EnvironmentService/CreateOrganization", kind: requireSystemAdmin},
 		{method: "/bucketeer.environment.EnvironmentService/ExchangeDemoToken", kind: requirePublic},
+		{method: "/bucketeer.environment.EnvironmentService/CreateDemoOrganization", kind: requirePublic},
 		{method: "/bucketeer.auth.AuthService/SignIn", kind: requirePublic},
 	}
 	for _, p := range patterns {
@@ -383,6 +384,88 @@ func TestEnforcedWebRules(t *testing.T) {
 		{
 			desc: "notification: a system admin calls DeleteAdminNotification", method: "/bucketeer.notification.NotificationService/DeleteAdminNotification",
 			ctx: userCtx("root@example.com"), req: &notificationproto.DeleteAdminNotificationRequest{},
+		},
+		{
+			desc: "environment: no token", method: "/bucketeer.environment.EnvironmentService/ListEnvironmentsV2",
+			ctx: context.Background(), req: &environmentproto.ListEnvironmentsV2Request{OrganizationId: "org-1"},
+			expectedCode: codes.Unauthenticated,
+		},
+		{
+			desc: "environment: a member reads an environment of its organization", method: "/bucketeer.environment.EnvironmentService/GetEnvironmentV2",
+			ctx: userCtx("member@example.com"), req: &environmentproto.GetEnvironmentV2Request{Id: "env-1"},
+		},
+		{
+			desc: "environment: a caller without an account in the organization lists its environments", method: "/bucketeer.environment.EnvironmentService/ListEnvironmentsV2",
+			ctx: userCtx("nobody@example.com"), req: &environmentproto.ListEnvironmentsV2Request{OrganizationId: "org-1"},
+			expectedCode: codes.Unauthenticated,
+		},
+		{
+			desc: "environment: a request without an organization", method: "/bucketeer.environment.EnvironmentService/ListEnvironmentsV2",
+			ctx: userCtx("member@example.com"), req: &environmentproto.ListEnvironmentsV2Request{},
+			expectedCode: codes.InvalidArgument,
+		},
+		{
+			desc: "environment: a member creates an environment", method: "/bucketeer.environment.EnvironmentService/CreateEnvironmentV2",
+			ctx: userCtx("member@example.com"), req: &environmentproto.CreateEnvironmentV2Request{ProjectId: "proj-1"},
+			expectedCode: codes.PermissionDenied,
+		},
+		{
+			desc: "environment: an admin creates an environment in a project of its organization", method: "/bucketeer.environment.EnvironmentService/CreateEnvironmentV2",
+			ctx: userCtx("admin@example.com"), req: &environmentproto.CreateEnvironmentV2Request{ProjectId: "proj-1"},
+		},
+		{
+			desc: "environment: an admin creates an environment in an unknown project", method: "/bucketeer.environment.EnvironmentService/CreateEnvironmentV2",
+			ctx: userCtx("admin@example.com"), req: &environmentproto.CreateEnvironmentV2Request{ProjectId: "proj-2"},
+			expectedCode: codes.NotFound,
+		},
+		{
+			desc: "environment: a member updates an environment", method: "/bucketeer.environment.EnvironmentService/UpdateEnvironmentV2",
+			ctx: userCtx("member@example.com"), req: &environmentproto.UpdateEnvironmentV2Request{Id: "env-1"},
+			expectedCode: codes.PermissionDenied,
+		},
+		{
+			desc: "environment: an admin archives an environment", method: "/bucketeer.environment.EnvironmentService/ArchiveEnvironmentV2",
+			ctx: userCtx("admin@example.com"), req: &environmentproto.ArchiveEnvironmentV2Request{Id: "env-1"},
+		},
+		{
+			desc: "environment: a member lists the projects of its organization", method: "/bucketeer.environment.EnvironmentService/ListProjectsV2",
+			ctx: userCtx("member@example.com"), req: &environmentproto.ListProjectsV2Request{OrganizationId: "org-1"},
+		},
+		{
+			desc: "environment: an admin lists every project", method: "/bucketeer.environment.EnvironmentService/ListProjects",
+			ctx: userCtx("admin@example.com"), req: &environmentproto.ListProjectsRequest{},
+			expectedCode: codes.PermissionDenied,
+		},
+		{
+			desc: "environment: a system admin lists every project", method: "/bucketeer.environment.EnvironmentService/ListProjects",
+			ctx: userCtx("root@example.com"), req: &environmentproto.ListProjectsRequest{},
+		},
+		{
+			desc: "environment: a member reads its organization", method: "/bucketeer.environment.EnvironmentService/GetOrganization",
+			ctx: userCtx("member@example.com"), req: &environmentproto.GetOrganizationRequest{Id: "org-1"},
+		},
+		{
+			desc: "environment: an admin updates the organization", method: "/bucketeer.environment.EnvironmentService/UpdateOrganization",
+			ctx: userCtx("admin@example.com"), req: &environmentproto.UpdateOrganizationRequest{Id: "org-1"},
+			expectedCode: codes.PermissionDenied,
+		},
+		{
+			desc: "environment: an owner updates the organization", method: "/bucketeer.environment.EnvironmentService/UpdateOrganization",
+			ctx: userCtx("root@example.com"), req: &environmentproto.UpdateOrganizationRequest{Id: "org-admin"},
+		},
+		{
+			desc: "environment: an admin creates an organization", method: "/bucketeer.environment.EnvironmentService/CreateOrganization",
+			ctx: userCtx("admin@example.com"), req: &environmentproto.CreateOrganizationRequest{},
+			expectedCode: codes.PermissionDenied,
+		},
+		{
+			desc: "environment: the public API relays a member creating a project", method: "/bucketeer.environment.EnvironmentService/CreateProject",
+			ctx: serviceCtx("member@example.com"), req: &environmentproto.CreateProjectRequest{OrganizationId: "org-1"},
+			expectedCode: codes.PermissionDenied,
+		},
+		{
+			desc: "environment: the public API relays an admin creating a project", method: "/bucketeer.environment.EnvironmentService/CreateProject",
+			ctx: serviceCtx("admin@example.com"), req: &environmentproto.CreateProjectRequest{OrganizationId: "org-1"},
 		},
 		{
 			desc: "subscription: no token", method: "/bucketeer.subscription.SubscriptionService/GetSubscription",
