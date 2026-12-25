@@ -446,7 +446,6 @@ func (s *linkedGeneratedScenario) writtenBySubscriber(
 		table,
 		nil,
 		nil,
-		nil,
 		storage,
 		nil,
 		time.UTC,
