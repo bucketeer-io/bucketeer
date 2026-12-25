@@ -114,7 +114,7 @@ func (p *StreamPublisher) getStreamKey(id string) string {
 func (p *StreamPublisher) Publish(ctx context.Context, msg publisher.Message) error {
 	data, err := proto.Marshal(msg)
 	if err != nil {
-		p.logger.Error("Failed to marshal message", zap.Error(err), zap.Any("message", msg))
+		p.logger.Error("Failed to marshal message", zap.Error(err), zap.String("id", msg.GetId()))
 		return ErrStreamPublisherBadMessage
 	}
 
