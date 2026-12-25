@@ -18,6 +18,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"go.uber.org/zap"
@@ -47,7 +48,7 @@ type onDemandSubscriber struct {
 	runningPullerCtx          context.Context
 	runningPullerCancel       func()
 	client                    *pubsub.Client
-	isRunning                 bool
+	isRunning                 atomic.Bool
 	pendingSubscriptionDelete bool // true when we need a one-shot delete (running→stopped or off at startup)
 	group                     errgroup.Group
 	opts                      options
@@ -117,7 +118,6 @@ func (s *onDemandSubscriber) Run(ctx context.Context) {
 				continue
 			}
 			if start {
-				s.pendingSubscriptionDelete = false
 				if !s.IsRunning() {
 					err = s.createPuller()
 					if err != nil {
@@ -128,6 +128,8 @@ func (s *onDemandSubscriber) Run(ctx context.Context) {
 						continue
 					}
 					s.group = errgroup.Group{}
+					// Cleared only here, so a delete deferred by a stopping puller stays pending.
+					s.pendingSubscriptionDelete = false
 					subscription <- struct{}{}
 				}
 			} else {
@@ -138,6 +140,10 @@ func (s *onDemandSubscriber) Run(ctx context.Context) {
 				// One delete after stop; avoids Redis Streams calling XGROUP DESTROY on
 				// every tick (SubscriptionExists is always true for Redis).
 				if !s.pendingSubscriptionDelete {
+					continue
+				}
+				// The puller may still be creating the group. Delete it on a later tick.
+				if s.IsRunning() {
 					continue
 				}
 				exists, err := s.factoryClient.SubscriptionExists(s.configuration.Subscription)
@@ -179,10 +185,11 @@ func (s *onDemandSubscriber) subscribe(subscription chan struct{}) {
 	for {
 		select {
 		case <-subscription:
-			s.isRunning = true
 			ctx, cancel := context.WithCancel(context.Background())
 			s.runningPullerCtx = ctx
 			s.runningPullerCancel = cancel
+			// Set after the cancel func, which is only used while running.
+			s.isRunning.Store(true)
 			s.group.Go(func() error {
 				err := s.rateLimitedPuller.Run(ctx)
 				if err != nil {
@@ -202,7 +209,7 @@ func (s *onDemandSubscriber) subscribe(subscription chan struct{}) {
 			if err != nil {
 				s.logger.Error("Failed while running pull messages", zap.Error(err))
 			}
-			s.isRunning = false
+			s.isRunning.Store(false)
 		case <-s.ctx.Done():
 			return
 		}
@@ -218,7 +225,7 @@ func (s *onDemandSubscriber) unsubscribe() {
 }
 
 func (s *onDemandSubscriber) IsRunning() bool {
-	return s.isRunning
+	return s.isRunning.Load()
 }
 
 func (s *onDemandSubscriber) createPubSubClient(ctx context.Context) error {
