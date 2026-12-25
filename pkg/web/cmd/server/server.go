@@ -1071,7 +1071,6 @@ func (s *server) Run(ctx context.Context, metrics metrics.Metrics, logger *zap.L
 
 	// auditLogService
 	auditLogService := auditlogapi.NewAuditLogService(
-		accountClient,
 		accountStorage,
 		auditLogStorage,
 		auditlogapi.WithLogger(logger),
@@ -1247,7 +1246,6 @@ func (s *server) Run(ctx context.Context, metrics metrics.Metrics, logger *zap.L
 		dbClient,
 		adminSubscriptionStorage,
 		subscriptionStorage,
-		accountClient,
 		domainTopicPublisher,
 		subscriptionapi.WithLogger(logger),
 	)
@@ -1268,7 +1266,6 @@ func (s *server) Run(ctx context.Context, metrics metrics.Metrics, logger *zap.L
 		pushStorage,
 		featureClient,
 		experimentClient,
-		accountClient,
 		domainTopicPublisher,
 		pushapi.WithLogger(logger),
 	)
@@ -1288,7 +1285,6 @@ func (s *server) Run(ctx context.Context, metrics metrics.Metrics, logger *zap.L
 		dbClient,
 		tagStorage,
 		featureStorage,
-		accountClient,
 		domainTopicPublisher,
 		tagapi.WithLogger(logger),
 	)
@@ -1305,7 +1301,6 @@ func (s *server) Run(ctx context.Context, metrics metrics.Metrics, logger *zap.L
 
 	// codeReferenceService
 	codeReferenceService := coderefapi.NewCodeReferenceService(
-		accountClient,
 		dbClient,
 		codeRefStorage,
 		domainTopicPublisher,
@@ -1354,7 +1349,6 @@ func (s *server) Run(ctx context.Context, metrics metrics.Metrics, logger *zap.L
 		}
 	}
 	insightsService := insightsapi.NewInsightsService(
-		accountClient,
 		promClient,
 		monthlySummaryStorage,
 		insightsapi.WithLogger(logger),

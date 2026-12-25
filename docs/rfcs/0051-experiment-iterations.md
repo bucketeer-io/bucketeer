@@ -102,7 +102,7 @@ New RPCs on `ExperimentService`:
 
 | RPC | Request | Notes |
 |---|---|---|
-| `StopExperimentIteration` | `id`, `environment_id` | fails unless an iteration is running |
+| `StopExperimentIteration` | `id`, `environment_id` | `id` is the iteration's; fails unless that iteration is running |
 | `StartExperimentIteration` | `id`, `environment_id`, `reset_sampling_seed`, `stop_at`, `enrollment_target` | fails unless paused; `stop_at` defaults to the experiment's; unset `enrollment_target` counts every user, as in `CreateExperiment` (§4.7) |
 | `ListExperimentIterations` | `id`, `environment_id` | ordered by `sequence` |
 

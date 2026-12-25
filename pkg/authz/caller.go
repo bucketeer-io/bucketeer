@@ -78,7 +78,7 @@ func (c Caller) Relayed(ctx context.Context) Caller {
 	if publicAPI == nil {
 		return c
 	}
-	return Caller{Email: publicAPI.Maintainer, PublicAPI: publicAPI}
+	return Caller{Email: publicAPI.Maintainer, PublicAPI: publicAPI, Key: c.Key}
 }
 
 // DelegatedCaller is the maintainer a delegated token names, with the API key

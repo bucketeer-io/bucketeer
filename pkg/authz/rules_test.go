@@ -22,26 +22,31 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.uber.org/zap"
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/reflect/protoreflect"
 	"google.golang.org/protobuf/reflect/protoregistry"
 
-	_ "github.com/bucketeer-io/bucketeer/v2/proto/account"
+	accountproto "github.com/bucketeer-io/bucketeer/v2/proto/account"
 	_ "github.com/bucketeer-io/bucketeer/v2/proto/aichat"
-	_ "github.com/bucketeer-io/bucketeer/v2/proto/auditlog"
+	auditlogproto "github.com/bucketeer-io/bucketeer/v2/proto/auditlog"
 	_ "github.com/bucketeer-io/bucketeer/v2/proto/auth"
 	_ "github.com/bucketeer-io/bucketeer/v2/proto/autoops"
-	_ "github.com/bucketeer-io/bucketeer/v2/proto/coderef"
+	coderefproto "github.com/bucketeer-io/bucketeer/v2/proto/coderef"
 	_ "github.com/bucketeer-io/bucketeer/v2/proto/environment"
 	_ "github.com/bucketeer-io/bucketeer/v2/proto/eventcounter"
 	_ "github.com/bucketeer-io/bucketeer/v2/proto/experiment"
 	_ "github.com/bucketeer-io/bucketeer/v2/proto/feature"
 	_ "github.com/bucketeer-io/bucketeer/v2/proto/gateway"
 	_ "github.com/bucketeer-io/bucketeer/v2/proto/insights"
+	insightsproto "github.com/bucketeer-io/bucketeer/v2/proto/insights"
 	_ "github.com/bucketeer-io/bucketeer/v2/proto/notification"
-	_ "github.com/bucketeer-io/bucketeer/v2/proto/push"
-	_ "github.com/bucketeer-io/bucketeer/v2/proto/subscription"
-	_ "github.com/bucketeer-io/bucketeer/v2/proto/tag"
-	_ "github.com/bucketeer-io/bucketeer/v2/proto/team"
+	pushproto "github.com/bucketeer-io/bucketeer/v2/proto/push"
+	subscriptionproto "github.com/bucketeer-io/bucketeer/v2/proto/subscription"
+	tagproto "github.com/bucketeer-io/bucketeer/v2/proto/tag"
+	teamproto "github.com/bucketeer-io/bucketeer/v2/proto/team"
 )
 
 // TestWebRules fails when a method of a web service has no row in WebRules,
@@ -214,4 +219,451 @@ func TestWebRulesSpotChecks(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestEnforcedWebRules runs the production WebRules through the interceptor
+// for the services in EnforcedWebServices: a caller without the role is
+// rejected before the handler, and one with it reaches the handler.
+func TestEnforcedWebRules(t *testing.T) {
+	t.Parallel()
+	patterns := []struct {
+		desc         string
+		method       string
+		ctx          context.Context
+		req          interface{}
+		expectedCode codes.Code
+	}{
+		{
+			desc: "team: no token", method: "/bucketeer.team.TeamService/ListTeams",
+			ctx: context.Background(), req: &teamproto.ListTeamsRequest{OrganizationId: "org-1"},
+			expectedCode: codes.Unauthenticated,
+		},
+		{
+			desc: "team: a caller without an account in the organization lists its teams", method: "/bucketeer.team.TeamService/ListTeams",
+			ctx: userCtx("nobody@example.com"), req: &teamproto.ListTeamsRequest{OrganizationId: "org-1"},
+			expectedCode: codes.Unauthenticated,
+		},
+		{
+			desc: "team: a member lists the teams", method: "/bucketeer.team.TeamService/ListTeams",
+			ctx: userCtx("member@example.com"), req: &teamproto.ListTeamsRequest{OrganizationId: "org-1"},
+		},
+		{
+			desc: "team: a member creates a team", method: "/bucketeer.team.TeamService/CreateTeam",
+			ctx: userCtx("member@example.com"), req: &teamproto.CreateTeamRequest{OrganizationId: "org-1"},
+			expectedCode: codes.PermissionDenied,
+		},
+		{
+			desc: "team: an admin creates a team", method: "/bucketeer.team.TeamService/CreateTeam",
+			ctx: userCtx("admin@example.com"), req: &teamproto.CreateTeamRequest{OrganizationId: "org-1"},
+		},
+		{
+			desc: "team: a member deletes a team", method: "/bucketeer.team.TeamService/DeleteTeam",
+			ctx: userCtx("member@example.com"), req: &teamproto.DeleteTeamRequest{OrganizationId: "org-1"},
+			expectedCode: codes.PermissionDenied,
+		},
+		{
+			desc: "team: an admin deletes a team", method: "/bucketeer.team.TeamService/DeleteTeam",
+			ctx: userCtx("admin@example.com"), req: &teamproto.DeleteTeamRequest{OrganizationId: "org-1"},
+		},
+		{
+			desc: "team: a request without an organization", method: "/bucketeer.team.TeamService/ListTeams",
+			ctx: userCtx("member@example.com"), req: &teamproto.ListTeamsRequest{},
+			expectedCode: codes.InvalidArgument,
+		},
+		{
+			desc: "subscription: no token", method: "/bucketeer.subscription.SubscriptionService/GetSubscription",
+			ctx: context.Background(), req: &subscriptionproto.GetSubscriptionRequest{EnvironmentId: "env-1"},
+			expectedCode: codes.Unauthenticated,
+		},
+		{
+			desc: "subscription: an admin lists the admin subscriptions", method: "/bucketeer.subscription.SubscriptionService/ListAdminSubscriptions",
+			ctx: userCtx("admin@example.com"), req: &subscriptionproto.ListAdminSubscriptionsRequest{},
+			expectedCode: codes.PermissionDenied,
+		},
+		{
+			desc: "subscription: a system admin lists the admin subscriptions", method: "/bucketeer.subscription.SubscriptionService/ListAdminSubscriptions",
+			ctx: userCtx("root@example.com"), req: &subscriptionproto.ListAdminSubscriptionsRequest{},
+		},
+		{
+			desc: "subscription: an admin creates an admin subscription", method: "/bucketeer.subscription.SubscriptionService/CreateAdminSubscription",
+			ctx: userCtx("admin@example.com"), req: &subscriptionproto.CreateAdminSubscriptionRequest{},
+			expectedCode: codes.PermissionDenied,
+		},
+		{
+			desc: "subscription: a viewer reads a subscription", method: "/bucketeer.subscription.SubscriptionService/GetSubscription",
+			ctx: userCtx("viewer@example.com"), req: &subscriptionproto.GetSubscriptionRequest{EnvironmentId: "env-1"},
+		},
+		{
+			desc: "subscription: a caller without a role in the environment reads a subscription", method: "/bucketeer.subscription.SubscriptionService/GetSubscription",
+			ctx: userCtx("member@example.com"), req: &subscriptionproto.GetSubscriptionRequest{EnvironmentId: "env-1"},
+			expectedCode: codes.PermissionDenied,
+		},
+		{
+			desc: "subscription: a member lists the organization's subscriptions", method: "/bucketeer.subscription.SubscriptionService/ListSubscriptions",
+			ctx: userCtx("member@example.com"), req: &subscriptionproto.ListSubscriptionsRequest{OrganizationId: "org-1"},
+		},
+		{
+			desc: "subscription: a viewer creates a subscription", method: "/bucketeer.subscription.SubscriptionService/CreateSubscription",
+			ctx: userCtx("viewer@example.com"), req: &subscriptionproto.CreateSubscriptionRequest{EnvironmentId: "env-1"},
+			expectedCode: codes.PermissionDenied,
+		},
+		{
+			desc: "subscription: an editor creates a subscription", method: "/bucketeer.subscription.SubscriptionService/CreateSubscription",
+			ctx: userCtx("editor@example.com"), req: &subscriptionproto.CreateSubscriptionRequest{EnvironmentId: "env-1"},
+		},
+		{
+			desc: "subscription: an editor deletes a subscription of an environment it only views", method: "/bucketeer.subscription.SubscriptionService/DeleteSubscription",
+			ctx: userCtx("editor@example.com"), req: &subscriptionproto.DeleteSubscriptionRequest{EnvironmentId: "env-2"},
+			expectedCode: codes.PermissionDenied,
+		},
+		{
+			desc: "subscription: a request without a scope", method: "/bucketeer.subscription.SubscriptionService/GetSubscription",
+			ctx: userCtx("viewer@example.com"), req: &subscriptionproto.GetSubscriptionRequest{},
+			expectedCode: codes.InvalidArgument,
+		},
+		{
+			desc: "insights: no token", method: "/bucketeer.insights.InsightsService/GetInsightsMonthlySummary",
+			ctx: context.Background(), req: &insightsproto.GetInsightsMonthlySummaryRequest{EnvironmentIds: []string{"env-1"}},
+			expectedCode: codes.Unauthenticated,
+		},
+		{
+			desc: "insights: a viewer reads the monthly summary", method: "/bucketeer.insights.InsightsService/GetInsightsMonthlySummary",
+			ctx: userCtx("viewer@example.com"), req: &insightsproto.GetInsightsMonthlySummaryRequest{EnvironmentIds: []string{"env-1"}},
+		},
+		{
+			desc: "insights: a caller without a role in the environment reads the monthly summary", method: "/bucketeer.insights.InsightsService/GetInsightsMonthlySummary",
+			ctx: userCtx("member@example.com"), req: &insightsproto.GetInsightsMonthlySummaryRequest{EnvironmentIds: []string{"env-1"}},
+			expectedCode: codes.PermissionDenied,
+		},
+		{
+			desc: "insights: an editor reads the latency of both environments", method: "/bucketeer.insights.InsightsService/GetInsightsLatency",
+			ctx: userCtx("editor@example.com"), req: &insightsproto.GetInsightsTimeSeriesRequest{EnvironmentIds: []string{"env-1", "env-2"}},
+		},
+		{
+			desc: "insights: a viewer reads the requests of an environment it cannot see", method: "/bucketeer.insights.InsightsService/GetInsightsRequests",
+			ctx: userCtx("viewer@example.com"), req: &insightsproto.GetInsightsTimeSeriesRequest{EnvironmentIds: []string{"env-1", "env-2"}},
+			expectedCode: codes.PermissionDenied,
+		},
+		{
+			desc: "insights: a viewer reads the evaluations", method: "/bucketeer.insights.InsightsService/GetInsightsEvaluations",
+			ctx: userCtx("viewer@example.com"), req: &insightsproto.GetInsightsTimeSeriesRequest{EnvironmentIds: []string{"env-1"}},
+		},
+		{
+			desc: "insights: a viewer reads the error rates", method: "/bucketeer.insights.InsightsService/GetInsightsErrorRates",
+			ctx: userCtx("viewer@example.com"), req: &insightsproto.GetInsightsTimeSeriesRequest{EnvironmentIds: []string{"env-1"}},
+		},
+		{
+			desc: "insights: a request without environments", method: "/bucketeer.insights.InsightsService/GetInsightsErrorRates",
+			ctx: userCtx("viewer@example.com"), req: &insightsproto.GetInsightsTimeSeriesRequest{},
+			expectedCode: codes.InvalidArgument,
+		},
+		{
+			desc: "push: no token", method: "/bucketeer.push.PushService/ListPushes",
+			ctx: context.Background(), req: &pushproto.ListPushesRequest{EnvironmentId: "env-1"},
+			expectedCode: codes.Unauthenticated,
+		},
+		{
+			desc: "push: a caller without a role in the environment lists its pushes", method: "/bucketeer.push.PushService/ListPushes",
+			ctx: userCtx("member@example.com"), req: &pushproto.ListPushesRequest{EnvironmentId: "env-1"},
+			expectedCode: codes.PermissionDenied,
+		},
+		{
+			desc: "push: a member lists the organization's pushes", method: "/bucketeer.push.PushService/ListPushes",
+			ctx: userCtx("member@example.com"), req: &pushproto.ListPushesRequest{OrganizationId: "org-1"},
+		},
+		{
+			desc: "push: a viewer lists the environment's pushes", method: "/bucketeer.push.PushService/ListPushes",
+			ctx: userCtx("viewer@example.com"), req: &pushproto.ListPushesRequest{EnvironmentId: "env-1"},
+		},
+		{
+			desc: "push: a viewer reads a push of another environment", method: "/bucketeer.push.PushService/GetPush",
+			ctx: userCtx("viewer@example.com"), req: &pushproto.GetPushRequest{EnvironmentId: "env-2"},
+			expectedCode: codes.PermissionDenied,
+		},
+		{
+			desc: "push: a viewer creates a push", method: "/bucketeer.push.PushService/CreatePush",
+			ctx: userCtx("viewer@example.com"), req: &pushproto.CreatePushRequest{EnvironmentId: "env-1"},
+			expectedCode: codes.PermissionDenied,
+		},
+		{
+			desc: "push: an editor creates a push", method: "/bucketeer.push.PushService/CreatePush",
+			ctx: userCtx("editor@example.com"), req: &pushproto.CreatePushRequest{EnvironmentId: "env-1"},
+		},
+		{
+			desc: "push: an editor updates a push", method: "/bucketeer.push.PushService/UpdatePush",
+			ctx: userCtx("editor@example.com"), req: &pushproto.UpdatePushRequest{EnvironmentId: "env-1"},
+		},
+		{
+			desc: "push: an editor deletes a push of an environment it only views", method: "/bucketeer.push.PushService/DeletePush",
+			ctx: userCtx("editor@example.com"), req: &pushproto.DeletePushRequest{EnvironmentId: "env-2"},
+			expectedCode: codes.PermissionDenied,
+		},
+		{
+			desc: "push: a request without a scope", method: "/bucketeer.push.PushService/ListPushes",
+			ctx: userCtx("viewer@example.com"), req: &pushproto.ListPushesRequest{},
+			expectedCode: codes.InvalidArgument,
+		},
+		{
+			desc: "auditlog: no token", method: "/bucketeer.auditlog.AuditLogService/ListAuditLogs",
+			ctx: context.Background(), req: &auditlogproto.ListAuditLogsRequest{EnvironmentId: "env-1"},
+			expectedCode: codes.Unauthenticated,
+		},
+		{
+			desc: "auditlog: a viewer lists the environment's logs", method: "/bucketeer.auditlog.AuditLogService/ListAuditLogs",
+			ctx: userCtx("viewer@example.com"), req: &auditlogproto.ListAuditLogsRequest{EnvironmentId: "env-1"},
+		},
+		{
+			desc: "auditlog: a caller without a role in the environment lists its logs", method: "/bucketeer.auditlog.AuditLogService/ListAuditLogs",
+			ctx: userCtx("member@example.com"), req: &auditlogproto.ListAuditLogsRequest{EnvironmentId: "env-1"},
+			expectedCode: codes.PermissionDenied,
+		},
+		{
+			desc: "auditlog: an admin lists the organization's logs", method: "/bucketeer.auditlog.AuditLogService/ListAuditLogs",
+			ctx: userCtx("admin@example.com"), req: &auditlogproto.ListAuditLogsRequest{OrganizationId: "org-1"},
+		},
+		{
+			desc: "auditlog: a member lists the organization's logs", method: "/bucketeer.auditlog.AuditLogService/ListAuditLogs",
+			ctx: userCtx("member@example.com"), req: &auditlogproto.ListAuditLogsRequest{OrganizationId: "org-1"},
+			expectedCode: codes.PermissionDenied,
+		},
+		{
+			desc: "auditlog: an admin reads a log of the organization's environment", method: "/bucketeer.auditlog.AuditLogService/GetAuditLog",
+			ctx: userCtx("admin@example.com"), req: &auditlogproto.GetAuditLogRequest{OrganizationId: "org-1", EnvironmentId: "env-1"},
+		},
+		{
+			desc: "auditlog: an admin reads a log of another organization's environment", method: "/bucketeer.auditlog.AuditLogService/GetAuditLog",
+			ctx: userCtx("admin@example.com"), req: &auditlogproto.GetAuditLogRequest{OrganizationId: "org-1", EnvironmentId: "env-9"},
+			expectedCode: codes.Unauthenticated,
+		},
+		{
+			desc: "auditlog: an admin lists the logs of another organization's environment", method: "/bucketeer.auditlog.AuditLogService/ListAuditLogs",
+			ctx: userCtx("admin@example.com"), req: &auditlogproto.ListAuditLogsRequest{OrganizationId: "org-1", EnvironmentId: "env-9"},
+			expectedCode: codes.Unauthenticated,
+		},
+		{
+			desc: "auditlog: a member of the other organization reads a log with the organization's scope", method: "/bucketeer.auditlog.AuditLogService/GetAuditLog",
+			ctx: userCtx("member@other.example.com"), req: &auditlogproto.GetAuditLogRequest{OrganizationId: "org-2", EnvironmentId: "env-9"},
+			expectedCode: codes.PermissionDenied,
+		},
+		{
+			desc: "auditlog: a member of the other organization lists the logs of its environment", method: "/bucketeer.auditlog.AuditLogService/ListAuditLogs",
+			ctx: userCtx("member@other.example.com"), req: &auditlogproto.ListAuditLogsRequest{EnvironmentId: "env-9"},
+			expectedCode: codes.PermissionDenied,
+		},
+		{
+			desc: "auditlog: a viewer of the other organization reads a log of its environment", method: "/bucketeer.auditlog.AuditLogService/GetAuditLog",
+			ctx: userCtx("viewer@other.example.com"), req: &auditlogproto.GetAuditLogRequest{EnvironmentId: "env-9"},
+		},
+		{
+			desc: "auditlog: a viewer of the other organization lists the logs of its environment", method: "/bucketeer.auditlog.AuditLogService/ListAuditLogs",
+			ctx: userCtx("viewer@other.example.com"), req: &auditlogproto.ListAuditLogsRequest{EnvironmentId: "env-9"},
+		},
+		{
+			desc: "auditlog: a viewer of the other organization lists the logs of this organization's environment", method: "/bucketeer.auditlog.AuditLogService/ListAuditLogs",
+			ctx: userCtx("viewer@other.example.com"), req: &auditlogproto.ListAuditLogsRequest{EnvironmentId: "env-1"},
+			expectedCode: codes.Unauthenticated,
+		},
+		{
+			desc: "auditlog: an admin who is a member of the other organization reads its environment's log", method: "/bucketeer.auditlog.AuditLogService/GetAuditLog",
+			ctx: userCtx("multi-member@example.com"), req: &auditlogproto.GetAuditLogRequest{OrganizationId: "org-1", EnvironmentId: "env-9"},
+			expectedCode: codes.PermissionDenied,
+		},
+		{
+			desc: "auditlog: an admin who is a member of the other organization lists its environment's logs", method: "/bucketeer.auditlog.AuditLogService/ListAuditLogs",
+			ctx: userCtx("multi-member@example.com"), req: &auditlogproto.ListAuditLogsRequest{OrganizationId: "org-1", EnvironmentId: "env-9"},
+			expectedCode: codes.PermissionDenied,
+		},
+		{
+			desc: "auditlog: an admin who is a viewer of the other organization's environment reads its log", method: "/bucketeer.auditlog.AuditLogService/GetAuditLog",
+			ctx: userCtx("multi-viewer@example.com"), req: &auditlogproto.GetAuditLogRequest{OrganizationId: "org-1", EnvironmentId: "env-9"},
+		},
+		{
+			desc: "auditlog: an admin who is a viewer of the other organization's environment lists its logs", method: "/bucketeer.auditlog.AuditLogService/ListAuditLogs",
+			ctx: userCtx("multi-viewer@example.com"), req: &auditlogproto.ListAuditLogsRequest{OrganizationId: "org-1", EnvironmentId: "env-9"},
+		},
+		{
+			desc: "auditlog: a system admin lists the organization's logs", method: "/bucketeer.auditlog.AuditLogService/ListAuditLogs",
+			ctx: userCtx("root@example.com"), req: &auditlogproto.ListAuditLogsRequest{OrganizationId: "org-1"},
+		},
+		{
+			desc: "auditlog: a viewer lists the feature history", method: "/bucketeer.auditlog.AuditLogService/ListFeatureHistory",
+			ctx: userCtx("viewer@example.com"), req: &auditlogproto.ListFeatureHistoryRequest{EnvironmentId: "env-1"},
+		},
+		{
+			desc: "auditlog: a caller without a role in the environment lists the feature history", method: "/bucketeer.auditlog.AuditLogService/ListFeatureHistory",
+			ctx: userCtx("member@example.com"), req: &auditlogproto.ListFeatureHistoryRequest{EnvironmentId: "env-1"},
+			expectedCode: codes.PermissionDenied,
+		},
+		{
+			desc: "coderef: no token", method: "/bucketeer.coderef.CodeReferenceService/GetCodeReference",
+			ctx: context.Background(), req: &coderefproto.GetCodeReferenceRequest{EnvironmentId: "env-1"},
+			expectedCode: codes.Unauthenticated,
+		},
+		{
+			desc: "coderef: a viewer reads a code reference", method: "/bucketeer.coderef.CodeReferenceService/GetCodeReference",
+			ctx: userCtx("viewer@example.com"), req: &coderefproto.GetCodeReferenceRequest{EnvironmentId: "env-1"},
+		},
+		{
+			desc: "coderef: a viewer lists the code references", method: "/bucketeer.coderef.CodeReferenceService/ListCodeReferences",
+			ctx: userCtx("viewer@example.com"), req: &coderefproto.ListCodeReferencesRequest{EnvironmentId: "env-1"},
+		},
+		{
+			desc: "coderef: a viewer calls CreateCodeReference", method: "/bucketeer.coderef.CodeReferenceService/CreateCodeReference",
+			ctx: userCtx("viewer@example.com"), req: &coderefproto.CreateCodeReferenceRequest{EnvironmentId: "env-1"},
+			expectedCode: codes.PermissionDenied,
+		},
+		{
+			desc: "coderef: an editor calls CreateCodeReference", method: "/bucketeer.coderef.CodeReferenceService/CreateCodeReference",
+			ctx: userCtx("editor@example.com"), req: &coderefproto.CreateCodeReferenceRequest{EnvironmentId: "env-1"},
+		},
+		{
+			desc: "coderef: a viewer calls UpdateCodeReference", method: "/bucketeer.coderef.CodeReferenceService/UpdateCodeReference",
+			ctx: userCtx("viewer@example.com"), req: &coderefproto.UpdateCodeReferenceRequest{EnvironmentId: "env-1"},
+			expectedCode: codes.PermissionDenied,
+		},
+		{
+			desc: "coderef: an editor calls UpdateCodeReference", method: "/bucketeer.coderef.CodeReferenceService/UpdateCodeReference",
+			ctx: userCtx("editor@example.com"), req: &coderefproto.UpdateCodeReferenceRequest{EnvironmentId: "env-1"},
+		},
+		{
+			desc: "coderef: a viewer calls DeleteCodeReference", method: "/bucketeer.coderef.CodeReferenceService/DeleteCodeReference",
+			ctx: userCtx("viewer@example.com"), req: &coderefproto.DeleteCodeReferenceRequest{EnvironmentId: "env-1"},
+			expectedCode: codes.PermissionDenied,
+		},
+		{
+			desc: "coderef: an editor calls DeleteCodeReference", method: "/bucketeer.coderef.CodeReferenceService/DeleteCodeReference",
+			ctx: userCtx("editor@example.com"), req: &coderefproto.DeleteCodeReferenceRequest{EnvironmentId: "env-1"},
+		},
+		{
+			desc: "coderef: a caller without a role in the environment reads a code reference", method: "/bucketeer.coderef.CodeReferenceService/GetCodeReference",
+			ctx: userCtx("member@example.com"), req: &coderefproto.GetCodeReferenceRequest{EnvironmentId: "env-1"},
+			expectedCode: codes.PermissionDenied,
+		},
+		{
+			desc: "coderef: an editor creates a code reference in an environment where it is a viewer", method: "/bucketeer.coderef.CodeReferenceService/CreateCodeReference",
+			ctx: userCtx("editor@example.com"), req: &coderefproto.CreateCodeReferenceRequest{EnvironmentId: "env-2"},
+			expectedCode: codes.PermissionDenied,
+		},
+		{
+			desc: "coderef: a viewer lists the code references of another environment", method: "/bucketeer.coderef.CodeReferenceService/ListCodeReferences",
+			ctx: userCtx("viewer@example.com"), req: &coderefproto.ListCodeReferencesRequest{EnvironmentId: "env-2"},
+			expectedCode: codes.PermissionDenied,
+		},
+		{
+			desc: "coderef: the environment is missing", method: "/bucketeer.coderef.CodeReferenceService/ListCodeReferences",
+			ctx: userCtx("viewer@example.com"), req: &coderefproto.ListCodeReferencesRequest{},
+			expectedCode: codes.InvalidArgument,
+		},
+		{
+			desc: "tag: no token", method: "/bucketeer.tag.TagService/ListTags",
+			ctx: context.Background(), req: &tagproto.ListTagsRequest{EnvironmentId: "env-1"},
+			expectedCode: codes.Unauthenticated,
+		},
+		{
+			desc:   "tag: a caller without a role in the environment lists its tags",
+			method: "/bucketeer.tag.TagService/ListTags",
+			ctx:    userCtx("member@example.com"), req: &tagproto.ListTagsRequest{EnvironmentId: "env-1"},
+			expectedCode: codes.PermissionDenied,
+		},
+		{
+			desc: "tag: a member lists the organization's tags", method: "/bucketeer.tag.TagService/ListTags",
+			ctx: userCtx("member@example.com"), req: &tagproto.ListTagsRequest{OrganizationId: "org-1"},
+		},
+		{
+			desc: "tag: a viewer lists the environment's tags", method: "/bucketeer.tag.TagService/ListTags",
+			ctx: userCtx("viewer@example.com"), req: &tagproto.ListTagsRequest{EnvironmentId: "env-1"},
+		},
+		{
+			desc: "tag: a viewer creates a tag", method: "/bucketeer.tag.TagService/CreateTag",
+			ctx: userCtx("viewer@example.com"), req: &tagproto.CreateTagRequest{EnvironmentId: "env-1"},
+			expectedCode: codes.PermissionDenied,
+		},
+		{
+			desc: "tag: an editor creates a tag", method: "/bucketeer.tag.TagService/CreateTag",
+			ctx: userCtx("editor@example.com"), req: &tagproto.CreateTagRequest{EnvironmentId: "env-1"},
+		},
+		{
+			desc: "tag: a viewer deletes a tag", method: "/bucketeer.tag.TagService/DeleteTag",
+			ctx: userCtx("viewer@example.com"), req: &tagproto.DeleteTagRequest{EnvironmentId: "env-1"},
+			expectedCode: codes.PermissionDenied,
+		},
+		{
+			desc: "tag: an editor deletes a tag", method: "/bucketeer.tag.TagService/DeleteTag",
+			ctx: userCtx("editor@example.com"), req: &tagproto.DeleteTagRequest{EnvironmentId: "env-1"},
+		},
+	}
+	for _, p := range patterns {
+		t.Run(p.desc, func(t *testing.T) {
+			accounts := &fakeAccounts{
+				accounts:             otherOrganizationAccounts(testAccounts()),
+				organizationAccounts: multiOrganizationAccounts(),
+				environments:         map[string]string{"env-9": "org-2"},
+				systemAdmins:         map[string]bool{"root@example.com": true},
+			}
+			authorizer := New(WebRules, accounts, WithLookups(fakeLookups{"proj-1": "org-1"}))
+			interceptor := NewInterceptor(authorizer, EnforcedWebServices, zap.NewNop())
+			handled := false
+			handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+				handled = true
+				assert.Equal(t, CallerFromContext(ctx).Email, EditorFrom(ctx).GetEmail())
+				return nil, nil
+			}
+			_, err := interceptor.Unary()(p.ctx, p.req, &grpc.UnaryServerInfo{FullMethod: p.method}, handler)
+			assert.Equal(t, p.expectedCode, status.Code(err))
+			assert.Equal(t, p.expectedCode == codes.OK, handled)
+		})
+	}
+}
+
+// multiOrganizationAccounts are callers who are admins of org-1 and, in org-2,
+// a member without a role in env-9 or a viewer of env-9.
+func multiOrganizationAccounts() map[string]map[string]*accountproto.AccountV2 {
+	admin := func(email string) *accountproto.AccountV2 {
+		return &accountproto.AccountV2{
+			Email:            email,
+			Name:             email,
+			OrganizationId:   "org-1",
+			OrganizationRole: accountproto.AccountV2_Role_Organization_ADMIN,
+		}
+	}
+	return map[string]map[string]*accountproto.AccountV2{
+		"org-1": {
+			"multi-member@example.com": admin("multi-member@example.com"),
+			"multi-viewer@example.com": admin("multi-viewer@example.com"),
+		},
+		"org-2": {
+			"multi-member@example.com": {
+				Email:            "multi-member@example.com",
+				Name:             "multi-member@example.com",
+				OrganizationId:   "org-2",
+				OrganizationRole: accountproto.AccountV2_Role_Organization_MEMBER,
+			},
+			"multi-viewer@example.com": {
+				Email:            "multi-viewer@example.com",
+				Name:             "multi-viewer@example.com",
+				OrganizationId:   "org-2",
+				OrganizationRole: accountproto.AccountV2_Role_Organization_MEMBER,
+				EnvironmentRoles: []*accountproto.AccountV2_EnvironmentRole{envRole("env-9", accountproto.AccountV2_Role_Environment_VIEWER)},
+			},
+		},
+	}
+}
+
+// otherOrganizationAccounts adds a member and a viewer of org-2, whose
+// environment is env-9, to accounts.
+func otherOrganizationAccounts(accounts map[string]*accountproto.AccountV2) map[string]*accountproto.AccountV2 {
+	accounts["member@other.example.com"] = &accountproto.AccountV2{
+		Email:            "member@other.example.com",
+		Name:             "Other Member",
+		OrganizationId:   "org-2",
+		OrganizationRole: accountproto.AccountV2_Role_Organization_MEMBER,
+	}
+	accounts["viewer@other.example.com"] = &accountproto.AccountV2{
+		Email:            "viewer@other.example.com",
+		Name:             "Other Viewer",
+		OrganizationId:   "org-2",
+		OrganizationRole: accountproto.AccountV2_Role_Organization_MEMBER,
+		EnvironmentRoles: []*accountproto.AccountV2_EnvironmentRole{envRole("env-9", accountproto.AccountV2_Role_Environment_VIEWER)},
+	}
+	return accounts
 }

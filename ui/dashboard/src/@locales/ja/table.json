@@ -92,7 +92,18 @@
   "members": {
     "delete-member-desc": "メンバー「<bold>{{email}}</bold>」は完全に削除されます。続行してもよろしいですか？",
     "confirm-enable-desc": "メンバー「<bold>{{email}}</bold>」が有効化されます。続行してもよろしいですか？",
-    "confirm-disable-desc": "メンバー「<bold>{{email}}</bold>」が無効化されます。続行してもよろしいですか？"
+    "confirm-disable-desc": "メンバー「<bold>{{email}}</bold>」が無効化されます。続行してもよろしいですか？",
+    "api-keys-warning-title_other": "このメンバーは{{count}}件のAPIキーを管理しています",
+    "api-keys-warning-desc": "APIキーはメンバーを無効化または削除した後も有効なままで、データの読み取りや変更に使用できます。メンバーが今後使用しないキーは無効化してください。保持したキーは有効なままです。",
+    "api-key-action": "アクション",
+    "api-key-action-label": "{{environment}}のAPIキー「{{name}}」のアクション",
+    "api-key-keep": "保持",
+    "api-key-disable": "無効化",
+    "api-key-environment-unresolved": "このキーの環境が見つからないため、ここでは無効化できません。",
+    "api-key-disable-failed": "このキーの無効化に失敗しました。",
+    "api-keys-failed_other": "{{count}}件のAPIキーを無効化できなかったため、メンバーは変更されていません。該当キーで「保持」を選択するか、再度お試しください。",
+    "api-keys-partially-disabled_other": "{{count}}件のAPIキーは無効化され、無効のままです。",
+    "api-keys-load-failed": "このメンバーのAPIキーを読み込めませんでした。ダイアログを閉じて再度お試しください。"
   },
   "api-key": {
     "confirm-enable-desc": "APIキー「<bold>{{name}}</bold>」が有効化されます。続行してもよろしいですか？",
