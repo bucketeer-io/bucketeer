@@ -957,13 +957,9 @@ test('TestBeforeInt', (t) => {
     },
     // Float
     {
-      // TODO: review me again
-      // This case is difference with golang version which expected: false.
-      // when parse `15192233.30` to int, it shoule be `15192233`
-      // So 15192233 is before 1519223330, 1519223311, 1519223300
       targetValue: '15192233.30',
       values: ['1519223330', '1519223311', '1519223300'],
-      expected: true,
+      expected: false,
     },
     {
       targetValue: '1519223320',
