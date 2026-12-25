@@ -61,6 +61,7 @@ var EnforcedWebServices = []string{
 	EventCounterService,
 	FeatureService,
 	AIChatService,
+	AuthService,
 	TagService,
 	TeamService,
 	NotificationService,
