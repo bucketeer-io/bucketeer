@@ -13,10 +13,11 @@ import (
 	context "context"
 	reflect "reflect"
 
+	gomock "go.uber.org/mock/gomock"
+
 	domain "github.com/bucketeer-io/bucketeer/v2/pkg/account/domain"
 	v2 "github.com/bucketeer-io/bucketeer/v2/pkg/account/storage/v2"
 	account "github.com/bucketeer-io/bucketeer/v2/proto/account"
-	gomock "go.uber.org/mock/gomock"
 )
 
 // MockAccountStorage is a mock of AccountStorage interface.
