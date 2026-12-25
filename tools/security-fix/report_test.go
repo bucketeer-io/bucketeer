@@ -25,17 +25,19 @@ func TestDailyReport(t *testing.T) {
 	stuck := `[{"number":5,"title":"bump x","html_url":"https://github.com/o/r/pull/5","created_at":"` +
 		time.Now().Add(-48*time.Hour).UTC().Format(time.RFC3339) + `","user":{"login":"bot[bot]"},"body":"Security-Fix: minor"}]`
 	for name, test := range map[string]struct {
+		open      int
 		attention []finding
 		prs       string
 		want      []string // in this order; empty when no message is sent
 		not       []string
 	}{
-		"nothing":                  {nil, "[]", nil, nil},
-		"an old high finding":      {[]finding{item("old-high", false, false)}, "[]", nil, nil},
-		"an old critical one":      {[]finding{item("old-critical", false, true), item("old-high", false, false)}, "[]", []string{criticalTitle, "`old-critical`", "*Open findings:* 8"}, []string{newTitle, "old-high"}},
-		"a new critical, once":     {[]finding{item("new-critical", true, true)}, "[]", []string{newTitle, "`new-critical`", "*Open findings:* 8"}, []string{criticalTitle}},
-		"a fix that did not merge": {nil, stuck, []string{stuckTitle, "#5", "*Open findings:* 8"}, []string{newTitle, criticalTitle}},
-		"all of them": {[]finding{item("old-critical", false, true), item("new-high", true, false)}, stuck,
+		"nothing":                       {0, nil, "[]", nil, nil},
+		"an old high finding":           {8, []finding{item("old-high", false, false)}, "[]", nil, nil},
+		"an old critical one":           {8, []finding{item("old-critical", false, true), item("old-high", false, false)}, "[]", []string{criticalTitle, "`old-critical`", "*Open findings:* 8"}, []string{newTitle, "old-high"}},
+		"a new critical, once":          {8, []finding{item("new-critical", true, true)}, "[]", []string{newTitle, "`new-critical`", "*Open findings:* 8"}, []string{criticalTitle}},
+		"a fix that did not merge":      {8, nil, stuck, []string{stuckTitle, "#5", "*Open findings:* 8"}, []string{newTitle, criticalTitle}},
+		"a stuck fix, no findings left": {0, nil, stuck, []string{stuckTitle, "#5", "*Open findings:* 0"}, []string{newTitle, criticalTitle}},
+		"all of them": {8, []finding{item("old-critical", false, true), item("new-high", true, false)}, stuck,
 			[]string{newTitle, "`new-high`", criticalTitle, "`old-critical`", stuckTitle, "#5", "*Open findings:* 8"}, nil},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -49,7 +51,7 @@ func TestDailyReport(t *testing.T) {
 				return path
 			}
 			reportFile := filepath.Join(dir, "report.json")
-			if err := writeReport(reportFile, report{OpenFindings: 8, Attention: test.attention}); err != nil {
+			if err := writeReport(reportFile, report{OpenFindings: test.open, Attention: test.attention}); err != nil {
 				t.Fatal(err)
 			}
 			command := exec.Command("bash", "../../.github/actions/security-fix/report.sh")
