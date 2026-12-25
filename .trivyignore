@@ -8,9 +8,22 @@
 # react-router v8 major upgrade, tracked separately.
 GHSA-qwww-vcr4-c8h2
 
-# The dompurify advisory only affects callers that set SAFE_FOR_TEMPLATES.
+# The dompurify advisories only affect callers that set SAFE_FOR_TEMPLATES.
 # The dashboard never imports dompurify. The only copy that ships is the one
 # bundled inside monaco-editor, which does not set that option. A resolution
 # bump would change yarn.lock but not the shipped code, so the entry stays
 # until a monaco-editor release bundles dompurify 3.5.0 or later.
 CVE-2026-144292
+CVE-2026-140391
+
+# The domutils advisories are about denial of service on untrusted HTML, XML or
+# RSS input. The dashboard only has domutils through svgo, a development tool
+# that a developer runs by hand on our own icons. It is not in the browser
+# bundles. The fix is only in domutils 4.1.0, which css-select 5 does not work
+# with. Remove these entries once svgo uses a fixed version.
+CVE-2026-145158
+CVE-2026-145164
+CVE-2026-145165
+CVE-2026-145166
+CVE-2026-145167
+CVE-2026-145168

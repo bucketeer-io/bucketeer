@@ -31,4 +31,9 @@ jobs:
           # the justification for each exception.
           #   GHSA-qwww-vcr4-c8h2: react-router, RSC mode only
           #   GHSA-hrxw-jjj6-2g2j: dompurify (CVE-2026-144292), SAFE_FOR_TEMPLATES only
-          allow-ghsas: GHSA-qwww-vcr4-c8h2, GHSA-hrxw-jjj6-2g2j
+          #   GHSA-qm7q-q8h9-jg8q: dompurify (CVE-2026-140391), SAFE_FOR_TEMPLATES only
+          #   The rest: domutils (CVE-2026-145158, 145164 to 145168), only used by svgo
+          allow-ghsas: >-
+            GHSA-qwww-vcr4-c8h2, GHSA-hrxw-jjj6-2g2j, GHSA-qm7q-q8h9-jg8q,
+            GHSA-pvqx-4ghw-x6gp, GHSA-67qx-9g9r-35qr, GHSA-42h4-gpjh-8xhf,
+            GHSA-5pwf-qwq7-cwxj, GHSA-f3vc-4w2g-4762, GHSA-qx47-vpjg-465w

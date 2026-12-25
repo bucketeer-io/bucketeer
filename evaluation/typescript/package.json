@@ -33,10 +33,6 @@
     "@babel/core": "7.29.19",
     "@babel/preset-env": "7.29.17",
     "@babel/preset-typescript": "7.29.17",
-    "@bazel/hide-bazel-files": "1.7.0",
-    "@bazel/rollup": "5.8.1",
-    "@bazel/terser": "5.8.1",
-    "@bazel/typescript": "5.8.1",
     "@eslint/js": "^9.8.0",
     "@types/node": "^22.15.35",
     "@types/eslint": "^9.6.0",
@@ -45,21 +41,20 @@
     "@typescript-eslint/eslint-plugin": "^8.0.0",
     "@typescript-eslint/parser": "^8.0.0",
     "ava": "6.4.1",
-    "cpx": "1.5.0",
     "eslint": "^9.8.0",
     "eslint-config-prettier": "9.1.2",
     "eslint-plugin-prettier": "5.5.7",
     "msw": "^2.3.5",
     "prettier": "3.10.2",
     "protoc-gen-js": "^3.21.2",
-    "rename-cli": "6.2.1",
-    "replace": "1.2.2",
     "ts-protoc-gen": "0.15.0",
     "tsx": "^4.19.1",
     "typescript": "^5.5.4",
     "typescript-eslint": "^8.7.0"
   },
   "resolutions": {
-    "tar": "^7.5.4"
+    "**/@mapbox/node-pre-gyp/tar": "8.1.7",
+    "**/@vercel/nft/glob": "14.0.9",
+    "**/protoc-gen-js/adm-zip": "0.6.1"
   }
 }

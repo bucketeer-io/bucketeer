@@ -20,3 +20,66 @@ The dashboard never imports dompurify. The only copy that ships is the one \
 bundled inside monaco-editor, which does not set that option. A resolution \
 bump would change yarn.lock but not the shipped code, so the entry stays \
 until a monaco-editor release bundles dompurify 3.5.0 or later."""
+
+[[IgnoredVulns]]
+id = "GHSA-qm7q-q8h9-jg8q" # CVE-2026-140391
+reason = """
+The dompurify advisory only affects callers that set SAFE_FOR_TEMPLATES. \
+The dashboard never imports dompurify. The only copy that ships is the one \
+bundled inside monaco-editor, which does not set that option. A resolution \
+bump would change yarn.lock but not the shipped code, so the entry stays \
+until a monaco-editor release bundles dompurify 3.4.18 or later."""
+
+[[IgnoredVulns]]
+id = "GHSA-pvqx-4ghw-x6gp" # CVE-2026-145158
+reason = """
+The domutils advisories are about denial of service on untrusted HTML, XML \
+or RSS input. The dashboard only has domutils through svgo, a development \
+tool that a developer runs by hand on our own icons. It is not in the \
+browser bundles. The fix is only in domutils 4.1.0, which css-select 5 does \
+not work with. Remove these entries once svgo uses a fixed version."""
+
+[[IgnoredVulns]]
+id = "GHSA-67qx-9g9r-35qr" # CVE-2026-145164
+reason = """
+The domutils advisories are about denial of service on untrusted HTML, XML \
+or RSS input. The dashboard only has domutils through svgo, a development \
+tool that a developer runs by hand on our own icons. It is not in the \
+browser bundles. The fix is only in domutils 4.1.0, which css-select 5 does \
+not work with. Remove these entries once svgo uses a fixed version."""
+
+[[IgnoredVulns]]
+id = "GHSA-42h4-gpjh-8xhf" # CVE-2026-145165
+reason = """
+The domutils advisories are about denial of service on untrusted HTML, XML \
+or RSS input. The dashboard only has domutils through svgo, a development \
+tool that a developer runs by hand on our own icons. It is not in the \
+browser bundles. The fix is only in domutils 4.1.0, which css-select 5 does \
+not work with. Remove these entries once svgo uses a fixed version."""
+
+[[IgnoredVulns]]
+id = "GHSA-5pwf-qwq7-cwxj" # CVE-2026-145166
+reason = """
+The domutils advisories are about denial of service on untrusted HTML, XML \
+or RSS input. The dashboard only has domutils through svgo, a development \
+tool that a developer runs by hand on our own icons. It is not in the \
+browser bundles. The fix is only in domutils 4.1.0, which css-select 5 does \
+not work with. Remove these entries once svgo uses a fixed version."""
+
+[[IgnoredVulns]]
+id = "GHSA-f3vc-4w2g-4762" # CVE-2026-145167
+reason = """
+The domutils advisories are about denial of service on untrusted HTML, XML \
+or RSS input. The dashboard only has domutils through svgo, a development \
+tool that a developer runs by hand on our own icons. It is not in the \
+browser bundles. The fix is only in domutils 4.1.0, which css-select 5 does \
+not work with. Remove these entries once svgo uses a fixed version."""
+
+[[IgnoredVulns]]
+id = "GHSA-qx47-vpjg-465w" # CVE-2026-145168
+reason = """
+The domutils advisories are about denial of service on untrusted HTML, XML \
+or RSS input. The dashboard only has domutils through svgo, a development \
+tool that a developer runs by hand on our own icons. It is not in the \
+browser bundles. The fix is only in domutils 4.1.0, which css-select 5 does \
+not work with. Remove these entries once svgo uses a fixed version."""
