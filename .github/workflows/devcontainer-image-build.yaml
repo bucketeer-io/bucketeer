@@ -8,6 +8,10 @@ on:
     paths:
       - ".github/.devcontainer/**"
 
+permissions:
+  contents: read
+  packages: write
+
 jobs:
   # Build separate architectures in parallel for speed
   build-amd64:

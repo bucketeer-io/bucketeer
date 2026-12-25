@@ -36,7 +36,6 @@ import (
 	holdoutmock "github.com/bucketeer-io/bucketeer/v2/pkg/holdout/storage/v2/mock"
 	"github.com/bucketeer-io/bucketeer/v2/pkg/pubsub/publisher"
 	publishermock "github.com/bucketeer-io/bucketeer/v2/pkg/pubsub/publisher/mock"
-	accountproto "github.com/bucketeer-io/bucketeer/v2/proto/account"
 	eventproto "github.com/bucketeer-io/bucketeer/v2/proto/event/domain"
 	featureproto "github.com/bucketeer-io/bucketeer/v2/proto/feature"
 )
@@ -163,23 +162,10 @@ func TestGetHoldoutGroupCoverageReport(t *testing.T) {
 		return &featureproto.GetHoldoutGroupCoverageReportRequest{Id: "hg", EnvironmentId: "ns0"}
 	}
 
-	t.Run("unauthenticated", func(t *testing.T) {
-		t.Parallel()
-		c := newCoverageTest(t)
-		_, err := c.service.GetHoldoutGroupCoverageReport(context.Background(), request())
-		assert.Equal(t, statusUnauthenticated.Err(), err)
-	})
-
 	t.Run("viewer reads the report of a serving group", func(t *testing.T) {
 		t.Parallel()
 		controller := gomock.NewController(t)
-		service := createFeatureServiceWithGetAccountByEnvironmentMock(
-			controller,
-			accountproto.AccountV2_Role_Organization_MEMBER,
-			accountproto.AccountV2_Role_Environment_VIEWER,
-		)
-		storage := holdoutmock.NewMockHoldoutStorage(controller)
-		service.holdoutStorage = storage
+		service, storage := newHoldoutService(t, controller)
 		group := runningHoldout(now)
 		storage.EXPECT().GetHoldoutGroup(gomock.Any(), "hg", "ns0").Return(group, nil)
 		storage.EXPECT().ListCoverageEntries(gomock.Any(), gomock.Any()).DoAndReturn(
@@ -215,7 +201,7 @@ func TestGetHoldoutGroupCoverageReport(t *testing.T) {
 			}}, nil,
 		)
 
-		resp, err := service.GetHoldoutGroupCoverageReport(createContextWithTokenRoleUnassigned(), request())
+		resp, err := service.GetHoldoutGroupCoverageReport(createContextWithEditor(), request())
 		require.NoError(t, err)
 		assert.Equal(t, group.StartAt, resp.PeriodStartAt)
 		assert.GreaterOrEqual(t, resp.PeriodEndAt, now)
@@ -251,7 +237,7 @@ func TestGetHoldoutGroupCoverageReport(t *testing.T) {
 		req.PageSize = 20
 		req.Cursor = "40"
 		req.Dismissed = wrapperspb.Bool(false)
-		resp, err := c.service.GetHoldoutGroupCoverageReport(createContextWithTokenRoleUnassigned(), req)
+		resp, err := c.service.GetHoldoutGroupCoverageReport(createContextWithEditor(), req)
 		require.NoError(t, err)
 		assert.Empty(t, resp.Entries)
 		assert.Equal(t, "40", resp.Cursor)
@@ -268,7 +254,7 @@ func TestGetHoldoutGroupCoverageReport(t *testing.T) {
 		c.storage.EXPECT().ListActiveGroups(gomock.Any(), "ns0").Return([]holdoutdomain.GroupSnapshot{
 			{ID: "hg", Name: "holdout", Status: featureproto.HoldoutGroup_RUNNING},
 		}, nil)
-		resp, err := c.service.GetHoldoutGroupCoverageReport(createContextWithTokenRoleUnassigned(), request())
+		resp, err := c.service.GetHoldoutGroupCoverageReport(createContextWithEditor(), request())
 		require.NoError(t, err)
 		require.Len(t, resp.Entries, 1)
 		assert.Empty(t, resp.Entries[0].OtherHoldoutGroupId)
@@ -279,7 +265,7 @@ func TestGetHoldoutGroupCoverageReport(t *testing.T) {
 		c := newCoverageTest(t)
 		group := waitingHoldout(now)
 		c.storage.EXPECT().GetHoldoutGroup(gomock.Any(), "hg", "ns0").Return(group, nil)
-		resp, err := c.service.GetHoldoutGroupCoverageReport(createContextWithTokenRoleUnassigned(), request())
+		resp, err := c.service.GetHoldoutGroupCoverageReport(createContextWithEditor(), request())
 		require.NoError(t, err)
 		assert.Equal(t, group.StartAt, resp.PeriodStartAt)
 		assert.Equal(t, group.StartAt, resp.PeriodEndAt)
@@ -351,7 +337,7 @@ func TestGetHoldoutGroupCoverageReport(t *testing.T) {
 						return nil, 0, 0, nil
 					},
 				)
-				resp, err := c.service.GetHoldoutGroupCoverageReport(createContextWithTokenRoleUnassigned(), request())
+				resp, err := c.service.GetHoldoutGroupCoverageReport(createContextWithEditor(), request())
 				require.NoError(t, err)
 				assert.Equal(t, p.expected, resp.PeriodEndAt)
 			})
@@ -367,7 +353,7 @@ func TestGetHoldoutGroupCoverageReport(t *testing.T) {
 				group := neverStartedHoldout(now)
 				c.storage.EXPECT().GetHoldoutGroup(gomock.Any(), "hg", "ns0").Return(group, nil)
 				c.expectStoredFailure(stored)
-				resp, err := c.service.GetHoldoutGroupCoverageReport(createContextWithTokenRoleUnassigned(), request())
+				resp, err := c.service.GetHoldoutGroupCoverageReport(createContextWithEditor(), request())
 				require.NoError(t, err)
 				assert.Equal(t, group.StartAt, resp.PeriodStartAt)
 				assert.Equal(t, group.StartAt, resp.PeriodEndAt)
@@ -394,7 +380,7 @@ func TestGetHoldoutGroupCoverageReport(t *testing.T) {
 			Count:          1,
 		})
 		c.storage.EXPECT().ListCoverageEntries(gomock.Any(), gomock.Any()).Return(nil, 0, int64(0), nil)
-		resp, err := c.service.GetHoldoutGroupCoverageReport(createContextWithTokenRoleUnassigned(), request())
+		resp, err := c.service.GetHoldoutGroupCoverageReport(createContextWithEditor(), request())
 		require.NoError(t, err)
 		assert.Equal(t, group.StartAt, resp.PeriodStartAt)
 		assert.Equal(t, group.StopAt, resp.PeriodEndAt)
@@ -407,7 +393,7 @@ func TestGetHoldoutGroupCoverageReport(t *testing.T) {
 		c.storage.EXPECT().ListScheduledTransitionFailures(gomock.Any(), "ns0", []string{"hg"}).Return(
 			nil, errors.New("storage is down"),
 		)
-		_, err := c.service.GetHoldoutGroupCoverageReport(createContextWithTokenRoleUnassigned(), request())
+		_, err := c.service.GetHoldoutGroupCoverageReport(createContextWithEditor(), request())
 		assert.Equal(t, codes.Unknown, status.Code(err))
 	})
 
@@ -447,7 +433,7 @@ func TestGetHoldoutGroupCoverageReport(t *testing.T) {
 				c := newCoverageTest(t)
 				req := request()
 				p.change(req)
-				_, err := c.service.GetHoldoutGroupCoverageReport(createContextWithTokenRoleUnassigned(), req)
+				_, err := c.service.GetHoldoutGroupCoverageReport(createContextWithEditor(), req)
 				assert.Equal(t, p.expected, status.Code(err))
 			})
 		}
@@ -457,7 +443,7 @@ func TestGetHoldoutGroupCoverageReport(t *testing.T) {
 		t.Parallel()
 		c := newCoverageTest(t)
 		c.storage.EXPECT().GetHoldoutGroup(gomock.Any(), "hg", "ns0").Return(nil, v2hs.ErrHoldoutGroupNotFound)
-		_, err := c.service.GetHoldoutGroupCoverageReport(createContextWithTokenRoleUnassigned(), request())
+		_, err := c.service.GetHoldoutGroupCoverageReport(createContextWithEditor(), request())
 		assert.Equal(t, codes.NotFound, status.Code(err))
 	})
 }
@@ -470,18 +456,6 @@ func TestDismissHoldoutGroupCoverageEntry(t *testing.T) {
 			Id: "hg", EnvironmentId: "ns0", FeatureId: "flag", Note: "  internal tool  ",
 		}
 	}
-
-	t.Run("org member is denied", func(t *testing.T) {
-		t.Parallel()
-		controller := gomock.NewController(t)
-		service := createFeatureServiceWithGetAccountByEnvironmentMock(
-			controller,
-			accountproto.AccountV2_Role_Organization_MEMBER,
-			accountproto.AccountV2_Role_Environment_EDITOR,
-		)
-		_, err := service.DismissHoldoutGroupCoverageEntry(createContextWithTokenRoleUnassigned(), request())
-		assert.Equal(t, statusPermissionDenied.Err(), err)
-	})
 
 	t.Run("invalid requests are rejected before the transaction", func(t *testing.T) {
 		t.Parallel()
@@ -508,7 +482,7 @@ func TestDismissHoldoutGroupCoverageEntry(t *testing.T) {
 				c := newCoverageTest(t)
 				req := request()
 				p.change(req)
-				_, err := c.service.DismissHoldoutGroupCoverageEntry(createContextWithTokenRoleUnassigned(), req)
+				_, err := c.service.DismissHoldoutGroupCoverageEntry(createContextWithEditor(), req)
 				assert.Equal(t, codes.InvalidArgument, status.Code(err))
 			})
 		}
@@ -538,7 +512,7 @@ func TestDismissHoldoutGroupCoverageEntry(t *testing.T) {
 		)
 		c.expectEvent(t, eventproto.Event_HOLDOUT_GROUP_COVERAGE_ENTRY_DISMISSED)
 
-		resp, err := c.service.DismissHoldoutGroupCoverageEntry(createContextWithTokenRoleUnassigned(), request())
+		resp, err := c.service.DismissHoldoutGroupCoverageEntry(createContextWithEditor(), request())
 		require.NoError(t, err)
 		require.NotNil(t, stored)
 		assert.Equal(t, "hg", stored.HoldoutGroupId)
@@ -582,7 +556,7 @@ func TestDismissHoldoutGroupCoverageEntry(t *testing.T) {
 
 		req := request()
 		req.Id = "HG"
-		resp, err := c.service.DismissHoldoutGroupCoverageEntry(createContextWithTokenRoleUnassigned(), req)
+		resp, err := c.service.DismissHoldoutGroupCoverageEntry(createContextWithEditor(), req)
 		require.NoError(t, err)
 		assert.Equal(t, "hg", resp.Dismissal.HoldoutGroupId)
 		var current featureproto.HoldoutGroupCoverageDismissal
@@ -601,7 +575,7 @@ func TestDismissHoldoutGroupCoverageEntry(t *testing.T) {
 		c.storage.EXPECT().UpsertCoverageDismissal(gomock.Any(), gomock.Any()).Return(nil)
 		c.expectEvent(t, eventproto.Event_HOLDOUT_GROUP_COVERAGE_ENTRY_DISMISSED)
 
-		resp, err := c.service.DismissHoldoutGroupCoverageEntry(createContextWithTokenRoleUnassigned(), request())
+		resp, err := c.service.DismissHoldoutGroupCoverageEntry(createContextWithEditor(), request())
 		require.NoError(t, err)
 		assert.Equal(t, "internal tool", resp.Dismissal.Note)
 		var previous featureproto.HoldoutGroupCoverageDismissal
@@ -631,7 +605,7 @@ func TestDismissHoldoutGroupCoverageEntry(t *testing.T) {
 				c.storage.EXPECT().GetCoverageEntry(gomock.Any(), gomock.Any()).Return(coverageEntry("flag", nil), nil)
 				c.storage.EXPECT().UpsertCoverageDismissal(gomock.Any(), gomock.Any()).Return(nil)
 				c.expectEvent(t, eventproto.Event_HOLDOUT_GROUP_COVERAGE_ENTRY_DISMISSED)
-				_, err := c.service.DismissHoldoutGroupCoverageEntry(createContextWithTokenRoleUnassigned(), request())
+				_, err := c.service.DismissHoldoutGroupCoverageEntry(createContextWithEditor(), request())
 				require.NoError(t, err)
 			})
 		}
@@ -642,7 +616,7 @@ func TestDismissHoldoutGroupCoverageEntry(t *testing.T) {
 		c := newCoverageTest(t)
 		c.expectLockedGroup(runningHoldout(now))
 		c.storage.EXPECT().GetCoverageEntry(gomock.Any(), gomock.Any()).Return(nil, v2hs.ErrCoverageEntryNotFound)
-		_, err := c.service.DismissHoldoutGroupCoverageEntry(createContextWithTokenRoleUnassigned(), request())
+		_, err := c.service.DismissHoldoutGroupCoverageEntry(createContextWithEditor(), request())
 		assert.Equal(t, codes.NotFound, status.Code(err))
 	})
 
@@ -650,7 +624,7 @@ func TestDismissHoldoutGroupCoverageEntry(t *testing.T) {
 		t.Parallel()
 		c := newCoverageTest(t)
 		c.expectLockedGroup(waitingHoldout(now))
-		_, err := c.service.DismissHoldoutGroupCoverageEntry(createContextWithTokenRoleUnassigned(), request())
+		_, err := c.service.DismissHoldoutGroupCoverageEntry(createContextWithEditor(), request())
 		assert.Equal(t, codes.NotFound, status.Code(err))
 	})
 
@@ -662,7 +636,7 @@ func TestDismissHoldoutGroupCoverageEntry(t *testing.T) {
 				c := newCoverageTest(t)
 				c.expectLockedGroup(neverStartedHoldout(now))
 				c.expectStoredFailure(stored)
-				_, err := c.service.DismissHoldoutGroupCoverageEntry(createContextWithTokenRoleUnassigned(), request())
+				_, err := c.service.DismissHoldoutGroupCoverageEntry(createContextWithEditor(), request())
 				assert.Equal(t, codes.NotFound, status.Code(err))
 			})
 		}
@@ -675,7 +649,7 @@ func TestDismissHoldoutGroupCoverageEntry(t *testing.T) {
 		c.storage.EXPECT().ListScheduledTransitionFailures(gomock.Any(), "ns0", []string{"hg"}).Return(
 			nil, errors.New("storage is down"),
 		)
-		_, err := c.service.DismissHoldoutGroupCoverageEntry(createContextWithTokenRoleUnassigned(), request())
+		_, err := c.service.DismissHoldoutGroupCoverageEntry(createContextWithEditor(), request())
 		assert.Equal(t, codes.Unknown, status.Code(err))
 	})
 
@@ -687,7 +661,7 @@ func TestDismissHoldoutGroupCoverageEntry(t *testing.T) {
 		c.storage.EXPECT().GetCoverageEntry(gomock.Any(), gomock.Any()).Return(coverageEntry("flag", nil), nil)
 		req := request()
 		req.FeatureId = "FLAG"
-		_, err := c.service.DismissHoldoutGroupCoverageEntry(createContextWithTokenRoleUnassigned(), req)
+		_, err := c.service.DismissHoldoutGroupCoverageEntry(createContextWithEditor(), req)
 		assert.Equal(t, codes.InvalidArgument, status.Code(err))
 	})
 
@@ -698,7 +672,7 @@ func TestDismissHoldoutGroupCoverageEntry(t *testing.T) {
 		group.Status = featureproto.HoldoutGroup_STOPPED
 		group.Archived = true
 		c.expectLockedGroup(group)
-		_, err := c.service.DismissHoldoutGroupCoverageEntry(createContextWithTokenRoleUnassigned(), request())
+		_, err := c.service.DismissHoldoutGroupCoverageEntry(createContextWithEditor(), request())
 		assert.Equal(t, codes.FailedPrecondition, status.Code(err))
 	})
 
@@ -708,7 +682,7 @@ func TestDismissHoldoutGroupCoverageEntry(t *testing.T) {
 		expectTx(c.service)
 		c.storage.EXPECT().LockEnvironment(gomock.Any(), "ns0").Return(nil)
 		c.storage.EXPECT().GetHoldoutGroupForUpdate(gomock.Any(), "hg", "ns0").Return(nil, v2hs.ErrHoldoutGroupNotFound)
-		_, err := c.service.DismissHoldoutGroupCoverageEntry(createContextWithTokenRoleUnassigned(), request())
+		_, err := c.service.DismissHoldoutGroupCoverageEntry(createContextWithEditor(), request())
 		assert.Equal(t, codes.NotFound, status.Code(err))
 	})
 
@@ -719,7 +693,7 @@ func TestDismissHoldoutGroupCoverageEntry(t *testing.T) {
 		c.storage.EXPECT().GetCoverageEntry(gomock.Any(), gomock.Any()).Return(coverageEntry("flag", nil), nil)
 		c.storage.EXPECT().UpsertCoverageDismissal(gomock.Any(), gomock.Any()).Return(nil)
 		c.domain.EXPECT().PublishMulti(gomock.Any(), gomock.Any()).Return(map[string]error{"id": assert.AnError})
-		_, err := c.service.DismissHoldoutGroupCoverageEntry(createContextWithTokenRoleUnassigned(), request())
+		_, err := c.service.DismissHoldoutGroupCoverageEntry(createContextWithEditor(), request())
 		assert.Equal(t, statusInternal.Err(), err)
 	})
 }
@@ -734,24 +708,12 @@ func TestRestoreHoldoutGroupCoverageEntry(t *testing.T) {
 		return &holdoutdomain.CoverageDismissal{HoldoutGroupCoverageDismissal: storedDismissal("flag", "internal tool")}
 	}
 
-	t.Run("org member is denied", func(t *testing.T) {
-		t.Parallel()
-		controller := gomock.NewController(t)
-		service := createFeatureServiceWithGetAccountByEnvironmentMock(
-			controller,
-			accountproto.AccountV2_Role_Organization_MEMBER,
-			accountproto.AccountV2_Role_Environment_EDITOR,
-		)
-		_, err := service.RestoreHoldoutGroupCoverageEntry(createContextWithTokenRoleUnassigned(), request())
-		assert.Equal(t, statusPermissionDenied.Err(), err)
-	})
-
 	t.Run("feature id is required", func(t *testing.T) {
 		t.Parallel()
 		c := newCoverageTest(t)
 		req := request()
 		req.FeatureId = ""
-		_, err := c.service.RestoreHoldoutGroupCoverageEntry(createContextWithTokenRoleUnassigned(), req)
+		_, err := c.service.RestoreHoldoutGroupCoverageEntry(createContextWithEditor(), req)
 		assert.Equal(t, codes.InvalidArgument, status.Code(err))
 	})
 
@@ -773,7 +735,7 @@ func TestRestoreHoldoutGroupCoverageEntry(t *testing.T) {
 				c.storage.EXPECT().DeleteCoverageDismissals(gomock.Any(), "ns0", "hg", []string{"flag"}).Return(nil)
 				c.expectEvent(t, eventproto.Event_HOLDOUT_GROUP_COVERAGE_ENTRY_RESTORED)
 
-				_, err := c.service.RestoreHoldoutGroupCoverageEntry(createContextWithTokenRoleUnassigned(), request())
+				_, err := c.service.RestoreHoldoutGroupCoverageEntry(createContextWithEditor(), request())
 				require.NoError(t, err)
 				payload := &eventproto.HoldoutGroupCoverageEntryRestoredEvent{}
 				require.NoError(t, c.event.Data.UnmarshalTo(payload))
@@ -793,7 +755,7 @@ func TestRestoreHoldoutGroupCoverageEntry(t *testing.T) {
 		c.expectLockedGroup(runningHoldout(now))
 		c.storage.EXPECT().GetCoverageDismissal(gomock.Any(), "ns0", "hg", "flag").
 			Return(nil, v2hs.ErrCoverageDismissalNotFound)
-		_, err := c.service.RestoreHoldoutGroupCoverageEntry(createContextWithTokenRoleUnassigned(), request())
+		_, err := c.service.RestoreHoldoutGroupCoverageEntry(createContextWithEditor(), request())
 		assert.Equal(t, codes.NotFound, status.Code(err))
 	})
 
@@ -804,7 +766,7 @@ func TestRestoreHoldoutGroupCoverageEntry(t *testing.T) {
 		c.storage.EXPECT().GetCoverageDismissal(gomock.Any(), "ns0", "hg", "FLAG").Return(dismissal(), nil)
 		req := request()
 		req.FeatureId = "FLAG"
-		_, err := c.service.RestoreHoldoutGroupCoverageEntry(createContextWithTokenRoleUnassigned(), req)
+		_, err := c.service.RestoreHoldoutGroupCoverageEntry(createContextWithEditor(), req)
 		assert.Equal(t, codes.InvalidArgument, status.Code(err))
 	})
 
@@ -815,7 +777,7 @@ func TestRestoreHoldoutGroupCoverageEntry(t *testing.T) {
 		group.Status = featureproto.HoldoutGroup_STOPPED
 		group.Archived = true
 		c.expectLockedGroup(group)
-		_, err := c.service.RestoreHoldoutGroupCoverageEntry(createContextWithTokenRoleUnassigned(), request())
+		_, err := c.service.RestoreHoldoutGroupCoverageEntry(createContextWithEditor(), request())
 		assert.Equal(t, codes.FailedPrecondition, status.Code(err))
 	})
 }
@@ -862,7 +824,7 @@ func TestHoldoutCoverageTouchesNeitherExperimentsNorServing(t *testing.T) {
 				)
 				c.storage.EXPECT().ListActiveGroups(gomock.Any(), "ns0").Return(nil, nil)
 				_, err := c.service.GetHoldoutGroupCoverageReport(
-					createContextWithTokenRoleUnassigned(),
+					createContextWithEditor(),
 					&featureproto.GetHoldoutGroupCoverageReportRequest{Id: "hg", EnvironmentId: "ns0"},
 				)
 				require.NoError(t, err)
@@ -876,7 +838,7 @@ func TestHoldoutCoverageTouchesNeitherExperimentsNorServing(t *testing.T) {
 				c.storage.EXPECT().UpsertCoverageDismissal(gomock.Any(), gomock.Any()).Return(nil)
 				c.expectEvent(t, eventproto.Event_HOLDOUT_GROUP_COVERAGE_ENTRY_DISMISSED)
 				_, err := c.service.DismissHoldoutGroupCoverageEntry(
-					createContextWithTokenRoleUnassigned(),
+					createContextWithEditor(),
 					&featureproto.DismissHoldoutGroupCoverageEntryRequest{
 						Id: "hg", EnvironmentId: "ns0", FeatureId: "flag", Note: "internal tool",
 					},
@@ -896,7 +858,7 @@ func TestHoldoutCoverageTouchesNeitherExperimentsNorServing(t *testing.T) {
 				c.storage.EXPECT().DeleteCoverageDismissals(gomock.Any(), "ns0", "hg", []string{"flag"}).Return(nil)
 				c.expectEvent(t, eventproto.Event_HOLDOUT_GROUP_COVERAGE_ENTRY_RESTORED)
 				_, err := c.service.RestoreHoldoutGroupCoverageEntry(
-					createContextWithTokenRoleUnassigned(),
+					createContextWithEditor(),
 					&featureproto.RestoreHoldoutGroupCoverageEntryRequest{
 						Id: "hg", EnvironmentId: "ns0", FeatureId: "flag",
 					},

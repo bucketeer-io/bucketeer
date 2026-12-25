@@ -17,6 +17,7 @@ package authz
 import (
 	"context"
 	"errors"
+	"io"
 	"strings"
 	"testing"
 
@@ -26,22 +27,27 @@ import (
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/reflect/protoreflect"
 	"google.golang.org/protobuf/reflect/protoregistry"
 
 	accountproto "github.com/bucketeer-io/bucketeer/v2/proto/account"
-	_ "github.com/bucketeer-io/bucketeer/v2/proto/aichat"
+	aichatproto "github.com/bucketeer-io/bucketeer/v2/proto/aichat"
 	auditlogproto "github.com/bucketeer-io/bucketeer/v2/proto/auditlog"
 	_ "github.com/bucketeer-io/bucketeer/v2/proto/auth"
-	_ "github.com/bucketeer-io/bucketeer/v2/proto/autoops"
+	autoopsproto "github.com/bucketeer-io/bucketeer/v2/proto/autoops"
 	coderefproto "github.com/bucketeer-io/bucketeer/v2/proto/coderef"
 	_ "github.com/bucketeer-io/bucketeer/v2/proto/environment"
+	environmentproto "github.com/bucketeer-io/bucketeer/v2/proto/environment"
 	_ "github.com/bucketeer-io/bucketeer/v2/proto/eventcounter"
+	eventcounterproto "github.com/bucketeer-io/bucketeer/v2/proto/eventcounter"
 	_ "github.com/bucketeer-io/bucketeer/v2/proto/experiment"
+	experimentproto "github.com/bucketeer-io/bucketeer/v2/proto/experiment"
 	_ "github.com/bucketeer-io/bucketeer/v2/proto/feature"
+	featureproto "github.com/bucketeer-io/bucketeer/v2/proto/feature"
 	_ "github.com/bucketeer-io/bucketeer/v2/proto/gateway"
 	insightsproto "github.com/bucketeer-io/bucketeer/v2/proto/insights"
-	_ "github.com/bucketeer-io/bucketeer/v2/proto/notification"
+	notificationproto "github.com/bucketeer-io/bucketeer/v2/proto/notification"
 	pushproto "github.com/bucketeer-io/bucketeer/v2/proto/push"
 	subscriptionproto "github.com/bucketeer-io/bucketeer/v2/proto/subscription"
 	tagproto "github.com/bucketeer-io/bucketeer/v2/proto/tag"
@@ -201,6 +207,10 @@ func TestWebRulesSpotChecks(t *testing.T) {
 		{method: "/bucketeer.account.AccountService/GetEnvironmentAPIKey", kind: requireSystemAdmin},
 		{method: "/bucketeer.environment.EnvironmentService/CreateOrganization", kind: requireSystemAdmin},
 		{method: "/bucketeer.environment.EnvironmentService/ExchangeDemoToken", kind: requirePublic},
+		{method: "/bucketeer.environment.EnvironmentService/CreateDemoOrganization", kind: requirePublic},
+		{method: "/bucketeer.experiment.ExperimentService/StartExperimentIteration", isNeed: true, scopes: []ScopeKind{EnvironmentScope}},
+		{method: "/bucketeer.experiment.ExperimentService/StopExperimentIteration", isNeed: true, scopes: []ScopeKind{EnvironmentScope}},
+		{method: "/bucketeer.experiment.ExperimentService/ListExperimentIterations", isNeed: true, scopes: []ScopeKind{EnvironmentScope}},
 		{method: "/bucketeer.auth.AuthService/SignIn", kind: requirePublic},
 	}
 	for _, p := range patterns {
@@ -267,6 +277,488 @@ func TestEnforcedWebRules(t *testing.T) {
 		{
 			desc: "team: a request without an organization", method: "/bucketeer.team.TeamService/ListTeams",
 			ctx: userCtx("member@example.com"), req: &teamproto.ListTeamsRequest{},
+			expectedCode: codes.InvalidArgument,
+		},
+		{
+			desc: "notification: ListNotifications without a token", method: "/bucketeer.notification.NotificationService/ListNotifications",
+			ctx: context.Background(), req: &notificationproto.ListNotificationsRequest{},
+			expectedCode: codes.Unauthenticated,
+		},
+		{
+			desc: "notification: GetNotification without a token", method: "/bucketeer.notification.NotificationService/GetNotification",
+			ctx: context.Background(), req: &notificationproto.GetNotificationRequest{},
+			expectedCode: codes.Unauthenticated,
+		},
+		{
+			desc: "notification: GetNotificationUnreadCount without a token", method: "/bucketeer.notification.NotificationService/GetNotificationUnreadCount",
+			ctx: context.Background(), req: &notificationproto.GetNotificationUnreadCountRequest{},
+			expectedCode: codes.Unauthenticated,
+		},
+		{
+			desc: "notification: MarkNotificationsAsRead without a token", method: "/bucketeer.notification.NotificationService/MarkNotificationsAsRead",
+			ctx: context.Background(), req: &notificationproto.MarkNotificationsAsReadRequest{},
+			expectedCode: codes.Unauthenticated,
+		},
+		{
+			desc: "notification: MarkAllNotificationsAsRead without a token", method: "/bucketeer.notification.NotificationService/MarkAllNotificationsAsRead",
+			ctx: context.Background(), req: &notificationproto.MarkAllNotificationsAsReadRequest{},
+			expectedCode: codes.Unauthenticated,
+		},
+		{
+			desc: "notification: ListDraftAdminNotifications without a token", method: "/bucketeer.notification.NotificationService/ListDraftAdminNotifications",
+			ctx: context.Background(), req: &notificationproto.ListDraftAdminNotificationsRequest{},
+			expectedCode: codes.Unauthenticated,
+		},
+		{
+			desc: "notification: CreateAdminNotification without a token", method: "/bucketeer.notification.NotificationService/CreateAdminNotification",
+			ctx: context.Background(), req: &notificationproto.CreateAdminNotificationRequest{},
+			expectedCode: codes.Unauthenticated,
+		},
+		{
+			desc: "notification: UpdateAdminNotification without a token", method: "/bucketeer.notification.NotificationService/UpdateAdminNotification",
+			ctx: context.Background(), req: &notificationproto.UpdateAdminNotificationRequest{},
+			expectedCode: codes.Unauthenticated,
+		},
+		{
+			desc: "notification: PublishAdminNotification without a token", method: "/bucketeer.notification.NotificationService/PublishAdminNotification",
+			ctx: context.Background(), req: &notificationproto.PublishAdminNotificationRequest{},
+			expectedCode: codes.Unauthenticated,
+		},
+		{
+			desc: "notification: DeleteAdminNotification without a token", method: "/bucketeer.notification.NotificationService/DeleteAdminNotification",
+			ctx: context.Background(), req: &notificationproto.DeleteAdminNotificationRequest{},
+			expectedCode: codes.Unauthenticated,
+		},
+		{
+			desc: "notification: a member calls ListNotifications", method: "/bucketeer.notification.NotificationService/ListNotifications",
+			ctx: userCtx("member@example.com"), req: &notificationproto.ListNotificationsRequest{},
+		},
+		{
+			desc: "notification: a member calls GetNotification", method: "/bucketeer.notification.NotificationService/GetNotification",
+			ctx: userCtx("member@example.com"), req: &notificationproto.GetNotificationRequest{},
+		},
+		{
+			desc: "notification: a member calls GetNotificationUnreadCount", method: "/bucketeer.notification.NotificationService/GetNotificationUnreadCount",
+			ctx: userCtx("member@example.com"), req: &notificationproto.GetNotificationUnreadCountRequest{},
+		},
+		{
+			desc: "notification: a member calls MarkNotificationsAsRead", method: "/bucketeer.notification.NotificationService/MarkNotificationsAsRead",
+			ctx: userCtx("member@example.com"), req: &notificationproto.MarkNotificationsAsReadRequest{},
+		},
+		{
+			desc: "notification: a member calls MarkAllNotificationsAsRead", method: "/bucketeer.notification.NotificationService/MarkAllNotificationsAsRead",
+			ctx: userCtx("member@example.com"), req: &notificationproto.MarkAllNotificationsAsReadRequest{},
+		},
+		{
+			desc: "notification: an admin calls ListDraftAdminNotifications", method: "/bucketeer.notification.NotificationService/ListDraftAdminNotifications",
+			ctx: userCtx("admin@example.com"), req: &notificationproto.ListDraftAdminNotificationsRequest{},
+			expectedCode: codes.PermissionDenied,
+		},
+		{
+			desc: "notification: a system admin calls ListDraftAdminNotifications", method: "/bucketeer.notification.NotificationService/ListDraftAdminNotifications",
+			ctx: userCtx("root@example.com"), req: &notificationproto.ListDraftAdminNotificationsRequest{},
+		},
+		{
+			desc: "notification: an admin calls CreateAdminNotification", method: "/bucketeer.notification.NotificationService/CreateAdminNotification",
+			ctx: userCtx("admin@example.com"), req: &notificationproto.CreateAdminNotificationRequest{},
+			expectedCode: codes.PermissionDenied,
+		},
+		{
+			desc: "notification: a system admin calls CreateAdminNotification", method: "/bucketeer.notification.NotificationService/CreateAdminNotification",
+			ctx: userCtx("root@example.com"), req: &notificationproto.CreateAdminNotificationRequest{},
+		},
+		{
+			desc: "notification: an admin calls UpdateAdminNotification", method: "/bucketeer.notification.NotificationService/UpdateAdminNotification",
+			ctx: userCtx("admin@example.com"), req: &notificationproto.UpdateAdminNotificationRequest{},
+			expectedCode: codes.PermissionDenied,
+		},
+		{
+			desc: "notification: a system admin calls UpdateAdminNotification", method: "/bucketeer.notification.NotificationService/UpdateAdminNotification",
+			ctx: userCtx("root@example.com"), req: &notificationproto.UpdateAdminNotificationRequest{},
+		},
+		{
+			desc: "notification: an admin calls PublishAdminNotification", method: "/bucketeer.notification.NotificationService/PublishAdminNotification",
+			ctx: userCtx("admin@example.com"), req: &notificationproto.PublishAdminNotificationRequest{},
+			expectedCode: codes.PermissionDenied,
+		},
+		{
+			desc: "notification: a system admin calls PublishAdminNotification", method: "/bucketeer.notification.NotificationService/PublishAdminNotification",
+			ctx: userCtx("root@example.com"), req: &notificationproto.PublishAdminNotificationRequest{},
+		},
+		{
+			desc: "notification: an admin calls DeleteAdminNotification", method: "/bucketeer.notification.NotificationService/DeleteAdminNotification",
+			ctx: userCtx("admin@example.com"), req: &notificationproto.DeleteAdminNotificationRequest{},
+			expectedCode: codes.PermissionDenied,
+		},
+		{
+			desc: "notification: a system admin calls DeleteAdminNotification", method: "/bucketeer.notification.NotificationService/DeleteAdminNotification",
+			ctx: userCtx("root@example.com"), req: &notificationproto.DeleteAdminNotificationRequest{},
+		},
+		{
+			desc: "environment: no token", method: "/bucketeer.environment.EnvironmentService/ListEnvironmentsV2",
+			ctx: context.Background(), req: &environmentproto.ListEnvironmentsV2Request{OrganizationId: "org-1"},
+			expectedCode: codes.Unauthenticated,
+		},
+		{
+			desc: "environment: a member reads an environment of its organization", method: "/bucketeer.environment.EnvironmentService/GetEnvironmentV2",
+			ctx: userCtx("member@example.com"), req: &environmentproto.GetEnvironmentV2Request{Id: "env-1"},
+		},
+		{
+			desc: "environment: a caller without an account in the organization lists its environments", method: "/bucketeer.environment.EnvironmentService/ListEnvironmentsV2",
+			ctx: userCtx("nobody@example.com"), req: &environmentproto.ListEnvironmentsV2Request{OrganizationId: "org-1"},
+			expectedCode: codes.Unauthenticated,
+		},
+		{
+			desc: "environment: a request without an organization", method: "/bucketeer.environment.EnvironmentService/ListEnvironmentsV2",
+			ctx: userCtx("member@example.com"), req: &environmentproto.ListEnvironmentsV2Request{},
+			expectedCode: codes.InvalidArgument,
+		},
+		{
+			desc: "environment: a member creates an environment", method: "/bucketeer.environment.EnvironmentService/CreateEnvironmentV2",
+			ctx: userCtx("member@example.com"), req: &environmentproto.CreateEnvironmentV2Request{ProjectId: "proj-1"},
+			expectedCode: codes.PermissionDenied,
+		},
+		{
+			desc: "environment: an admin creates an environment in a project of its organization", method: "/bucketeer.environment.EnvironmentService/CreateEnvironmentV2",
+			ctx: userCtx("admin@example.com"), req: &environmentproto.CreateEnvironmentV2Request{ProjectId: "proj-1"},
+		},
+		{
+			desc: "environment: an admin creates an environment in an unknown project", method: "/bucketeer.environment.EnvironmentService/CreateEnvironmentV2",
+			ctx: userCtx("admin@example.com"), req: &environmentproto.CreateEnvironmentV2Request{ProjectId: "proj-2"},
+			expectedCode: codes.NotFound,
+		},
+		{
+			desc: "environment: a member updates an environment", method: "/bucketeer.environment.EnvironmentService/UpdateEnvironmentV2",
+			ctx: userCtx("member@example.com"), req: &environmentproto.UpdateEnvironmentV2Request{Id: "env-1"},
+			expectedCode: codes.PermissionDenied,
+		},
+		{
+			desc: "environment: an admin archives an environment", method: "/bucketeer.environment.EnvironmentService/ArchiveEnvironmentV2",
+			ctx: userCtx("admin@example.com"), req: &environmentproto.ArchiveEnvironmentV2Request{Id: "env-1"},
+		},
+		{
+			desc: "environment: a member lists the projects of its organization", method: "/bucketeer.environment.EnvironmentService/ListProjectsV2",
+			ctx: userCtx("member@example.com"), req: &environmentproto.ListProjectsV2Request{OrganizationId: "org-1"},
+		},
+		{
+			desc: "environment: an admin lists every project", method: "/bucketeer.environment.EnvironmentService/ListProjects",
+			ctx: userCtx("admin@example.com"), req: &environmentproto.ListProjectsRequest{},
+			expectedCode: codes.PermissionDenied,
+		},
+		{
+			desc: "environment: a system admin lists every project", method: "/bucketeer.environment.EnvironmentService/ListProjects",
+			ctx: userCtx("root@example.com"), req: &environmentproto.ListProjectsRequest{},
+		},
+		{
+			desc: "environment: a member reads its organization", method: "/bucketeer.environment.EnvironmentService/GetOrganization",
+			ctx: userCtx("member@example.com"), req: &environmentproto.GetOrganizationRequest{Id: "org-1"},
+		},
+		{
+			desc: "environment: an admin updates the organization", method: "/bucketeer.environment.EnvironmentService/UpdateOrganization",
+			ctx: userCtx("admin@example.com"), req: &environmentproto.UpdateOrganizationRequest{Id: "org-1"},
+			expectedCode: codes.PermissionDenied,
+		},
+		{
+			desc: "environment: an owner updates the organization", method: "/bucketeer.environment.EnvironmentService/UpdateOrganization",
+			ctx: userCtx("root@example.com"), req: &environmentproto.UpdateOrganizationRequest{Id: "org-admin"},
+		},
+		{
+			desc: "environment: an admin creates an organization", method: "/bucketeer.environment.EnvironmentService/CreateOrganization",
+			ctx: userCtx("admin@example.com"), req: &environmentproto.CreateOrganizationRequest{},
+			expectedCode: codes.PermissionDenied,
+		},
+		{
+			desc: "environment: the public API relays a member creating a project", method: "/bucketeer.environment.EnvironmentService/CreateProject",
+			ctx: serviceCtx("member@example.com"), req: &environmentproto.CreateProjectRequest{OrganizationId: "org-1"},
+			expectedCode: codes.PermissionDenied,
+		},
+		{
+			desc: "environment: the public API relays an admin creating a project", method: "/bucketeer.environment.EnvironmentService/CreateProject",
+			ctx: serviceCtx("admin@example.com"), req: &environmentproto.CreateProjectRequest{OrganizationId: "org-1"},
+		},
+		{
+			desc: "experiment: no token", method: "/bucketeer.experiment.ExperimentService/GetGoal",
+			ctx: context.Background(), req: &experimentproto.GetGoalRequest{EnvironmentId: "env-1"},
+			expectedCode: codes.Unauthenticated,
+		},
+		{
+			desc: "experiment: a viewer reads a goal", method: "/bucketeer.experiment.ExperimentService/GetGoal",
+			ctx: userCtx("viewer@example.com"), req: &experimentproto.GetGoalRequest{EnvironmentId: "env-1"},
+		},
+		{
+			desc: "experiment: a caller without a role in the environment lists its goals", method: "/bucketeer.experiment.ExperimentService/ListGoals",
+			ctx: userCtx("member@example.com"), req: &experimentproto.ListGoalsRequest{EnvironmentId: "env-1"},
+			expectedCode: codes.PermissionDenied,
+		},
+		{
+			desc: "experiment: a viewer creates a goal", method: "/bucketeer.experiment.ExperimentService/CreateGoal",
+			ctx: userCtx("viewer@example.com"), req: &experimentproto.CreateGoalRequest{EnvironmentId: "env-1"},
+			expectedCode: codes.PermissionDenied,
+		},
+		{
+			desc: "experiment: an editor creates a goal", method: "/bucketeer.experiment.ExperimentService/CreateGoal",
+			ctx: userCtx("editor@example.com"), req: &experimentproto.CreateGoalRequest{EnvironmentId: "env-1"},
+		},
+		{
+			desc: "experiment: a viewer updates a goal", method: "/bucketeer.experiment.ExperimentService/UpdateGoal",
+			ctx: userCtx("viewer@example.com"), req: &experimentproto.UpdateGoalRequest{EnvironmentId: "env-1"},
+			expectedCode: codes.PermissionDenied,
+		},
+		{
+			desc: "experiment: an editor updates a goal", method: "/bucketeer.experiment.ExperimentService/UpdateGoal",
+			ctx: userCtx("editor@example.com"), req: &experimentproto.UpdateGoalRequest{EnvironmentId: "env-1"},
+		},
+		{
+			desc: "experiment: an editor deletes a goal of an environment it only views", method: "/bucketeer.experiment.ExperimentService/DeleteGoal",
+			ctx: userCtx("editor@example.com"), req: &experimentproto.DeleteGoalRequest{EnvironmentId: "env-2"},
+			expectedCode: codes.PermissionDenied,
+		},
+		{
+			desc: "experiment: a viewer lists the experiments", method: "/bucketeer.experiment.ExperimentService/ListExperiments",
+			ctx: userCtx("viewer@example.com"), req: &experimentproto.ListExperimentsRequest{EnvironmentId: "env-1"},
+		},
+		{
+			desc: "experiment: a caller without a role in the environment reads an experiment", method: "/bucketeer.experiment.ExperimentService/GetExperiment",
+			ctx: userCtx("member@example.com"), req: &experimentproto.GetExperimentRequest{EnvironmentId: "env-1"},
+			expectedCode: codes.PermissionDenied,
+		},
+		{
+			desc: "experiment: a viewer creates an experiment", method: "/bucketeer.experiment.ExperimentService/CreateExperiment",
+			ctx: userCtx("viewer@example.com"), req: &experimentproto.CreateExperimentRequest{EnvironmentId: "env-1"},
+			expectedCode: codes.PermissionDenied,
+		},
+		{
+			desc: "experiment: a viewer updates an experiment", method: "/bucketeer.experiment.ExperimentService/UpdateExperiment",
+			ctx: userCtx("viewer@example.com"), req: &experimentproto.UpdateExperimentRequest{EnvironmentId: "env-1"},
+			expectedCode: codes.PermissionDenied,
+		},
+		{
+			desc: "experiment: an editor updates an experiment", method: "/bucketeer.experiment.ExperimentService/UpdateExperiment",
+			ctx: userCtx("editor@example.com"), req: &experimentproto.UpdateExperimentRequest{EnvironmentId: "env-1"},
+		},
+		{
+			desc: "experiment: an editor deletes an experiment of an environment it only views", method: "/bucketeer.experiment.ExperimentService/DeleteExperiment",
+			ctx: userCtx("editor@example.com"), req: &experimentproto.DeleteExperimentRequest{EnvironmentId: "env-2"},
+			expectedCode: codes.PermissionDenied,
+		},
+		{
+			desc: "experiment: a request without an environment", method: "/bucketeer.experiment.ExperimentService/CreateExperiment",
+			ctx: userCtx("editor@example.com"), req: &experimentproto.CreateExperimentRequest{},
+			expectedCode: codes.InvalidArgument,
+		},
+		{
+			desc: "experiment: a viewer calls StartExperimentIteration", method: "/bucketeer.experiment.ExperimentService/StartExperimentIteration",
+			ctx: userCtx("viewer@example.com"), req: &experimentproto.StartExperimentIterationRequest{EnvironmentId: "env-1"},
+			expectedCode: codes.PermissionDenied,
+		},
+		{
+			desc: "experiment: an editor calls StartExperimentIteration", method: "/bucketeer.experiment.ExperimentService/StartExperimentIteration",
+			ctx: userCtx("editor@example.com"), req: &experimentproto.StartExperimentIterationRequest{EnvironmentId: "env-1"},
+		},
+		{
+			desc: "experiment: a viewer calls StopExperimentIteration", method: "/bucketeer.experiment.ExperimentService/StopExperimentIteration",
+			ctx: userCtx("viewer@example.com"), req: &experimentproto.StopExperimentIterationRequest{EnvironmentId: "env-1"},
+			expectedCode: codes.PermissionDenied,
+		},
+		{
+			desc: "experiment: an editor calls StopExperimentIteration", method: "/bucketeer.experiment.ExperimentService/StopExperimentIteration",
+			ctx: userCtx("editor@example.com"), req: &experimentproto.StopExperimentIterationRequest{EnvironmentId: "env-1"},
+		},
+		{
+			desc: "experiment: a viewer lists the experiment iterations", method: "/bucketeer.experiment.ExperimentService/ListExperimentIterations",
+			ctx: userCtx("viewer@example.com"), req: &experimentproto.ListExperimentIterationsRequest{EnvironmentId: "env-1"},
+		},
+		{
+			desc: "experiment: a caller without a role in the environment lists the experiment iterations", method: "/bucketeer.experiment.ExperimentService/ListExperimentIterations",
+			ctx: userCtx("member@example.com"), req: &experimentproto.ListExperimentIterationsRequest{EnvironmentId: "env-1"},
+			expectedCode: codes.PermissionDenied,
+		},
+		{
+			desc: "autoops: no token", method: "/bucketeer.autoops.AutoOpsService/GetAutoOpsRule",
+			ctx: context.Background(), req: &autoopsproto.GetAutoOpsRuleRequest{EnvironmentId: "env-1"},
+			expectedCode: codes.Unauthenticated,
+		},
+		{
+			desc: "autoops: a viewer reads a rule", method: "/bucketeer.autoops.AutoOpsService/GetAutoOpsRule",
+			ctx: userCtx("viewer@example.com"), req: &autoopsproto.GetAutoOpsRuleRequest{EnvironmentId: "env-1"},
+		},
+		{
+			desc: "autoops: a caller without a role in the environment lists its rules", method: "/bucketeer.autoops.AutoOpsService/ListAutoOpsRules",
+			ctx: userCtx("member@example.com"), req: &autoopsproto.ListAutoOpsRulesRequest{EnvironmentId: "env-1"},
+			expectedCode: codes.PermissionDenied,
+		},
+		{
+			desc: "autoops: a viewer creates a rule", method: "/bucketeer.autoops.AutoOpsService/CreateAutoOpsRule",
+			ctx: userCtx("viewer@example.com"), req: &autoopsproto.CreateAutoOpsRuleRequest{EnvironmentId: "env-1"},
+			expectedCode: codes.PermissionDenied,
+		},
+		{
+			desc: "autoops: an editor creates a rule", method: "/bucketeer.autoops.AutoOpsService/CreateAutoOpsRule",
+			ctx: userCtx("editor@example.com"), req: &autoopsproto.CreateAutoOpsRuleRequest{EnvironmentId: "env-1"},
+		},
+		{
+			desc: "autoops: an editor executes a rule of an environment it only views", method: "/bucketeer.autoops.AutoOpsService/ExecuteAutoOps",
+			ctx: userCtx("editor@example.com"), req: &autoopsproto.ExecuteAutoOpsRequest{EnvironmentId: "env-2"},
+			expectedCode: codes.PermissionDenied,
+		},
+		{
+			desc: "autoops: a viewer lists the ops counts", method: "/bucketeer.autoops.AutoOpsService/ListOpsCounts",
+			ctx: userCtx("viewer@example.com"), req: &autoopsproto.ListOpsCountsRequest{EnvironmentId: "env-1"},
+		},
+		{
+			desc: "autoops: a viewer lists the progressive rollouts", method: "/bucketeer.autoops.AutoOpsService/ListProgressiveRollouts",
+			ctx: userCtx("viewer@example.com"), req: &autoopsproto.ListProgressiveRolloutsRequest{EnvironmentId: "env-1"},
+		},
+		{
+			desc: "autoops: a caller without a role in the environment reads a progressive rollout", method: "/bucketeer.autoops.AutoOpsService/GetProgressiveRollout",
+			ctx: userCtx("member@example.com"), req: &autoopsproto.GetProgressiveRolloutRequest{EnvironmentId: "env-1"},
+			expectedCode: codes.PermissionDenied,
+		},
+		{
+			desc: "autoops: a viewer creates a progressive rollout", method: "/bucketeer.autoops.AutoOpsService/CreateProgressiveRollout",
+			ctx: userCtx("viewer@example.com"), req: &autoopsproto.CreateProgressiveRolloutRequest{EnvironmentId: "env-1"},
+			expectedCode: codes.PermissionDenied,
+		},
+		{
+			desc: "autoops: an editor stops a progressive rollout", method: "/bucketeer.autoops.AutoOpsService/StopProgressiveRollout",
+			ctx: userCtx("editor@example.com"), req: &autoopsproto.StopProgressiveRolloutRequest{EnvironmentId: "env-1"},
+		},
+		{
+			desc: "autoops: an editor deletes a progressive rollout of an environment it only views", method: "/bucketeer.autoops.AutoOpsService/DeleteProgressiveRollout",
+			ctx: userCtx("editor@example.com"), req: &autoopsproto.DeleteProgressiveRolloutRequest{EnvironmentId: "env-2"},
+			expectedCode: codes.PermissionDenied,
+		},
+		{
+			desc: "autoops: a request without an environment", method: "/bucketeer.autoops.AutoOpsService/GetProgressiveRollout",
+			ctx: userCtx("viewer@example.com"), req: &autoopsproto.GetProgressiveRolloutRequest{},
+			expectedCode: codes.InvalidArgument,
+		},
+		{
+			desc: "eventcounter: no token", method: "/bucketeer.eventcounter.EventCounterService/GetExperimentResult",
+			ctx: context.Background(), req: &eventcounterproto.GetExperimentResultRequest{EnvironmentId: "env-1"},
+			expectedCode: codes.Unauthenticated,
+		},
+		{
+			desc: "eventcounter: a viewer reads the experiment evaluation count", method: "/bucketeer.eventcounter.EventCounterService/GetExperimentEvaluationCount",
+			ctx: userCtx("viewer@example.com"), req: &eventcounterproto.GetExperimentEvaluationCountRequest{EnvironmentId: "env-1"},
+		},
+		{
+			desc: "eventcounter: a caller without a role in the environment reads the experiment evaluation count", method: "/bucketeer.eventcounter.EventCounterService/GetExperimentEvaluationCount",
+			ctx: userCtx("member@example.com"), req: &eventcounterproto.GetExperimentEvaluationCountRequest{EnvironmentId: "env-1"},
+			expectedCode: codes.PermissionDenied,
+		},
+		{
+			desc: "eventcounter: a viewer reads the evaluation timeseries count", method: "/bucketeer.eventcounter.EventCounterService/GetEvaluationTimeseriesCount",
+			ctx: userCtx("viewer@example.com"), req: &eventcounterproto.GetEvaluationTimeseriesCountRequest{EnvironmentId: "env-1"},
+		},
+		{
+			desc: "eventcounter: a viewer reads an experiment result of another environment", method: "/bucketeer.eventcounter.EventCounterService/GetExperimentResult",
+			ctx: userCtx("viewer@example.com"), req: &eventcounterproto.GetExperimentResultRequest{EnvironmentId: "env-2"},
+			expectedCode: codes.PermissionDenied,
+		},
+		{
+			desc: "eventcounter: a viewer lists the experiment results", method: "/bucketeer.eventcounter.EventCounterService/ListExperimentResults",
+			ctx: userCtx("viewer@example.com"), req: &eventcounterproto.ListExperimentResultsRequest{EnvironmentId: "env-1"},
+		},
+		{
+			desc: "eventcounter: a viewer reads the experiment goal count", method: "/bucketeer.eventcounter.EventCounterService/GetExperimentGoalCount",
+			ctx: userCtx("viewer@example.com"), req: &eventcounterproto.GetExperimentGoalCountRequest{EnvironmentId: "env-1"},
+		},
+		{
+			desc: "eventcounter: a viewer reads the ops evaluation user count", method: "/bucketeer.eventcounter.EventCounterService/GetOpsEvaluationUserCount",
+			ctx: userCtx("viewer@example.com"), req: &eventcounterproto.GetOpsEvaluationUserCountRequest{EnvironmentId: "env-1"},
+		},
+		{
+			desc: "eventcounter: a viewer reads the ops goal user count", method: "/bucketeer.eventcounter.EventCounterService/GetOpsGoalUserCount",
+			ctx: userCtx("viewer@example.com"), req: &eventcounterproto.GetOpsGoalUserCountRequest{EnvironmentId: "env-1"},
+		},
+		{
+			desc: "eventcounter: a request without an environment", method: "/bucketeer.eventcounter.EventCounterService/GetOpsGoalUserCount",
+			ctx: userCtx("viewer@example.com"), req: &eventcounterproto.GetOpsGoalUserCountRequest{},
+			expectedCode: codes.InvalidArgument,
+		},
+		{
+			desc: "feature: no token", method: "/bucketeer.feature.FeatureService/GetFeature",
+			ctx: context.Background(), req: &featureproto.GetFeatureRequest{EnvironmentId: "env-1"},
+			expectedCode: codes.Unauthenticated,
+		},
+		{
+			desc: "feature: a viewer reads a feature", method: "/bucketeer.feature.FeatureService/GetFeature",
+			ctx: userCtx("viewer@example.com"), req: &featureproto.GetFeatureRequest{EnvironmentId: "env-1"},
+		},
+		{
+			desc: "feature: a caller without a role in the environment reads a feature", method: "/bucketeer.feature.FeatureService/GetFeature",
+			ctx: userCtx("member@example.com"), req: &featureproto.GetFeatureRequest{EnvironmentId: "env-1"},
+			expectedCode: codes.PermissionDenied,
+		},
+		{
+			desc: "feature: a viewer updates a feature", method: "/bucketeer.feature.FeatureService/UpdateFeature",
+			ctx: userCtx("viewer@example.com"), req: &featureproto.UpdateFeatureRequest{EnvironmentId: "env-1"},
+			expectedCode: codes.PermissionDenied,
+		},
+		{
+			desc: "feature: an editor updates a feature", method: "/bucketeer.feature.FeatureService/UpdateFeature",
+			ctx: userCtx("editor@example.com"), req: &featureproto.UpdateFeatureRequest{EnvironmentId: "env-1"},
+		},
+		{
+			desc: "feature: an editor clones a feature it cannot read", method: "/bucketeer.feature.FeatureService/CloneFeature",
+			ctx: userCtx("editor@example.com"), req: &featureproto.CloneFeatureRequest{EnvironmentId: "env-3", TargetEnvironmentId: "env-1"},
+			expectedCode: codes.PermissionDenied,
+		},
+		{
+			desc: "feature: an editor clones a feature into an environment it only views", method: "/bucketeer.feature.FeatureService/CloneFeature",
+			ctx: userCtx("editor@example.com"), req: &featureproto.CloneFeatureRequest{EnvironmentId: "env-1", TargetEnvironmentId: "env-2"},
+			expectedCode: codes.PermissionDenied,
+		},
+		{
+			desc: "feature: an editor bulk clones a feature into its environment", method: "/bucketeer.feature.FeatureService/BulkCloneFeature",
+			ctx: userCtx("editor@example.com"), req: &featureproto.BulkCloneFeatureRequest{EnvironmentId: "env-1", TargetEnvironmentIds: []string{"env-1"}},
+		},
+		{
+			desc: "feature: an editor bulk clones a feature when a later target is only viewed", method: "/bucketeer.feature.FeatureService/BulkCloneFeature",
+			ctx: userCtx("editor@example.com"), req: &featureproto.BulkCloneFeatureRequest{EnvironmentId: "env-1", TargetEnvironmentIds: []string{"env-1", "env-2"}},
+			expectedCode: codes.PermissionDenied,
+		},
+		{
+			desc: "feature: a viewer reads a holdout group", method: "/bucketeer.feature.FeatureService/GetHoldoutGroup",
+			ctx: userCtx("viewer@example.com"), req: &featureproto.GetHoldoutGroupRequest{EnvironmentId: "env-1"},
+		},
+		{
+			desc: "feature: a member creates a holdout group", method: "/bucketeer.feature.FeatureService/CreateHoldoutGroup",
+			ctx: userCtx("member@example.com"), req: &featureproto.CreateHoldoutGroupRequest{EnvironmentId: "env-1"},
+			expectedCode: codes.PermissionDenied,
+		},
+		{
+			desc: "feature: an editor updates a holdout group", method: "/bucketeer.feature.FeatureService/UpdateHoldoutGroup",
+			ctx: userCtx("editor@example.com"), req: &featureproto.UpdateHoldoutGroupRequest{EnvironmentId: "env-1"},
+			expectedCode: codes.PermissionDenied,
+		},
+		{
+			desc: "feature: an admin creates a holdout group", method: "/bucketeer.feature.FeatureService/CreateHoldoutGroup",
+			ctx: userCtx("admin@example.com"), req: &featureproto.CreateHoldoutGroupRequest{EnvironmentId: "env-1"},
+		},
+		{
+			desc: "feature: a request without an environment", method: "/bucketeer.feature.FeatureService/GetFeature",
+			ctx: userCtx("viewer@example.com"), req: &featureproto.GetFeatureRequest{},
+			expectedCode: codes.InvalidArgument,
+		},
+		{
+			desc: "aichat: no token", method: "/bucketeer.aichat.AIChatService/GetSuggestions",
+			ctx: context.Background(), req: &aichatproto.GetSuggestionsRequest{EnvironmentId: "env-1"},
+			expectedCode: codes.Unauthenticated,
+		},
+		{
+			desc: "aichat: a caller without a role in the environment reads the suggestions", method: "/bucketeer.aichat.AIChatService/GetSuggestions",
+			ctx: userCtx("member@example.com"), req: &aichatproto.GetSuggestionsRequest{EnvironmentId: "env-1"},
+			expectedCode: codes.PermissionDenied,
+		},
+		{
+			desc: "aichat: a viewer reads the suggestions", method: "/bucketeer.aichat.AIChatService/GetSuggestions",
+			ctx: userCtx("viewer@example.com"), req: &aichatproto.GetSuggestionsRequest{EnvironmentId: "env-1"},
+		},
+		{
+			desc: "aichat: a request without an environment", method: "/bucketeer.aichat.AIChatService/GetSuggestions",
+			ctx: userCtx("viewer@example.com"), req: &aichatproto.GetSuggestionsRequest{},
 			expectedCode: codes.InvalidArgument,
 		},
 		{
@@ -610,6 +1102,47 @@ func TestEnforcedWebRules(t *testing.T) {
 			_, err := interceptor.Unary()(p.ctx, p.req, &grpc.UnaryServerInfo{FullMethod: p.method}, handler)
 			assert.Equal(t, p.expectedCode, status.Code(err))
 			assert.Equal(t, p.expectedCode == codes.OK, handled)
+		})
+	}
+}
+
+// TestEnforcedWebRulesStream checks the stream RPCs of the enforced services:
+// the first received message is authorized before the handler sees it.
+func TestEnforcedWebRulesStream(t *testing.T) {
+	t.Parallel()
+	req := &aichatproto.ChatRequest{EnvironmentId: "env-1"}
+	patterns := []struct {
+		desc         string
+		ctx          context.Context
+		expectedRecv int
+		expectedCode codes.Code
+	}{
+		{desc: "aichat: no token", ctx: context.Background(), expectedCode: codes.Unauthenticated},
+		{desc: "aichat: a caller without a role in the environment chats", ctx: userCtx("member@example.com"),
+			expectedCode: codes.PermissionDenied},
+		{desc: "aichat: a viewer chats", ctx: userCtx("viewer@example.com"), expectedRecv: 1},
+	}
+	for _, p := range patterns {
+		t.Run(p.desc, func(t *testing.T) {
+			accounts := &fakeAccounts{accounts: testAccounts()}
+			interceptor := NewInterceptor(New(WebRules, accounts), EnforcedWebServices, zap.NewNop())
+			received := 0
+			handler := func(_ interface{}, ss grpc.ServerStream) error {
+				for {
+					if err := ss.RecvMsg(&aichatproto.ChatRequest{}); err != nil {
+						if errors.Is(err, io.EOF) {
+							return nil
+						}
+						return err
+					}
+					received++
+					assert.Equal(t, CallerFromContext(ss.Context()).Email, EditorFrom(ss.Context()).GetEmail())
+				}
+			}
+			stream := &fakeStream{ctx: p.ctx, msgs: []proto.Message{req}}
+			err := interceptor.Stream()(nil, stream, &grpc.StreamServerInfo{FullMethod: "/bucketeer.aichat.AIChatService/Chat"}, handler)
+			assert.Equal(t, p.expectedCode, status.Code(err))
+			assert.Equal(t, p.expectedRecv, received)
 		})
 	}
 }

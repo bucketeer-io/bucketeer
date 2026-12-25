@@ -33,6 +33,9 @@ on:
       - "DEPLOYMENT.md"
       - ".github/**"
 
+permissions:
+  contents: read
+
 env:
   GHCR_REGISTRY: ghcr.io/bucketeer-io
   GAR_REGISTRY: asia-docker.pkg.dev
