@@ -191,14 +191,14 @@ runs:
         MODE="$mode" "$GITHUB_ACTION_PATH/report.sh"
     - name: Slack message for problems
       if: ${{ !cancelled() && steps.report.outputs.daily == 'true' }}
-      uses: slackapi/slack-github-action@91efab103c0de0a537f72a35f6b8cda0ee76bf0a # v2.1.1
+      uses: slackapi/slack-github-action@0bc3581177d9a0f8d555e07689384b376528e8fa # v4.1.0
       with:
         webhook: ${{ inputs.slack-webhook-url }}
         webhook-type: incoming-webhook
         payload-file-path: ${{ runner.temp }}/security-slack/daily.json
     - name: Slack weekly summary
       if: ${{ !cancelled() && steps.report.outputs.weekly == 'true' }}
-      uses: slackapi/slack-github-action@91efab103c0de0a537f72a35f6b8cda0ee76bf0a # v2.1.1
+      uses: slackapi/slack-github-action@0bc3581177d9a0f8d555e07689384b376528e8fa # v4.1.0
       with:
         webhook: ${{ inputs.slack-webhook-url }}
         webhook-type: incoming-webhook
