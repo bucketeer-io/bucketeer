@@ -29,6 +29,6 @@ jobs:
           fail-on-severity: high
           # Keep in sync with .trivyignore and osv-scanner.toml, which hold
           # the justification for each exception.
-          #   GHSA-qwww-vcr4-c8h2: react-router, RSC mode only
           #   GHSA-hrxw-jjj6-2g2j: dompurify (CVE-2026-144292), SAFE_FOR_TEMPLATES only
-          allow-ghsas: GHSA-qwww-vcr4-c8h2, GHSA-hrxw-jjj6-2g2j
+          #   GHSA-qm7q-q8h9-jg8q: dompurify (CVE-2026-140391), SAFE_FOR_TEMPLATES only
+          allow-ghsas: GHSA-hrxw-jjj6-2g2j, GHSA-qm7q-q8h9-jg8q

@@ -6,13 +6,6 @@
 # of the listed ID (CVE, GHSA and GO IDs for the same vulnerability).
 
 [[IgnoredVulns]]
-id = "GHSA-qwww-vcr4-c8h2"
-reason = """
-The react-router advisory only affects RSC (React Server Components) mode. \
-The dashboard is a classic SPA and does not use RSC. The fix requires a \
-react-router v8 major upgrade, tracked separately."""
-
-[[IgnoredVulns]]
 id = "GHSA-hrxw-jjj6-2g2j" # CVE-2026-144292
 reason = """
 The dompurify advisory only affects callers that set SAFE_FOR_TEMPLATES. \
@@ -20,3 +13,12 @@ The dashboard never imports dompurify. The only copy that ships is the one \
 bundled inside monaco-editor, which does not set that option. A resolution \
 bump would change yarn.lock but not the shipped code, so the entry stays \
 until a monaco-editor release bundles dompurify 3.5.0 or later."""
+
+[[IgnoredVulns]]
+id = "GHSA-qm7q-q8h9-jg8q" # CVE-2026-140391
+reason = """
+The dompurify advisory only affects callers that set SAFE_FOR_TEMPLATES. \
+The dashboard never imports dompurify. The only copy that ships is the one \
+bundled inside monaco-editor, which does not set that option. A resolution \
+bump would change yarn.lock but not the shipped code, so the entry stays \
+until a monaco-editor release bundles dompurify 3.4.18 or later."""

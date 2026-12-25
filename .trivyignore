@@ -3,14 +3,10 @@
 # column. Keep this file in sync with osv-scanner.toml and with the allow-ghsas
 # list in .github/workflows/pr-dependency-review.yaml.
 
-# The react-router advisory only affects RSC (React Server Components) mode.
-# The dashboard is a classic SPA and does not use RSC. The fix requires a
-# react-router v8 major upgrade, tracked separately.
-GHSA-qwww-vcr4-c8h2
-
-# The dompurify advisory only affects callers that set SAFE_FOR_TEMPLATES.
+# The dompurify advisories only affect callers that set SAFE_FOR_TEMPLATES.
 # The dashboard never imports dompurify. The only copy that ships is the one
 # bundled inside monaco-editor, which does not set that option. A resolution
-# bump would change yarn.lock but not the shipped code, so the entry stays
+# bump would change yarn.lock but not the shipped code, so the entries stay
 # until a monaco-editor release bundles dompurify 3.5.0 or later.
 CVE-2026-144292
+CVE-2026-140391

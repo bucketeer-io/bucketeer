@@ -34,7 +34,7 @@ build_test: clean
 
 .PHONY: rename-js
 rename-js:
-	$(NPM_BIN_DIR)/rename '$(GENFILES_DIR)/**/*.js' '{{f}}.mjs'
+	@find $(GENFILES_DIR) -type f -name '*.js' -exec sh -c 'for f; do mv "$$f" "$${f%.js}.mjs"; done' _ {} +
 
 .PHONY: test
 test: build_test
@@ -59,10 +59,8 @@ fixLintErrors:
 copy-genfiles:
 	@rm -rf $(CURDIR)/lib # Clear cache
 	@mkdir -p $(CURDIR)/lib  # Ensure lib directory exists
-	$(NPM_BIN_DIR)/cpx '$(GENFILES_DIR)/**/*.{mjs,d.ts}' $(CURDIR)/lib
-	$(NPM_BIN_DIR)/cpx '$(GENFILES_DIR)/bucketeer.*' $(CURDIR)/lib
+	cp -R $(GENFILES_DIR)/. $(CURDIR)/lib/
 	@find $(CURDIR)/lib -type f -exec chmod 644 {} +
-	$(NPM_BIN_DIR)/rename '$(CURDIR)/lib/**/*.js' '{{f}}.mjs'
 	$(NPM_BIN_DIR)/babel lib --extensions '.mjs' --config-file "$(CURDIR)/babel.config.js" --out-dir "lib"
 
 .PHONY: publish-dry
