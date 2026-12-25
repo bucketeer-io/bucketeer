@@ -97,7 +97,7 @@ func (p *publisher) Publish(ctx context.Context, msg Message) (err error) {
 	}()
 	data, err := proto.Marshal(msg)
 	if err != nil {
-		p.logger.Error("Failed to marshal message", zap.Error(err), zap.Any("message", msg))
+		p.logger.Error("Failed to marshal message", zap.Error(err), zap.String("id", msg.GetId()))
 		return ErrBadMessage
 	}
 	res := p.topic.Publish(ctx, &pubsub.Message{
@@ -131,7 +131,7 @@ func (p *publisher) PublishMulti(ctx context.Context, messages []Message) (error
 		id := msg.GetId()
 		data, err := proto.Marshal(msg)
 		if err != nil {
-			p.logger.Error("Failed to marshal message", zap.Error(err), zap.Any("message", msg))
+			p.logger.Error("Failed to marshal message", zap.Error(err), zap.String("id", id))
 			errors[id] = ErrBadMessage
 			continue
 		}
