@@ -28,19 +28,20 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
-	accountclient "github.com/bucketeer-io/bucketeer/v2/pkg/account/client"
 	"github.com/bucketeer-io/bucketeer/v2/pkg/aichat/llm"
 	"github.com/bucketeer-io/bucketeer/v2/pkg/aichat/rag"
 	"github.com/bucketeer-io/bucketeer/v2/pkg/aichat/ratelimit"
+	"github.com/bucketeer-io/bucketeer/v2/pkg/authz"
 	featureclient "github.com/bucketeer-io/bucketeer/v2/pkg/feature/client"
-	"github.com/bucketeer-io/bucketeer/v2/pkg/role"
 	"github.com/bucketeer-io/bucketeer/v2/pkg/rpc"
 	"github.com/bucketeer-io/bucketeer/v2/pkg/token"
-	accountproto "github.com/bucketeer-io/bucketeer/v2/proto/account"
 	aichatproto "github.com/bucketeer-io/bucketeer/v2/proto/aichat"
 )
 
 const maxRequestBodyBytes = 64 * 1024 // 64KB
+
+// chatMethod is the gRPC method whose rule the SSE endpoint shares.
+const chatMethod = "/" + authz.AIChatService + "/Chat"
 
 // httpPageTypeMap maps HTTP page type strings from the frontend
 // to proto PageType enum values.
@@ -71,7 +72,7 @@ type chatHTTPService struct {
 	ragSearcher   rag.Searcher
 	chatConfig    ChatConfig
 	verifier      token.Verifier
-	accountClient accountclient.Client
+	authorizer    *authz.Authorizer
 	featureClient featureclient.Client
 	rateLimiter   *ratelimit.Limiter
 	logger        *zap.Logger
@@ -97,7 +98,7 @@ func NewChatHTTPService(
 	ragSearcher rag.Searcher,
 	chatConfig ChatConfig,
 	verifier token.Verifier,
-	accountClient accountclient.Client,
+	authorizer *authz.Authorizer,
 	featureClient featureclient.Client,
 	logger *zap.Logger,
 	opts ...ChatHTTPServiceOption,
@@ -111,7 +112,7 @@ func NewChatHTTPService(
 		ragSearcher:   ragSearcher,
 		chatConfig:    defaultChatConfig(chatConfig),
 		verifier:      verifier,
-		accountClient: accountClient,
+		authorizer:    authorizer,
 		featureClient: featureClient,
 		rateLimiter:   dopts.rateLimiter,
 		logger:        logger.Named("sse"),
@@ -205,37 +206,19 @@ func (h *chatHTTPService) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Authorization check (Viewer role minimum) using the same role.CheckEnvironmentRole
-	// utility as the gRPC path for consistency.
-	if h.accountClient == nil {
-		h.logger.Error("accountClient is not configured")
+	// The same rule as the gRPC Chat decides the SSE request.
+	if h.authorizer == nil {
+		h.logger.Error("authorizer is not configured")
 		writeJSONError(w, "Internal server error", http.StatusInternalServerError)
 		return
 	}
-	// Inject the access token into the context so role.CheckEnvironmentRole can retrieve it.
 	ctx := context.WithValue(r.Context(), rpc.AccessTokenKey, accessToken)
-	_, err = role.CheckEnvironmentRole(
-		ctx,
-		accountproto.AccountV2_Role_Environment_VIEWER,
-		req.EnvironmentID,
-		func(email string) (*accountproto.AccountV2, error) {
-			resp, err := h.accountClient.GetAccountV2ByEnvironmentID(
-				ctx,
-				&accountproto.GetAccountV2ByEnvironmentIDRequest{
-					Email:         email,
-					EnvironmentId: req.EnvironmentID,
-				},
-			)
-			if err != nil {
-				return nil, err
-			}
-			return resp.Account, nil
-		},
-	)
+	protoReq := h.toProtoRequest(&req)
+	_, err = h.authorizer.Authorize(ctx, authz.CallerFromContext(ctx), chatMethod, protoReq)
 	if err != nil {
 		switch status.Code(err) {
 		case codes.Unauthenticated:
-			h.logger.Warn("authentication failed during role check",
+			h.logger.Warn("authentication failed during authorization",
 				zap.Error(err),
 				zap.String("email", accessToken.Email),
 				zap.String("environmentId", req.EnvironmentID),
@@ -258,9 +241,6 @@ func (h *chatHTTPService) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
-
-	// Convert to proto request
-	protoReq := h.toProtoRequest(&req)
 
 	// Use ResponseController for explicit streaming control.
 	// Flush() returns an error so we can detect write failures.

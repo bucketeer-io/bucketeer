@@ -30,12 +30,13 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.uber.org/mock/gomock"
 	"go.uber.org/zap"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 
-	accountclient "github.com/bucketeer-io/bucketeer/v2/pkg/account/client"
-	accountclientmock "github.com/bucketeer-io/bucketeer/v2/pkg/account/client/mock"
 	"github.com/bucketeer-io/bucketeer/v2/pkg/aichat/llm"
 	llmmock "github.com/bucketeer-io/bucketeer/v2/pkg/aichat/llm/mock"
 	"github.com/bucketeer-io/bucketeer/v2/pkg/aichat/ratelimit"
+	"github.com/bucketeer-io/bucketeer/v2/pkg/authz"
 	"github.com/bucketeer-io/bucketeer/v2/pkg/token"
 	accountproto "github.com/bucketeer-io/bucketeer/v2/proto/account"
 	aichatproto "github.com/bucketeer-io/bucketeer/v2/proto/aichat"
@@ -187,81 +188,52 @@ func buildTooManyMessagesBody() string {
 
 func TestChatHTTPServiceAuthorization(t *testing.T) {
 	t.Parallel()
-
 	patterns := []struct {
 		desc           string
-		setupMock      func(ctrl *gomock.Controller) accountclient.Client
+		authorizer     *authz.Authorizer
 		expectedStatus int
 		expectedBody   string
 	}{
 		{
-			desc: "error: account client nil",
-			setupMock: func(_ *gomock.Controller) accountclient.Client {
-				return nil
-			},
+			desc:           "error: authorizer nil",
+			authorizer:     nil,
 			expectedStatus: http.StatusInternalServerError,
 			expectedBody:   "Internal server error",
 		},
 		{
-			desc: "error: get account returns error",
-			setupMock: func(ctrl *gomock.Controller) accountclient.Client {
-				mc := accountclientmock.NewMockClient(ctrl)
-				mc.EXPECT().
-					GetAccountV2ByEnvironmentID(gomock.Any(), gomock.Any(), gomock.Any()).
-					Return(nil, fmt.Errorf("account not found")).
-					Times(1)
-				return mc
-			},
+			desc:           "error: get account returns error",
+			authorizer:     newAuthorizer(nil, fmt.Errorf("account not found")),
 			expectedStatus: http.StatusInternalServerError,
 			expectedBody:   "Internal server error",
 		},
 		{
 			desc: "error: disabled account",
-			setupMock: func(ctrl *gomock.Controller) accountclient.Client {
-				mc := accountclientmock.NewMockClient(ctrl)
-				mc.EXPECT().
-					GetAccountV2ByEnvironmentID(gomock.Any(), gomock.Any(), gomock.Any()).
-					Return(&accountproto.GetAccountV2ByEnvironmentIDResponse{
-						Account: &accountproto.AccountV2{
-							Email:    "test@example.com",
-							Disabled: true,
-							EnvironmentRoles: []*accountproto.AccountV2_EnvironmentRole{
-								{
-									EnvironmentId: "env-1",
-									Role:          accountproto.AccountV2_Role_Environment_VIEWER,
-								},
-							},
-							OrganizationRole: accountproto.AccountV2_Role_Organization_MEMBER,
-						},
-					}, nil).
-					Times(1)
-				return mc
-			},
+			authorizer: newAuthorizer(&accountproto.AccountV2{
+				Email:    "test@example.com",
+				Disabled: true,
+				EnvironmentRoles: []*accountproto.AccountV2_EnvironmentRole{
+					{
+						EnvironmentId: "env-1",
+						Role:          accountproto.AccountV2_Role_Environment_VIEWER,
+					},
+				},
+				OrganizationRole: accountproto.AccountV2_Role_Organization_MEMBER,
+			}, nil),
 			expectedStatus: http.StatusUnauthorized,
 			expectedBody:   "Unauthorized",
 		},
 		{
 			desc: "error: insufficient environment role",
-			setupMock: func(ctrl *gomock.Controller) accountclient.Client {
-				mc := accountclientmock.NewMockClient(ctrl)
-				mc.EXPECT().
-					GetAccountV2ByEnvironmentID(gomock.Any(), gomock.Any(), gomock.Any()).
-					Return(&accountproto.GetAccountV2ByEnvironmentIDResponse{
-						Account: &accountproto.AccountV2{
-							Email:    "test@example.com",
-							Disabled: false,
-							EnvironmentRoles: []*accountproto.AccountV2_EnvironmentRole{
-								{
-									EnvironmentId: "env-1",
-									Role:          accountproto.AccountV2_Role_Environment_UNASSIGNED,
-								},
-							},
-							OrganizationRole: accountproto.AccountV2_Role_Organization_MEMBER,
-						},
-					}, nil).
-					Times(1)
-				return mc
-			},
+			authorizer: newAuthorizer(&accountproto.AccountV2{
+				Email: "test@example.com",
+				EnvironmentRoles: []*accountproto.AccountV2_EnvironmentRole{
+					{
+						EnvironmentId: "env-1",
+						Role:          accountproto.AccountV2_Role_Environment_UNASSIGNED,
+					},
+				},
+				OrganizationRole: accountproto.AccountV2_Role_Organization_MEMBER,
+			}, nil),
 			expectedStatus: http.StatusForbidden,
 			expectedBody:   "Forbidden",
 		},
@@ -269,12 +241,10 @@ func TestChatHTTPServiceAuthorization(t *testing.T) {
 	for _, p := range patterns {
 		t.Run(p.desc, func(t *testing.T) {
 			t.Parallel()
-			ctrl := gomock.NewController(t)
 			v := &mockVerifier{
 				token: &token.AccessToken{Email: "test@example.com"},
 			}
-			mc := p.setupMock(ctrl)
-			handler := NewChatHTTPService(nil, nil, ChatConfig{}, v, mc, nil, zap.NewNop())
+			handler := NewChatHTTPService(nil, nil, ChatConfig{}, v, p.authorizer, nil, zap.NewNop())
 
 			body := `{"messages":[{"role":"user","content":"hi"}],"environmentId":"env-1"}`
 			req := httptest.NewRequest(http.MethodPost, "/v1/aichat/chat", strings.NewReader(body))
@@ -302,7 +272,7 @@ func TestChatHTTPService_StreamSuccess(t *testing.T) {
 		{Content: "", Done: true, FinishReason: "stop"},
 	}, nil)
 
-	handler := NewChatHTTPService(mockLLM, nil, ChatConfig{Model: "test-model", MaxTokens: 100, Temperature: 0.5}, v, newMockAccountClient(t), nil, zap.NewNop())
+	handler := NewChatHTTPService(mockLLM, nil, ChatConfig{Model: "test-model", MaxTokens: 100, Temperature: 0.5}, v, newViewerAuthorizer(), nil, zap.NewNop())
 
 	body := `{"messages":[{"role":"user","content":"hi"}],"environmentId":"env-1","pageContext":{"pageType":"feature_flags"}}`
 	req := httptest.NewRequest(http.MethodPost, "/v1/aichat/chat", strings.NewReader(body))
@@ -337,7 +307,7 @@ func TestChatHTTPService_StreamError(t *testing.T) {
 
 	mockLLM := createMockLLMClient(t, nil, fmt.Errorf("LLM error"))
 
-	handler := NewChatHTTPService(mockLLM, nil, ChatConfig{Model: "test-model"}, v, newMockAccountClient(t), nil, zap.NewNop())
+	handler := NewChatHTTPService(mockLLM, nil, ChatConfig{Model: "test-model"}, v, newViewerAuthorizer(), nil, zap.NewNop())
 
 	body := `{"messages":[{"role":"user","content":"hi"}],"environmentId":"env-1"}`
 	req := httptest.NewRequest(http.MethodPost, "/v1/aichat/chat", strings.NewReader(body))
@@ -391,7 +361,7 @@ func TestChatHTTPService_StreamClearsWriteDeadline(t *testing.T) {
 		{Content: "Hello", Done: false},
 		{Content: "", Done: true, FinishReason: "stop"},
 	}, nil)
-	handler := NewChatHTTPService(mockLLM, nil, ChatConfig{Model: "test-model"}, v, newMockAccountClient(t), nil, zap.NewNop())
+	handler := NewChatHTTPService(mockLLM, nil, ChatConfig{Model: "test-model"}, v, newViewerAuthorizer(), nil, zap.NewNop())
 
 	body := `{"messages":[{"role":"user","content":"hi"}],"environmentId":"env-1"}`
 	req := httptest.NewRequest(http.MethodPost, "/v1/aichat/chat", strings.NewReader(body))
@@ -503,7 +473,7 @@ func TestChatHTTPService_RateLimited(t *testing.T) {
 		{Content: "test", Done: true},
 	}, nil)
 
-	handler := NewChatHTTPService(mockLLM, nil, ChatConfig{Model: "test-model"}, v, newMockAccountClient(t), nil, zap.NewNop(), WithRateLimiter(limiter))
+	handler := NewChatHTTPService(mockLLM, nil, ChatConfig{Model: "test-model"}, v, newViewerAuthorizer(), nil, zap.NewNop(), WithRateLimiter(limiter))
 
 	body := `{"messages":[{"role":"user","content":"hi"}],"environmentId":"env-1"}`
 
@@ -579,31 +549,35 @@ func parseSSEEvents(t *testing.T, body string) []string {
 	return events
 }
 
-// newMockAccountClient returns a gomock account client that allows
-// GetAccountV2ByEnvironmentID and returns an active account with VIEWER role.
-func newMockAccountClient(t *testing.T) *accountclientmock.MockClient {
-	t.Helper()
-	ctrl := gomock.NewController(t)
-	mc := accountclientmock.NewMockClient(ctrl)
-	mc.EXPECT().
-		GetAccountV2ByEnvironmentID(
-			gomock.Any(),
-			gomock.Any(),
-			gomock.Any(),
-		).
-		Return(&accountproto.GetAccountV2ByEnvironmentIDResponse{
-			Account: &accountproto.AccountV2{
-				Email:    "test@example.com",
-				Disabled: false,
-				EnvironmentRoles: []*accountproto.AccountV2_EnvironmentRole{
-					{
-						EnvironmentId: "env-1",
-						Role:          accountproto.AccountV2_Role_Environment_VIEWER,
-					},
-				},
-				OrganizationRole: accountproto.AccountV2_Role_Organization_MEMBER,
+// stubAccountLoader answers every lookup with the same account.
+type stubAccountLoader struct {
+	account *accountproto.AccountV2
+	err     error
+}
+
+func (l *stubAccountLoader) Account(context.Context, string, authz.ScopeID) (*accountproto.AccountV2, error) {
+	return l.account, l.err
+}
+
+func (l *stubAccountLoader) SystemAdmin(context.Context, string) (*accountproto.AccountV2, error) {
+	return nil, status.Error(codes.NotFound, "not found")
+}
+
+// newAuthorizer returns an authorizer that applies the web rules to the given account.
+func newAuthorizer(account *accountproto.AccountV2, err error) *authz.Authorizer {
+	return authz.New(authz.WebRules, &stubAccountLoader{account: account, err: err})
+}
+
+// newViewerAuthorizer returns an authorizer whose caller is an active VIEWER of env-1.
+func newViewerAuthorizer() *authz.Authorizer {
+	return newAuthorizer(&accountproto.AccountV2{
+		Email: "test@example.com",
+		EnvironmentRoles: []*accountproto.AccountV2_EnvironmentRole{
+			{
+				EnvironmentId: "env-1",
+				Role:          accountproto.AccountV2_Role_Environment_VIEWER,
 			},
-		}, nil).
-		AnyTimes()
-	return mc
+		},
+		OrganizationRole: accountproto.AccountV2_Role_Organization_MEMBER,
+	}, nil)
 }
