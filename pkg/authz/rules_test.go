@@ -37,7 +37,7 @@ import (
 	coderefproto "github.com/bucketeer-io/bucketeer/v2/proto/coderef"
 	environmentproto "github.com/bucketeer-io/bucketeer/v2/proto/environment"
 	_ "github.com/bucketeer-io/bucketeer/v2/proto/eventcounter"
-	_ "github.com/bucketeer-io/bucketeer/v2/proto/experiment"
+	experimentproto "github.com/bucketeer-io/bucketeer/v2/proto/experiment"
 	_ "github.com/bucketeer-io/bucketeer/v2/proto/feature"
 	_ "github.com/bucketeer-io/bucketeer/v2/proto/gateway"
 	insightsproto "github.com/bucketeer-io/bucketeer/v2/proto/insights"
@@ -202,6 +202,9 @@ func TestWebRulesSpotChecks(t *testing.T) {
 		{method: "/bucketeer.environment.EnvironmentService/CreateOrganization", kind: requireSystemAdmin},
 		{method: "/bucketeer.environment.EnvironmentService/ExchangeDemoToken", kind: requirePublic},
 		{method: "/bucketeer.environment.EnvironmentService/CreateDemoOrganization", kind: requirePublic},
+		{method: "/bucketeer.experiment.ExperimentService/StartExperimentIteration", isNeed: true, scopes: []ScopeKind{EnvironmentScope}},
+		{method: "/bucketeer.experiment.ExperimentService/StopExperimentIteration", isNeed: true, scopes: []ScopeKind{EnvironmentScope}},
+		{method: "/bucketeer.experiment.ExperimentService/ListExperimentIterations", isNeed: true, scopes: []ScopeKind{EnvironmentScope}},
 		{method: "/bucketeer.auth.AuthService/SignIn", kind: requirePublic},
 	}
 	for _, p := range patterns {
@@ -466,6 +469,103 @@ func TestEnforcedWebRules(t *testing.T) {
 		{
 			desc: "environment: the public API relays an admin creating a project", method: "/bucketeer.environment.EnvironmentService/CreateProject",
 			ctx: serviceCtx("admin@example.com"), req: &environmentproto.CreateProjectRequest{OrganizationId: "org-1"},
+		},
+		{
+			desc: "experiment: no token", method: "/bucketeer.experiment.ExperimentService/GetGoal",
+			ctx: context.Background(), req: &experimentproto.GetGoalRequest{EnvironmentId: "env-1"},
+			expectedCode: codes.Unauthenticated,
+		},
+		{
+			desc: "experiment: a viewer reads a goal", method: "/bucketeer.experiment.ExperimentService/GetGoal",
+			ctx: userCtx("viewer@example.com"), req: &experimentproto.GetGoalRequest{EnvironmentId: "env-1"},
+		},
+		{
+			desc: "experiment: a caller without a role in the environment lists its goals", method: "/bucketeer.experiment.ExperimentService/ListGoals",
+			ctx: userCtx("member@example.com"), req: &experimentproto.ListGoalsRequest{EnvironmentId: "env-1"},
+			expectedCode: codes.PermissionDenied,
+		},
+		{
+			desc: "experiment: a viewer creates a goal", method: "/bucketeer.experiment.ExperimentService/CreateGoal",
+			ctx: userCtx("viewer@example.com"), req: &experimentproto.CreateGoalRequest{EnvironmentId: "env-1"},
+			expectedCode: codes.PermissionDenied,
+		},
+		{
+			desc: "experiment: an editor creates a goal", method: "/bucketeer.experiment.ExperimentService/CreateGoal",
+			ctx: userCtx("editor@example.com"), req: &experimentproto.CreateGoalRequest{EnvironmentId: "env-1"},
+		},
+		{
+			desc: "experiment: a viewer updates a goal", method: "/bucketeer.experiment.ExperimentService/UpdateGoal",
+			ctx: userCtx("viewer@example.com"), req: &experimentproto.UpdateGoalRequest{EnvironmentId: "env-1"},
+			expectedCode: codes.PermissionDenied,
+		},
+		{
+			desc: "experiment: an editor updates a goal", method: "/bucketeer.experiment.ExperimentService/UpdateGoal",
+			ctx: userCtx("editor@example.com"), req: &experimentproto.UpdateGoalRequest{EnvironmentId: "env-1"},
+		},
+		{
+			desc: "experiment: an editor deletes a goal of an environment it only views", method: "/bucketeer.experiment.ExperimentService/DeleteGoal",
+			ctx: userCtx("editor@example.com"), req: &experimentproto.DeleteGoalRequest{EnvironmentId: "env-2"},
+			expectedCode: codes.PermissionDenied,
+		},
+		{
+			desc: "experiment: a viewer lists the experiments", method: "/bucketeer.experiment.ExperimentService/ListExperiments",
+			ctx: userCtx("viewer@example.com"), req: &experimentproto.ListExperimentsRequest{EnvironmentId: "env-1"},
+		},
+		{
+			desc: "experiment: a caller without a role in the environment reads an experiment", method: "/bucketeer.experiment.ExperimentService/GetExperiment",
+			ctx: userCtx("member@example.com"), req: &experimentproto.GetExperimentRequest{EnvironmentId: "env-1"},
+			expectedCode: codes.PermissionDenied,
+		},
+		{
+			desc: "experiment: a viewer creates an experiment", method: "/bucketeer.experiment.ExperimentService/CreateExperiment",
+			ctx: userCtx("viewer@example.com"), req: &experimentproto.CreateExperimentRequest{EnvironmentId: "env-1"},
+			expectedCode: codes.PermissionDenied,
+		},
+		{
+			desc: "experiment: a viewer updates an experiment", method: "/bucketeer.experiment.ExperimentService/UpdateExperiment",
+			ctx: userCtx("viewer@example.com"), req: &experimentproto.UpdateExperimentRequest{EnvironmentId: "env-1"},
+			expectedCode: codes.PermissionDenied,
+		},
+		{
+			desc: "experiment: an editor updates an experiment", method: "/bucketeer.experiment.ExperimentService/UpdateExperiment",
+			ctx: userCtx("editor@example.com"), req: &experimentproto.UpdateExperimentRequest{EnvironmentId: "env-1"},
+		},
+		{
+			desc: "experiment: an editor deletes an experiment of an environment it only views", method: "/bucketeer.experiment.ExperimentService/DeleteExperiment",
+			ctx: userCtx("editor@example.com"), req: &experimentproto.DeleteExperimentRequest{EnvironmentId: "env-2"},
+			expectedCode: codes.PermissionDenied,
+		},
+		{
+			desc: "experiment: a request without an environment", method: "/bucketeer.experiment.ExperimentService/CreateExperiment",
+			ctx: userCtx("editor@example.com"), req: &experimentproto.CreateExperimentRequest{},
+			expectedCode: codes.InvalidArgument,
+		},
+		{
+			desc: "experiment: a viewer calls StartExperimentIteration", method: "/bucketeer.experiment.ExperimentService/StartExperimentIteration",
+			ctx: userCtx("viewer@example.com"), req: &experimentproto.StartExperimentIterationRequest{EnvironmentId: "env-1"},
+			expectedCode: codes.PermissionDenied,
+		},
+		{
+			desc: "experiment: an editor calls StartExperimentIteration", method: "/bucketeer.experiment.ExperimentService/StartExperimentIteration",
+			ctx: userCtx("editor@example.com"), req: &experimentproto.StartExperimentIterationRequest{EnvironmentId: "env-1"},
+		},
+		{
+			desc: "experiment: a viewer calls StopExperimentIteration", method: "/bucketeer.experiment.ExperimentService/StopExperimentIteration",
+			ctx: userCtx("viewer@example.com"), req: &experimentproto.StopExperimentIterationRequest{EnvironmentId: "env-1"},
+			expectedCode: codes.PermissionDenied,
+		},
+		{
+			desc: "experiment: an editor calls StopExperimentIteration", method: "/bucketeer.experiment.ExperimentService/StopExperimentIteration",
+			ctx: userCtx("editor@example.com"), req: &experimentproto.StopExperimentIterationRequest{EnvironmentId: "env-1"},
+		},
+		{
+			desc: "experiment: a viewer lists the experiment iterations", method: "/bucketeer.experiment.ExperimentService/ListExperimentIterations",
+			ctx: userCtx("viewer@example.com"), req: &experimentproto.ListExperimentIterationsRequest{EnvironmentId: "env-1"},
+		},
+		{
+			desc: "experiment: a caller without a role in the environment lists the experiment iterations", method: "/bucketeer.experiment.ExperimentService/ListExperimentIterations",
+			ctx: userCtx("member@example.com"), req: &experimentproto.ListExperimentIterationsRequest{EnvironmentId: "env-1"},
+			expectedCode: codes.PermissionDenied,
 		},
 		{
 			desc: "subscription: no token", method: "/bucketeer.subscription.SubscriptionService/GetSubscription",
