@@ -270,6 +270,60 @@ func TestEnforcedWebRules(t *testing.T) {
 			expectedCode: codes.InvalidArgument,
 		},
 		{
+			desc: "account: no token", method: "/bucketeer.account.AccountService/GetAPIKey",
+			ctx: context.Background(), req: &accountproto.GetAPIKeyRequest{EnvironmentId: "env-1"},
+			expectedCode: codes.Unauthenticated,
+		},
+		{
+			desc: "account: a viewer reads an API key", method: "/bucketeer.account.AccountService/GetAPIKey",
+			ctx: userCtx("viewer@example.com"), req: &accountproto.GetAPIKeyRequest{EnvironmentId: "env-1"},
+		},
+		{
+			desc: "account: a caller with an unassigned role reads an API key", method: "/bucketeer.account.AccountService/GetAPIKey",
+			ctx: userCtx("unassigned@example.com"), req: &accountproto.GetAPIKeyRequest{EnvironmentId: "env-1"},
+			expectedCode: codes.PermissionDenied,
+		},
+		{
+			desc: "account: a viewer calls CreateSearchFilter", method: "/bucketeer.account.AccountService/CreateSearchFilter",
+			ctx: userCtx("viewer@example.com"), req: &accountproto.CreateSearchFilterRequest{EnvironmentId: "env-1"},
+		},
+		{
+			desc: "account: a caller with an unassigned role calls CreateSearchFilter", method: "/bucketeer.account.AccountService/CreateSearchFilter",
+			ctx: userCtx("unassigned@example.com"), req: &accountproto.CreateSearchFilterRequest{EnvironmentId: "env-1"},
+			expectedCode: codes.PermissionDenied,
+		},
+		{
+			desc: "account: a viewer calls UpdateSearchFilter", method: "/bucketeer.account.AccountService/UpdateSearchFilter",
+			ctx: userCtx("viewer@example.com"), req: &accountproto.UpdateSearchFilterRequest{EnvironmentId: "env-1"},
+		},
+		{
+			desc: "account: a caller with an unassigned role calls UpdateSearchFilter", method: "/bucketeer.account.AccountService/UpdateSearchFilter",
+			ctx: userCtx("unassigned@example.com"), req: &accountproto.UpdateSearchFilterRequest{EnvironmentId: "env-1"},
+			expectedCode: codes.PermissionDenied,
+		},
+		{
+			desc: "account: a viewer calls DeleteSearchFilter", method: "/bucketeer.account.AccountService/DeleteSearchFilter",
+			ctx: userCtx("viewer@example.com"), req: &accountproto.DeleteSearchFilterRequest{EnvironmentId: "env-1"},
+		},
+		{
+			desc: "account: a caller with an unassigned role calls DeleteSearchFilter", method: "/bucketeer.account.AccountService/DeleteSearchFilter",
+			ctx: userCtx("unassigned@example.com"), req: &accountproto.DeleteSearchFilterRequest{EnvironmentId: "env-1"},
+			expectedCode: codes.PermissionDenied,
+		},
+		{
+			desc: "account: a caller without an account in the organization lists the API keys", method: "/bucketeer.account.AccountService/ListAPIKeys",
+			ctx: userCtx("nobody@example.com"), req: &accountproto.ListAPIKeysRequest{OrganizationId: "org-1"},
+			expectedCode: codes.Unauthenticated,
+		},
+		{
+			desc: "account: a member lists the API keys", method: "/bucketeer.account.AccountService/ListAPIKeys",
+			ctx: userCtx("member@example.com"), req: &accountproto.ListAPIKeysRequest{OrganizationId: "org-1"},
+		},
+		{
+			desc: "account: an admin lists the API keys", method: "/bucketeer.account.AccountService/ListAPIKeys",
+			ctx: userCtx("admin@example.com"), req: &accountproto.ListAPIKeysRequest{OrganizationId: "org-1"},
+		},
+		{
 			desc: "subscription: no token", method: "/bucketeer.subscription.SubscriptionService/GetSubscription",
 			ctx: context.Background(), req: &subscriptionproto.GetSubscriptionRequest{EnvironmentId: "env-1"},
 			expectedCode: codes.Unauthenticated,
@@ -593,8 +647,18 @@ func TestEnforcedWebRules(t *testing.T) {
 	}
 	for _, p := range patterns {
 		t.Run(p.desc, func(t *testing.T) {
+			accountsByEmail := otherOrganizationAccounts(testAccounts())
+			accountsByEmail["unassigned@example.com"] = &accountproto.AccountV2{
+				Email:            "unassigned@example.com",
+				Name:             "Unassigned",
+				OrganizationId:   "org-1",
+				OrganizationRole: accountproto.AccountV2_Role_Organization_MEMBER,
+				EnvironmentRoles: []*accountproto.AccountV2_EnvironmentRole{
+					envRole("env-1", accountproto.AccountV2_Role_Environment_UNASSIGNED),
+				},
+			}
 			accounts := &fakeAccounts{
-				accounts:             otherOrganizationAccounts(testAccounts()),
+				accounts:             accountsByEmail,
 				organizationAccounts: multiOrganizationAccounts(),
 				environments:         map[string]string{"env-9": "org-2"},
 				systemAdmins:         map[string]bool{"root@example.com": true},

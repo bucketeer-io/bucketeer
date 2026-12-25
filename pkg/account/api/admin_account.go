@@ -407,10 +407,6 @@ func (s *AccountService) GetMyOrganizationsByEmail(
 	ctx context.Context,
 	req *accountproto.GetMyOrganizationsByEmailRequest,
 ) (*accountproto.GetMyOrganizationsResponse, error) {
-	_, err := s.checkSystemAdminRole(ctx)
-	if err != nil {
-		return nil, err
-	}
 	if !verifyEmailFormat(req.Email) {
 		s.logger.Error(
 			"Email inside request has an invalid format",

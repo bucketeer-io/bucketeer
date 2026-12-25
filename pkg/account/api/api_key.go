@@ -24,6 +24,7 @@ import (
 	"github.com/bucketeer-io/bucketeer/v2/pkg/account/domain"
 	v2as "github.com/bucketeer-io/bucketeer/v2/pkg/account/storage/v2"
 	"github.com/bucketeer-io/bucketeer/v2/pkg/api/api"
+	"github.com/bucketeer-io/bucketeer/v2/pkg/authz"
 	domainevent "github.com/bucketeer-io/bucketeer/v2/pkg/domainevent/domain"
 	"github.com/bucketeer-io/bucketeer/v2/pkg/log"
 	"github.com/bucketeer-io/bucketeer/v2/pkg/role"
@@ -35,14 +36,7 @@ func (s *AccountService) CreateAPIKey(
 	ctx context.Context,
 	req *proto.CreateAPIKeyRequest,
 ) (*proto.CreateAPIKeyResponse, error) {
-	editor, err := s.checkOrganizationRoleByEnvironmentID(
-		ctx,
-		proto.AccountV2_Role_Organization_ADMIN,
-		req.EnvironmentId,
-	)
-	if err != nil {
-		return nil, err
-	}
+	editor := authz.EditorFrom(ctx)
 
 	if err := validateCreateAPIKeyRequest(req); err != nil {
 		return nil, err
@@ -130,12 +124,6 @@ func (s *AccountService) CreateAPIKey(
 }
 
 func (s *AccountService) GetAPIKey(ctx context.Context, req *proto.GetAPIKeyRequest) (*proto.GetAPIKeyResponse, error) {
-	_, err := s.checkEnvironmentRole(
-		ctx, proto.AccountV2_Role_Environment_VIEWER,
-		req.EnvironmentId)
-	if err != nil {
-		return nil, err
-	}
 	if req.Id == "" {
 		return nil, statusMissingAPIKeyID.Err()
 	}
@@ -175,12 +163,7 @@ func (s *AccountService) ListAPIKeys(
 	ctx context.Context,
 	req *proto.ListAPIKeysRequest,
 ) (*proto.ListAPIKeysResponse, error) {
-	editor, err := s.checkOrganizationRole(
-		ctx, proto.AccountV2_Role_Organization_MEMBER,
-		req.OrganizationId)
-	if err != nil {
-		return nil, err
-	}
+	editor := authz.EditorFrom(ctx)
 	filterEnvironmentIDs, hasAllowedEnvironment := s.getAllowedEnvironments(req.EnvironmentIds, editor)
 	if req.OrganizationId == "" {
 		return nil, statusInvalidListAPIKeyRequest.Err()
@@ -281,10 +264,6 @@ func (s *AccountService) GetEnvironmentAPIKey(
 	ctx context.Context,
 	req *proto.GetEnvironmentAPIKeyRequest,
 ) (*proto.GetEnvironmentAPIKeyResponse, error) {
-	_, err := s.checkSystemAdminRole(ctx)
-	if err != nil {
-		return nil, err
-	}
 	if req.ApiKey == "" {
 		return nil, statusMissingAPIKeyID.Err()
 	}
@@ -314,21 +293,14 @@ func (s *AccountService) UpdateAPIKey(
 	ctx context.Context,
 	req *proto.UpdateAPIKeyRequest,
 ) (*proto.UpdateAPIKeyResponse, error) {
-	editor, err := s.checkOrganizationRoleByEnvironmentID(
-		ctx,
-		proto.AccountV2_Role_Organization_ADMIN,
-		req.EnvironmentId,
-	)
-	if err != nil {
-		return nil, err
-	}
+	editor := authz.EditorFrom(ctx)
 
 	if err := validateUpdateAPIKeyRequest(req); err != nil {
 		return nil, err
 	}
 
 	var prev, current *proto.APIKey
-	err = s.dbClient.RunInTransactionV2(ctx, func(contextWithTx context.Context) error {
+	err := s.dbClient.RunInTransactionV2(ctx, func(contextWithTx context.Context) error {
 		apiKey, err := s.accountStorage.GetAPIKey(contextWithTx, req.Id, req.EnvironmentId)
 		if err != nil {
 			return err
