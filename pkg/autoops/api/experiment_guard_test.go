@@ -352,7 +352,7 @@ func TestCheckScheduleAgainstExperiments(t *testing.T) {
 // the storage and of the publisher have no expectation for it.
 func TestCreateAutoOpsRuleWithExperiment(t *testing.T) {
 	t.Parallel()
-	ctx := createContextWithTokenRoleOwner(t)
+	ctx := createContextWithEditor()
 	stopAt := time.Now().AddDate(0, 0, 7).Unix()
 	running := &experimentproto.Experiment{Id: "eid", StopAt: stopAt, Status: experimentproto.Experiment_RUNNING}
 	expectTransaction := func(s *AutoOpsService) {
@@ -461,7 +461,7 @@ func TestCreateAutoOpsRuleWithExperiment(t *testing.T) {
 
 func TestUpdateAutoOpsRuleWithExperiment(t *testing.T) {
 	t.Parallel()
-	ctx := createContextWithTokenRoleOwner(t)
+	ctx := createContextWithEditor()
 	stopAt := time.Now().AddDate(0, 0, 7).Unix()
 
 	// The stored rule runs twice, after the experiment stops.
@@ -854,7 +854,7 @@ func newFeature(enabled bool) *ftdomain.Feature {
 
 func TestExecuteAutoOpsStopsExperiments(t *testing.T) {
 	t.Parallel()
-	ctx := createContextWithTokenRoleOwner(t)
+	ctx := createContextWithEditor()
 	errStop := errors.New("unavailable")
 
 	stopRequest := func(id string) *experimentproto.UpdateExperimentRequest {
@@ -1133,7 +1133,7 @@ func TestExecuteAutoOpsStopsExperiments(t *testing.T) {
 
 func TestExecuteAutoOpsReadsTheRuleUnderTheFlagLock(t *testing.T) {
 	t.Parallel()
-	ctx := createContextWithTokenRoleOwner(t)
+	ctx := createContextWithEditor()
 	req := &autoopsproto.ExecuteAutoOpsRequest{
 		Id:            "aid1",
 		EnvironmentId: "ns0",
@@ -1303,7 +1303,7 @@ func strategyOfFirstStep() *featureproto.Strategy {
 
 func TestExecuteProgressiveRolloutStopsExperiments(t *testing.T) {
 	t.Parallel()
-	ctx := createContextWithTokenRoleOwner(t)
+	ctx := createContextWithEditor()
 	errStop := errors.New("unavailable")
 
 	// versionBefore is the version of the flag before the rollout changes it.

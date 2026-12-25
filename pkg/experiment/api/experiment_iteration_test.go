@@ -43,7 +43,7 @@ func iterationTestService(t *testing.T) (
 	*featurestoragemock.MockFeatureStorage,
 	*publishermock.MockPublisher,
 ) {
-	s := createExperimentService(gomock.NewController(t), nil, nil, nil)
+	s := createExperimentService(gomock.NewController(t))
 	s.dbClient.(*dbmock.MockClient).EXPECT().RunInTransactionV2(
 		gomock.Any(), gomock.Any(),
 	).DoAndReturn(func(ctx context.Context, fn func(ctx context.Context) error) error {
@@ -122,7 +122,7 @@ func TestListExperimentIterations(t *testing.T) {
 					es.EXPECT().ListExperimentIterations(gomock.Any(), p.id, "ns0").Return(p.stored, p.storeErr)
 				}
 			}
-			resp, err := s.ListExperimentIterations(createContextWithToken(), &experimentproto.ListExperimentIterationsRequest{
+			resp, err := s.ListExperimentIterations(createContextWithEditor(), &experimentproto.ListExperimentIterationsRequest{
 				Id:            p.id,
 				EnvironmentId: "ns0",
 			})
@@ -326,7 +326,7 @@ func TestStartExperimentIteration(t *testing.T) {
 				}
 				pub.EXPECT().Publish(gomock.Any(), gomock.Any()).Return(nil).Times(published)
 			}
-			resp, err := s.StartExperimentIteration(createContextWithToken(), &experimentproto.StartExperimentIterationRequest{
+			resp, err := s.StartExperimentIteration(createContextWithEditor(), &experimentproto.StartExperimentIterationRequest{
 				Id:                "exp-1",
 				EnvironmentId:     "ns0",
 				StopAt:            p.stopAt,
@@ -469,7 +469,7 @@ func TestStopExperimentIteration(t *testing.T) {
 				es.EXPECT().UpdateExperimentIteration(gomock.Any(), gomock.Any(), "ns0").Return(nil)
 				pub.EXPECT().Publish(gomock.Any(), gomock.Any()).Return(nil)
 			}
-			resp, err := s.StopExperimentIteration(createContextWithToken(), &experimentproto.StopExperimentIterationRequest{
+			resp, err := s.StopExperimentIteration(createContextWithEditor(), &experimentproto.StopExperimentIterationRequest{
 				Id:            "it-2",
 				EnvironmentId: "ns0",
 			})

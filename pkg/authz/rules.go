@@ -56,8 +56,16 @@ var WebServices = []string{
 // EnforcedWebServices are the services whose handlers no longer check roles,
 // so the interceptor denies for them (RFC 0049 step 3); the others stay in shadow mode.
 var EnforcedWebServices = []string{
+	ExperimentService,
+	AutoOpsService,
+	EventCounterService,
+	FeatureService,
+	AIChatService,
+	AuthService,
 	TagService,
 	TeamService,
+	NotificationService,
+	EnvironmentService,
 	SubscriptionService,
 	InsightsService,
 	PushService,

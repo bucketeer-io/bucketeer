@@ -27,13 +27,14 @@ import (
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 
-	accountclientmock "github.com/bucketeer-io/bucketeer/v2/pkg/account/client/mock"
 	"github.com/bucketeer-io/bucketeer/v2/pkg/api/api"
+	"github.com/bucketeer-io/bucketeer/v2/pkg/authz"
 	envclientmock "github.com/bucketeer-io/bucketeer/v2/pkg/environment/client/mock"
 	v2fs "github.com/bucketeer-io/bucketeer/v2/pkg/feature/storage/v2"
 	"github.com/bucketeer-io/bucketeer/v2/pkg/feature/storage/v2/mock"
 	accountproto "github.com/bucketeer-io/bucketeer/v2/proto/account"
 	envproto "github.com/bucketeer-io/bucketeer/v2/proto/environment"
+	eventproto "github.com/bucketeer-io/bucketeer/v2/proto/event/domain"
 	featureproto "github.com/bucketeer-io/bucketeer/v2/proto/feature"
 )
 
@@ -41,7 +42,6 @@ func TestListFeatureEnvironments(t *testing.T) {
 	t.Parallel()
 
 	const (
-		// Email of the tokens created by the createContextWithToken helpers.
 		callerEmail = "email"
 		featureID   = "feature-0"
 		projectID   = "project-0"
@@ -49,8 +49,6 @@ func TestListFeatureEnvironments(t *testing.T) {
 		devEnvID    = "env-dev"
 		prodEnvID   = "env-prod"
 		stgEnvID    = "env-stg"
-		// An environment of an organization the caller has no account in.
-		foreignEnvID = "env-foreign"
 
 		roleViewer     = accountproto.AccountV2_Role_Environment_VIEWER
 		roleEditor     = accountproto.AccountV2_Role_Environment_EDITOR
@@ -81,8 +79,7 @@ func TestListFeatureEnvironments(t *testing.T) {
 	errStorage := errors.New("storage error")
 
 	cases := []struct {
-		name string
-		// A system admin token is authorized without an account lookup.
+		name        string
 		systemAdmin bool
 		orgRole     accountproto.AccountV2_Role_Organization
 		// Environment roles of the caller's account. Environments missing from
@@ -99,30 +96,6 @@ func TestListFeatureEnvironments(t *testing.T) {
 		want        []*featureproto.FeatureEnvironment
 		wantErr     error
 	}{
-		{
-			name:    "rejects a caller without a role on the source environment",
-			orgRole: orgMember,
-			roles:   map[string]accountproto.AccountV2_Role_Environment{prodEnvID: roleEditor},
-			req:     &featureproto.ListFeatureEnvironmentsRequest{Id: featureID, EnvironmentId: devEnvID},
-			wantErr: statusPermissionDenied.Err(),
-		},
-		{
-			name:    "rejects a caller with an unassigned role on the source environment",
-			orgRole: orgMember,
-			roles: map[string]accountproto.AccountV2_Role_Environment{
-				devEnvID:  roleUnassigned,
-				prodEnvID: roleEditor,
-			},
-			req:     &featureproto.ListFeatureEnvironmentsRequest{Id: featureID, EnvironmentId: devEnvID},
-			wantErr: statusPermissionDenied.Err(),
-		},
-		{
-			name:    "rejects a source environment of another organization",
-			orgRole: orgMember,
-			roles:   map[string]accountproto.AccountV2_Role_Environment{devEnvID: roleViewer},
-			req:     &featureproto.ListFeatureEnvironmentsRequest{Id: featureID, EnvironmentId: foreignEnvID},
-			wantErr: statusUnauthenticated.Err(),
-		},
 		{
 			name:    "rejects a request without a feature ID",
 			orgRole: orgMember,
@@ -241,14 +214,6 @@ func TestListFeatureEnvironments(t *testing.T) {
 			mockController := gomock.NewController(t)
 			defer mockController.Finish()
 
-			ctx := createContextWithTokenRoleUnassigned()
-			if tc.systemAdmin {
-				ctx = createContextWithToken()
-			}
-			ctx = metadata.NewIncomingContext(ctx, metadata.MD{})
-
-			service := createFeatureServiceNew(mockController)
-
 			envRoles := make([]*accountproto.AccountV2_EnvironmentRole, 0, len(tc.roles))
 			for envID, r := range tc.roles {
 				envRoles = append(envRoles, &accountproto.AccountV2_EnvironmentRole{
@@ -256,29 +221,15 @@ func TestListFeatureEnvironments(t *testing.T) {
 					Role:          r,
 				})
 			}
-			accountClient := accountclientmock.NewMockClient(mockController)
-			accountClient.EXPECT().
-				GetAccountV2ByEnvironmentID(gomock.Any(), gomock.Any()).
-				DoAndReturn(func(
-					_ context.Context,
-					req *accountproto.GetAccountV2ByEnvironmentIDRequest,
-					_ ...grpc.CallOption,
-				) (*accountproto.GetAccountV2ByEnvironmentIDResponse, error) {
-					// The account is resolved in the organization that owns the
-					// requested environment, so there is none for foreignEnvID.
-					if req.Email != callerEmail || req.EnvironmentId == foreignEnvID {
-						return nil, status.Error(codes.NotFound, "account not found")
-					}
-					return &accountproto.GetAccountV2ByEnvironmentIDResponse{
-						Account: &accountproto.AccountV2{
-							Email:            callerEmail,
-							OrganizationId:   orgID,
-							OrganizationRole: tc.orgRole,
-							EnvironmentRoles: envRoles,
-						},
-					}, nil
-				}).AnyTimes()
-			service.accountClient = accountClient
+			ctx := authz.WithEditor(context.Background(), &eventproto.Editor{
+				Email:            callerEmail,
+				IsAdmin:          tc.systemAdmin,
+				OrganizationRole: tc.orgRole,
+				EnvironmentRoles: envRoles,
+			})
+			ctx = metadata.NewIncomingContext(ctx, metadata.MD{})
+
+			service := createFeatureServiceNew(mockController)
 
 			environmentClient := service.environmentClient.(*envclientmock.MockClient)
 			featureStorage := service.featureStorage.(*mock.MockFeatureStorage)
