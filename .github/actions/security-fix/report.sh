@@ -88,7 +88,7 @@ if [ "$MODE" = "daily" ] || [ "$MODE" = "both" ]; then
             (if ($stuck | length) > 0 then
               listed("*Security fixes not merged after a day:* check their CI, then fix or close them."; $stuck | map(stuck_line))
              else empty end),
-            (if $open > 0 then "*Open findings:* \($open)" else empty end)
+            "*Open findings:* \($open)"
           ] | join("\n\n"))
         }]
       } end' > "$OUT_DIR/daily.json"
