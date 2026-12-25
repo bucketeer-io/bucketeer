@@ -42,6 +42,7 @@ import (
 	eventcounterproto "github.com/bucketeer-io/bucketeer/v2/proto/eventcounter"
 	_ "github.com/bucketeer-io/bucketeer/v2/proto/experiment"
 	_ "github.com/bucketeer-io/bucketeer/v2/proto/feature"
+	featureproto "github.com/bucketeer-io/bucketeer/v2/proto/feature"
 	_ "github.com/bucketeer-io/bucketeer/v2/proto/gateway"
 	insightsproto "github.com/bucketeer-io/bucketeer/v2/proto/insights"
 	notificationproto "github.com/bucketeer-io/bucketeer/v2/proto/notification"
@@ -669,6 +670,68 @@ func TestEnforcedWebRules(t *testing.T) {
 		{
 			desc: "eventcounter: a request without an environment", method: "/bucketeer.eventcounter.EventCounterService/GetOpsGoalUserCount",
 			ctx: userCtx("viewer@example.com"), req: &eventcounterproto.GetOpsGoalUserCountRequest{},
+			desc: "feature: no token", method: "/bucketeer.feature.FeatureService/GetFeature",
+			ctx: context.Background(), req: &featureproto.GetFeatureRequest{EnvironmentId: "env-1"},
+			expectedCode: codes.Unauthenticated,
+		},
+		{
+			desc: "feature: a viewer reads a feature", method: "/bucketeer.feature.FeatureService/GetFeature",
+			ctx: userCtx("viewer@example.com"), req: &featureproto.GetFeatureRequest{EnvironmentId: "env-1"},
+		},
+		{
+			desc: "feature: a caller without a role in the environment reads a feature", method: "/bucketeer.feature.FeatureService/GetFeature",
+			ctx: userCtx("member@example.com"), req: &featureproto.GetFeatureRequest{EnvironmentId: "env-1"},
+			expectedCode: codes.PermissionDenied,
+		},
+		{
+			desc: "feature: a viewer updates a feature", method: "/bucketeer.feature.FeatureService/UpdateFeature",
+			ctx: userCtx("viewer@example.com"), req: &featureproto.UpdateFeatureRequest{EnvironmentId: "env-1"},
+			expectedCode: codes.PermissionDenied,
+		},
+		{
+			desc: "feature: an editor updates a feature", method: "/bucketeer.feature.FeatureService/UpdateFeature",
+			ctx: userCtx("editor@example.com"), req: &featureproto.UpdateFeatureRequest{EnvironmentId: "env-1"},
+		},
+		{
+			desc: "feature: an editor clones a feature it cannot read", method: "/bucketeer.feature.FeatureService/CloneFeature",
+			ctx: userCtx("editor@example.com"), req: &featureproto.CloneFeatureRequest{EnvironmentId: "env-3", TargetEnvironmentId: "env-1"},
+			expectedCode: codes.PermissionDenied,
+		},
+		{
+			desc: "feature: an editor clones a feature into an environment it only views", method: "/bucketeer.feature.FeatureService/CloneFeature",
+			ctx: userCtx("editor@example.com"), req: &featureproto.CloneFeatureRequest{EnvironmentId: "env-1", TargetEnvironmentId: "env-2"},
+			expectedCode: codes.PermissionDenied,
+		},
+		{
+			desc: "feature: an editor bulk clones a feature into its environment", method: "/bucketeer.feature.FeatureService/BulkCloneFeature",
+			ctx: userCtx("editor@example.com"), req: &featureproto.BulkCloneFeatureRequest{EnvironmentId: "env-1", TargetEnvironmentIds: []string{"env-1"}},
+		},
+		{
+			desc: "feature: an editor bulk clones a feature when a later target is only viewed", method: "/bucketeer.feature.FeatureService/BulkCloneFeature",
+			ctx: userCtx("editor@example.com"), req: &featureproto.BulkCloneFeatureRequest{EnvironmentId: "env-1", TargetEnvironmentIds: []string{"env-1", "env-2"}},
+			expectedCode: codes.PermissionDenied,
+		},
+		{
+			desc: "feature: a viewer reads a holdout group", method: "/bucketeer.feature.FeatureService/GetHoldoutGroup",
+			ctx: userCtx("viewer@example.com"), req: &featureproto.GetHoldoutGroupRequest{EnvironmentId: "env-1"},
+		},
+		{
+			desc: "feature: a member creates a holdout group", method: "/bucketeer.feature.FeatureService/CreateHoldoutGroup",
+			ctx: userCtx("member@example.com"), req: &featureproto.CreateHoldoutGroupRequest{EnvironmentId: "env-1"},
+			expectedCode: codes.PermissionDenied,
+		},
+		{
+			desc: "feature: an editor updates a holdout group", method: "/bucketeer.feature.FeatureService/UpdateHoldoutGroup",
+			ctx: userCtx("editor@example.com"), req: &featureproto.UpdateHoldoutGroupRequest{EnvironmentId: "env-1"},
+			expectedCode: codes.PermissionDenied,
+		},
+		{
+			desc: "feature: an admin creates a holdout group", method: "/bucketeer.feature.FeatureService/CreateHoldoutGroup",
+			ctx: userCtx("admin@example.com"), req: &featureproto.CreateHoldoutGroupRequest{EnvironmentId: "env-1"},
+		},
+		{
+			desc: "feature: a request without an environment", method: "/bucketeer.feature.FeatureService/GetFeature",
+			ctx: userCtx("viewer@example.com"), req: &featureproto.GetFeatureRequest{},
 			expectedCode: codes.InvalidArgument,
 		},
 		{
