@@ -4,7 +4,7 @@ import {
   getFeatureEnvironmentsScope,
   useQueryFeatureEnvironments
 } from '@queries/feature-environments';
-import { getEnvironmentsByProjectId, useAuth, useAuthAccess } from 'auth';
+import { canInOrganization, getEnvironmentsByProjectId, useAuth } from 'auth';
 import { ENVIRONMENT_WITH_EMPTY_ID } from 'constants/app';
 import { allowNavigation, useConfirm } from 'hooks/use-unsaved-leave-page';
 import { useTranslation } from 'i18n';
@@ -44,7 +44,7 @@ const EnvironmentSwitcher = ({
   const { isShow: hasUnsavedChanges, confirm, setIsShow } = useConfirm();
 
   const account = consoleAccount!;
-  const { isOrganizationAdmin } = useAuthAccess();
+  const isOrganizationAdmin = canInOrganization(account, 'account:manage');
 
   const scope = useMemo(
     () => getFeatureEnvironmentsScope(account, currentEnvironment.projectId),

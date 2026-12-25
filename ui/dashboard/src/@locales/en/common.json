@@ -308,6 +308,7 @@
   "go-back-home": "Go back home",
   "disabled-button-tooltip": "You need Editor access to create or update entries.",
   "need-admin-access-tooltip": "You need Admin access to create or update entries.",
+  "need-owner-access-tooltip": "You need Owner access to update the organization.",
   "operation": "Operation",
   "uploading": "Uploading",
   "loading": "Loading...",

@@ -1,7 +1,7 @@
 import { useCallback, useEffect } from 'react';
 import { useNavigate, useParams } from 'react-router';
 import { useQueryUserSegment } from '@queries/user-segment-details';
-import { getCurrentEnvironment, hasEditable, useAuth } from 'auth';
+import { can, getCurrentEnvironment, useAuth } from 'auth';
 import { PAGE_PATH_USER_SEGMENTS } from 'constants/routing';
 import { useToast } from 'hooks';
 import { useTranslation } from 'i18n';
@@ -14,7 +14,7 @@ const PageLoader = () => {
   const { t } = useTranslation(['common']);
   const { consoleAccount } = useAuth();
   const currentEnvironment = getCurrentEnvironment(consoleAccount!);
-  const editable = hasEditable(consoleAccount!);
+  const editable = can(consoleAccount!, 'segment:write');
   const navigate = useNavigate();
   const { segmentId } = useParams();
   const isUpdate = !!segmentId;

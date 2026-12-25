@@ -1,6 +1,6 @@
 import { Navigate, useNavigate, useParams } from 'react-router';
 import { useQueryHoldoutGroupDetails } from '@queries/holdout-group-details';
-import { getCurrentEnvironment, useAuth, useAuthAccess } from 'auth';
+import { can, getCurrentEnvironment, useAuth } from 'auth';
 import { PAGE_PATH_HOLDOUTS } from 'constants/routing';
 import NotFoundPage from 'pages/not-found';
 import HoldoutGroupStatusBadge from 'elements/holdout-group-status';
@@ -18,9 +18,9 @@ const PageLoader = () => {
   const navigate = useNavigate();
   const { consoleAccount } = useAuth();
   const currentEnvironment = getCurrentEnvironment(consoleAccount!);
-  // Every write of a holdout group needs the organization admin role. The
-  // environment role is not part of that check.
-  const { isOrganizationAdmin } = useAuthAccess();
+  // Every write of a holdout group needs holdout_group:manage, which only
+  // the organization admin roles grant.
+  const isOrganizationAdmin = can(consoleAccount!, 'holdout_group:manage');
   const { holdoutGroupId, tab } = useParams();
 
   const listPath = `/${currentEnvironment.urlCode}${PAGE_PATH_HOLDOUTS}`;

@@ -9,7 +9,7 @@ import {
 import { yupResolver } from '@hookform/resolvers/yup';
 import { useQueryEnvironmentDetails } from '@queries/environments-details';
 import { useQueryProjectDetails } from '@queries/project-details';
-import { getAccountAccess, getCurrentEnvironment, useAuth } from 'auth';
+import { can, getCurrentEnvironment, useAuth } from 'auth';
 import { useToast } from 'hooks';
 import useFormSchema, { FormSchemaProps } from 'hooks/use-form-schema';
 import { useUnsavedLeavePage } from 'hooks/use-unsaved-leave-page';
@@ -104,11 +104,7 @@ const EnvironmentCreateUpdateModal = ({
   const { consoleAccount, onMeFetcher } = useAuth();
   const currentEnvironment = getCurrentEnvironment(consoleAccount!);
 
-  const { envEditable, isOrganizationAdmin } = getAccountAccess(
-    consoleAccount!
-  );
-
-  const disabled = !envEditable || !isOrganizationAdmin;
+  const disabled = !can(consoleAccount!, 'environment:manage');
 
   const [customDaysOverride, setCustomDaysOverride] = useState<boolean | null>(
     null
@@ -534,7 +530,7 @@ const EnvironmentCreateUpdateModal = ({
                   }
                   secondaryButton={
                     <DisabledButtonTooltip
-                      type={!isOrganizationAdmin ? 'admin' : 'editor'}
+                      type="admin"
                       hidden={!disabled}
                       trigger={
                         <Button

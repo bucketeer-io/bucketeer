@@ -16,7 +16,7 @@ export const EmptyCollection = ({ onAdd }: { onAdd: () => void }) => {
       </EmptyState.Body>
       <EmptyState.Actions>
         <EmptyState.ActionButton
-          isNeedAdminAccess
+          permission="api_key:manage"
           type={'new'}
           variant="primary"
           onClick={onAdd}

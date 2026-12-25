@@ -1,6 +1,6 @@
 import { experimentUpdater } from '@api/experiment';
 import { useMutation } from '@tanstack/react-query';
-import { getCurrentEnvironment, hasEditable, useAuth } from 'auth';
+import { can, getCurrentEnvironment, useAuth } from 'auth';
 import { useToast, useToggleOpen } from 'hooks';
 import { useTranslation } from 'i18n';
 import { Experiment } from '@types';
@@ -15,7 +15,7 @@ const StopExperimentCard = ({ experiment }: { experiment: Experiment }) => {
   const { t } = useTranslation(['table', 'common', 'message']);
   const { consoleAccount } = useAuth();
   const currentEnvironment = getCurrentEnvironment(consoleAccount!);
-  const editable = hasEditable(consoleAccount!);
+  const editable = can(consoleAccount!, 'experiment:write');
   const { notify, errorNotify } = useToast();
   const [isOpen, onOpen, onClose] = useToggleOpen(false);
 

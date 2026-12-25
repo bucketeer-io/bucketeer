@@ -1,6 +1,6 @@
 import { useCallback, useEffect } from 'react';
 import { IconAddOutlined } from 'react-icons-material-design';
-import { useAuthAccess } from 'auth';
+import { can, useAuth } from 'auth';
 import { DOCUMENTATION_LINKS } from 'constants/documentation-links';
 import { usePartialState } from 'hooks';
 import { useTranslation } from 'i18n';
@@ -26,7 +26,8 @@ const PageContent = ({
   onActionHandler: (item: Environment, type: EnvironmentActionsType) => void;
 }) => {
   const { t } = useTranslation(['common', 'form']);
-  const { envEditable, isOrganizationAdmin } = useAuthAccess();
+  const { consoleAccount } = useAuth();
+  const canManage = can(consoleAccount!, 'environment:manage');
   const { searchOptions, onChangSearchParams } = useSearchParams();
   const searchFilters: Partial<EnvironmentFilters> = searchOptions;
 
@@ -68,13 +69,13 @@ const PageContent = ({
         name="project-envs-list-search"
         action={
           <DisabledButtonTooltip
-            type={!isOrganizationAdmin ? 'admin' : 'editor'}
-            hidden={envEditable && isOrganizationAdmin}
+            type="admin"
+            hidden={canManage}
             trigger={
               <Button
                 className="flex-1 lg:flex-none"
                 onClick={onAdd}
-                disabled={!envEditable || !isOrganizationAdmin}
+                disabled={!canManage}
               >
                 <Icon icon={IconAddOutlined} size="sm" />
                 {t(`new-env`)}

@@ -4,7 +4,7 @@ import { pushUpdater } from '@api/push';
 import { pushDelete } from '@api/push/push-delete';
 import { useQueryPush } from '@queries/push-details';
 import { useMutation } from '@tanstack/react-query';
-import { getCurrentEnvironment, hasEditable, useAuth } from 'auth';
+import { can, getCurrentEnvironment, useAuth } from 'auth';
 import { PAGE_PATH_PUSHES } from 'constants/routing';
 import { useToast } from 'hooks';
 import useActionWithURL from 'hooks/use-action-with-url';
@@ -21,7 +21,7 @@ const PageLoader = () => {
   const { t } = useTranslation(['table', 'message', 'common']);
   const { consoleAccount } = useAuth();
   const currentEnvironment = getCurrentEnvironment(consoleAccount!);
-  const editable = hasEditable(consoleAccount!);
+  const editable = can(consoleAccount!, 'push:write');
 
   const { notify, errorNotify } = useToast();
   const { searchOptions } = useSearchParams();

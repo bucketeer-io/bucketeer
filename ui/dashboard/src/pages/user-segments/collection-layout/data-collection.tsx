@@ -198,6 +198,7 @@ export const useColumns = ({
 
         return (
           <DisabledPopoverTooltip
+            permission="segment:write"
             options={compact([
               {
                 label: `${t('table:popover.download-segment')}`,

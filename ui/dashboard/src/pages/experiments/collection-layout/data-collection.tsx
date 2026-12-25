@@ -221,6 +221,7 @@ export const useColumns = ({
         const { status } = experiment;
         return (
           <DisabledPopoverTooltip
+            permission="experiment:write"
             onClick={value =>
               onActions(experiment, value as ExperimentActionsType)
             }

@@ -11,7 +11,7 @@ import {
   notificationUpdater
 } from '@api/notification';
 import { yupResolver } from '@hookform/resolvers/yup';
-import { useAuth } from 'auth';
+import { getEnvironments, useAuth } from 'auth';
 import { languageList } from 'constants/notification';
 import { ID_NEW } from 'constants/routing';
 import { useToast } from 'hooks';
@@ -104,15 +104,12 @@ const NotificationCreateUpdateModal = ({
     [notification, isLoadingNotification, notificationId]
   );
 
-  const editorEnvironments = useMemo(
-    () =>
-      consoleAccount?.environmentRoles
-        .filter(item => item.role === 'Environment_EDITOR')
-        ?.map(item => item.environment) || [],
-    [consoleAccount]
+  const { environments } = getEnvironments(
+    consoleAccount!,
+    'subscription:write'
   );
 
-  const { emptyEnvironmentId } = onFormatEnvironments(editorEnvironments);
+  const { emptyEnvironmentId } = onFormatEnvironments(environments);
 
   const form = useForm<NotificationCreateUpdateForm>({
     resolver: yupResolver(
@@ -278,6 +275,7 @@ const NotificationCreateUpdateModal = ({
                     <Form.Label required>{t('environment')}</Form.Label>
                     <Form.Control>
                       <EnvironmentEditorList
+                        permission="subscription:write"
                         value={field.value}
                         onSelectOption={field.onChange}
                         disabled={disabled || isEditNotification}

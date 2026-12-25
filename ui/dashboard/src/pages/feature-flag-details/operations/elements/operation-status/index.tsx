@@ -1,7 +1,7 @@
 import { FunctionComponent, useCallback, useMemo } from 'react';
 import { Trans, useTranslation } from 'react-i18next';
 import { IconEditOutlined } from 'react-icons-material-design';
-import { hasEditable, useAuth } from 'auth';
+import { can, useAuth } from 'auth';
 import { cva } from 'class-variance-authority';
 import { Color, RolloutStoppedBy } from '@types';
 import { useFormatDateTime } from 'utils/date-time';
@@ -126,12 +126,14 @@ const OperationStatus = ({
   const { t } = useTranslation(['form']);
   const formatDateTime = useFormatDateTime();
   const { consoleAccount } = useAuth();
-  const editable = hasEditable(consoleAccount!);
-
   const isRollout = useMemo(
     () => ['MANUAL_SCHEDULE', 'TEMPLATE_SCHEDULE'].includes(operation.type),
     [operation.type]
   );
+  const permission = isRollout
+    ? 'progressive_rollout:write'
+    : 'autoops_rule:write';
+  const editable = can(consoleAccount!, permission);
 
   const operationType = useMemo(
     () => (isRollout ? 'ROLLOUT' : operation.opsType) as OpsTypeMap,
@@ -251,6 +253,7 @@ const OperationStatus = ({
         <div className="flex items-center gap-x-4">
           <Status status={operationType} />
           <DisabledPopoverTooltip
+            permission={permission}
             options={popoverOptions}
             onClick={value =>
               onActions({

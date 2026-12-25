@@ -8,7 +8,7 @@ import {
 } from '@api/experiment';
 import { EXPERIMENT_ITERATIONS_QUERY_KEY } from '@queries/experiment-iterations';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { getCurrentEnvironment, hasEditable, useAuth } from 'auth';
+import { can, getCurrentEnvironment, useAuth } from 'auth';
 import { useToast, useToggleOpen } from 'hooks';
 import { useTranslation } from 'i18n';
 import {
@@ -62,7 +62,7 @@ const ExperimentState = ({
   const { t } = useTranslation(['table', 'form', 'common', 'message']);
   const { consoleAccount } = useAuth();
   const currentEnvironment = getCurrentEnvironment(consoleAccount!);
-  const editable = hasEditable(consoleAccount!);
+  const editable = can(consoleAccount!, 'experiment:write');
 
   const { notify, errorNotify } = useToast();
   const isRunning = experiment.status === 'RUNNING',

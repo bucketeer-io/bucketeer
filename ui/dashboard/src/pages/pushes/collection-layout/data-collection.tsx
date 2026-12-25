@@ -1,6 +1,6 @@
 import { IconEditOutlined } from 'react-icons-material-design';
 import type { ColumnDef } from '@tanstack/react-table';
-import { hasEditable, useAuth } from 'auth';
+import { can, useAuth } from 'auth';
 import { useTranslation } from 'i18n';
 import compact from 'lodash/compact';
 import { Push, Tag } from '@types';
@@ -24,7 +24,7 @@ export const useColumns = ({
   const { t } = useTranslation(['common', 'table']);
   const formatDateTime = useFormatDateTime();
   const { consoleAccount } = useAuth();
-  const editable = hasEditable(consoleAccount!);
+  const editable = can(consoleAccount!, 'push:write');
 
   return [
     {
@@ -160,6 +160,7 @@ export const useColumns = ({
 
         return (
           <DisabledPopoverTooltip
+            permission="push:write"
             options={compact([
               {
                 label: `${t('table:popover.edit-push')}`,

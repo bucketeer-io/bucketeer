@@ -1,6 +1,6 @@
 import { FormProvider, useForm } from 'react-hook-form';
 import { yupResolver } from '@hookform/resolvers/yup';
-import { getCurrentEnvironment, hasEditable, useAuth } from 'auth';
+import { can, getCurrentEnvironment, useAuth } from 'auth';
 import { useHoldoutConfirmationGroups } from 'hooks/use-holdout-indicator-groups';
 import { useTranslation } from 'i18n';
 import * as yup from 'yup';
@@ -50,7 +50,7 @@ const ArchiveModal = ({
   const { t } = useTranslation(['common', 'form']);
   const { consoleAccount } = useAuth();
   const currentEnvironment = getCurrentEnvironment(consoleAccount!);
-  const editable = hasEditable(consoleAccount!);
+  const editable = can(consoleAccount!, 'feature:write');
 
   // The API rejects archiving a flag that is a current target of a waiting
   // or serving holdout group. The dialog reads the groups when it opens and

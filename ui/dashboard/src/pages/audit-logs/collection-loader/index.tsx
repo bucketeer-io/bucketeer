@@ -1,6 +1,6 @@
 import { forwardRef, Ref, useImperativeHandle } from 'react';
 import { useParams } from 'react-router';
-import { getAccountAccess, getCurrentEnvironment, useAuth } from 'auth';
+import { canInOrganization, getCurrentEnvironment, useAuth } from 'auth';
 import { AuditLog } from '@types';
 import Pagination from 'components/pagination';
 import FormLoading from 'elements/form-loading';
@@ -33,7 +33,10 @@ const CollectionLoader = forwardRef(
     const { consoleAccount } = useAuth();
     const params = useParams();
     const currentEnvironment = getCurrentEnvironment(consoleAccount!);
-    const { isOrganizationAdmin } = getAccountAccess(consoleAccount!);
+    const canReadOrganization = canInOrganization(
+      consoleAccount!,
+      'audit_log:read'
+    );
 
     const {
       data: auditLogCollection,
@@ -44,10 +47,9 @@ const CollectionLoader = forwardRef(
       ...filters,
       environmentId: currentEnvironment?.id,
       // Organization and system admins also get the organization-level logs in the same timeline.
-      organizationId:
-        isOrganizationAdmin || consoleAccount?.isSystemAdmin
-          ? consoleAccount?.organization.id
-          : undefined,
+      organizationId: canReadOrganization
+        ? consoleAccount?.organization.id
+        : undefined,
       enabledFetching: params?.envUrlCode === currentEnvironment?.urlCode
     });
 

@@ -2,7 +2,7 @@ import { useCallback, useMemo, useState } from 'react';
 import { FormProvider, SubmitHandler, useForm } from 'react-hook-form';
 import { pushCreator, PushResponse, pushUpdater, TagChange } from '@api/push';
 import { yupResolver } from '@hookform/resolvers/yup';
-import { useAuth } from 'auth';
+import { getEnvironments, useAuth } from 'auth';
 import { ID_NEW } from 'constants/routing';
 import { useToast } from 'hooks';
 import useFormSchema, { FormSchemaProps } from 'hooks/use-form-schema';
@@ -75,15 +75,9 @@ const PushCreateUpdateModal = ({
 
   const isEditPush = useMemo(() => pushId !== ID_NEW || !!push, [push, pushId]);
 
-  const editorEnvironments = useMemo(
-    () =>
-      consoleAccount?.environmentRoles
-        .filter(item => item.role === 'Environment_EDITOR')
-        ?.map(item => item.environment) || [],
-    [consoleAccount]
-  );
+  const { environments } = getEnvironments(consoleAccount!, 'push:write');
 
-  const { emptyEnvironmentId } = onFormatEnvironments(editorEnvironments);
+  const { emptyEnvironmentId } = onFormatEnvironments(environments);
 
   const form = useForm({
     resolver: yupResolver(useFormSchema(formSchema)),
@@ -285,6 +279,7 @@ const PushCreateUpdateModal = ({
                     <Form.Label required>{t('environment')}</Form.Label>
                     <Form.Control>
                       <EnvironmentEditorList
+                        permission="push:write"
                         value={field.value}
                         disabled={disabled || isEditPush}
                         onSelectOption={field.onChange}

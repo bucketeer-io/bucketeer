@@ -1,6 +1,6 @@
 import { memo } from 'react';
 import { SortingState } from '@tanstack/react-table';
-import { getCurrentEnvironment, getEditorEnvironments, useAuth } from 'auth';
+import { getCurrentEnvironment, getEnvironments, useAuth } from 'auth';
 import { sortingListFields } from 'constants/collection';
 import { Notification } from '@types';
 import { isNotEmpty } from 'utils/data-type';
@@ -31,7 +31,10 @@ const CollectionLoader = memo(
     const columns = useColumns({ onActions });
     const { consoleAccount } = useAuth();
     const currentEnvironment = getCurrentEnvironment(consoleAccount!);
-    const { editorEnvironmentIDs } = getEditorEnvironments(consoleAccount!);
+    const { environmentIDs } = getEnvironments(
+      consoleAccount!,
+      'subscription:write'
+    );
 
     const {
       data: collection,
@@ -40,7 +43,7 @@ const CollectionLoader = memo(
       isError
     } = useFetchNotifications({
       ...filters,
-      environmentIds: filters?.environmentIds || editorEnvironmentIDs,
+      environmentIds: filters?.environmentIds || environmentIDs,
       organizationId: currentEnvironment.organizationId
     });
 
