@@ -229,6 +229,9 @@ backendConfig:
   # Name of the Google Cloud Armor security policy to attach to the backend
   # service of the load balancer. The policy must exist in the project of the
   # cluster. Leave empty to attach none. Only used when env.gcpEnabled is true.
+  # Emptying it again renders no securityPolicy field. Ingress for GKE then
+  # leaves the policy that is attached in place; check the backend services and
+  # detach it there if needed.
   securityPolicy: ""
 ingress:
   name: web
