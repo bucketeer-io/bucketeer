@@ -194,7 +194,6 @@ func validateGetAccountV2Request(req *accountproto.GetAccountV2Request) error {
 func validateGetAccountV2ByEnvironmentIDRequest(
 	req *accountproto.GetAccountV2ByEnvironmentIDRequest,
 ) error {
-	// We don't check the environmentID because there is environment with empty ID.
 	if req.Email == "" {
 		return statusEmailIsEmpty.Err()
 	}

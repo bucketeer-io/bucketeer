@@ -48,9 +48,6 @@ func (s *EnvironmentService) GetEnvironmentV2(
 	ctx context.Context,
 	req *environmentproto.GetEnvironmentV2Request,
 ) (*environmentproto.GetEnvironmentV2Response, error) {
-	if err := validateGetEnvironmentV2Request(req); err != nil {
-		return nil, err
-	}
 	environment, err := s.environmentStorage.GetEnvironmentV2(ctx, req.Id)
 	if err != nil {
 		if err == v2es.ErrEnvironmentNotFound {
@@ -61,13 +58,6 @@ func (s *EnvironmentService) GetEnvironmentV2(
 	return &environmentproto.GetEnvironmentV2Response{
 		Environment: environment.EnvironmentV2,
 	}, nil
-}
-
-func validateGetEnvironmentV2Request(
-	req *environmentproto.GetEnvironmentV2Request,
-) error {
-	// Essentially, the id field is required, but no validation is performed because some older services do not have ID.
-	return nil
 }
 
 func (s *EnvironmentService) ListEnvironmentsV2(

@@ -35,9 +35,6 @@ const (
 
 	// environmentIDAll is used for batch operations that cover all environments
 	environmentIDAll = "all"
-	// environmentIDProduction is used as a fallback for empty environment IDs
-	// TODO: Remove this after the empty environment ID migration is complete
-	environmentIDProduction = "production"
 
 	// cacherTypeFeatureFlag is the cacher type for feature flags
 	cacherTypeFeatureFlag = "feature_flag"
@@ -100,33 +97,21 @@ func RegisterMetrics(r metrics.Registerer) {
 	})
 }
 
-// normalizeEnvironmentID returns the environment ID or a fallback for empty values.
-// TODO: Remove this function after the empty environment ID migration is complete
-func normalizeEnvironmentID(environmentID string) string {
-	if environmentID == "" {
-		return environmentIDProduction
-	}
-	return environmentID
-}
-
 // recordListFeatures records a list features operation from DB.
 // cacherType: cacherTypeFeatureFlag or cacherTypeSegment
 // scope: scopeBatch for all-environments fetch, scopeSingle for per-environment fetch
 // environmentID: environmentIDAll for batch, actual environment ID for single
 func recordListFeatures(cacherType, scope, environmentID, code string, durationSeconds float64) {
-	envID := normalizeEnvironmentID(environmentID)
-	listFeaturesCounter.WithLabelValues(cacherType, scope, envID, code).Inc()
-	listFeaturesDuration.WithLabelValues(cacherType, scope, envID).Observe(durationSeconds)
+	listFeaturesCounter.WithLabelValues(cacherType, scope, environmentID, code).Inc()
+	listFeaturesDuration.WithLabelValues(cacherType, scope, environmentID).Observe(durationSeconds)
 }
 
 // recordCachePut records a cache put operation to Redis.
 func recordCachePut(cacherType, environmentID, code string) {
-	envID := normalizeEnvironmentID(environmentID)
-	cachePutCounter.WithLabelValues(cacherType, envID, code).Inc()
+	cachePutCounter.WithLabelValues(cacherType, environmentID, code).Inc()
 }
 
 // recordFeaturesUpdated records the number of features in the last successful cache update.
 func recordFeaturesUpdated(cacherType, environmentID string, count int) {
-	envID := normalizeEnvironmentID(environmentID)
-	featuresUpdatedGauge.WithLabelValues(cacherType, envID).Set(float64(count))
+	featuresUpdatedGauge.WithLabelValues(cacherType, environmentID).Set(float64(count))
 }
