@@ -31,6 +31,22 @@ func TestGreaterFloat(t *testing.T) {
 		values      []string
 		expected    bool
 	}{
+		// Non-finite values
+		{
+			targetValue: "1",
+			values:      []string{"-Inf"},
+			expected:    false,
+		},
+		{
+			targetValue: "1",
+			values:      []string{"-Inf", "NaN"},
+			expected:    false,
+		},
+		{
+			targetValue: "1",
+			values:      []string{"-Inf", "0"},
+			expected:    true,
+		},
 		// Int
 		{
 			targetValue: "1",
@@ -272,6 +288,16 @@ func TestGreaterString(t *testing.T) {
 		{
 			targetValue: "v1.0.0",
 			values:      []string{"v1.0.0", "v1.0.9", "v0.0.9"},
+			expected:    true,
+		},
+		{
+			targetValue: "Nan",
+			values:      []string{"M"},
+			expected:    true,
+		},
+		{
+			targetValue: "inf",
+			values:      []string{"a"},
 			expected:    true,
 		},
 	}
@@ -731,6 +757,22 @@ func TestLessFloat(t *testing.T) {
 		values      []string
 		expected    bool
 	}{
+		// Non-finite values
+		{
+			targetValue: "1",
+			values:      []string{"Inf"},
+			expected:    false,
+		},
+		{
+			targetValue: "1",
+			values:      []string{"Inf", "NaN"},
+			expected:    false,
+		},
+		{
+			targetValue: "1",
+			values:      []string{"Inf", "2"},
+			expected:    true,
+		},
 		// Int
 		{
 			targetValue: "3",
@@ -876,6 +918,11 @@ func TestLessString(t *testing.T) {
 		{
 			targetValue: "v2.0.0",
 			values:      []string{"v1.0.0", "v1.0.9", "v2.1.0"},
+			expected:    true,
+		},
+		{
+			targetValue: "nan",
+			values:      []string{"z"},
 			expected:    true,
 		},
 	}
