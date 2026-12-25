@@ -58,6 +58,7 @@ var WebServices = []string{
 var EnforcedWebServices = []string{
 	ExperimentService,
 	AutoOpsService,
+	EventCounterService,
 	TagService,
 	TeamService,
 	NotificationService,

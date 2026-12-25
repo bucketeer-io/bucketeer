@@ -38,6 +38,9 @@ import (
 	environmentproto "github.com/bucketeer-io/bucketeer/v2/proto/environment"
 	_ "github.com/bucketeer-io/bucketeer/v2/proto/eventcounter"
 	experimentproto "github.com/bucketeer-io/bucketeer/v2/proto/experiment"
+	_ "github.com/bucketeer-io/bucketeer/v2/proto/environment"
+	eventcounterproto "github.com/bucketeer-io/bucketeer/v2/proto/eventcounter"
+	_ "github.com/bucketeer-io/bucketeer/v2/proto/experiment"
 	_ "github.com/bucketeer-io/bucketeer/v2/proto/feature"
 	_ "github.com/bucketeer-io/bucketeer/v2/proto/gateway"
 	insightsproto "github.com/bucketeer-io/bucketeer/v2/proto/insights"
@@ -625,6 +628,47 @@ func TestEnforcedWebRules(t *testing.T) {
 		{
 			desc: "autoops: a request without an environment", method: "/bucketeer.autoops.AutoOpsService/GetProgressiveRollout",
 			ctx: userCtx("viewer@example.com"), req: &autoopsproto.GetProgressiveRolloutRequest{},
+			desc: "eventcounter: no token", method: "/bucketeer.eventcounter.EventCounterService/GetExperimentResult",
+			ctx: context.Background(), req: &eventcounterproto.GetExperimentResultRequest{EnvironmentId: "env-1"},
+			expectedCode: codes.Unauthenticated,
+		},
+		{
+			desc: "eventcounter: a viewer reads the experiment evaluation count", method: "/bucketeer.eventcounter.EventCounterService/GetExperimentEvaluationCount",
+			ctx: userCtx("viewer@example.com"), req: &eventcounterproto.GetExperimentEvaluationCountRequest{EnvironmentId: "env-1"},
+		},
+		{
+			desc: "eventcounter: a caller without a role in the environment reads the experiment evaluation count", method: "/bucketeer.eventcounter.EventCounterService/GetExperimentEvaluationCount",
+			ctx: userCtx("member@example.com"), req: &eventcounterproto.GetExperimentEvaluationCountRequest{EnvironmentId: "env-1"},
+			expectedCode: codes.PermissionDenied,
+		},
+		{
+			desc: "eventcounter: a viewer reads the evaluation timeseries count", method: "/bucketeer.eventcounter.EventCounterService/GetEvaluationTimeseriesCount",
+			ctx: userCtx("viewer@example.com"), req: &eventcounterproto.GetEvaluationTimeseriesCountRequest{EnvironmentId: "env-1"},
+		},
+		{
+			desc: "eventcounter: a viewer reads an experiment result of another environment", method: "/bucketeer.eventcounter.EventCounterService/GetExperimentResult",
+			ctx: userCtx("viewer@example.com"), req: &eventcounterproto.GetExperimentResultRequest{EnvironmentId: "env-2"},
+			expectedCode: codes.PermissionDenied,
+		},
+		{
+			desc: "eventcounter: a viewer lists the experiment results", method: "/bucketeer.eventcounter.EventCounterService/ListExperimentResults",
+			ctx: userCtx("viewer@example.com"), req: &eventcounterproto.ListExperimentResultsRequest{EnvironmentId: "env-1"},
+		},
+		{
+			desc: "eventcounter: a viewer reads the experiment goal count", method: "/bucketeer.eventcounter.EventCounterService/GetExperimentGoalCount",
+			ctx: userCtx("viewer@example.com"), req: &eventcounterproto.GetExperimentGoalCountRequest{EnvironmentId: "env-1"},
+		},
+		{
+			desc: "eventcounter: a viewer reads the ops evaluation user count", method: "/bucketeer.eventcounter.EventCounterService/GetOpsEvaluationUserCount",
+			ctx: userCtx("viewer@example.com"), req: &eventcounterproto.GetOpsEvaluationUserCountRequest{EnvironmentId: "env-1"},
+		},
+		{
+			desc: "eventcounter: a viewer reads the ops goal user count", method: "/bucketeer.eventcounter.EventCounterService/GetOpsGoalUserCount",
+			ctx: userCtx("viewer@example.com"), req: &eventcounterproto.GetOpsGoalUserCountRequest{EnvironmentId: "env-1"},
+		},
+		{
+			desc: "eventcounter: a request without an environment", method: "/bucketeer.eventcounter.EventCounterService/GetOpsGoalUserCount",
+			ctx: userCtx("viewer@example.com"), req: &eventcounterproto.GetOpsGoalUserCountRequest{},
 			expectedCode: codes.InvalidArgument,
 		},
 		{
