@@ -13,6 +13,10 @@ on:
         type: string
         required: false
 
+permissions:
+  contents: read
+  packages: write
+
 env:
   IMAGE_NAME: ghcr.io/bucketeer-io/bigquery-emulator
 

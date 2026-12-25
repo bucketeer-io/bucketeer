@@ -6,6 +6,9 @@ on:
       - "**/Dockerfile*"
       - ".hadolint.yaml"
 
+permissions:
+  contents: read
+
 jobs:
   hadolint:
     runs-on: ubuntu-latest
