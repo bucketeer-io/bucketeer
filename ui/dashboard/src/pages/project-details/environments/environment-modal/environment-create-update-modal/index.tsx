@@ -35,23 +35,16 @@ import TextArea from 'components/textarea';
 import { Tooltip } from 'components/tooltip';
 import DisabledButtonTooltip from 'elements/disabled-button-tooltip';
 import FormLoading from 'elements/form-loading';
+import {
+  EnvironmentCreateUpdateForm,
+  toEnvironmentUpdatePayload
+} from './utils';
 
 interface EnvironmentCreateUpdateModalProps {
   organizationId: string;
   isOpen: boolean;
   environment?: Environment;
   onClose: () => void;
-}
-
-export interface EnvironmentCreateUpdateForm {
-  projectId: string;
-  name: string;
-  urlCode: string;
-  description?: string;
-  requireComment: boolean;
-  autoArchiveEnabled: boolean;
-  autoArchiveUnusedDays?: number;
-  autoArchiveCheckCodeRefs: boolean;
 }
 
 const formSchema = ({ requiredMessage, translation }: FormSchemaProps) =>
@@ -176,15 +169,9 @@ const EnvironmentCreateUpdateModal = ({
       try {
         let resp: EnvironmentResponse | null = null;
         if (environmentDetail) {
-          resp = await environmentUpdater({
-            id: environmentDetail!.id,
-            name: values.name,
-            description: values.description,
-            requireComment: values.requireComment,
-            autoArchiveEnabled: values.autoArchiveEnabled,
-            autoArchiveUnusedDays: values.autoArchiveUnusedDays,
-            autoArchiveCheckCodeRefs: values.autoArchiveCheckCodeRefs
-          });
+          resp = await environmentUpdater(
+            toEnvironmentUpdatePayload(environmentDetail.id, values)
+          );
         } else {
           resp = await environmentCreator({
             ...values
