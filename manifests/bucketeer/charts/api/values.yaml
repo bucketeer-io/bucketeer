@@ -170,6 +170,12 @@ service:
 sse:
   backendConfig:
     timeoutSec: 86400
+backendConfig:
+  # Name of the Google Cloud Armor security policy to attach to the backend
+  # services of the load balancer, for both the api and the api-sse service.
+  # The policy must exist in the project of the cluster. Leave empty to attach
+  # none. Only used when env.gcpEnabled is true.
+  securityPolicy: ""
 ingress:
   name: api
   host:

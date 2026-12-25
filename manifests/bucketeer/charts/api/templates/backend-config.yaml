@@ -15,4 +15,8 @@ spec:
   timeoutSec: 60
   connectionDraining:
     drainingTimeoutSec: 60
+  {{- if .Values.backendConfig.securityPolicy }}
+  securityPolicy:
+    name: {{ .Values.backendConfig.securityPolicy | quote }}
+  {{- end }}
 {{- end }}

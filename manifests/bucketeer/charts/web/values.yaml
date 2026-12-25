@@ -225,6 +225,11 @@ health:
 resources: {}
 serviceAccount:
   annotations: {}
+backendConfig:
+  # Name of the Google Cloud Armor security policy to attach to the backend
+  # service of the load balancer. The policy must exist in the project of the
+  # cluster. Leave empty to attach none. Only used when env.gcpEnabled is true.
+  securityPolicy: ""
 ingress:
   name: web
   host:
