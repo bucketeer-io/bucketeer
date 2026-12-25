@@ -48,4 +48,12 @@ var (
 	statusUnauthenticated = api.NewGRPCStatus(
 		pkgErr.NewErrorUnauthenticated(pkgErr.AuthPackageName, "not authenticated"))
 	statusTooManyRequests = status.New(codes.ResourceExhausted, "auth: too many requests")
+	statusMissingAPIKey   = api.NewGRPCStatus(
+		pkgErr.NewErrorInvalidArgEmpty(pkgErr.AuthPackageName, "api key must not be empty", "ApiKey"))
+	statusAPIKeyNotFound = api.NewGRPCStatus(
+		pkgErr.NewErrorNotFound(pkgErr.AuthPackageName, "api key not found", "api_key"))
+	statusAPIKeyDisabled = api.NewGRPCStatus(
+		pkgErr.NewErrorPermissionDenied(pkgErr.AuthPackageName, "api key or its environment is disabled"))
+	statusAPIKeyNotDelegable = api.NewGRPCStatus(
+		pkgErr.NewErrorPermissionDenied(pkgErr.AuthPackageName, "api key is not a public api key with a maintainer"))
 )
