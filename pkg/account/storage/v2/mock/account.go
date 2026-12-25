@@ -13,11 +13,10 @@ import (
 	context "context"
 	reflect "reflect"
 
-	gomock "go.uber.org/mock/gomock"
-
 	domain "github.com/bucketeer-io/bucketeer/v2/pkg/account/domain"
 	v2 "github.com/bucketeer-io/bucketeer/v2/pkg/account/storage/v2"
 	account "github.com/bucketeer-io/bucketeer/v2/proto/account"
+	gomock "go.uber.org/mock/gomock"
 )
 
 // MockAccountStorage is a mock of AccountStorage interface.
@@ -128,6 +127,21 @@ func (m *MockAccountStorage) GetAccountV2ByEnvironmentID(ctx context.Context, em
 func (mr *MockAccountStorageMockRecorder) GetAccountV2ByEnvironmentID(ctx, email, environmentID any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetAccountV2ByEnvironmentID", reflect.TypeOf((*MockAccountStorage)(nil).GetAccountV2ByEnvironmentID), ctx, email, environmentID)
+}
+
+// GetAccountV2ForUpdate mocks base method.
+func (m *MockAccountStorage) GetAccountV2ForUpdate(ctx context.Context, email, organizationID string) (*domain.AccountV2, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "GetAccountV2ForUpdate", ctx, email, organizationID)
+	ret0, _ := ret[0].(*domain.AccountV2)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// GetAccountV2ForUpdate indicates an expected call of GetAccountV2ForUpdate.
+func (mr *MockAccountStorageMockRecorder) GetAccountV2ForUpdate(ctx, email, organizationID any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetAccountV2ForUpdate", reflect.TypeOf((*MockAccountStorage)(nil).GetAccountV2ForUpdate), ctx, email, organizationID)
 }
 
 // GetAccountsWithOrganization mocks base method.

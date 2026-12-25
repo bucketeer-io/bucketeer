@@ -764,34 +764,44 @@ func (s *EnvironmentService) updateOwnerRole(
 	ctx context.Context,
 	organizationID, prevOwnerEmail, newOwnerEmail string,
 ) error {
-	// Organizations without an owner email, or whose owner email references no
-	// account, have no previous owner to demote
+	// The accounts are read with a lock because UpdateAccountV2 writes every column,
+	// so a stale snapshot would revert a concurrent change such as disabling the account.
+	// They are locked in a fixed order so concurrent ownership transfers cannot deadlock.
+	emails := []string{newOwnerEmail}
 	if prevOwnerEmail != "" {
-		prevOwnerAcc, err := s.accountStorage.GetAccountV2(ctx, prevOwnerEmail, organizationID)
-		if err != nil && !errors.Is(err, v2acc.ErrAccountNotFound) {
+		emails = append(emails, prevOwnerEmail)
+	}
+	slices.Sort(emails)
+	accounts := make(map[string]*accdomain.AccountV2, len(emails))
+	for _, email := range emails {
+		acc, err := s.accountStorage.GetAccountV2ForUpdate(ctx, email, organizationID)
+		if err != nil {
+			// Organizations without an owner email, or whose owner email references no
+			// account, have no previous owner to demote
+			if email == prevOwnerEmail && errors.Is(err, v2acc.ErrAccountNotFound) {
+				continue
+			}
 			return err
 		}
-		if err == nil {
-			if err := prevOwnerAcc.ChangeOrganizationRole(accountproto.AccountV2_Role_Organization_ADMIN); err != nil {
-				return err
-			}
-			if err := s.accountStorage.UpdateAccountV2(ctx, prevOwnerAcc); err != nil {
-				return err
-			}
-		}
+		accounts[email] = acc
 	}
-	// Update the new owner organization role
-	newOwnerAcc, err := s.accountStorage.GetAccountV2(ctx, newOwnerEmail, organizationID)
-	if err != nil {
-		return err
+	// The new owner may have been disabled since the request was validated
+	newOwnerAcc := accounts[newOwnerEmail]
+	if newOwnerAcc.Disabled {
+		return statusPermissionDenied.Err()
+	}
+	if prevOwnerAcc, ok := accounts[prevOwnerEmail]; ok {
+		if err := prevOwnerAcc.ChangeOrganizationRole(accountproto.AccountV2_Role_Organization_ADMIN); err != nil {
+			return err
+		}
+		if err := s.accountStorage.UpdateAccountV2(ctx, prevOwnerAcc); err != nil {
+			return err
+		}
 	}
 	if err := newOwnerAcc.ChangeOrganizationRole(accountproto.AccountV2_Role_Organization_OWNER); err != nil {
 		return err
 	}
-	if err := s.accountStorage.UpdateAccountV2(ctx, newOwnerAcc); err != nil {
-		return err
-	}
-	return nil
+	return s.accountStorage.UpdateAccountV2(ctx, newOwnerAcc)
 }
 
 func (s *EnvironmentService) EnableOrganization(

@@ -37,6 +37,8 @@ var (
 	deleteAccountV2SQL string
 	//go:embed sql/account_v2/select_account_v2.sql
 	selectAccountV2SQL string
+	//go:embed sql/account_v2/select_account_v2_for_update.sql
+	selectAccountV2ForUpdateSQL string
 	//go:embed sql/account_v2/select_account_v2_by_environment_id.sql
 	selectAccountV2ByEnvironmentIDSQL string
 	//go:embed sql/account_v2/select_avatar_accounts_v2.sql
@@ -143,11 +145,27 @@ func (s *accountStorage) DeleteAccountV2(ctx context.Context, a *domain.AccountV
 }
 
 func (s *accountStorage) GetAccountV2(ctx context.Context, email, organizationID string) (*domain.AccountV2, error) {
+	return s.getAccountV2(ctx, selectAccountV2SQL, email, organizationID)
+}
+
+// GetAccountV2ForUpdate locks the account row, so the read is the current one
+// instead of the snapshot of a REPEATABLE READ transaction.
+func (s *accountStorage) GetAccountV2ForUpdate(
+	ctx context.Context,
+	email, organizationID string,
+) (*domain.AccountV2, error) {
+	return s.getAccountV2(ctx, selectAccountV2ForUpdateSQL, email, organizationID)
+}
+
+func (s *accountStorage) getAccountV2(
+	ctx context.Context,
+	query, email, organizationID string,
+) (*domain.AccountV2, error) {
 	account := proto.AccountV2{}
 	var organizationRole int32
 	err := s.qe.QueryRowContext(
 		ctx,
-		selectAccountV2SQL,
+		query,
 		email,
 		organizationID,
 	).Scan(
