@@ -1,0 +1,27 @@
+# Tells agent-relay that a person requested changes on an agent pull request.
+#
+# A pull_request_review run uses the pull request's version of the workflow, so
+# it cannot read the release bot key. This workflow has no key and no
+# permission. When its job succeeds, agent-relay starts from main and dispatches
+# the orchestrator, which checks the review itself.
+name: agent-relay-review
+
+on:
+  pull_request_review:
+    types: [submitted]
+
+permissions: {}
+
+jobs:
+  changes-requested:
+    if: >-
+      github.repository_owner == 'bucketeer-io' &&
+      github.event.sender.type == 'User' &&
+      github.event.review.state == 'changes_requested' &&
+      github.event.pull_request.user.login == 'bucketeer-dev-agents[bot]' &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      startsWith(github.event.pull_request.head.ref, 'agent/issue-')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - run: echo "agent-relay continues from here"

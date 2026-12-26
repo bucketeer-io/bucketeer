@@ -77,6 +77,10 @@ jobs:
       github.event.workflow_run.head_branch == 'main' &&
       github.event.workflow_run.conclusion == 'success'))) }}
     runs-on: ubuntu-latest
+    # The release bot key is only readable from main and v* tags.
+    environment:
+      name: release-bot
+      deployment: false
     timeout-minutes: 20
     # Runs that push share one group. The others get a group of their own, so
     # they cannot take the place of a waiting run that does.
