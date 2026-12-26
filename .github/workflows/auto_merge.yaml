@@ -34,20 +34,3 @@ jobs:
         env:
           PR_URL: ${{github.event.pull_request.html_url}}
           GITHUB_TOKEN: ${{secrets.GITHUB_TOKEN}}
-
-  # Pull requests opened by the security-fix workflow, patch or minor. See
-  # .github/actions/security-auto-merge.
-  security-fix:
-    runs-on: ubuntu-latest
-    if: "${{ github.actor == 'bucketeer-release-bot[bot]' && startsWith(github.event.pull_request.body, 'Security-Fix:') }}"
-    steps:
-      # The action is taken from the default branch, not from the pull request.
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
-        with:
-          ref: ${{ github.event.repository.default_branch }}
-          sparse-checkout: .github/actions
-          persist-credentials: false
-      - uses: ./.github/actions/security-auto-merge
-        with:
-          app-client-id: ${{ secrets.RELEASE_BOT_APP_ID }}
-          app-private-key: ${{ secrets.RELEASE_BOT_PRIVATE_KEY }}
