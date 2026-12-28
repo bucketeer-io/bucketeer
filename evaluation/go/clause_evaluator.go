@@ -15,6 +15,7 @@
 package evaluation
 
 import (
+	"math"
 	"strconv"
 	"strings"
 
@@ -295,19 +296,30 @@ func (c *clauseEvaluator) parseInt(targetValue string, values []string) (int64, 
 }
 
 func (c *clauseEvaluator) parseFloat(targetValue string, values []string) (float64, []float64, error) {
-	floatTarget, err := strconv.ParseFloat(targetValue, 64)
+	floatTarget, err := parseFiniteFloat(targetValue)
 	if err != nil {
 		return -1, nil, err
 	}
 	floatValues := make([]float64, 0, len(values))
 	for _, value := range values {
-		v, err := strconv.ParseFloat(value, 64)
+		v, err := parseFiniteFloat(value)
 		if err == nil {
 			floatValues = append(floatValues, v)
 		}
 
 	}
 	return floatTarget, floatValues, nil
+}
+
+func parseFiniteFloat(value string) (float64, error) {
+	v, err := strconv.ParseFloat(value, 64)
+	if err != nil {
+		return 0, err
+	}
+	if math.IsNaN(v) || math.IsInf(v, 0) {
+		return 0, strconv.ErrSyntax
+	}
+	return v, nil
 }
 
 func (c *clauseEvaluator) parseSemver(targetValue string, values []string) (semver.Version, []semver.Version, error) {
