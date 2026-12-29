@@ -15,7 +15,9 @@
 package processor
 
 import (
+	"context"
 	"errors"
+	"sync"
 
 	cachev3 "github.com/bucketeer-io/bucketeer/v2/pkg/cache/v3"
 	"github.com/bucketeer-io/bucketeer/v2/pkg/metrics"
@@ -67,4 +69,29 @@ func (p *PubSubProcessors) GetProcessorByName(name string) (subscriber.PubSubPro
 		return p, nil
 	}
 	return nil, unsupportedProcessorErr
+}
+
+// shutdownFlusher is a processor that keeps acked data in memory and has to
+// write it before the process exits.
+type shutdownFlusher interface {
+	// FlushOnShutdown waits for the running Process calls, whose context must
+	// be canceled already, and writes the data. It returns when ctx is done
+	// even if the data was not completely written.
+	FlushOnShutdown(ctx context.Context)
+}
+
+// FlushOnShutdown flushes the processors that keep acked data in memory.
+// Call it before closing the clients they write to.
+func (p *PubSubProcessors) FlushOnShutdown(ctx context.Context) {
+	var wg sync.WaitGroup
+	for _, processor := range p.processorMap {
+		if f, ok := processor.(shutdownFlusher); ok {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				f.FlushOnShutdown(ctx)
+			}()
+		}
+	}
+	wg.Wait()
 }
