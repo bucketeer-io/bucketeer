@@ -88,6 +88,17 @@ func TestClusterPFCountIntegration(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, int64(3), count)
 
+	// Without any existing source, PFMerge creates an empty dest and sets its
+	// TTL. Miniredis tests use a single-node client, which does not route
+	// commands by key, so only a cluster client can catch a routing error here.
+	emptyDest := prefix + ":merged-empty"
+	require.NoError(t, c.PFMerge(emptyDest, time.Minute, prefix+":none-1", prefix+":none-2"))
+	t.Cleanup(func() { _ = c.Del(emptyDest) })
+	count, err = c.PFCount(emptyDest)
+	require.NoError(t, err)
+	assert.Equal(t, int64(0), count)
+	assert.Positive(t, c.rc.TTL(context.TODO(), emptyDest).Val())
+
 	// A wrong-type source must fail, like native PFCOUNT raises WRONGTYPE.
 	wrongType := prefix + ":wrong-type"
 	require.NoError(t, c.rc.LPush(context.TODO(), wrongType, "element").Err())

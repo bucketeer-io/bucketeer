@@ -30,6 +30,8 @@ import (
 	eventproto "github.com/bucketeer-io/bucketeer/v2/proto/event/client"
 )
 
+const yearmonthFormat = "200601"
+
 type monthlySummarizer struct {
 	envClient             envclient.Client
 	mauCache              cachev3.MAUCache
@@ -75,7 +77,6 @@ func (m *monthlySummarizer) Run(ctx context.Context) (lastErr error) {
 	m.logger.Info("MonthlySummarizer start running")
 
 	yesterday := time.Now().UTC().AddDate(0, 0, -1)
-	yearmonth := yesterday.Format("200601")
 
 	envs, err := m.listEnvironments(ctx)
 	if err != nil {
@@ -85,20 +86,20 @@ func (m *monthlySummarizer) Run(ctx context.Context) (lastErr error) {
 
 	sourceIDs := listSourceIDs()
 
-	// Skip request count aggregation when promClient is not configured.
-	requestCounts := make(map[string]map[string]int64)
-	if m.promClient != nil {
-		requestCounts, err = m.queryRequestCounts(ctx, yesterday)
-		if err != nil {
-			m.logger.Error("Failed to query request counts from Prometheus", zap.Error(err))
-			return err
-		}
+	requestCounts, err := m.queryRequestCounts(ctx, yesterday)
+	if err != nil {
+		m.logger.Error("Failed to query request counts from Prometheus", zap.Error(err))
+		return err
+	}
+	requestCountsByMonth := map[string]map[string]map[string]int64{
+		yesterday.Format(yearmonthFormat): requestCounts,
 	}
 
 	records := make([]insightsstorage.MonthlySummaryRecord, 0, len(envs)*len(sourceIDs))
+	merged := make([]cachev3.MonthlyMAU, 0, len(envs))
 
 	for _, env := range envs {
-		mauCounts, err := m.mauCache.MergeIntoMAUBatch(env.Id, sourceIDs, yesterday)
+		maus, err := m.mauCache.MergeIntoMAUBatch(env.Id, sourceIDs, yesterday)
 		if err != nil {
 			m.logger.Warn("Failed to merge MAU batch, skipping environment",
 				zap.String("environmentId", env.Id),
@@ -107,15 +108,24 @@ func (m *monthlySummarizer) Run(ctx context.Context) (lastErr error) {
 			lastErr = err
 			continue
 		}
-		for _, sourceID := range sourceIDs {
-			records = append(records, insightsstorage.MonthlySummaryRecord{
-				Yearmonth:     yearmonth,
-				EnvironmentID: env.Id,
-				SourceID:      sourceID,
-				MAU:           mauCounts[sourceID],
-				Requests:      requestCounts[env.Id][sourceID],
-			})
+		for _, mau := range maus {
+			yearmonth := mau.Month.Format(yearmonthFormat)
+			counts, ok := requestCountsByMonth[yearmonth]
+			if !ok {
+				counts = m.queryPastMonthRequestCounts(ctx, mau.Month)
+				requestCountsByMonth[yearmonth] = counts
+			}
+			for sourceID, count := range mau.Counts {
+				records = append(records, insightsstorage.MonthlySummaryRecord{
+					Yearmonth:     yearmonth,
+					EnvironmentID: env.Id,
+					SourceID:      sourceID,
+					MAU:           count,
+					Requests:      counts[env.Id][sourceID],
+				})
+			}
 		}
+		merged = append(merged, maus...)
 	}
 
 	if len(records) == 0 {
@@ -128,11 +138,19 @@ func (m *monthlySummarizer) Run(ctx context.Context) (lastErr error) {
 		return err
 	}
 
-	m.logger.Info("MonthlySummarizer completed successfully",
+	// Delete the DAUs only now: until the summary is saved, the next run needs
+	// them to know that an earlier month still has to be updated.
+	if err := m.mauCache.DeleteMergedDAUs(merged); err != nil {
+		m.logger.Error("Failed to delete merged DAUs", zap.Error(err))
+		return err
+	}
+
+	m.logger.Info("MonthlySummarizer completed",
 		zap.Duration("elapsed", time.Since(startTime)),
 		zap.Int("recordCount", len(records)),
 	)
-	return nil
+	// Not nil when an environment was skipped, so the job is reported as failed.
+	return lastErr
 }
 
 func (m *monthlySummarizer) listEnvironments(ctx context.Context) ([]*envproto.EnvironmentV2, error) {

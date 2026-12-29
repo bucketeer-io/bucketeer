@@ -8,6 +8,6 @@ INSERT INTO monthly_summary (
     updated_at
 ) VALUES %s
 ON DUPLICATE KEY UPDATE
-    mau = VALUES(mau),
-    request_count = IF(VALUES(request_count) = 0, request_count, VALUES(request_count)),
+    mau = GREATEST(mau, VALUES(mau)),
+    request_count = GREATEST(request_count, VALUES(request_count)),
     updated_at = VALUES(updated_at)

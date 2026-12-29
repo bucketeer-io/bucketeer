@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/prometheus/common/model"
+	"go.uber.org/zap"
 )
 
 const (
@@ -30,11 +31,14 @@ const (
 )
 
 // queryRequestCounts retrieves request counts from Prometheus for all environment/sourceID combinations.
-// Returns map[environmentID]map[sourceID]count.
+// Returns map[environmentID]map[sourceID]count, which is empty when promClient is not configured.
 func (m *monthlySummarizer) queryRequestCounts(
 	ctx context.Context,
 	targetDate time.Time,
 ) (map[string]map[string]int64, error) {
+	if m.promClient == nil {
+		return map[string]map[string]int64{}, nil
+	}
 	duration, evalTime := calculateTimeParams(targetDate)
 	query := requestCountQuery(duration)
 
@@ -44,6 +48,25 @@ func (m *monthlySummarizer) queryRequestCounts(
 	}
 
 	return parseRequestCountVector(vector), nil
+}
+
+// queryPastMonthRequestCounts retrieves the request counts of a whole month
+// that already ended. An error only leaves the counts empty: the summary keeps
+// the highest request count it has, so the saved one is not lost.
+func (m *monthlySummarizer) queryPastMonthRequestCounts(
+	ctx context.Context,
+	month time.Time,
+) map[string]map[string]int64 {
+	lastDay := month.AddDate(0, 1, -1)
+	counts, err := m.queryRequestCounts(ctx, lastDay)
+	if err != nil {
+		m.logger.Warn("Failed to query request counts of a past month from Prometheus",
+			zap.String("yearmonth", month.Format(yearmonthFormat)),
+			zap.Error(err),
+		)
+		return nil
+	}
+	return counts
 }
 
 func calculateTimeParams(targetDate time.Time) (duration time.Duration, evaluationTime time.Time) {
