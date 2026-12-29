@@ -3,6 +3,7 @@ package processor
 import (
 	"context"
 	"errors"
+	"fmt"
 	"sort"
 	"strings"
 	"sync"
@@ -22,6 +23,7 @@ import (
 	ftstoragemock "github.com/bucketeer-io/bucketeer/v2/pkg/feature/storage/v2/mock"
 	redisv3 "github.com/bucketeer-io/bucketeer/v2/pkg/redis/v3"
 	"github.com/bucketeer-io/bucketeer/v2/pkg/storage"
+	"github.com/bucketeer-io/bucketeer/v2/pkg/subscriber"
 	eventproto "github.com/bucketeer-io/bucketeer/v2/proto/event/client"
 	featureproto "github.com/bucketeer-io/bucketeer/v2/proto/feature"
 	userproto "github.com/bucketeer-io/bucketeer/v2/proto/user"
@@ -2115,4 +2117,96 @@ func TestWriteDAURestoresBufferOnFailure(t *testing.T) {
 	)
 	p.writeDAU()
 	assert.Empty(t, p.dauBuf)
+}
+
+func newDAUWriteTestPersister(t *testing.T, users int) (*evaluationCountEventPersister, *cachemock.MockDAUCache, dauBufferKey) {
+	t.Helper()
+	dauCacheMock := cachemock.NewMockDAUCache(gomock.NewController(t))
+	p := &evaluationCountEventPersister{
+		dauCache: dauCacheMock,
+		dauBuf:   make(dauBuffer),
+		logger:   zap.NewNop(),
+	}
+	key := dauBufferKey{dateStr: "20260730", envID: "env-1", sourceID: "ANDROID"}
+	p.dauBuf[key] = make(map[string]struct{}, users)
+	for i := range users {
+		p.dauBuf[key][fmt.Sprintf("user-%d", i)] = struct{}{}
+	}
+	return p, dauCacheMock, key
+}
+
+func TestWriteDAUInChunks(t *testing.T) {
+	t.Parallel()
+	const users = 2*maxDAUUsersPerWrite + 1
+	p, dauCacheMock, key := newDAUWriteTestPersister(t, users)
+
+	written := make(map[string]struct{}, users)
+	record := func(records []cachev3.DAURecord) error {
+		require.Len(t, records, 1)
+		assert.LessOrEqual(t, len(records[0].UserIDs), maxDAUUsersPerWrite)
+		for _, id := range records[0].UserIDs {
+			assert.NotContains(t, written, id, "a written user must not be sent again")
+			written[id] = struct{}{}
+		}
+		return nil
+	}
+
+	// The second chunk fails: only the users of the first one leave the buffer.
+	gomock.InOrder(
+		dauCacheMock.EXPECT().RecordDAUBatch(gomock.Any()).DoAndReturn(record),
+		dauCacheMock.EXPECT().RecordDAUBatch(gomock.Any()).Return(errors.New("i/o timeout")),
+	)
+	p.writeDAU()
+	assert.Len(t, written, maxDAUUsersPerWrite)
+	assert.Len(t, p.dauBuf[key], users-maxDAUUsersPerWrite)
+
+	// The next cycle writes the rest.
+	dauCacheMock.EXPECT().RecordDAUBatch(gomock.Any()).DoAndReturn(record).Times(2)
+	p.writeDAU()
+	assert.Len(t, written, users)
+	assert.Empty(t, p.dauBuf)
+}
+
+func TestFlushOnShutdown(t *testing.T) {
+	t.Parallel()
+
+	t.Run("waits for the workers and writes the buffer", func(t *testing.T) {
+		t.Parallel()
+		p, dauCacheMock, key := newDAUWriteTestPersister(t, 1)
+		processors := &PubSubProcessors{processorMap: map[string]subscriber.PubSubProcessor{"p": p}}
+
+		// A worker that is still handling a batch buffers one more user.
+		p.workers.Add(1)
+		go func() {
+			defer p.workers.Done()
+			time.Sleep(50 * time.Millisecond)
+			p.dauBufferMutex.Lock()
+			defer p.dauBufferMutex.Unlock()
+			p.dauBuf[key]["late-user"] = struct{}{}
+		}()
+		dauCacheMock.EXPECT().RecordDAUBatch(gomock.Any()).DoAndReturn(func(records []cachev3.DAURecord) error {
+			assert.ElementsMatch(t, []string{"user-0", "late-user"}, records[0].UserIDs)
+			return nil
+		})
+		processors.FlushOnShutdown(context.Background())
+		assert.Empty(t, p.dauBuf)
+	})
+
+	t.Run("returns at the deadline when Redis does not answer", func(t *testing.T) {
+		t.Parallel()
+		p, dauCacheMock, _ := newDAUWriteTestPersister(t, 1)
+		release, returned := make(chan struct{}), make(chan struct{})
+		dauCacheMock.EXPECT().RecordDAUBatch(gomock.Any()).DoAndReturn(func([]cachev3.DAURecord) error {
+			defer close(returned)
+			<-release
+			return nil
+		})
+		ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+		defer cancel()
+		start := time.Now()
+		p.FlushOnShutdown(ctx)
+		assert.Less(t, time.Since(start), 5*time.Second)
+		close(release)
+		<-returned
+	})
 }

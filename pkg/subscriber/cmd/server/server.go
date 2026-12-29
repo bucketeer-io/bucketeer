@@ -81,7 +81,9 @@ import (
 const (
 	command            = "server"
 	healthCheckTimeout = 1 * time.Second
-	clientDialTimeout  = 30 * time.Second
+	// shutdownFlushTimeout keeps the shutdown within the Spot VM preemption window (under 15s).
+	shutdownFlushTimeout = 8 * time.Second
+	clientDialTimeout    = 30 * time.Second
 )
 
 type server struct {
@@ -654,6 +656,11 @@ func (s *server) Run(ctx context.Context, metrics metrics.Metrics, logger *zap.L
 		// Stop PubSub subscription
 		// This stops receiving new messages and allows in-flight messages to be processed.
 		multiPubSub.Stop()
+
+		// Write the data the processors keep in memory while the clients are still open.
+		flushCtx, flushCancel := context.WithTimeout(context.Background(), shutdownFlushTimeout)
+		pubSubProcessors.FlushOnShutdown(flushCtx)
+		flushCancel()
 
 		// Close clients
 		// These are fast cleanup operations that can run asynchronously.
