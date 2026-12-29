@@ -8,9 +8,6 @@ INSERT INTO monthly_summary (
     updated_at
 ) VALUES %s
 ON CONFLICT (environment_id, yearmonth, source_id) DO UPDATE SET
-    mau = EXCLUDED.mau,
-    request_count = CASE
-        WHEN EXCLUDED.request_count = 0 THEN monthly_summary.request_count
-        ELSE EXCLUDED.request_count
-    END,
+    mau = GREATEST(monthly_summary.mau, EXCLUDED.mau),
+    request_count = GREATEST(monthly_summary.request_count, EXCLUDED.request_count),
     updated_at = EXCLUDED.updated_at

@@ -14,6 +14,8 @@ import (
 	time "time"
 
 	gomock "go.uber.org/mock/gomock"
+
+	v3 "github.com/bucketeer-io/bucketeer/v2/pkg/cache/v3"
 )
 
 // MockMAUCache is a mock of MAUCache interface.
@@ -39,11 +41,25 @@ func (m *MockMAUCache) EXPECT() *MockMAUCacheMockRecorder {
 	return m.recorder
 }
 
+// DeleteMergedDAUs mocks base method.
+func (m *MockMAUCache) DeleteMergedDAUs(maus []v3.MonthlyMAU) error {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "DeleteMergedDAUs", maus)
+	ret0, _ := ret[0].(error)
+	return ret0
+}
+
+// DeleteMergedDAUs indicates an expected call of DeleteMergedDAUs.
+func (mr *MockMAUCacheMockRecorder) DeleteMergedDAUs(maus any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "DeleteMergedDAUs", reflect.TypeOf((*MockMAUCache)(nil).DeleteMergedDAUs), maus)
+}
+
 // MergeIntoMAUBatch mocks base method.
-func (m *MockMAUCache) MergeIntoMAUBatch(envID string, sourceIDs []string, date time.Time) (map[string]int64, error) {
+func (m *MockMAUCache) MergeIntoMAUBatch(envID string, sourceIDs []string, date time.Time) ([]v3.MonthlyMAU, error) {
 	m.ctrl.T.Helper()
 	ret := m.ctrl.Call(m, "MergeIntoMAUBatch", envID, sourceIDs, date)
-	ret0, _ := ret[0].(map[string]int64)
+	ret0, _ := ret[0].([]v3.MonthlyMAU)
 	ret1, _ := ret[1].(error)
 	return ret0, ret1
 }
