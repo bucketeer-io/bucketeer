@@ -34,7 +34,6 @@ import (
 	redisv3 "github.com/bucketeer-io/bucketeer/v2/pkg/redis/v3"
 	"github.com/bucketeer-io/bucketeer/v2/pkg/subscriber"
 	dwhstorage "github.com/bucketeer-io/bucketeer/v2/pkg/subscriber/storage/dwhstorage"
-	operationalstorage "github.com/bucketeer-io/bucketeer/v2/pkg/subscriber/storage/operationalstorage"
 	eventproto "github.com/bucketeer-io/bucketeer/v2/proto/event/client"
 )
 
@@ -49,7 +48,6 @@ type eventsDWHPersisterConfig struct {
 
 type eventsDWHPersister struct {
 	eventsDWHPersisterConfig eventsDWHPersisterConfig
-	experimentStorage        operationalstorage.ExperimentStorage
 	writer                   Writer
 	subscriberType           string
 	logger                   *zap.Logger
@@ -59,8 +57,8 @@ type eventsDWHPersister struct {
 //
 // All data-warehouse storages (evalEventWriter / goalEventWriter / goalEventStorage) are
 // created by the server and injected here — the processor no longer depends on any DWH
-// client or dialect. experimentStorage is backed by the operational database (used by Switch()),
-// and so is holdoutStorage, which the evaluation event writer reads the measured holdout groups from.
+// client or dialect. holdoutStorage is backed by the operational database, and the evaluation
+// event writer reads the measured holdout groups from it.
 // The goal event writer reads the members of a SEGMENT holdout group from holdoutStorage and
 // segmentUserStorage, which is backed by the operational database too.
 func NewEventsDWHPersister(
@@ -69,7 +67,6 @@ func NewEventsDWHPersister(
 	evalEventWriter dwhstorage.EvalEventWriter,
 	goalEventWriter dwhstorage.GoalEventWriter,
 	goalEventStorage ecdwh.EventStorage,
-	experimentStorage operationalstorage.ExperimentStorage,
 	holdoutStorage v2hs.HoldoutStorage,
 	segmentUserStorage v2fs.SegmentUserStorage,
 	location *time.Location,
@@ -99,17 +96,13 @@ func NewEventsDWHPersister(
 
 	e := &eventsDWHPersister{
 		eventsDWHPersisterConfig: persisterConfig,
-		experimentStorage:        experimentStorage,
 		logger:                   logger,
 	}
 	experimentsCache := cachev3.NewExperimentsCache(cachev3.NewRedisCache(redisClient))
 
 	switch persisterName {
-	case EvaluationCountEventDWHPersisterName, EvaluationEventDWHPersisterName:
-		e.subscriberType = subscriberEvaluationEventDWH
-		if persisterName == EvaluationEventDWHPersisterName {
-			e.subscriberType = subscriberDedicatedEvaluationEventDWH
-		}
+	case EvaluationEventDWHPersisterName:
+		e.subscriberType = subscriberDedicatedEvaluationEventDWH
 		e.writer = NewEvalEventWriter(
 			logger,
 			exClient,
@@ -122,11 +115,8 @@ func NewEventsDWHPersister(
 			e.subscriberType,
 		)
 
-	case GoalCountEventDWHPersisterName, GoalEventDWHPersisterName:
-		e.subscriberType = subscriberGoalEventDWH
-		if persisterName == GoalEventDWHPersisterName {
-			e.subscriberType = subscriberDedicatedGoalEventDWH
-		}
+	case GoalEventDWHPersisterName:
+		e.subscriberType = subscriberDedicatedGoalEventDWH
 		maxRetryPeriod := time.Duration(e.eventsDWHPersisterConfig.MaxRetryGoalEventPeriod) * time.Second
 		retryInterval := time.Duration(e.eventsDWHPersisterConfig.RetryGoalEventInterval) * time.Second
 		e.writer = NewGoalEventWriter(
@@ -200,15 +190,6 @@ func (e *eventsDWHPersister) Process(
 			return nil
 		}
 	}
-}
-
-func (e *eventsDWHPersister) Switch(ctx context.Context) (bool, error) {
-	count, err := e.experimentStorage.CountRunningExperiments(ctx)
-	if err != nil {
-		e.logger.Error("Failed to count running experiments", zap.Error(err))
-		return false, err
-	}
-	return count > 0, nil
 }
 
 func (e *eventsDWHPersister) send(messages map[string]*puller.Message) {

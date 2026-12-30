@@ -195,9 +195,7 @@ make docker-compose-up
 The subscriber service uses JSON configuration files located in `config/subscriber-config/`:
 
 - **`subscribers.json`**: Main subscriber configurations for different event types
-- **`onDemandSubscribers.json`**: On-demand subscriber configurations
-- **`processors.json`**: Processor configurations with flush settings
-- **`onDemandProcessors.json`**: On-demand processor configurations with BigQuery settings
+- **`processors.json`**: Processor configurations with flush and data warehouse settings
 
 ### Environment Variables
 
@@ -459,9 +457,7 @@ docker-compose/
     ├── oauth-config.json     # OAuth configuration
     └── subscriber-config/    # Subscriber service configuration
         ├── subscribers.json
-        ├── onDemandSubscribers.json
-        ├── processors.json
-        └── onDemandProcessors.json
+        └── processors.json
 ```
 
 ## Contributing

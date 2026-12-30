@@ -29,7 +29,6 @@ import (
 	"github.com/bucketeer-io/bucketeer/v2/pkg/pubsub/puller/codes"
 	redisv3 "github.com/bucketeer-io/bucketeer/v2/pkg/redis/v3"
 	"github.com/bucketeer-io/bucketeer/v2/pkg/subscriber"
-	operationalstorage "github.com/bucketeer-io/bucketeer/v2/pkg/subscriber/storage/operationalstorage"
 	eventproto "github.com/bucketeer-io/bucketeer/v2/proto/event/client"
 )
 
@@ -41,7 +40,6 @@ type eventsOPSPersisterConfig struct {
 
 type eventsOPSPersister struct {
 	eventsOPSPersisterConfig eventsOPSPersisterConfig
-	autoOpsRuleStorage       operationalstorage.AutoOpsRuleStorage
 	updater                  Updater
 	subscriberType           string
 	logger                   *zap.Logger
@@ -50,7 +48,6 @@ type eventsOPSPersister struct {
 func NewEventsOPSPersister(
 	ctx context.Context,
 	config interface{},
-	autoOpsRuleStorage operationalstorage.AutoOpsRuleStorage,
 	redisClient redisv3.Client,
 	opsClient autoopsclient.Client,
 	ftClient featureclient.Client,
@@ -75,15 +72,11 @@ func NewEventsOPSPersister(
 	}
 	e := &eventsOPSPersister{
 		eventsOPSPersisterConfig: persisterConfig,
-		autoOpsRuleStorage:       autoOpsRuleStorage,
 		logger:                   logger,
 	}
 	switch persisterName {
-	case EvaluationCountEventOPSPersisterName, EvaluationEventOPSPersisterName:
-		e.subscriberType = subscriberEvaluationEventOPS
-		if persisterName == EvaluationEventOPSPersisterName {
-			e.subscriberType = subscriberDedicatedEvaluationEventOPS
-		}
+	case EvaluationEventOPSPersisterName:
+		e.subscriberType = subscriberDedicatedEvaluationEventOPS
 		e.updater = NewEvalUserCountUpdater(
 			ctx,
 			ftClient,
@@ -93,11 +86,8 @@ func NewEventsOPSPersister(
 			e.subscriberType,
 			logger,
 		)
-	case GoalCountEventOPSPersisterName, GoalEventOPSPersisterName:
-		e.subscriberType = subscriberGoalEventOPS
-		if persisterName == GoalEventOPSPersisterName {
-			e.subscriberType = subscriberDedicatedGoalEventOPS
-		}
+	case GoalEventOPSPersisterName:
+		e.subscriberType = subscriberDedicatedGoalEventOPS
 		e.updater = NewGoalUserCountUpdater(
 			ctx,
 			ftClient,
@@ -154,14 +144,6 @@ func (e eventsOPSPersister) Process(ctx context.Context, msgChan <-chan *puller.
 			return nil
 		}
 	}
-}
-
-func (e eventsOPSPersister) Switch(ctx context.Context) (bool, error) {
-	autoOpsRuleCount, err := e.autoOpsRuleStorage.CountOpsEventRate(ctx)
-	if err != nil {
-		return false, err
-	}
-	return autoOpsRuleCount > 0, nil
 }
 
 func (e eventsOPSPersister) send(messages map[string]*puller.Message) {

@@ -197,9 +197,7 @@ The Docker Compose setup includes:
 
 The subscriber service uses JSON configuration files located in the `docker-compose/config/subscriber-config/` directory:
 - `subscribers.json`: Main subscriber configurations
-- `onDemandSubscribers.json`: On-demand subscriber configurations
 - `processors.json`: Processor configurations
-- `onDemandProcessors.json`: On-demand processor configurations
 
 ### Additional Commands
 

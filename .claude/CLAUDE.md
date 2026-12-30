@@ -136,7 +136,7 @@ Migrations live in `migration/mysql/` and `migration/postgres/` and are managed 
 All service interfaces are defined in `proto/` and generated into `proto/<domain>/*.pb.go` and `*.pb.gw.go`. The `omitempty` JSON tag is intentionally stripped from all generated files (see `proto/Makefile`) because legacy projects rely on empty `environment_id` fields being serialized.
 
 ### Event-driven processing
-The `subscriber` service consumes Google Cloud Pub/Sub events. Its runtime behavior is configured via JSON files in `docker-compose/config/subscriber-config/`: `subscribers.json`, `onDemandSubscribers.json`, `processors.json`, `onDemandProcessors.json`.
+The `subscriber` service consumes Google Cloud Pub/Sub events. Its runtime behavior is configured via JSON files in `docker-compose/config/subscriber-config/`: `subscribers.json`, `processors.json`.
 
 ### Data warehouse flexibility
 The codebase supports MySQL, PostgreSQL, and BigQuery as the event data warehouse. The active backend is controlled by `dataWarehouse.type` in `manifests/bucketeer/values.dev.yaml`. The Makefile auto-detects this to set `POSTGRES_ENABLED` / `BIGQUERY_ENABLED`. The `web` and `subscriber` services must use the same event store.
