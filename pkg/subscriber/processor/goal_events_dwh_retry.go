@@ -20,7 +20,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
-	"strings"
+	"math/rand/v2"
 	"time"
 
 	"github.com/cenkalti/backoff/v4"
@@ -28,13 +28,14 @@ import (
 
 	experimentdomain "github.com/bucketeer-io/bucketeer/v2/pkg/experiment/domain"
 	redisv3 "github.com/bucketeer-io/bucketeer/v2/pkg/redis/v3"
+	"github.com/bucketeer-io/bucketeer/v2/pkg/subscriber/goalretry"
 	eventproto "github.com/bucketeer-io/bucketeer/v2/proto/event/client"
 	epproto "github.com/bucketeer-io/bucketeer/v2/proto/eventpersisterdwh"
 )
 
 const (
-	retryGoalEventKeyKind = "goal_event_retry"
-	scanBatchSize         = 100
+	// retryPageSize is how many events are read from an index at a time
+	retryPageSize = 100
 	// Lock acquisition timeout - how long to wait to acquire the lock
 	// Increased to handle server load and contention
 	lockTimeout = 10 * time.Second
@@ -65,7 +66,7 @@ func (m *retryMessage) isHoldoutRow(row *epproto.GoalEvent) bool {
 	return row.Id != m.ID
 }
 
-// StartRetryProcessor kicks off a ticker to scan and process retry keys.
+// StartRetryProcessor kicks off a ticker to process the goal events that are due for a retry.
 func (w *goalEvtWriter) StartRetryProcessor(ctx context.Context) {
 	w.logger.Debug("Starting goal event retry processor",
 		zap.Duration("interval", w.retryGoalEventInterval))
@@ -78,55 +79,82 @@ func (w *goalEvtWriter) StartRetryProcessor(ctx context.Context) {
 				w.logger.Debug("Goal event retry processor stopped")
 				return
 			case <-ticker.C:
-				w.scanAndProcess(ctx)
+				w.processDueRetries(ctx, rand.IntN(goalretry.PartitionCount))
 			}
 		}
 	}()
 }
 
-func (w *goalEvtWriter) scanAndProcess(ctx context.Context) {
-	pattern := fmt.Sprintf("*:%s:*", retryGoalEventKeyKind)
-	err := w.redisClient.ScanAll(pattern, scanBatchSize, func(keys []string) error {
-		for _, key := range keys {
+// processDueRetries runs one round over all the partitions, from startPartition.
+// The caller picks a random one, so that the pods do not compete for the
+// same events.
+func (w *goalEvtWriter) processDueRetries(ctx context.Context, startPartition int) {
+	now := time.Now().Unix()
+	for i := range goalretry.PartitionCount {
+		partition := (startPartition + i) % goalretry.PartitionCount
+		err := goalretry.ForEachDue(ctx, w.redisClient, partition, now, retryPageSize, func(key goalretry.Key) error {
 			w.processRetryKey(ctx, key)
+			return nil
+		})
+		if ctx.Err() != nil {
+			return
 		}
-		return nil
-	})
-	// The client is closed on shutdown
-	if err != nil && ctx.Err() == nil && !errors.Is(err, redisv3.ErrClosed) {
-		w.logger.Error("Scan failed", zap.Error(err))
+		if err != nil {
+			logRetryError(ctx, w.logger, "Failed to read the goal retry index", err, zap.Int("partition", partition))
+		}
 	}
 }
 
-func (w *goalEvtWriter) processRetryKey(ctx context.Context, key string) {
-	acquired, lockVal, err := w.lockGoalEventRetryLock(ctx, key)
+// logRetryError logs an error, unless it is caused by the shutdown: the
+// context is canceled and the Redis client is closed.
+func logRetryError(ctx context.Context, lg *zap.Logger, msg string, err error, fields ...zap.Field) {
+	if ctx.Err() != nil || errors.Is(err, redisv3.ErrClosed) {
+		return
+	}
+	lg.Error(msg, append(fields, zap.Error(err))...)
+}
+
+func (w *goalEvtWriter) processRetryKey(ctx context.Context, key goalretry.Key) {
+	environmentID, eventID, ok := key.IDs()
+	if !ok {
+		w.logger.Error("Invalid goal retry index entry", zap.Stringer("key", key))
+		w.removeExpiredKey(ctx, key)
+		return
+	}
+	acquired, lockVal, err := w.lockGoalEventRetryLock(ctx, environmentID, eventID)
 	if err != nil {
-		w.logger.Error("Lock acquisition failed", zap.Error(err), zap.String("key", key))
+		logRetryError(ctx, w.logger, "Failed to acquire lock", err, zap.Stringer("key", key))
 		return
 	}
 	if !acquired {
 		return
 	}
-	defer w.unlockGoalEventRetryLock(ctx, key, lockVal)
+	defer w.unlockGoalEventRetryLock(ctx, environmentID, eventID, lockVal)
 
-	data, err := w.redisClient.Get(key)
+	data, err := w.redisClient.Get(key.String())
+	if errors.Is(err, redisv3.ErrNil) {
+		// The event expired, or another pod finished it after the index was read
+		w.removeExpiredKey(ctx, key)
+		return
+	}
 	if err != nil {
-		w.logger.Error("Redis GET failed", zap.Error(err), zap.String("key", key))
+		logRetryError(ctx, w.logger, "Redis GET failed", err, zap.Stringer("key", key))
 		return
 	}
 
 	var msg retryMessage
 	if err := json.Unmarshal(data, &msg); err != nil {
-		w.logger.Error("JSON unmarshal failed", zap.Error(err), zap.String("key", key))
+		w.logger.Error("JSON unmarshal failed", zap.Error(err), zap.Stringer("key", key))
 		w.deleteKey(ctx, key)
 		return
 	}
 
+	// Another pod may have rescheduled the event after the index was read
 	now := time.Now().Unix()
 	if now < msg.RetryAt {
 		w.logger.Debug("Not time for retry",
 			zap.String("retryAt", time.Unix(msg.RetryAt, 0).Format(time.RFC3339)),
-			zap.String("key", key),
+			zap.Stringer("key", key),
 		)
 		return
 	}
@@ -134,7 +162,7 @@ func (w *goalEvtWriter) processRetryKey(ctx context.Context, key string) {
 	w.handleMessage(ctx, &msg, key)
 }
 
-func (w *goalEvtWriter) handleMessage(ctx context.Context, msg *retryMessage, key string) {
+func (w *goalEvtWriter) handleMessage(ctx context.Context, msg *retryMessage, key goalretry.Key) {
 	lg := w.logger.With(
 		zap.String("environmentId", msg.EnvironmentID),
 		zap.String("goalId", msg.GoalEvent.GoalId),
@@ -150,14 +178,14 @@ func (w *goalEvtWriter) handleMessage(ctx context.Context, msg *retryMessage, ke
 // handleFailedBatch writes again the rows of a goal event that could not be
 // written. When they are written and the event still has pending links, the
 // message is kept for them.
-func (w *goalEvtWriter) handleFailedBatch(ctx context.Context, msg *retryMessage, key string, lg *zap.Logger) {
+func (w *goalEvtWriter) handleFailedBatch(ctx context.Context, msg *retryMessage, key goalretry.Key, lg *zap.Logger) {
 	failures, err := w.writer.AppendRows(ctx, msg.FailedEvents)
 	if err != nil {
 		lg.Error("Append failed batch", zap.Error(err))
 		msg.RetryCount++
-		if err := w.storeRetryMessage(msg); err != nil {
+		if err := w.storeRetryMessage(ctx, key, msg); err != nil {
 			subscriberHandledCounter.WithLabelValues(w.subscriberType, codeFailedToStoreRetryMessage).Inc()
-			lg.Error("Failed to store retry message", zap.Error(err))
+			logRetryError(ctx, lg, "Failed to store retry message", err)
 		}
 		return
 	}
@@ -180,9 +208,9 @@ func (w *goalEvtWriter) handleFailedBatch(ctx context.Context, msg *retryMessage
 	}
 	msg.RetryCount++
 	msg.FailedEvents = still
-	if err := w.storeRetryMessage(msg); err != nil {
+	if err := w.storeRetryMessage(ctx, key, msg); err != nil {
 		subscriberHandledCounter.WithLabelValues(w.subscriberType, codeFailedToStoreRetryMessage).Inc()
-		lg.Error("Failed to store retry message", zap.Error(err))
+		logRetryError(ctx, lg, "Failed to store retry message", err)
 	}
 }
 
@@ -194,14 +222,14 @@ func (w *goalEvtWriter) handleFailedBatch(ctx context.Context, msg *retryMessage
 // experiments list, or whose window no longer contains the goal event, is
 // dropped. An experiment that got the goal after the event was stored is
 // linked only when the message names no pending link.
-func (w *goalEvtWriter) handleNewRetry(ctx context.Context, msg *retryMessage, key string, lg *zap.Logger) {
+func (w *goalEvtWriter) handleNewRetry(ctx context.Context, msg *retryMessage, key goalretry.Key, lg *zap.Logger) {
 	experiments, err := w.listExperiments(ctx, msg.EnvironmentID)
 	if err != nil {
 		lg.Error("List experiments failed", zap.Error(err))
 		msg.RetryCount++
-		if err := w.storeRetryMessage(msg); err != nil {
+		if err := w.storeRetryMessage(ctx, key, msg); err != nil {
 			subscriberHandledCounter.WithLabelValues(w.subscriberType, codeFailedToStoreRetryMessage).Inc()
-			lg.Error("Failed to store retry message", zap.Error(err))
+			logRetryError(ctx, lg, "Failed to store retry message", err)
 		}
 		return
 	}
@@ -229,9 +257,9 @@ func (w *goalEvtWriter) handleNewRetry(ctx context.Context, msg *retryMessage, k
 				lg.Error("Linking failed", zap.Error(err))
 			}
 			msg.RetryCount++
-			if err := w.storeRetryMessage(msg); err != nil {
+			if err := w.storeRetryMessage(ctx, key, msg); err != nil {
 				subscriberHandledCounter.WithLabelValues(w.subscriberType, codeFailedToStoreRetryMessage).Inc()
-				lg.Error("Failed to store retry message", zap.Error(err))
+				logRetryError(ctx, lg, "Failed to store retry message", err)
 			}
 		}
 		return
@@ -256,9 +284,9 @@ func (w *goalEvtWriter) handleNewRetry(ctx context.Context, msg *retryMessage, k
 		lg.Debug("Evaluation not found yet, retrying later")
 		msg.RetryCount++
 		msg.PendingLinks = result.pending
-		if err := w.storeRetryMessage(msg); err != nil {
+		if err := w.storeRetryMessage(ctx, key, msg); err != nil {
 			subscriberHandledCounter.WithLabelValues(w.subscriberType, codeFailedToStoreRetryMessage).Inc()
-			lg.Error("Failed to store retry message", zap.Error(err))
+			logRetryError(ctx, lg, "Failed to store retry message", err)
 		}
 		return
 	}
@@ -290,7 +318,7 @@ func (w *goalEvtWriter) handleNewRetry(ctx context.Context, msg *retryMessage, k
 func (w *goalEvtWriter) finishRetry(
 	ctx context.Context,
 	msg *retryMessage,
-	key string,
+	key goalretry.Key,
 	failed []*epproto.GoalEvent,
 	pending []string,
 	lg *zap.Logger,
@@ -306,49 +334,37 @@ func (w *goalEvtWriter) finishRetry(
 	msg.RetryCount++
 	msg.FailedEvents = failed
 	msg.PendingLinks = pending
-	if err := w.storeRetryMessage(msg); err != nil {
+	if err := w.storeRetryMessage(ctx, key, msg); err != nil {
 		subscriberHandledCounter.WithLabelValues(w.subscriberType, codeFailedToStoreRetryMessage).Inc()
-		lg.Error("Failed to store retry message", zap.Error(err))
+		logRetryError(ctx, lg, "Failed to store retry message", err)
 	}
 }
 
-func (w *goalEvtWriter) deleteKey(ctx context.Context, key string) {
-	if err := w.redisClient.Del(key); err != nil {
-		w.logger.Error("Failed to delete key", zap.Error(err), zap.String("key", key))
+func (w *goalEvtWriter) deleteKey(ctx context.Context, key goalretry.Key) {
+	if err := goalretry.Delete(ctx, w.redisClient, key); err != nil {
+		logRetryError(ctx, w.logger, "Failed to delete key", err, zap.Stringer("key", key))
 	}
 }
 
-func (w *goalEvtWriter) lockGoalEventRetryLock(ctx context.Context, key string) (bool, string, error) {
+func (w *goalEvtWriter) removeExpiredKey(ctx context.Context, key goalretry.Key) {
+	if err := goalretry.RemoveExpired(ctx, w.redisClient, key); err != nil {
+		logRetryError(ctx, w.logger, "Failed to remove expired key from the index", err, zap.Stringer("key", key))
+	}
+}
+
+func (w *goalEvtWriter) lockGoalEventRetryLock(
+	ctx context.Context,
+	environmentID, eventID string,
+) (bool, string, error) {
 	lockCtx, cancel := context.WithTimeout(ctx, lockTimeout)
 	defer cancel()
-	parts := strings.SplitN(key, ":", 3)
-	if len(parts) < 3 {
-		return false, "", fmt.Errorf("invalid retry key format: %s", key)
-	}
-	environmentID, eventID := parts[0], parts[2]
-	acquired, value, err := w.locker.Lock(lockCtx, environmentID, eventID)
-	if err != nil {
-		w.logger.Error("Failed to acquire lock",
-			zap.Error(err),
-			zap.String("environmentId", environmentID),
-			zap.String("eventId", eventID),
-		)
-		return false, "", err
-	}
-	return acquired, value, nil
+	return w.locker.Lock(lockCtx, environmentID, eventID)
 }
 
-func (w *goalEvtWriter) unlockGoalEventRetryLock(ctx context.Context, key, value string) {
-	parts := strings.SplitN(key, ":", 3)
-	if len(parts) < 3 {
-		w.logger.Error("Invalid retry key format for unlock", zap.String("key", key))
-		return
-	}
-	environmentID, eventID := parts[0], parts[2]
+func (w *goalEvtWriter) unlockGoalEventRetryLock(ctx context.Context, environmentID, eventID, value string) {
 	unlocked, err := w.locker.Unlock(ctx, environmentID, eventID, value)
 	if err != nil {
-		w.logger.Error("Failed to release lock",
-			zap.Error(err),
+		logRetryError(ctx, w.logger, "Failed to release lock", err,
 			zap.String("environmentId", environmentID),
 			zap.String("eventId", eventID),
 			zap.String("value", value),
@@ -404,9 +420,8 @@ func (w *goalEvtWriter) computeBackoffAndTTL(
 	return nextInterval, ttl, nil
 }
 
-func (w *goalEvtWriter) storeRetryMessage(msg *retryMessage) error {
+func (w *goalEvtWriter) storeRetryMessage(ctx context.Context, key goalretry.Key, msg *retryMessage) error {
 	now := time.Now().Unix()
-	key := fmt.Sprintf("%s:%s:%s", msg.EnvironmentID, retryGoalEventKeyKind, msg.ID)
 
 	nextInterval, ttl, err := w.computeBackoffAndTTL(
 		msg.RetryCount,
@@ -429,9 +444,9 @@ func (w *goalEvtWriter) storeRetryMessage(msg *retryMessage) error {
 	}
 
 	w.logger.Debug("Storing retry message",
-		zap.String("key", key),
+		zap.Stringer("key", key),
 		zap.Duration("ttl", ttl),
 		zap.Int64("retryAt", msg.RetryAt),
 	)
-	return w.redisClient.Set(key, data, ttl)
+	return goalretry.Store(ctx, w.redisClient, key, data, msg.RetryAt, ttl, w.maxRetryGoalEventPeriod)
 }

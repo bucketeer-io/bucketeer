@@ -21,6 +21,7 @@ import (
 	"testing"
 	"time"
 
+	goredis "github.com/redis/go-redis/v9"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/mock/gomock"
@@ -32,6 +33,7 @@ import (
 	ecdwhmock "github.com/bucketeer-io/bucketeer/v2/pkg/eventcounter/storage/v2/dwh_database/mock"
 	experimentdomain "github.com/bucketeer-io/bucketeer/v2/pkg/experiment/domain"
 	redismock "github.com/bucketeer-io/bucketeer/v2/pkg/redis/v3/mock"
+	"github.com/bucketeer-io/bucketeer/v2/pkg/subscriber/goalretry"
 	dwhstoragemock "github.com/bucketeer-io/bucketeer/v2/pkg/subscriber/storage/dwhstorage/mock"
 	eventproto "github.com/bucketeer-io/bucketeer/v2/proto/event/client"
 	exproto "github.com/bucketeer-io/bucketeer/v2/proto/experiment"
@@ -260,15 +262,16 @@ func TestWriteStoresRetryMessageWhenEvaluationNotFound(t *testing.T) {
 		gomock.Any(), testEnvironmentID, testUserID, testFeatureID, int32(1), gomock.Any(), gomock.Any(), gomock.Any(),
 	).Return(nil, ecdwh.ErrBQNoResultsFound)
 	servingCache.EXPECT().Get(testEnvironmentID).Return(nil, cache.ErrNotFound)
-	key := testEnvironmentID + ":" + retryGoalEventKeyKind + ":" + testEventID
-	redisClient.EXPECT().Set(key, gomock.Any(), gomock.Any()).DoAndReturn(
-		func(_ string, value interface{}, _ time.Duration) error {
+	key := goalretry.NewKey(testEnvironmentID, testEventID)
+	redisClient.EXPECT().Eval(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(
+		func(_ context.Context, _ string, keys []string, args ...interface{}) *goredis.Cmd {
+			assert.Equal(t, key.String(), keys[1])
 			var msg retryMessage
-			require.NoError(t, json.Unmarshal(value.([]byte), &msg))
+			require.NoError(t, json.Unmarshal(storedRetryData(t, args), &msg))
 			assert.Equal(t, 0, msg.RetryCount)
 			assert.Equal(t, []string{"experiment-1"}, msg.PendingLinks)
 			assert.Empty(t, msg.FailedEvents)
-			return nil
+			return evalResult(nil)
 		},
 	).Times(1)
 	goalWriter.EXPECT().AppendRows(gomock.Any(), gomock.Len(0)).Return(nil, nil)
@@ -303,7 +306,8 @@ func TestWriteRedeliversWhenRetryMessageIsNotStored(t *testing.T) {
 		gomock.Any(), testEnvironmentID, testUserID, testFeatureID, int32(1), gomock.Any(), gomock.Any(), gomock.Any(),
 	).Return(nil, ecdwh.ErrBQNoResultsFound)
 	servingCache.EXPECT().Get(testEnvironmentID).Return(nil, cache.ErrNotFound)
-	redisClient.EXPECT().Set(gomock.Any(), gomock.Any(), gomock.Any()).Return(errors.New("redis is down"))
+	redisClient.EXPECT().Eval(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).
+		Return(evalResult(errors.New("redis is down")))
 	goalWriter.EXPECT().AppendRows(gomock.Any(), gomock.Len(0)).Return(nil, nil)
 
 	fails := w.Write(context.Background(), environmentEventDWHMap{
@@ -339,8 +343,14 @@ func TestHandleNewRetryLinksWhenEvaluationAtOrBeforeGoalExists(t *testing.T) {
 		Timestamp:      now - 60,
 	}, nil)
 	goalWriter.EXPECT().AppendRows(gomock.Any(), gomock.Len(1)).Return(nil, nil)
-	key := testEnvironmentID + ":" + retryGoalEventKeyKind + ":" + testEventID
-	redisClient.EXPECT().Del(key).Return(nil).Times(1)
+	key := goalretry.NewKey(testEnvironmentID, testEventID)
+	redisClient.EXPECT().Eval(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(
+		func(_ context.Context, _ string, keys []string, args ...interface{}) *goredis.Cmd {
+			assert.Equal(t, key.String(), keys[1])
+			assert.Len(t, args, 1, "the event must be deleted, not stored")
+			return evalResult(nil)
+		},
+	).Times(1)
 
 	msg := &retryMessage{
 		GoalEvent:     newTestGoalEvent(now),
@@ -375,16 +385,14 @@ func TestHandleNewRetryRequeuesWhenEvaluationNotFound(t *testing.T) {
 	servingCache.EXPECT().Get(testEnvironmentID).Return(nil, cache.ErrNotFound)
 	// The evaluation may still land later, so the retry message must be
 	// re-stored exactly once with the incremented retry count.
-	key := testEnvironmentID + ":" + retryGoalEventKeyKind + ":" + testEventID
-	redisClient.EXPECT().Set(key, gomock.Any(), gomock.Any()).DoAndReturn(
-		func(_ string, value interface{}, _ time.Duration) error {
-			data, ok := value.([]byte)
-			if !ok {
-				return errors.New("unexpected value type")
-			}
+	key := goalretry.NewKey(testEnvironmentID, testEventID)
+	redisClient.EXPECT().Eval(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(
+		func(_ context.Context, _ string, keys []string, args ...interface{}) *goredis.Cmd {
+			assert.Equal(t, key.String(), keys[1])
+			data := storedRetryData(t, args)
 			assert.Contains(t, string(data), `"retryCount":2`)
 			assert.Contains(t, string(data), `"pendingLinks":["experiment-1"]`)
-			return nil
+			return evalResult(nil)
 		},
 	).Times(1)
 
@@ -397,36 +405,4 @@ func TestHandleNewRetryRequeuesWhenEvaluationNotFound(t *testing.T) {
 		RetryAt:       now - 30,
 	}
 	w.handleNewRetry(context.Background(), msg, key, w.logger)
-}
-
-func TestScanAndProcessVisitsKeysFromEveryScanPage(t *testing.T) {
-	t.Parallel()
-	ctrl := gomock.NewController(t)
-	redisClient := redismock.NewMockClient(ctrl)
-	w := newTestGoalEvtWriter(nil, redisClient, nil)
-	w.locker = NewGoalEventLocker(redisClient, time.Minute)
-
-	redisClient.EXPECT().ScanAll("*:goal_event_retry:*", int64(scanBatchSize), gomock.Any()).DoAndReturn(
-		func(_ string, _ int64, fn func([]string) error) error {
-			// One page per cluster master.
-			if err := fn([]string{testEnvironmentID + ":goal_event_retry:event-1"}); err != nil {
-				return err
-			}
-			return fn([]string{testEnvironmentID + ":goal_event_retry:event-2"})
-		})
-	// Each key reaches processing; the lock is not acquired, so it stops there.
-	redisClient.EXPECT().SetNX(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).Return(false, nil).Times(2)
-
-	w.scanAndProcess(context.Background())
-}
-
-func TestScanAndProcessScanError(t *testing.T) {
-	t.Parallel()
-	ctrl := gomock.NewController(t)
-	redisClient := redismock.NewMockClient(ctrl)
-	w := newTestGoalEvtWriter(nil, redisClient, nil)
-
-	redisClient.EXPECT().ScanAll(gomock.Any(), gomock.Any(), gomock.Any()).Return(errors.New("scan failed"))
-
-	w.scanAndProcess(context.Background())
 }

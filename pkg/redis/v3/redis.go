@@ -55,6 +55,7 @@ const (
 	SetNXCmdName         = "SETNX"
 	saddCmdName          = "SADD"
 	smembersCmdName      = "SMEMBERS"
+	zrangeByScoreCmdName = "ZRANGEBYSCORE"
 	xAddCmdName          = "XADD"
 	xGroupCreateCmdName  = "XGROUP_CREATE"
 	xReadGroupCmdName    = "XREADGROUP"
@@ -124,6 +125,8 @@ type Client interface {
 	IncrBy(key string, value int64) (int64, error)
 	SAdd(key string, members ...interface{}) (int64, error)
 	SMembers(key string) ([]string, error)
+	// ZRangeByScoreWithScores returns the first count members with a score between min and max, in score order.
+	ZRangeByScoreWithScores(ctx context.Context, key, min, max string, count int64) ([]goredis.Z, error)
 	Pipeline(tx bool) PipeClient
 	Expire(key string, expiration time.Duration) (bool, error)
 	SetNX(ctx context.Context, key string, value interface{}, expiration time.Duration) (bool, error)
@@ -834,6 +837,25 @@ func (c *client) SMembers(key string) ([]string, error) {
 	}
 	redis.HandledCounter.WithLabelValues(clientVersion, c.opts.serverName, smembersCmdName, code).Inc()
 	redis.HandledHistogram.WithLabelValues(clientVersion, c.opts.serverName, smembersCmdName, code).Observe(
+		time.Since(startTime).Seconds())
+	return result, err
+}
+
+func (c *client) ZRangeByScoreWithScores(
+	ctx context.Context,
+	key, min, max string,
+	count int64,
+) ([]goredis.Z, error) {
+	startTime := time.Now()
+	redis.ReceivedCounter.WithLabelValues(clientVersion, c.opts.serverName, zrangeByScoreCmdName).Inc()
+	result, err := c.rc.ZRangeByScoreWithScores(ctx, key, &goredis.ZRangeBy{
+		Min:   min,
+		Max:   max,
+		Count: count,
+	}).Result()
+	code := convertErrorToMetricsCode(err)
+	redis.HandledCounter.WithLabelValues(clientVersion, c.opts.serverName, zrangeByScoreCmdName, code).Inc()
+	redis.HandledHistogram.WithLabelValues(clientVersion, c.opts.serverName, zrangeByScoreCmdName, code).Observe(
 		time.Since(startTime).Seconds())
 	return result, err
 }

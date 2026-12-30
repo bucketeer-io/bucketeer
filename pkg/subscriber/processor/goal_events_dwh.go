@@ -35,6 +35,7 @@ import (
 	holdoutdomain "github.com/bucketeer-io/bucketeer/v2/pkg/holdout/domain"
 	v2hs "github.com/bucketeer-io/bucketeer/v2/pkg/holdout/storage/v2"
 	redisv3 "github.com/bucketeer-io/bucketeer/v2/pkg/redis/v3"
+	"github.com/bucketeer-io/bucketeer/v2/pkg/subscriber/goalretry"
 	dwhstorage "github.com/bucketeer-io/bucketeer/v2/pkg/subscriber/storage/dwhstorage"
 	eventproto "github.com/bucketeer-io/bucketeer/v2/proto/event/client"
 	epproto "github.com/bucketeer-io/bucketeer/v2/proto/eventpersisterdwh"
@@ -295,7 +296,7 @@ func (w *goalEvtWriter) linkAndConvert(
 	if len(result.pending) == 0 {
 		return rows, true, nil
 	}
-	if err := w.storeRetryMessage(&retryMessage{
+	if err := w.storeRetryMessage(ctx, goalretry.NewKey(environmentID, id), &retryMessage{
 		GoalEvent:     e,
 		EnvironmentID: environmentID,
 		RetryCount:    0,

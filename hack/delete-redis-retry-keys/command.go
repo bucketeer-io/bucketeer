@@ -23,17 +23,14 @@ import (
 	"github.com/bucketeer-io/bucketeer/v2/pkg/cli"
 	"github.com/bucketeer-io/bucketeer/v2/pkg/metrics"
 	redisv3 "github.com/bucketeer-io/bucketeer/v2/pkg/redis/v3"
-)
-
-const (
-	defaultScanCount = 100
-	retryKeyPattern  = "goal_event_retry"
+	"github.com/bucketeer-io/bucketeer/v2/pkg/subscriber/goalretry"
 )
 
 type command struct {
 	*kingpin.CmdClause
 	redisAddr     *string
 	redisPassword *string
+	redisMode     *string
 	redisDB       *int
 	environmentID *string
 	scanCount     *int64
@@ -51,9 +48,11 @@ func registerCommand(r cli.CommandRegistry, p cli.ParentCommand) *command {
 		CmdClause:     cmd,
 		redisAddr:     cmd.Flag("redis-addr", "Redis server address (host:port).").Required().String(),
 		redisPassword: cmd.Flag("redis-password", "Redis password.").Default("").String(),
+		redisMode: cmd.Flag("redis-mode", "Redis client mode: cluster, standalone, or auto.").
+			Default("auto").String(),
 		redisDB:       cmd.Flag("redis-db", "Redis logical database index. Ignored in cluster mode.").Default("0").Int(),
 		environmentID: cmd.Flag("environment-id", "Environment ID to delete retry keys for.").Required().String(),
-		scanCount:     cmd.Flag("scan-count", "Number of keys to scan per iteration.").Default("100").Int64(),
+		scanCount:     cmd.Flag("scan-count", "Number of index entries to read per iteration.").Default("100").Int64(),
 		redisTLSEnabled: cmd.Flag(
 			"redis-tls-enabled",
 			"Enable TLS when connecting to the Redis server.",
@@ -80,17 +79,14 @@ func registerCommand(r cli.CommandRegistry, p cli.ParentCommand) *command {
 }
 
 func (c *command) Run(ctx context.Context, metrics metrics.Metrics, logger *zap.Logger) error {
-	// Construct the key pattern: {environmentID}:goal_event_retry:*
-	keyPattern := *c.environmentID + ":" + retryKeyPattern + ":*"
-
 	logger.Info("Starting Redis retry keys deletion",
 		zap.String("redis-addr", *c.redisAddr),
 		zap.String("environment-id", *c.environmentID),
-		zap.String("key-pattern", keyPattern),
 	)
 
 	opts := []redisv3.Option{
 		redisv3.WithLogger(logger),
+		redisv3.WithRedisMode(redisv3.RedisMode(*c.redisMode)),
 		redisv3.WithDB(*c.redisDB),
 		redisv3.WithTLS(redisv3.TLSConfig{
 			Enabled:            *c.redisTLSEnabled,
@@ -112,43 +108,52 @@ func (c *command) Run(ctx context.Context, metrics metrics.Metrics, logger *zap.
 	defer client.Close()
 
 	totalDeleted := 0
-	var cursor uint64 = 0
-
-	for {
-		nextCursor, keys, err := client.Scan(cursor, keyPattern, *c.scanCount)
+	for partition := range goalretry.PartitionCount {
+		deleted, err := deletePartition(ctx, client, partition, *c.environmentID, *c.scanCount, logger)
+		totalDeleted += deleted
 		if err != nil {
-			logger.Error("Failed to scan Redis keys", zap.Error(err))
+			logger.Error("Failed to delete the retry keys of a partition",
+				zap.Int("partition", partition),
+				zap.Int("total-deleted", totalDeleted),
+				zap.Error(err),
+			)
 			return err
-		}
-
-		for _, key := range keys {
-			if err := client.Del(key); err != nil {
-				logger.Error("Failed to delete key",
-					zap.String("key", key),
-					zap.Error(err),
-				)
-				return err
-			}
-			totalDeleted++
-			logger.Debug("Deleted key", zap.String("key", key))
-		}
-
-		cursor = nextCursor
-		if cursor == 0 {
-			break
 		}
 	}
 
 	if totalDeleted == 0 {
-		logger.Info("No keys found matching pattern",
-			zap.String("pattern", keyPattern),
-		)
+		logger.Info("No retry keys found", zap.String("environment-id", *c.environmentID))
 	} else {
 		logger.Info("Successfully deleted Redis retry keys",
 			zap.Int("total-deleted", totalDeleted),
-			zap.String("pattern", keyPattern),
+			zap.String("environment-id", *c.environmentID),
 		)
 	}
 
 	return nil
+}
+
+// deletePartition deletes the events of the environment in the partition,
+// with their index entries, and returns how many it deleted.
+func deletePartition(
+	ctx context.Context,
+	client redisv3.Client,
+	partition int,
+	environmentID string,
+	pageSize int64,
+	logger *zap.Logger,
+) (int, error) {
+	deleted := 0
+	err := goalretry.ForEach(ctx, client, partition, pageSize, func(key goalretry.Key) error {
+		if env, _, ok := key.IDs(); !ok || env != environmentID {
+			return nil
+		}
+		if err := goalretry.Delete(ctx, client, key); err != nil {
+			return err
+		}
+		deleted++
+		logger.Debug("Deleted key", zap.Stringer("key", key))
+		return nil
+	})
+	return deleted, err
 }
