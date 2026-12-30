@@ -386,20 +386,20 @@ func onlyChanged(root string, start map[string][2]string, allowed map[string]str
 	for name, state := range now {
 		if kind, ok := allowed[name]; ok {
 			if state[0] != kind {
-				return fmt.Errorf("pnpm changed the type or mode of %s", name)
+				return fmt.Errorf("the install changed the type or mode of %s", name)
 			}
 			continue
 		}
 		if before, was := start[name]; was && before == state {
 			continue
 		}
-		return fmt.Errorf("pnpm changed %s, which the fix does not plan to change", name)
+		return fmt.Errorf("the install changed %s, which the fix does not plan to change", name)
 	}
 	// A file changed before, and now back as it was in HEAD.
 	for name := range start {
 		if _, still := now[name]; !still {
 			if _, ok := allowed[name]; !ok {
-				return fmt.Errorf("pnpm changed %s, which the fix does not plan to change", name)
+				return fmt.Errorf("the install changed %s, which the fix does not plan to change", name)
 			}
 		}
 	}

@@ -326,7 +326,7 @@ func TestTrivyPnpmFinding(t *testing.T) {
 		{"no packageManager", ".", pnpmWorkspaceLock, `{}`, message("dep", "1.2.3", "1.2.4"), "pnpm-lock.yaml", nil, attentionPrefix + "CVE-1: ./package.json does not name a pnpm version in packageManager"},
 		{"no package.json", ".", pnpmWorkspaceLock, "", message("dep", "1.2.3", "1.2.4"), "pnpm-lock.yaml", nil, attentionPrefix + "CVE-1: . has no package.json"},
 		{"unexpected name", ".", pnpmWorkspaceLock, manifest, message("dep;rm", "1.2.3", "1.2.4"), "pnpm-lock.yaml", nil, attentionPrefix + "CVE-1: unexpected npm package dep;rm"},
-		{"other lockfile", ".", pnpmWorkspaceLock, manifest, message("dep", "1.2.3", "1.2.4"), "package-lock.json", nil, attentionPrefix + "CVE-1: the bot only updates go.mod, yarn 1 and pnpm lockfiles, not package-lock.json"},
+		{"other lockfile", ".", pnpmWorkspaceLock, manifest, message("dep", "1.2.3", "1.2.4"), "package-lock.json", nil, attentionPrefix + "CVE-1: the bot only updates go.mod, yarn and pnpm lockfiles, not package-lock.json"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

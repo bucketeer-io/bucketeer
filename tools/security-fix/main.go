@@ -967,6 +967,12 @@ func applyYarn(root string, item bump) error {
 		if err != nil {
 			return err
 		}
+		if berryLock(string(lock)) {
+			if err := applyBerry(root, directory, item); err != nil {
+				return err
+			}
+			continue
+		}
 		var manifest map[string]any
 		if err := json.Unmarshal(manifestText, &manifest); err != nil {
 			return err
