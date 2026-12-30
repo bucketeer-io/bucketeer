@@ -365,6 +365,7 @@ func TestVerifyBerryLock(t *testing.T) {
 		{"what the old copy needed removed", strings.Replace(good, old, "", 1), ""},
 		{"peer dependency changed", strings.Replace(good, "react: ^18", "react: ^19", 1), "the peerDependencies of unrelated@npm:1.0.0 changed"},
 		{"peer dependency no longer optional", strings.Replace(good, "  peerDependenciesMeta:\n    react:\n      optional: true\n", "", 1), "the peerDependenciesMeta of unrelated@npm:1.0.0 changed"},
+		{"version changed", strings.Replace(good, "version: 1.0.0\n  resolution: \"unrelated@", "version: 1.0.1\n  resolution: \"unrelated@", 1), "the version of unrelated@npm:1.0.0 changed"},
 		{"checksum changed", strings.Replace(good, "checksum: aaa", "checksum: bbb", 1), "the checksum of unrelated@npm:1.0.0 changed"},
 		{"other format", strings.Replace(good, "version: 6", "version: 8", 1), "changed the format"},
 	} {

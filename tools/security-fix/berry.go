@@ -784,6 +784,10 @@ func verifyBerryLock(before, after berryLockfile, name string, target version, p
 		if !ok {
 			continue // Gone, which is checked by its descriptors.
 		}
+		// A linked directory keeps its resolution when its version changes.
+		if next.Version != entry.Version {
+			return fmt.Errorf("the version of %s changed", entry.Resolution)
+		}
 		names := stringSet(entry.Dependencies)
 		for dep := range next.Dependencies {
 			names[dep] = true
