@@ -15,6 +15,10 @@ on:
 jobs:
   trigger:
     runs-on: ubuntu-latest
+    # The release bot key is only readable from main and v* tags.
+    environment:
+      name: release-bot
+      deployment: false
     timeout-minutes: 5
     permissions:
       contents: read

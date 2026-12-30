@@ -10,6 +10,10 @@ jobs:
   release_please:
     name: Release Please
     runs-on: ubuntu-latest
+    # The release bot key is only readable from main and v* tags.
+    environment:
+      name: release-bot
+      deployment: false
     permissions: {} # release-please uses the app token, not GITHUB_TOKEN
     steps:
       # The app token is used instead of GITHUB_TOKEN so the tag/release
