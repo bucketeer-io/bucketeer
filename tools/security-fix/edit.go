@@ -809,7 +809,7 @@ func mergeResolutionPins(existing, extra map[string]string, lock, name string, t
 	}
 	var broad []string
 	for key := range result {
-		if resolutionSelectsAll(key, name) {
+		if resolutionSelectsAll(key, name) && !resolutionPastTarget(result[key], lock, name, target) {
 			broad = append(broad, key)
 		}
 	}
@@ -859,6 +859,21 @@ func mergeResolutionPins(existing, extra map[string]string, lock, name string, t
 	return result
 }
 
+// resolutionPastTarget tells whether a resolution value is already at the
+// target or a later release, which a fix must not lower.
+func resolutionPastTarget(value, lock, name string, target version) bool {
+	if pinned, ok := parseVersion(value); ok {
+		return !pinned.less(target)
+	}
+	spec := map[string]any{directSections[0]: map[string]any{name: value}}
+	for _, installed := range yarnVersions(lock, name) {
+		if !installed.less(target) && directMatches(spec, lock, name, installed) {
+			return true
+		}
+	}
+	return false
+}
+
 // resolutionHoldsMoved tells whether a resolution pins name to a copy that is
 // moving. Yarn 1 keeps the lockfile entry a resolution names even when its
 // parent no longer depends on the package, so a leftover pin such as
@@ -900,7 +915,7 @@ func pinDirectWithResolution(manifestText, lock, name string, target version, re
 	}
 	held := false
 	for key, value := range existing {
-		held = held || resolutionSelectsAll(key, name) || resolutionHoldsMoved(key, value, lock, name, moved)
+		held = held || resolutionHoldsMoved(key, value, lock, name, moved)
 	}
 	if !held {
 		return manifestText, false, nil
@@ -1077,56 +1092,19 @@ func upsertResolutions(text string, resolutions map[string]string) (string, erro
 	return prefix + comma + "\n  \"resolutions\": " + encoded + "\n" + text[closeBrace:], nil
 }
 
+// findResolutions reads the resolutions of the project itself, and where they
+// are in the text. A script or a dependency can have the same name.
 func findResolutions(text string) (map[string]string, int, int, bool, error) {
-	key := `"resolutions"`
-	i := strings.Index(text, key)
-	if i < 0 {
-		return nil, 0, 0, false, nil
+	open := strings.Index(text, "{")
+	if open < 0 {
+		return nil, 0, 0, false, fmt.Errorf("package.json is not an object")
 	}
-	rest := text[i+len(key):]
-	colon := strings.Index(rest, ":")
-	if colon < 0 {
-		return nil, 0, 0, false, fmt.Errorf("resolutions has no value")
+	start, end, ok, err := memberSpan(text, open, "resolutions")
+	if err != nil || !ok {
+		return nil, 0, 0, false, err
 	}
-	braceRel := strings.Index(rest[colon:], "{")
-	if braceRel < 0 {
+	if text[start] != '{' {
 		return nil, 0, 0, false, fmt.Errorf("resolutions is not an object")
-	}
-	start := i + len(key) + colon + braceRel
-	depth, inString, escape, end := 0, false, false, -1
-	for j := start; j < len(text); j++ {
-		char := text[j]
-		if inString {
-			if escape {
-				escape = false
-				continue
-			}
-			if char == '\\' {
-				escape = true
-				continue
-			}
-			if char == '"' {
-				inString = false
-			}
-			continue
-		}
-		switch char {
-		case '"':
-			inString = true
-		case '{':
-			depth++
-		case '}':
-			depth--
-			if depth == 0 {
-				end = j + 1
-			}
-		}
-		if end >= 0 {
-			break
-		}
-	}
-	if end < 0 {
-		return nil, 0, 0, false, fmt.Errorf("resolutions object is not closed")
 	}
 	var parsed map[string]string
 	if err := json.Unmarshal([]byte(text[start:end]), &parsed); err != nil {

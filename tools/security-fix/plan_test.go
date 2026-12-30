@@ -583,6 +583,42 @@ func TestDirectDependencyMovesWithItsResolution(t *testing.T) {
 	}
 }
 
+// A resolution past the target is not what holds the old copy, and it is not
+// lowered to the target.
+func TestResolutionPastTheTargetIsKept(t *testing.T) {
+	target, moved := mustVersion(t, "1.5.0"), []version{mustVersion(t, "1.4.5")}
+	for _, value := range []string{"1.6.0", "^1.6.0"} {
+		lock := "node-forge@1.4.5:\n  version \"1.4.5\"\n\nnode-forge@" + value + ":\n  version \"1.6.0\"\n"
+		text := `{"dependencies": {"node-forge": "1.4.5"}, "resolutions": {"node-forge": "` + value + `"}}`
+		got, pinned, err := pinDirectWithResolution(text, lock, "node-forge", target, nil, moved)
+		if err != nil || pinned || got != text {
+			t.Fatalf("pinned=%v err=%v\n%s", pinned, err, got)
+		}
+		pins := mergeResolutionPins(map[string]string{"node-forge": value, "**/a/node-forge": "1.4.5"}, nil, lock, "node-forge", target, moved)
+		if pins["node-forge"] != value || pins["**/a/node-forge"] != "1.5.0" {
+			t.Fatalf("%v", pins)
+		}
+	}
+}
+
+func TestResolutionsAreReadFromTheProjectOnly(t *testing.T) {
+	text := `{"dependencies": {"resolutions": "1.0.0"}, "scripts": {"resolutions": "echo ready"}}`
+	if _, _, _, ok, err := findResolutions(text); ok || err != nil {
+		t.Fatalf("ok=%v err=%v", ok, err)
+	}
+	updated, err := upsertResolutions(text, map[string]string{"a": "1.0.1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	found, _, _, ok, err := findResolutions(updated)
+	if err != nil || !ok || found["a"] != "1.0.1" || !strings.Contains(updated, `"resolutions": "echo ready"`) {
+		t.Fatalf("found=%v ok=%v err=%v\n%s", found, ok, err, updated)
+	}
+	if _, _, _, _, err := findResolutions(`{"resolutions": "x"}`); err == nil {
+		t.Fatal("resolutions that are not an object were accepted")
+	}
+}
+
 func TestSelectorDoesNotCrossReleaseLines(t *testing.T) {
 	lock := "" +
 		"ansi-regex@^4.0.0:\n  version \"4.1.0\"\n\n" +
