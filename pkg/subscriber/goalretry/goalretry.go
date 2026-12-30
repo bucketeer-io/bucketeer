@@ -173,14 +173,11 @@ func ForEach(
 // forEach reads the index in pages while fn and other processes remove
 // entries from it.
 //
-// The next page starts at the last score of the current one, so the entries
-// that stay in the index are not read again. The offset is only used when a
-// page has a single score. Removed entries move the next ones back, so the
-// offset advances only over a page that has nothing new, and the score is
-// read again from its first entry if something was found after it.
-//
-// The start only moves forward, and an entry is passed to fn once, so the
-// loop ends.
+// A page starts at the last score of the previous one, and not at an offset:
+// removed entries move the next ones back, so an offset would skip them. When
+// a whole page has the same score, the next one is twice as large, to get
+// past the entries that stay in the index. Either the score or the size
+// grows on every page, so the loop ends.
 func forEach(
 	ctx context.Context,
 	client redisv3.Client,
@@ -189,19 +186,18 @@ func forEach(
 	pageSize int64,
 	fn func(key Key) error,
 ) error {
+	pageSize = max(pageSize, 1)
 	seen := make(map[string]struct{})
 	minScore := "-inf"
-	var offset int64
-	foundInScore := false
+	count := pageSize
 	for {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		page, err := client.ZRangeByScoreWithScores(ctx, indexKey(partition), minScore, maxScore, offset, pageSize)
+		page, err := client.ZRangeByScoreWithScores(ctx, indexKey(partition), minScore, maxScore, count)
 		if err != nil {
 			return err
 		}
-		foundInPage := false
 		for _, entry := range page {
 			member, ok := entry.Member.(string)
 			if !ok {
@@ -214,32 +210,19 @@ func forEach(
 				return err
 			}
 			seen[member] = struct{}{}
-			foundInPage = true
 			if err := fn(Key{partition: partition, member: member}); err != nil {
 				return err
 			}
 		}
-		foundInScore = foundInScore || foundInPage
-
-		isLastPage := len(page) == 0 || int64(len(page)) < pageSize
-		lastScore := minScore
-		if len(page) > 0 {
-			lastScore = strconv.FormatFloat(page[len(page)-1].Score, 'f', -1, 64)
-		}
-		switch {
-		case !isLastPage && lastScore == minScore:
-			if !foundInPage {
-				offset += int64(len(page))
-			}
-		case offset > 0 && foundInScore:
-			offset = 0
-			foundInScore = false
-		case isLastPage:
+		if int64(len(page)) < count {
 			return nil
-		default:
-			minScore = lastScore
-			offset = 0
-			foundInScore = false
 		}
+		lastScore := strconv.FormatFloat(page[len(page)-1].Score, 'f', -1, 64)
+		if lastScore == minScore {
+			count *= 2
+			continue
+		}
+		minScore = lastScore
+		count = pageSize
 	}
 }

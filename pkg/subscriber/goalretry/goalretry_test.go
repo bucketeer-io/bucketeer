@@ -263,35 +263,98 @@ func TestForEachDueWhenAnotherPodRemovesEarlierEntries(t *testing.T) {
 	}
 }
 
-// offsetRecorder records the offset of every page.
-type offsetRecorder struct {
+// pageRecorder counts the entries that are read, and calls afterPage after
+// each page.
+type pageRecorder struct {
 	redisv3.Client
-	offsets []int64
+	pages     int
+	entries   int
+	afterPage func(page int)
 }
 
-func (r *offsetRecorder) ZRangeByScoreWithScores(
-	ctx context.Context, key, min, max string, offset, count int64,
+func (r *pageRecorder) ZRangeByScoreWithScores(
+	ctx context.Context, key, min, max string, count int64,
 ) ([]goredis.Z, error) {
-	r.offsets = append(r.offsets, offset)
-	return r.Client.ZRangeByScoreWithScores(ctx, key, min, max, offset, count)
+	page, err := r.Client.ZRangeByScoreWithScores(ctx, key, min, max, count)
+	r.pages++
+	r.entries += len(page)
+	if r.afterPage != nil {
+		r.afterPage(r.pages)
+	}
+	return page, err
 }
 
-// Redis walks over the entries before the offset, so entries that stay in
-// the index must not make it grow.
-func TestForEachDueDoesNotWalkOverRetainedEntries(t *testing.T) {
+// Another pod removes the first entries between any two pages.
+func TestForEachDueWhenEntriesAreRemovedBetweenPages(t *testing.T) {
+	t.Parallel()
+	const pageSize = 10
+	for _, perScore := range []int{1, 4, 15, 100} {
+		for removeAfter := 1; removeAfter <= 6; removeAfter++ {
+			t.Run(fmt.Sprintf("%d per score, after page %d", perScore, removeAfter), func(t *testing.T) {
+				t.Parallel()
+				ctx := context.Background()
+				_, client := newTestClient(t)
+				keys := storeInPartition(t, client, 45, perScore)
+				var got []Key
+				recorder := &pageRecorder{Client: client, afterPage: func(page int) {
+					if page != removeAfter {
+						return
+					}
+					for _, k := range keys[:pageSize] {
+						assert.NoError(t, Delete(ctx, client, k))
+					}
+				}}
+				require.NoError(t, ForEachDue(ctx, recorder, 0, testNow, pageSize, func(key Key) error {
+					got = append(got, key)
+					return nil
+				}))
+				assert.Subset(t, got, keys[pageSize:])
+				assert.Len(t, uniqueKeys(got), len(got))
+			})
+		}
+	}
+}
+
+func uniqueKeys(keys []Key) map[Key]struct{} {
+	unique := make(map[Key]struct{}, len(keys))
+	for _, key := range keys {
+		unique[key] = struct{}{}
+	}
+	return unique
+}
+
+// The entries that stay in the index are not read again and again.
+func TestForEachDueReadsRetainedEntriesInLinearWork(t *testing.T) {
+	t.Parallel()
+	const events = 1000
+	for _, perScore := range []int{1, 15, events} {
+		t.Run(fmt.Sprintf("%d per score", perScore), func(t *testing.T) {
+			t.Parallel()
+			_, client := newTestClient(t)
+			storeInPartition(t, client, events, perScore)
+			recorder := &pageRecorder{Client: client}
+			calls := 0
+			require.NoError(t, ForEachDue(context.Background(), recorder, 0, testNow, 10, func(Key) error {
+				calls++
+				return nil
+			}))
+			assert.Equal(t, events, calls)
+			assert.LessOrEqual(t, recorder.entries, 4*events)
+		})
+	}
+}
+
+func TestForEachWithInvalidPageSize(t *testing.T) {
 	t.Parallel()
 	_, client := newTestClient(t)
-	keys := storeInPartition(t, client, 200, 1)
-	recorder := &offsetRecorder{Client: client}
-	calls := 0
-	require.NoError(t, ForEachDue(context.Background(), recorder, 0, testNow, 10, func(Key) error {
-		calls++
-		return nil
-	}))
-	assert.Len(t, keys, calls)
-	assert.LessOrEqual(t, len(recorder.offsets), 25)
-	for _, offset := range recorder.offsets {
-		assert.Zero(t, offset)
+	keys := storeInPartition(t, client, 7, 3)
+	for _, pageSize := range []int64{-1, 0} {
+		var got []Key
+		require.NoError(t, ForEach(context.Background(), client, 0, pageSize, func(key Key) error {
+			got = append(got, key)
+			return nil
+		}))
+		assert.ElementsMatch(t, keys, got)
 	}
 }
 

@@ -35,20 +35,20 @@ func TestZRangeByScoreWithScores(t *testing.T) {
 		require.NoError(t, err)
 	}
 	patterns := []struct {
-		desc          string
-		key           string
-		min, max      string
-		offset, count int64
-		want          []goredis.Z
+		desc     string
+		key      string
+		min, max string
+		count    int64
+		want     []goredis.Z
 	}{
 		{desc: "the range includes max", key: "index", min: "-inf", max: "2", count: 10, want: []goredis.Z{{Member: "a", Score: 0}, {Member: "b", Score: 1}, {Member: "c", Score: 2}}},
 		{desc: "count", key: "index", min: "-inf", max: "+inf", count: 2, want: []goredis.Z{{Member: "a", Score: 0}, {Member: "b", Score: 1}}},
-		{desc: "offset", key: "index", min: "-inf", max: "+inf", offset: 3, count: 2, want: []goredis.Z{{Member: "d", Score: 3}}},
+		{desc: "min", key: "index", min: "3", max: "+inf", count: 2, want: []goredis.Z{{Member: "d", Score: 3}}},
 		{desc: "missing key", key: "missing", min: "-inf", max: "+inf", count: 2, want: []goredis.Z{}},
 	}
 	for _, p := range patterns {
 		t.Run(p.desc, func(t *testing.T) {
-			got, err := client.ZRangeByScoreWithScores(context.Background(), p.key, p.min, p.max, p.offset, p.count)
+			got, err := client.ZRangeByScoreWithScores(context.Background(), p.key, p.min, p.max, p.count)
 			require.NoError(t, err)
 			assert.Equal(t, p.want, got)
 		})
@@ -56,6 +56,6 @@ func TestZRangeByScoreWithScores(t *testing.T) {
 
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	_, err = client.ZRangeByScoreWithScores(ctx, "index", "-inf", "+inf", 0, 10)
+	_, err = client.ZRangeByScoreWithScores(ctx, "index", "-inf", "+inf", 10)
 	assert.ErrorIs(t, err, context.Canceled)
 }

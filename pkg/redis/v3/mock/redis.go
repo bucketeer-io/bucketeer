@@ -538,18 +538,18 @@ func (mr *MockClientMockRecorder) XReadGroup(ctx, group, consumer, streams, coun
 }
 
 // ZRangeByScoreWithScores mocks base method.
-func (m *MockClient) ZRangeByScoreWithScores(ctx context.Context, key, min, max string, offset, count int64) ([]redis0.Z, error) {
+func (m *MockClient) ZRangeByScoreWithScores(ctx context.Context, key, min, max string, count int64) ([]redis0.Z, error) {
 	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "ZRangeByScoreWithScores", ctx, key, min, max, offset, count)
+	ret := m.ctrl.Call(m, "ZRangeByScoreWithScores", ctx, key, min, max, count)
 	ret0, _ := ret[0].([]redis0.Z)
 	ret1, _ := ret[1].(error)
 	return ret0, ret1
 }
 
 // ZRangeByScoreWithScores indicates an expected call of ZRangeByScoreWithScores.
-func (mr *MockClientMockRecorder) ZRangeByScoreWithScores(ctx, key, min, max, offset, count any) *gomock.Call {
+func (mr *MockClientMockRecorder) ZRangeByScoreWithScores(ctx, key, min, max, count any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ZRangeByScoreWithScores", reflect.TypeOf((*MockClient)(nil).ZRangeByScoreWithScores), ctx, key, min, max, offset, count)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ZRangeByScoreWithScores", reflect.TypeOf((*MockClient)(nil).ZRangeByScoreWithScores), ctx, key, min, max, count)
 }
 
 // MockPipeClient is a mock of PipeClient interface.
