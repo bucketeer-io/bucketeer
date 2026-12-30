@@ -125,8 +125,9 @@ type Client interface {
 	IncrBy(key string, value int64) (int64, error)
 	SAdd(key string, members ...interface{}) (int64, error)
 	SMembers(key string) ([]string, error)
-	// ZRangeByScore returns up to count members with a score between min and max, after skipping offset members.
-	ZRangeByScore(ctx context.Context, key, min, max string, offset, count int64) ([]string, error)
+	// ZRangeByScoreWithScores returns up to count members with a score between min and max, in score order,
+	// after skipping offset members.
+	ZRangeByScoreWithScores(ctx context.Context, key, min, max string, offset, count int64) ([]goredis.Z, error)
 	Pipeline(tx bool) PipeClient
 	Expire(key string, expiration time.Duration) (bool, error)
 	SetNX(ctx context.Context, key string, value interface{}, expiration time.Duration) (bool, error)
@@ -841,14 +842,14 @@ func (c *client) SMembers(key string) ([]string, error) {
 	return result, err
 }
 
-func (c *client) ZRangeByScore(
+func (c *client) ZRangeByScoreWithScores(
 	ctx context.Context,
 	key, min, max string,
 	offset, count int64,
-) ([]string, error) {
+) ([]goredis.Z, error) {
 	startTime := time.Now()
 	redis.ReceivedCounter.WithLabelValues(clientVersion, c.opts.serverName, zrangeByScoreCmdName).Inc()
-	result, err := c.rc.ZRangeByScore(ctx, key, &goredis.ZRangeBy{
+	result, err := c.rc.ZRangeByScoreWithScores(ctx, key, &goredis.ZRangeBy{
 		Min:    min,
 		Max:    max,
 		Offset: offset,

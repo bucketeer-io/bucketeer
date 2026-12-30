@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"github.com/alicebob/miniredis/v2"
+	goredis "github.com/redis/go-redis/v9"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -39,13 +40,14 @@ func newTestClient(t *testing.T) (*miniredis.Miniredis, redisv3.Client) {
 	return mr, client
 }
 
-// storeInPartition stores n events in partition 0, due one after another.
-func storeInPartition(t *testing.T, client redisv3.Client, n int) []Key {
+// storeInPartition stores n events in partition 0, perScore of them due at
+// the same time.
+func storeInPartition(t *testing.T, client redisv3.Client, n, perScore int) []Key {
 	t.Helper()
 	keys := make([]Key, 0, n)
 	for i := range n {
 		key := Key{partition: 0, member: fmt.Sprintf("env:event-%03d", i)}
-		require.NoError(t, Store(context.Background(), client, key, []byte("{}"), testNow-int64(n-i), time.Hour, time.Hour))
+		require.NoError(t, Store(context.Background(), client, key, []byte("{}"), testNow-int64((n-1-i)/perScore), time.Hour, time.Hour))
 		keys = append(keys, key)
 	}
 	return keys
@@ -135,6 +137,19 @@ func TestStoreAndDelete(t *testing.T) {
 	}
 }
 
+// Another pod can have a longer retry period, for example while a new
+// configuration is rolled out.
+func TestStoreDoesNotShortenTheTTLOfTheIndex(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	mr, client := newTestClient(t)
+	long := Key{partition: 0, member: "env:long"}
+	short := Key{partition: 0, member: "env:short"}
+	require.NoError(t, Store(ctx, client, long, []byte("{}"), 1, 24*time.Hour, 24*time.Hour))
+	require.NoError(t, Store(ctx, client, short, []byte("{}"), 1, time.Hour, time.Hour))
+	assert.Equal(t, 24*time.Hour+indexTTLMargin, mr.TTL(indexKey(0)))
+}
+
 func TestStoreNeverSendsAnInvalidTTL(t *testing.T) {
 	t.Parallel()
 	mr, client := newTestClient(t)
@@ -187,62 +202,103 @@ func TestForEachDue(t *testing.T) {
 		{desc: "one of two events stays", events: 35, keep: func(i int) bool { return i%2 == 0 }},
 	}
 	for _, p := range patterns {
-		t.Run(p.desc, func(t *testing.T) {
+		// 1: every score is different, 15: more than a page has the same
+		// score, 100: all of them have it
+		for _, perScore := range []int{1, 4, 15, 100} {
+			t.Run(fmt.Sprintf("%s, %d per score", p.desc, perScore), func(t *testing.T) {
+				t.Parallel()
+				ctx := context.Background()
+				_, client := newTestClient(t)
+				keys := storeInPartition(t, client, p.events, perScore)
+				notDue := Key{partition: 0, member: "env:not-due"}
+				require.NoError(t, Store(ctx, client, notDue, []byte("{}"), testNow+1, time.Hour, time.Hour))
+
+				var got []Key
+				err := ForEachDue(ctx, client, 0, testNow, pageSize, func(key Key) error {
+					i := len(got)
+					got = append(got, key)
+					if p.keep(i) {
+						return nil
+					}
+					return Delete(ctx, client, key)
+				})
+				require.NoError(t, err)
+				assert.ElementsMatch(t, keys, got)
+
+				got = nil
+				require.NoError(t, ForEach(ctx, client, 0, pageSize, func(key Key) error {
+					got = append(got, key)
+					return nil
+				}))
+				assert.Contains(t, got, notDue)
+			})
+		}
+	}
+}
+
+// The first page is locked by another pod, which finishes it after this one
+// has gone past it.
+func TestForEachDueWhenAnotherPodRemovesEarlierEntries(t *testing.T) {
+	t.Parallel()
+	const pageSize = 10
+	for _, perScore := range []int{1, 15, 100} {
+		t.Run(fmt.Sprintf("%d per score", perScore), func(t *testing.T) {
 			t.Parallel()
 			ctx := context.Background()
 			_, client := newTestClient(t)
-			keys := storeInPartition(t, client, p.events)
-			notDue := Key{partition: 0, member: "env:not-due"}
-			require.NoError(t, Store(ctx, client, notDue, []byte("{}"), testNow+1, time.Hour, time.Hour))
+			keys := storeInPartition(t, client, 45, perScore)
 
 			var got []Key
-			err := ForEachDue(ctx, client, 0, testNow, pageSize, func(key Key) error {
-				i := len(got)
+			require.NoError(t, ForEachDue(ctx, client, 0, testNow, pageSize, func(key Key) error {
 				got = append(got, key)
-				if p.keep(i) {
-					return nil
+				if len(got) == pageSize+1 {
+					for _, k := range got[:pageSize] {
+						require.NoError(t, Delete(ctx, client, k))
+					}
 				}
-				return Delete(ctx, client, key)
-			})
-			require.NoError(t, err)
-			assert.ElementsMatch(t, keys, got)
-
-			got = nil
-			require.NoError(t, ForEach(ctx, client, 0, pageSize, func(key Key) error {
-				got = append(got, key)
 				return nil
 			}))
-			assert.Contains(t, got, notDue)
+			assert.ElementsMatch(t, keys, got)
 		})
 	}
 }
 
-// The events of the first page are locked by another pod, which finishes
-// them after the offset has passed over them.
-func TestForEachDueWhenAnotherPodRemovesEarlierEntries(t *testing.T) {
-	t.Parallel()
-	const pageSize = 10
-	ctx := context.Background()
-	_, client := newTestClient(t)
-	keys := storeInPartition(t, client, 45)
+// offsetRecorder records the offset of every page.
+type offsetRecorder struct {
+	redisv3.Client
+	offsets []int64
+}
 
-	var got []Key
-	require.NoError(t, ForEachDue(ctx, client, 0, testNow, pageSize, func(key Key) error {
-		got = append(got, key)
-		if len(got) == pageSize+1 {
-			for _, k := range keys[:pageSize] {
-				require.NoError(t, Delete(ctx, client, k))
-			}
-		}
+func (r *offsetRecorder) ZRangeByScoreWithScores(
+	ctx context.Context, key, min, max string, offset, count int64,
+) ([]goredis.Z, error) {
+	r.offsets = append(r.offsets, offset)
+	return r.Client.ZRangeByScoreWithScores(ctx, key, min, max, offset, count)
+}
+
+// Redis walks over the entries before the offset, so entries that stay in
+// the index must not make it grow.
+func TestForEachDueDoesNotWalkOverRetainedEntries(t *testing.T) {
+	t.Parallel()
+	_, client := newTestClient(t)
+	keys := storeInPartition(t, client, 200, 1)
+	recorder := &offsetRecorder{Client: client}
+	calls := 0
+	require.NoError(t, ForEachDue(context.Background(), recorder, 0, testNow, 10, func(Key) error {
+		calls++
 		return nil
 	}))
-	assert.ElementsMatch(t, keys, got)
+	assert.Len(t, keys, calls)
+	assert.LessOrEqual(t, len(recorder.offsets), 25)
+	for _, offset := range recorder.offsets {
+		assert.Zero(t, offset)
+	}
 }
 
 func TestForEachDueStops(t *testing.T) {
 	t.Parallel()
 	_, client := newTestClient(t)
-	storeInPartition(t, client, 5)
+	storeInPartition(t, client, 5, 1)
 
 	ctx, cancel := context.WithCancel(context.Background())
 	calls := 0

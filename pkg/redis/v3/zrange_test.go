@@ -19,11 +19,12 @@ import (
 	"testing"
 
 	"github.com/alicebob/miniredis/v2"
+	goredis "github.com/redis/go-redis/v9"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
-func TestZRangeByScore(t *testing.T) {
+func TestZRangeByScoreWithScores(t *testing.T) {
 	t.Parallel()
 	mr := miniredis.RunT(t)
 	client, err := NewClient(mr.Addr(), WithRedisMode(RedisModeStandalone))
@@ -38,16 +39,16 @@ func TestZRangeByScore(t *testing.T) {
 		key           string
 		min, max      string
 		offset, count int64
-		want          []string
+		want          []goredis.Z
 	}{
-		{desc: "the range includes max", key: "index", min: "-inf", max: "2", count: 10, want: []string{"a", "b", "c"}},
-		{desc: "count", key: "index", min: "-inf", max: "+inf", count: 2, want: []string{"a", "b"}},
-		{desc: "offset", key: "index", min: "-inf", max: "+inf", offset: 3, count: 2, want: []string{"d"}},
-		{desc: "missing key", key: "missing", min: "-inf", max: "+inf", count: 2, want: []string{}},
+		{desc: "the range includes max", key: "index", min: "-inf", max: "2", count: 10, want: []goredis.Z{{Member: "a", Score: 0}, {Member: "b", Score: 1}, {Member: "c", Score: 2}}},
+		{desc: "count", key: "index", min: "-inf", max: "+inf", count: 2, want: []goredis.Z{{Member: "a", Score: 0}, {Member: "b", Score: 1}}},
+		{desc: "offset", key: "index", min: "-inf", max: "+inf", offset: 3, count: 2, want: []goredis.Z{{Member: "d", Score: 3}}},
+		{desc: "missing key", key: "missing", min: "-inf", max: "+inf", count: 2, want: []goredis.Z{}},
 	}
 	for _, p := range patterns {
 		t.Run(p.desc, func(t *testing.T) {
-			got, err := client.ZRangeByScore(context.Background(), p.key, p.min, p.max, p.offset, p.count)
+			got, err := client.ZRangeByScoreWithScores(context.Background(), p.key, p.min, p.max, p.offset, p.count)
 			require.NoError(t, err)
 			assert.Equal(t, p.want, got)
 		})
@@ -55,6 +56,6 @@ func TestZRangeByScore(t *testing.T) {
 
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	_, err = client.ZRangeByScore(ctx, "index", "-inf", "+inf", 0, 10)
+	_, err = client.ZRangeByScoreWithScores(ctx, "index", "-inf", "+inf", 0, 10)
 	assert.ErrorIs(t, err, context.Canceled)
 }

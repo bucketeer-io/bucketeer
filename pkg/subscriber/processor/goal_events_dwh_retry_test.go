@@ -96,16 +96,16 @@ type failingRedis struct {
 
 var errRedis = errors.New("redis is down")
 
-func (f *failingRedis) ZRangeByScore(
+func (f *failingRedis) ZRangeByScoreWithScores(
 	ctx context.Context, key, min, max string, offset, count int64,
-) ([]string, error) {
+) ([]goredis.Z, error) {
 	f.mu.Lock()
 	f.indexes = append(f.indexes, key)
 	f.mu.Unlock()
 	if key == f.failIndex {
 		return nil, errRedis
 	}
-	return f.Client.ZRangeByScore(ctx, key, min, max, offset, count)
+	return f.Client.ZRangeByScoreWithScores(ctx, key, min, max, offset, count)
 }
 
 func (f *failingRedis) Get(key string) ([]byte, error) {

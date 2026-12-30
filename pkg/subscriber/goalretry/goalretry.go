@@ -46,10 +46,13 @@ const (
 
 	// The index is written first. If the script stops halfway, it leaves an
 	// index entry without an event, which is removed later, and not an event
-	// that is never read.
+	// that is never read. The TTL of the index is only extended, because
+	// other events in it can live longer than this one.
 	storeScript = `
 		redis.call("ZADD", KEYS[1], ARGV[2], ARGV[1])
-		redis.call("PEXPIRE", KEYS[1], ARGV[5])
+		if redis.call("PTTL", KEYS[1]) < tonumber(ARGV[5]) then
+			redis.call("PEXPIRE", KEYS[1], ARGV[5])
+		end
 		redis.call("SET", KEYS[2], ARGV[3], "PX", ARGV[4])
 		return 1
 	`
@@ -170,10 +173,13 @@ func ForEach(
 // forEach reads the index in pages while fn and other processes remove
 // entries from it.
 //
-// Removed entries move the next ones back, so the offset advances only over
-// a page that has nothing new. Entries before the offset can also be removed
-// by another process, so after a pass that found something the index is read
-// again from the start. Every pass but the last finds a new entry, so the
+// The next page starts at the last score of the current one, so the entries
+// that stay in the index are not read again. The offset is only used when a
+// page has a single score. Removed entries move the next ones back, so the
+// offset advances only over a page that has nothing new, and the score is
+// read again from its first entry if something was found after it.
+//
+// The start only moves forward, and an entry is passed to fn once, so the
 // loop ends.
 func forEach(
 	ctx context.Context,
@@ -184,18 +190,23 @@ func forEach(
 	fn func(key Key) error,
 ) error {
 	seen := make(map[string]struct{})
+	minScore := "-inf"
 	var offset int64
-	foundInPass := false
+	foundInScore := false
 	for {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		members, err := client.ZRangeByScore(ctx, indexKey(partition), "-inf", maxScore, offset, pageSize)
+		page, err := client.ZRangeByScoreWithScores(ctx, indexKey(partition), minScore, maxScore, offset, pageSize)
 		if err != nil {
 			return err
 		}
 		foundInPage := false
-		for _, member := range members {
+		for _, entry := range page {
+			member, ok := entry.Member.(string)
+			if !ok {
+				return fmt.Errorf("goalretry: unexpected member type %T", entry.Member)
+			}
 			if _, ok := seen[member]; ok {
 				continue
 			}
@@ -208,17 +219,27 @@ func forEach(
 				return err
 			}
 		}
-		foundInPass = foundInPass || foundInPage
-		if len(members) == 0 || int64(len(members)) < pageSize {
-			if offset == 0 || !foundInPass {
-				return nil
-			}
-			offset = 0
-			foundInPass = false
-			continue
+		foundInScore = foundInScore || foundInPage
+
+		isLastPage := len(page) == 0 || int64(len(page)) < pageSize
+		lastScore := minScore
+		if len(page) > 0 {
+			lastScore = strconv.FormatFloat(page[len(page)-1].Score, 'f', -1, 64)
 		}
-		if !foundInPage {
-			offset += int64(len(members))
+		switch {
+		case !isLastPage && lastScore == minScore:
+			if !foundInPage {
+				offset += int64(len(page))
+			}
+		case offset > 0 && foundInScore:
+			offset = 0
+			foundInScore = false
+		case isLastPage:
+			return nil
+		default:
+			minScore = lastScore
+			offset = 0
+			foundInScore = false
 		}
 	}
 }
