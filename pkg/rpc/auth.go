@@ -78,37 +78,72 @@ func AuthUnaryServerInterceptor(verifier token.Verifier) grpc.UnaryServerInterce
 		info *grpc.UnaryServerInfo,
 		handler grpc.UnaryHandler,
 	) (interface{}, error) {
-		for _, method := range skipAuthMethods {
-			if strings.HasPrefix(info.FullMethod, method) {
-				return handler(ctx, req)
-			}
-		}
-		authConfig := defaultAuth
-		for method, config := range specificAuthMethods {
-			if strings.HasPrefix(info.FullMethod, method) {
-				authConfig = config
-				break
-			}
-		}
-		md, ok := metadata.FromIncomingContext(ctx)
-		if !ok {
-			return nil, status.Error(codes.Unauthenticated, "token is required")
-		}
-		rawTokens, ok := md["authorization"]
-		if !ok || len(rawTokens) == 0 {
-			return nil, status.Error(codes.Unauthenticated, "token is required")
-		}
-		subs := strings.Split(rawTokens[0], " ")
-		if len(subs) != 2 {
-			return nil, status.Error(codes.Unauthenticated, "token is malformed")
-		}
-		token, err := authConfig.authFunc(verifier, subs[1])
+		ctx, err := authenticate(ctx, verifier, info.FullMethod)
 		if err != nil {
-			return nil, status.Errorf(codes.Unauthenticated, "token is invalid: %s", err.Error())
+			return nil, err
 		}
-		ctx = context.WithValue(ctx, authConfig.key, token)
 		return handler(ctx, req)
 	}
+}
+
+// AuthStreamServerInterceptor verifies the token of a streaming RPC as
+// AuthUnaryServerInterceptor does for a unary one.
+func AuthStreamServerInterceptor(verifier token.Verifier) grpc.StreamServerInterceptor {
+	return func(
+		srv interface{},
+		ss grpc.ServerStream,
+		info *grpc.StreamServerInfo,
+		handler grpc.StreamHandler,
+	) error {
+		ctx, err := authenticate(ss.Context(), verifier, info.FullMethod)
+		if err != nil {
+			return err
+		}
+		return handler(srv, &authenticatedStream{ServerStream: ss, ctx: ctx})
+	}
+}
+
+type authenticatedStream struct {
+	grpc.ServerStream
+	ctx context.Context
+}
+
+func (s *authenticatedStream) Context() context.Context {
+	return s.ctx
+}
+
+// authenticate verifies the token of the method and stores it in the context,
+// unless the method needs none.
+func authenticate(ctx context.Context, verifier token.Verifier, fullMethod string) (context.Context, error) {
+	for _, method := range skipAuthMethods {
+		if strings.HasPrefix(fullMethod, method) {
+			return ctx, nil
+		}
+	}
+	authConfig := defaultAuth
+	for method, config := range specificAuthMethods {
+		if strings.HasPrefix(fullMethod, method) {
+			authConfig = config
+			break
+		}
+	}
+	md, ok := metadata.FromIncomingContext(ctx)
+	if !ok {
+		return nil, status.Error(codes.Unauthenticated, "token is required")
+	}
+	rawTokens, ok := md["authorization"]
+	if !ok || len(rawTokens) == 0 {
+		return nil, status.Error(codes.Unauthenticated, "token is required")
+	}
+	subs := strings.Split(rawTokens[0], " ")
+	if len(subs) != 2 {
+		return nil, status.Error(codes.Unauthenticated, "token is malformed")
+	}
+	token, err := authConfig.authFunc(verifier, subs[1])
+	if err != nil {
+		return nil, status.Errorf(codes.Unauthenticated, "token is invalid: %s", err.Error())
+	}
+	return context.WithValue(ctx, authConfig.key, token), nil
 }
 
 func GetAccessToken(ctx context.Context) (*token.AccessToken, bool) {

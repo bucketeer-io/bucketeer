@@ -109,7 +109,7 @@ func WithUnaryInterceptor(interceptor grpc.UnaryServerInterceptor) Option {
 	}
 }
 
-// WithStreamInterceptor adds an interceptor for streaming RPCs.
+// WithStreamInterceptor adds an interceptor for streaming RPCs that runs after the token was verified.
 func WithStreamInterceptor(interceptor grpc.StreamServerInterceptor) Option {
 	return func(s *Server) {
 		s.streamInts = append(s.streamInts, interceptor)
@@ -197,8 +197,12 @@ func (s *Server) setupRPC() {
 	// The recovery interceptor must stay last so it wraps the handler directly
 	// and the interceptors above still see the resulting error.
 	interceptors = append(interceptors, RecoveryUnaryServerInterceptor(s.logger))
-	streamInterceptors := append(append([]grpc.StreamServerInterceptor(nil), s.streamInts...),
-		RecoveryStreamServerInterceptor(s.logger))
+	var streamInterceptors []grpc.StreamServerInterceptor
+	if s.verifier != nil {
+		streamInterceptors = append(streamInterceptors, AuthStreamServerInterceptor(s.verifier))
+	}
+	streamInterceptors = append(streamInterceptors, s.streamInts...)
+	streamInterceptors = append(streamInterceptors, RecoveryStreamServerInterceptor(s.logger))
 
 	s.rpcServer = grpc.NewServer(
 		grpc.Creds(creds),
