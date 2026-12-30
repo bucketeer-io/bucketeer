@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -466,50 +467,129 @@ func berryManager(manifest map[string]any) (version, pnpmDigest, error) {
 // leaves them out, and it does not run any other plugin.
 var commandPlugins = regexp.MustCompile(`(?:^|[/-])plugin-(?:interactive-tools|workspace-tools|version|stage|typescript)(?:\.c?js)?$`)
 
-// berryConfig is the yarn configuration a fix runs with: the project's own,
-// without the parts that run code from the repository. Nothing is linked for
-// use, so the fastest linker is chosen.
-func berryConfig(root, cwd string) (string, error) {
-	config := map[string]any{}
-	path := filepath.Join(cwd, yarnRCName)
-	if _, err := os.Lstat(path); err == nil {
-		if err := repoFile(root, path); err != nil {
-			return "", err
-		}
-		data, err := os.ReadFile(path)
-		if err != nil {
-			return "", err
-		}
-		if err := yaml.Unmarshal(data, &config); err != nil {
-			return "", fmt.Errorf("%s cannot be read", yarnRCName)
-		}
-		if config == nil {
-			config = map[string]any{}
-		}
+// berryConfigs is the yarn configuration a fix runs with, by directory. Yarn
+// reads a file in the project and in every directory above it, so each of them
+// up to the root of the repository gets its own copy, and yarn combines them
+// as it does the originals. The project always has one.
+func berryConfigs(root, cwd string) (map[string]string, error) {
+	top, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		return nil, err
 	}
-	plugins, _ := config["plugins"].([]any)
+	dir, err := insideRepo(root, cwd)
+	if err != nil {
+		return nil, err
+	}
+	configs := map[string]string{}
+	cacheKnown := false
+	for project := true; ; project = false {
+		path := filepath.Join(dir, yarnRCName)
+		config, err := readBerryConfig(top, path)
+		if err != nil {
+			return nil, err
+		}
+		// The closest file that names the cache decides where it is.
+		if cache, ok := config["cacheFolder"]; ok && !cacheKnown {
+			cacheKnown = true
+			if err := berryCacheUntracked(top, dir, cache); err != nil {
+				return nil, err
+			}
+		}
+		if config != nil || project {
+			if configs[dir], err = safeBerryConfig(relPath(top, path), config); err != nil {
+				return nil, err
+			}
+		}
+		if dir == top {
+			return configs, nil
+		}
+		dir = filepath.Dir(dir)
+	}
+}
+
+// readBerryConfig reads one configuration file. It is nil without one.
+func readBerryConfig(root, path string) (map[string]any, error) {
+	if _, err := os.Lstat(path); os.IsNotExist(err) {
+		return nil, nil
+	} else if err != nil {
+		return nil, err
+	}
+	if err := repoFile(root, path); err != nil {
+		return nil, err
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	config := map[string]any{}
+	if err := yaml.Unmarshal(data, &config); err != nil {
+		return nil, fmt.Errorf("%s cannot be read", relPath(root, path))
+	}
+	return config, nil
+}
+
+// safeBerryConfig leaves out the parts of a configuration that run code from
+// the repository. Nothing is linked for use, so the fastest linker is chosen.
+func safeBerryConfig(path string, config map[string]any) (string, error) {
+	plugins, ok := config["plugins"].([]any)
+	if !ok && config["plugins"] != nil {
+		return "", fmt.Errorf("%s has a list of plugins the bot cannot read", path)
+	}
 	for _, plugin := range plugins {
 		name, _ := plugin.(string)
 		if fields, ok := plugin.(map[string]any); ok {
 			name, _ = fields["path"].(string)
 		}
 		if !commandPlugins.MatchString(name) {
-			return "", fmt.Errorf("%s uses the plugin %q, which the bot does not run", yarnRCName, name)
+			return "", fmt.Errorf("%s uses the plugin %q, which the bot does not run", path, name)
 		}
 	}
-	for _, key := range []string{"plugins", "yarnPath", "enableConstraintsChecks", "cacheFolder"} {
-		delete(config, key)
+	safe := map[string]any{}
+	for key, value := range config {
+		switch key {
+		case "plugins", "yarnPath", "enableConstraintsChecks", "cacheFolder":
+		default:
+			safe[key] = value
+		}
 	}
-	config["nodeLinker"] = "pnp"
-	config["enableScripts"] = false
-	config["enableGlobalCache"] = true
-	config["enableTelemetry"] = false
-	out, err := yaml.Marshal(config)
+	safe["nodeLinker"] = "pnp"
+	safe["enableScripts"] = false
+	safe["enableGlobalCache"] = true
+	safe["enableTelemetry"] = false
+	out, err := yaml.Marshal(safe)
 	return string(out), err
 }
 
+const berryCommitted = "the repository commits the yarn cache or .pnp.cjs, which the bot does not update"
+
+// berryCacheUntracked refuses a cacheFolder setting, which is relative to the
+// directory of its file, when the repository commits what is in it.
+func berryCacheUntracked(root, dir string, setting any) error {
+	folder, ok := setting.(string)
+	if !ok || strings.Contains(folder, "${") {
+		return fmt.Errorf("the bot cannot tell whether the cacheFolder of yarn is committed")
+	}
+	folder = filepath.FromSlash(folder)
+	if !filepath.IsAbs(folder) {
+		folder = filepath.Join(dir, folder)
+	}
+	rel, err := filepath.Rel(root, folder)
+	if err != nil || !filepath.IsLocal(rel) {
+		return nil // Outside the repository.
+	}
+	out, err := gitText(root, "--literal-pathspecs", "ls-files", "--", rel)
+	if err != nil {
+		return err
+	}
+	if out != "" {
+		return errors.New(berryCommitted)
+	}
+	return nil
+}
+
 // berryCommitsInstall tells whether the repository commits what yarn installs
-// ("zero-installs"). A fix would have to commit those files as well.
+// ("zero-installs"), in the places yarn uses by default. A fix would have to
+// commit those files as well.
 func berryCommitsInstall(cwd string) bool {
 	out, err := gitText(cwd, "ls-files", "--", ".pnp.cjs", ".pnp.loader.mjs", ".yarn/cache", ".yarn/unplugged")
 	return err == nil && strings.TrimSpace(out) != ""
@@ -523,7 +603,7 @@ type berryProject struct {
 	manifests map[string]map[string]any
 	yarn      version
 	digest    pnpmDigest
-	config    string
+	configs   map[string]string
 }
 
 func readBerryProject(root, cwd string) (berryProject, error) {
@@ -549,9 +629,9 @@ func readBerryProject(root, cwd string) (berryProject, error) {
 		return project, err
 	}
 	if berryCommitsInstall(cwd) {
-		return project, fmt.Errorf("the repository commits the yarn cache or .pnp.cjs, which the bot does not update")
+		return project, errors.New(berryCommitted)
 	}
-	project.config, err = berryConfig(root, cwd)
+	project.configs, err = berryConfigs(root, cwd)
 	return project, err
 }
 

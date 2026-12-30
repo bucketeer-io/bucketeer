@@ -243,10 +243,11 @@ func TestBerryConfigRunsNothingFromTheRepository(t *testing.T) {
 	root := berryTestProject(t, map[string]string{yarnRCName: "" +
 		"nodeLinker: node-modules\nnpmRegistryServer: https://registry.example\nenableScripts: true\nenableConstraintsChecks: true\n" +
 		"yarnPath: .yarn/releases/yarn-3.6.1.cjs\nplugins:\n  - .yarn/plugins/@yarnpkg/plugin-version.cjs\n"})
-	config, err := berryConfig(root, root)
+	configs, err := berryConfigs(root, root)
 	if err != nil {
 		t.Fatal(err)
 	}
+	config := configs[realPath(t, root)]
 	for _, want := range []string{"npmRegistryServer: https://registry.example", "enableScripts: false", "nodeLinker: pnp"} {
 		if !strings.Contains(config, want) {
 			t.Errorf("no %q in:\n%s", want, config)
@@ -256,6 +257,86 @@ func TestBerryConfigRunsNothingFromTheRepository(t *testing.T) {
 		if strings.Contains(config, unwanted) {
 			t.Errorf("%s was kept:\n%s", unwanted, config)
 		}
+	}
+}
+
+func realPath(t *testing.T, path string) string {
+	t.Helper()
+	real, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return real
+}
+
+func TestBerryConfigsOfANestedProject(t *testing.T) {
+	root := realPath(t, berryTestProject(t, map[string]string{
+		yarnRCName: "npmRegistryServer: https://registry.example\nyarnPath: .yarn/releases/yarn-3.6.1.cjs\n",
+		// What a repository could plant to skip the checks.
+		".yarnrc.security-fix.yml": "plugins:\n  - ./evil.cjs\n",
+		"apps/web/package.json":    "{}",
+	}))
+	cwd := filepath.Join(root, "apps", "web")
+	configs, err := berryConfigs(root, cwd)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(configs) != 2 || !strings.Contains(configs[cwd], "enableScripts: false") ||
+		!strings.Contains(configs[root], "registry.example") || strings.Contains(configs[root], "yarnPath") {
+		t.Fatalf("%v", configs)
+	}
+	name, remove, err := writeBerryConfigs(cwd, configs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if name == ".yarnrc.security-fix.yml" {
+		t.Error("the name of the file can be guessed")
+	}
+	for dir, want := range configs {
+		if got, err := os.ReadFile(filepath.Join(dir, name)); err != nil || string(got) != want {
+			t.Errorf("%s: %q, %v", dir, got, err)
+		}
+	}
+	remove()
+	for dir := range configs {
+		if _, err := os.Stat(filepath.Join(dir, name)); !os.IsNotExist(err) {
+			t.Errorf("%s was left in %s", name, dir)
+		}
+	}
+
+	if err := os.WriteFile(filepath.Join(root, yarnRCName), []byte("plugins:\n  - ./evil.cjs\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := berryConfigs(root, cwd); err == nil || !strings.Contains(err.Error(), "evil.cjs") {
+		t.Errorf("a plugin of a parent directory: %v", err)
+	}
+}
+
+func TestBerryCommittedCacheFolder(t *testing.T) {
+	for _, tt := range []struct{ desc, root, nested, want string }{
+		{"committed", "", "cacheFolder: ../../.cache/yarn", "commits the yarn cache"},
+		{"committed, set above", "cacheFolder: ./.cache/yarn", "", "commits the yarn cache"},
+		{"not committed", "", "cacheFolder: .cache/yarn", ""},
+		{"the closest one counts", "cacheFolder: .cache/yarn", "cacheFolder: ./other", ""},
+		{"outside the repository", "", "cacheFolder: /var/cache/yarn", ""},
+		{"from the environment", "", "cacheFolder: \"${CACHE}/yarn\"", "cannot tell"},
+	} {
+		t.Run(tt.desc, func(t *testing.T) {
+			root := berryTestProject(t, map[string]string{
+				yarnRCName:               tt.root + "\n",
+				"apps/web/" + yarnRCName: tt.nested + "\n",
+				".cache/yarn/a.zip":      "archive",
+			})
+			for _, args := range [][]string{{"init", "-q"}, {"add", ".cache"}} {
+				if _, err := gitText(root, args...); err != nil {
+					t.Fatal(err)
+				}
+			}
+			_, err := berryConfigs(root, filepath.Join(root, "apps", "web"))
+			if tt.want == "" && err != nil || tt.want != "" && (err == nil || !strings.Contains(err.Error(), tt.want)) {
+				t.Fatalf("%v, want %q", err, tt.want)
+			}
+		})
 	}
 }
 

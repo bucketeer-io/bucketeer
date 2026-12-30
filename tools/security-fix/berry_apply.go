@@ -10,9 +10,45 @@ import (
 	"strings"
 )
 
-// berryRCName is the configuration file a fix gives yarn in place of the
-// project's own. Git does not track it, so it is never committed.
-const berryRCName = ".yarnrc.security-fix.yml"
+// writeBerryConfigs writes the configuration files a fix gives yarn in place
+// of the repository's own, and returns their name. Yarn also reads a file of
+// that name in any directory above, so the name is a new one each time, which
+// the repository cannot have a file for. Git does not track the files, so they
+// are never committed. remove deletes them, also after an error.
+func writeBerryConfigs(cwd string, configs map[string]string) (name string, remove func(), err error) {
+	var written []string
+	remove = func() {
+		for _, path := range written {
+			os.Remove(path)
+		}
+	}
+	first, err := os.CreateTemp(cwd, ".yarnrc.security-fix-*.yml")
+	if err != nil {
+		return "", remove, err
+	}
+	written = append(written, first.Name())
+	if err := first.Close(); err != nil {
+		return "", remove, err
+	}
+	name = filepath.Base(first.Name())
+	for dir, text := range configs {
+		path := filepath.Join(dir, name)
+		if dir != cwd {
+			file, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+			if err != nil {
+				return "", remove, err
+			}
+			written = append(written, path)
+			if err := file.Close(); err != nil {
+				return "", remove, err
+			}
+		}
+		if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
+			return "", remove, err
+		}
+	}
+	return name, remove, nil
+}
 
 var berryInstalls = map[string]string{}
 
@@ -55,8 +91,8 @@ func installBerry(env []string, want version, digest pnpmDigest) (string, error)
 }
 
 // berryEnv is the environment of yarn: no YARN_ setting of the runner, and
-// the configuration file of the fix.
-func berryEnv(base []string) []string {
+// the configuration files of the fix.
+func berryEnv(base []string, rcName string) []string {
 	var env []string
 	for _, item := range base {
 		if !strings.HasPrefix(strings.ToUpper(item), "YARN_") {
@@ -65,7 +101,7 @@ func berryEnv(base []string) []string {
 	}
 	// CI makes every install an immutable one by default. Only the last one,
 	// which asks for it, is.
-	return append(env, "YARN_RC_FILENAME="+berryRCName, "YARN_IGNORE_PATH=1", "YARN_ENABLE_IMMUTABLE_INSTALLS=false")
+	return append(env, "YARN_RC_FILENAME="+rcName, "YARN_IGNORE_PATH=1", "YARN_ENABLE_IMMUTABLE_INSTALLS=false")
 }
 
 // berrySandbox is how Node.js runs yarn: with its permission model, which
@@ -184,20 +220,12 @@ func applyBerry(root, directory string, item bump) error {
 	if err != nil {
 		return err
 	}
-	rcPath := filepath.Join(cwd, berryRCName)
-	rc, err := os.OpenFile(rcPath, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+	rcName, removeConfigs, err := writeBerryConfigs(cwd, project.configs)
+	defer removeConfigs()
 	if err != nil {
 		return err
 	}
-	defer os.Remove(rcPath)
-	if _, err := rc.WriteString(project.config); err != nil {
-		rc.Close()
-		return err
-	}
-	if err := rc.Close(); err != nil {
-		return err
-	}
-	env := berryEnv(base)
+	env := berryEnv(base, rcName)
 	yarn := func(args ...string) error {
 		return run(cwd, env, "node", append(append(append([]string{}, berrySandbox...), script), args...)...)
 	}
