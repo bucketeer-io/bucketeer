@@ -267,14 +267,6 @@ func TestYarnDevDependencyIsSkipped(t *testing.T) {
 		t.Fatalf("runtime copy: %v %s", raws, note)
 	}
 
-	// The same runtime copy in a yarn 2 lockfile is left alone.
-	if err := os.WriteFile(filepath.Join(dir, "yarn.lock"), []byte("__metadata:\n  version: 8\n\n"+lock), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	raws, note = rawsFromTrivy(message, "evaluation/typescript/yarn.lock", "CVE-1", nil, root, nil)
-	if len(raws) != 0 || !strings.Contains(note, "yarn 2 or later") {
-		t.Fatalf("yarn 2 lockfile: %v %s", raws, note)
-	}
 	if !directMatches(map[string]any{"devDependencies": map[string]any{"cross-spawn": "6.0.6"}}, lock, "cross-spawn", mustVersion(t, "6.0.6")) {
 		t.Fatal("the dev spec is moved with yarn upgrade")
 	}
@@ -786,12 +778,12 @@ func TestAttentionFinding(t *testing.T) {
 	if _, ok := attentionFinding(alert, "skip CVE-2026-1: accepted exception", now, 24*time.Hour); ok {
 		t.Fatal("a skip note is not reported")
 	}
-	item, ok := attentionFinding(alert, attentionPrefix+"CVE-2026-1: the bot only updates go.mod, yarn 1 and pnpm lockfiles, not web/package-lock.json", now, 24*time.Hour)
+	item, ok := attentionFinding(alert, attentionPrefix+"CVE-2026-1: the bot only updates go.mod, yarn and pnpm lockfiles, not web/package-lock.json", now, 24*time.Hour)
 	if empty, _ := attentionFinding(codeAlert{}, attentionPrefix+"govulncheck: unexpected advisory id", now, 24*time.Hour); empty.IDs == nil {
 		t.Fatal("ids must be a list, not null, in the report")
 	}
 	if !ok || item.Ecosystem != "npm" || item.Package != "undici" || item.Installed != "5.28.4" || item.Fixed != "7.5.0" ||
-		item.Reason != "the bot only updates go.mod, yarn 1 and pnpm lockfiles, not web/package-lock.json" || !item.New || item.URL != alert.HTMLURL {
+		item.Reason != "the bot only updates go.mod, yarn and pnpm lockfiles, not web/package-lock.json" || !item.New || item.URL != alert.HTMLURL {
 		t.Fatalf("%+v", item)
 	}
 	alert.CreatedAt = "2026-12-14T01:00:00Z"

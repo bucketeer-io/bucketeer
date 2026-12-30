@@ -436,10 +436,9 @@ func rawsFromTrivy(message, path, vulnID string, versions map[string]map[string]
 		if err != nil {
 			return nil, "skip " + vulnID + ": " + pkg + " is not in " + path
 		}
-		// The fix is applied with yarn 1 commands, which would rewrite a
-		// lockfile from yarn 2 or later in the old format.
+		// A lockfile from yarn 2 or later has its own format and commands.
 		if berryLock(string(lock)) {
-			return nil, attentionPrefix + vulnID + ": " + path + " is from yarn 2 or later, which the bot does not update"
+			return rawsFromBerry(pkg, installedText, installed, fixes, path, vulnID, root)
 		}
 		if !lockHasVersion(string(lock), pkg, installed) {
 			return nil, "skip " + vulnID + ": installed version " + installed.String() + " is not in " + path
@@ -463,7 +462,7 @@ func rawsFromTrivy(message, path, vulnID string, versions map[string]map[string]
 	if filepath.Base(path) == pnpmLockName {
 		return rawsFromPnpm(pkg, installedText, fixes, path, vulnID, root)
 	}
-	return nil, attentionPrefix + vulnID + ": the bot only updates go.mod, yarn 1 and pnpm lockfiles, not " + path
+	return nil, attentionPrefix + vulnID + ": the bot only updates go.mod, yarn and pnpm lockfiles, not " + path
 }
 
 type osvAdvisory struct {
