@@ -542,6 +542,47 @@ func TestBroadResolutionDoesNotHideTheFix(t *testing.T) {
 	}
 }
 
+func TestDirectDependencyMovesWithItsResolution(t *testing.T) {
+	for _, spec := range []string{"1.4.5", "^1.4.1"} {
+		lock := "node-forge@" + spec + ":\n  version \"1.4.5\"\n"
+		text := "{\n  \"dependencies\": {\n    \"node-forge\": \"" + spec + "\"\n  },\n" +
+			"  \"resolutions\": {\n    \"**/selfsigned/node-forge\": \"" + spec + "\",\n    \"node-forge\": \"" + spec + "\"\n  }\n}\n"
+		var manifest map[string]any
+		if err := json.Unmarshal([]byte(text), &manifest); err != nil {
+			t.Fatal(err)
+		}
+		target := mustVersion(t, "1.5.0")
+		direct, resolutions, moved, err := planYarnUpdate(lock, manifest, "node-forge", target, "minor")
+		if err != nil || !direct || len(resolutions) != 0 {
+			t.Fatalf("direct=%v resolutions=%v err=%v", direct, resolutions, err)
+		}
+		got, pinned, err := pinDirectWithResolution(text, lock, "node-forge", target, resolutions, moved)
+		if err != nil || !pinned {
+			t.Fatalf("pinned=%v err=%v", pinned, err)
+		}
+		if want := strings.ReplaceAll(text, spec, "1.5.0"); got != want {
+			t.Fatalf("got:\n%s\nwant:\n%s", got, want)
+		}
+	}
+
+	for key, want := range map[string]bool{
+		"node-forge": true, "**/node-forge": true, "**/selfsigned/node-forge": true, "**/@a/b/node-forge": true,
+		"**/@a/node-forge": false, "@a/node-forge": false, "node-forge/other": false, "not-node-forge": false,
+	} {
+		if got := resolutionSelects(key, "node-forge"); got != want {
+			t.Errorf("%s: %v", key, got)
+		}
+	}
+
+	// Without a resolution for the package, yarn upgrade makes the change.
+	text := `{"dependencies": {"node-forge": "1.4.5"}, "resolutions": {"other": "1.0.0"}}`
+	got, pinned, err := pinDirectWithResolution(text, "node-forge@1.4.5:\n  version \"1.4.5\"\n", "node-forge",
+		mustVersion(t, "1.5.0"), nil, []version{mustVersion(t, "1.4.5")})
+	if err != nil || pinned || got != text {
+		t.Fatalf("pinned=%v err=%v\n%s", pinned, err, got)
+	}
+}
+
 func TestSelectorDoesNotCrossReleaseLines(t *testing.T) {
 	lock := "" +
 		"ansi-regex@^4.0.0:\n  version \"4.1.0\"\n\n" +

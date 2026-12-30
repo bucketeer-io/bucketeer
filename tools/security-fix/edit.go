@@ -848,10 +848,85 @@ func mergeResolutionPins(existing, extra map[string]string, lock, name string, t
 			}
 		}
 	}
+	for key, value := range result {
+		if resolutionHoldsMoved(key, value, lock, name, moved) {
+			result[key] = target.String()
+		}
+	}
 	for key, value := range extra {
 		result[key] = value
 	}
 	return result
+}
+
+// resolutionHoldsMoved tells whether a resolution pins name to a copy that is
+// moving. Yarn 1 keeps the lockfile entry a resolution names even when its
+// parent no longer depends on the package, so a leftover pin such as
+// "**/selfsigned/node-forge" keeps the old copy too.
+func resolutionHoldsMoved(key, value, lock, name string, moved []version) bool {
+	if !resolutionSelects(key, name) {
+		return false
+	}
+	if pinned, ok := parseVersion(value); ok && versionListed(moved, pinned) {
+		return true
+	}
+	spec := map[string]any{directSections[0]: map[string]any{name: value}}
+	for _, installed := range moved {
+		if directMatches(spec, lock, name, installed) {
+			return true
+		}
+	}
+	return false
+}
+
+// resolutionSelects tells whether a resolution key is about name, for every
+// parent or for one. "**/@scope/name" is about the package @scope/name.
+func resolutionSelects(key, name string) bool {
+	if resolutionSelectsAll(key, name) {
+		return true
+	}
+	parent, ok := strings.CutSuffix(key, "/"+name)
+	return ok && !strings.HasPrefix(parent[strings.LastIndex(parent, "/")+1:], "@")
+}
+
+// pinDirectWithResolution rewrites package.json for a direct dependency that a
+// resolution also holds at a moved copy: the specs that select a moved copy
+// and the resolutions go to the target together. It reports false, and changes
+// nothing, when no resolution holds one.
+func pinDirectWithResolution(manifestText, lock, name string, target version, resolutions map[string]string, moved []version) (string, bool, error) {
+	existing, _, _, _, err := findResolutions(manifestText)
+	if err != nil {
+		return "", false, err
+	}
+	held := false
+	for key, value := range existing {
+		held = held || resolutionSelectsAll(key, name) || resolutionHoldsMoved(key, value, lock, name, moved)
+	}
+	if !held {
+		return manifestText, false, nil
+	}
+	var manifest map[string]any
+	if err := json.Unmarshal([]byte(manifestText), &manifest); err != nil {
+		return "", false, err
+	}
+	text := manifestText
+	for _, section := range directSections {
+		deps, _ := manifest[section].(map[string]any)
+		only := map[string]any{section: map[string]any{name: deps[name]}}
+		selectsMoved := false
+		for _, installed := range moved {
+			selectsMoved = selectsMoved || directMatches(only, lock, name, installed)
+		}
+		if !selectsMoved {
+			continue
+		}
+		if text, err = setDependencySpec(text, section, name, target.String()); err != nil {
+			return "", false, err
+		}
+	}
+	pins := mergeResolutionPins(existing, resolutions, lock, name, target, moved)
+	text, err = upsertResolutions(text, pins)
+	return text, err == nil, err
 }
 
 type depEdge struct {

@@ -975,13 +975,33 @@ func applyYarn(root string, item bump) error {
 		if err != nil {
 			return err
 		}
+		// yarn upgrade moves the direct spec but not a resolution that holds
+		// the old copy. That copy then stays in the lockfile, and a later
+		// install keeps it. The spec and the resolutions are changed
+		// together instead, before one install.
+		pinned := false
 		if direct {
+			var updated string
+			updated, pinned, err = pinDirectWithResolution(string(manifestText), string(lock), item.name, item.target, resolutions, moved)
+			if err != nil {
+				return err
+			}
+			if pinned {
+				if err := os.WriteFile(manifestPath, []byte(updated), 0o644); err != nil {
+					return err
+				}
+				if err := run(cwd, env, "yarn", "install", "--ignore-scripts", "--ignore-engines"); err != nil {
+					return err
+				}
+			}
+		}
+		if direct && !pinned {
 			spec := item.name + "@" + item.target.String()
 			if err := run(cwd, env, "yarn", "upgrade", spec, "--ignore-scripts", "--ignore-engines"); err != nil {
 				return err
 			}
 		}
-		if len(resolutions) > 0 {
+		if len(resolutions) > 0 && !pinned {
 			// yarn upgrade may have rewritten package.json. Fold the pins
 			// into whatever is on disk now, including a broad resolution
 			// that would otherwise hide them.
