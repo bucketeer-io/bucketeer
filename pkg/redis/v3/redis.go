@@ -139,6 +139,7 @@ type Client interface {
 	// cannot grow without bound; entries are never removed from a stream by
 	// XACK alone. maxLen <= 0 disables trimming.
 	XAdd(ctx context.Context, stream string, values map[string]interface{}, maxLen int64) (string, error)
+	// XGroupCreateMkStream returns the BUSYGROUP error when the group already exists.
 	XGroupCreateMkStream(stream, group, start string) error
 	XReadGroup(ctx context.Context,
 		group, consumer string,
@@ -1426,16 +1427,16 @@ func (c *client) XGroupCreateMkStream(stream, group, start string) error {
 		code,
 	).Observe(time.Since(startTime).Seconds())
 
-	if err != nil && err.Error() != "BUSYGROUP Consumer Group name already exists" {
+	// BUSYGROUP is returned unlogged so callers can tell the group already existed.
+	if err != nil && !goredis.HasErrorPrefix(err, "BUSYGROUP") {
 		c.logger.Error("Failed to create consumer group",
 			zap.String("stream", stream),
 			zap.String("group", group),
 			zap.Error(err),
 		)
-		return err
 	}
 
-	return nil
+	return err
 }
 
 // XReadGroup reads messages from a stream using a consumer group
