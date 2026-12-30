@@ -18,13 +18,13 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"sort"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus/testutil"
+	goredis "github.com/redis/go-redis/v9"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/mock/gomock"
@@ -41,6 +41,7 @@ import (
 	v2hs "github.com/bucketeer-io/bucketeer/v2/pkg/holdout/storage/v2"
 	holdoutmock "github.com/bucketeer-io/bucketeer/v2/pkg/holdout/storage/v2/mock"
 	redismock "github.com/bucketeer-io/bucketeer/v2/pkg/redis/v3/mock"
+	"github.com/bucketeer-io/bucketeer/v2/pkg/subscriber/goalretry"
 	dwhstoragemock "github.com/bucketeer-io/bucketeer/v2/pkg/subscriber/storage/dwhstorage/mock"
 	eventproto "github.com/bucketeer-io/bucketeer/v2/proto/event/client"
 	epproto "github.com/bucketeer-io/bucketeer/v2/proto/eventpersisterdwh"
@@ -58,7 +59,7 @@ const (
 	holdoutGoalEvent = "evt"
 )
 
-var holdoutGoalRetryKey = fmt.Sprintf("%s:%s:%s", exposureEnvID, retryGoalEventKeyKind, holdoutGoalEvent)
+var holdoutGoalRetryKey = goalretry.NewKey(exposureEnvID, holdoutGoalEvent).String()
 
 // The experiments of the evaluation tests, with a goal.
 func goalFlagExperiment() *exproto.Experiment {
@@ -309,19 +310,18 @@ func (h *goalWriterHarness) withAppend(fails map[string]bool, err error) *goalWr
 // withRetryStore records the retry messages the writer stores and the keys
 // it deletes.
 func (h *goalWriterHarness) withRetryStore() *goalWriterHarness {
-	h.redis.EXPECT().Set(gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(
-		func(key string, value interface{}, _ time.Duration) error {
+	h.redis.EXPECT().Eval(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(
+		func(_ context.Context, _ string, keys []string, args ...interface{}) *goredis.Cmd {
+			// Only the script that stores an event has more than the member
+			if len(args) == 1 {
+				h.deleted = append(h.deleted, keys[1])
+				return evalResult(nil)
+			}
 			var msg retryMessage
-			require.NoError(h.t, json.Unmarshal(value.([]byte), &msg))
-			require.Equal(h.t, fmt.Sprintf("%s:%s:%s", exposureEnvID, retryGoalEventKeyKind, msg.ID), key)
+			require.NoError(h.t, json.Unmarshal(storedRetryData(h.t, args), &msg))
+			require.Equal(h.t, goalretry.NewKey(exposureEnvID, msg.ID).String(), keys[1])
 			h.stored = append(h.stored, &msg)
-			return nil
-		},
-	).AnyTimes()
-	h.redis.EXPECT().Del(gomock.Any()).DoAndReturn(
-		func(key string) error {
-			h.deleted = append(h.deleted, key)
-			return nil
+			return evalResult(nil)
 		},
 	).AnyTimes()
 	return h
@@ -346,7 +346,7 @@ func (h *goalWriterHarness) retryMessage(event *eventproto.GoalEvent, pendingLin
 }
 
 func (h *goalWriterHarness) retry(msg *retryMessage) {
-	h.writer.handleMessage(context.Background(), msg, holdoutGoalRetryKey)
+	h.writer.handleMessage(context.Background(), msg, goalretry.NewKey(exposureEnvID, holdoutGoalEvent))
 }
 
 // rows returns the feature ID of every appended row by row ID. It fails when

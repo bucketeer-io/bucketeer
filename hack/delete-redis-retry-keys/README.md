@@ -2,7 +2,16 @@
 
 A tool to delete Redis goal event retry keys for a specific environment. This is useful for cleaning up e2e test data from Redis.
 
-The tool deletes keys matching the pattern `{environment-id}:goal_event_retry:*`.
+The retries are split into 16 partitions. Each one has an index, a sorted set with the retries of every environment:
+
+```
+{goal_retry:09}:index                        members: <environment-id>:<event-id>
+{goal_retry:09}:<environment-id>:<event-id>  the retry
+```
+
+The tool reads the index of every partition, and deletes the retries of the environment together with their index entries. It doesn't scan the keyspace, and it works with a standalone Redis and with a Redis Cluster. For a cluster, set `--redis-mode=cluster`.
+
+Retries stored by older versions (`<environment-id>:goal_event_retry:<event-id>`) are not deleted. They expire on their own.
 
 ## Run Command
 
@@ -11,6 +20,7 @@ go run ./hack/delete-redis-retry-keys delete \
   --redis-addr=<REDIS_HOST:PORT> \
   --environment-id=<ENVIRONMENT_ID> \
   --redis-password=<REDIS_PASSWORD> \
+  --redis-mode=<REDIS_MODE> \
   --scan-count=<SCAN_COUNT> \
   --redis-tls-enabled \
   --redis-tls-ca-cert=<PATH> \
@@ -26,7 +36,8 @@ Optional flags:
 | Flag | Description |
 | --- | --- |
 | `--redis-password` | Redis password. |
-| `--scan-count` | Number of keys to scan per iteration. Defaults to 100. |
+| `--redis-mode` | `cluster`, `standalone`, or `auto`. Defaults to `auto`. |
+| `--scan-count` | Number of index entries to read per iteration. Defaults to 100. |
 | `--redis-tls-enabled` | Connect over TLS. Defaults to false. |
 | `--redis-tls-ca-cert` | CA certificate path. Uses the system CA pool if unset. |
 | `--redis-tls-cert` | Client certificate path, for mutual TLS. |
