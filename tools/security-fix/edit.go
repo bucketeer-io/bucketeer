@@ -809,7 +809,7 @@ func mergeResolutionPins(existing, extra map[string]string, lock, name string, t
 	}
 	var broad []string
 	for key := range result {
-		if resolutionSelectsAll(key, name) {
+		if resolutionSelectsAll(key, name) && !resolutionPastTarget(result[key], lock, name, target) {
 			broad = append(broad, key)
 		}
 	}
@@ -848,10 +848,100 @@ func mergeResolutionPins(existing, extra map[string]string, lock, name string, t
 			}
 		}
 	}
+	for key, value := range result {
+		if resolutionHoldsMoved(key, value, lock, name, moved) {
+			result[key] = target.String()
+		}
+	}
 	for key, value := range extra {
 		result[key] = value
 	}
 	return result
+}
+
+// resolutionPastTarget tells whether a resolution value is already at the
+// target or a later release, which a fix must not lower.
+func resolutionPastTarget(value, lock, name string, target version) bool {
+	if pinned, ok := parseVersion(value); ok {
+		return !pinned.less(target)
+	}
+	spec := map[string]any{directSections[0]: map[string]any{name: value}}
+	for _, installed := range yarnVersions(lock, name) {
+		if !installed.less(target) && directMatches(spec, lock, name, installed) {
+			return true
+		}
+	}
+	return false
+}
+
+// resolutionHoldsMoved tells whether a resolution pins name to a copy that is
+// moving. Yarn 1 keeps the lockfile entry a resolution names even when its
+// parent no longer depends on the package, so a leftover pin such as
+// "**/selfsigned/node-forge" keeps the old copy too.
+func resolutionHoldsMoved(key, value, lock, name string, moved []version) bool {
+	if !resolutionSelects(key, name) {
+		return false
+	}
+	if pinned, ok := parseVersion(value); ok && versionListed(moved, pinned) {
+		return true
+	}
+	spec := map[string]any{directSections[0]: map[string]any{name: value}}
+	for _, installed := range moved {
+		if directMatches(spec, lock, name, installed) {
+			return true
+		}
+	}
+	return false
+}
+
+// resolutionSelects tells whether a resolution key is about name, for every
+// parent or for one. "**/@scope/name" is about the package @scope/name.
+func resolutionSelects(key, name string) bool {
+	if resolutionSelectsAll(key, name) {
+		return true
+	}
+	parent, ok := strings.CutSuffix(key, "/"+name)
+	return ok && !strings.HasPrefix(parent[strings.LastIndex(parent, "/")+1:], "@")
+}
+
+// pinDirectWithResolution rewrites package.json for a direct dependency that a
+// resolution also holds at a moved copy: the specs that select a moved copy
+// and the resolutions go to the target together. It reports false, and changes
+// nothing, when no resolution holds one.
+func pinDirectWithResolution(manifestText, lock, name string, target version, resolutions map[string]string, moved []version) (string, bool, error) {
+	existing, _, _, _, err := findResolutions(manifestText)
+	if err != nil {
+		return "", false, err
+	}
+	held := false
+	for key, value := range existing {
+		held = held || resolutionHoldsMoved(key, value, lock, name, moved)
+	}
+	if !held {
+		return manifestText, false, nil
+	}
+	var manifest map[string]any
+	if err := json.Unmarshal([]byte(manifestText), &manifest); err != nil {
+		return "", false, err
+	}
+	text := manifestText
+	for _, section := range directSections {
+		deps, _ := manifest[section].(map[string]any)
+		only := map[string]any{section: map[string]any{name: deps[name]}}
+		selectsMoved := false
+		for _, installed := range moved {
+			selectsMoved = selectsMoved || directMatches(only, lock, name, installed)
+		}
+		if !selectsMoved {
+			continue
+		}
+		if text, err = setDependencySpec(text, section, name, target.String()); err != nil {
+			return "", false, err
+		}
+	}
+	pins := mergeResolutionPins(existing, resolutions, lock, name, target, moved)
+	text, err = upsertResolutions(text, pins)
+	return text, err == nil, err
 }
 
 type depEdge struct {
@@ -1002,56 +1092,19 @@ func upsertResolutions(text string, resolutions map[string]string) (string, erro
 	return prefix + comma + "\n  \"resolutions\": " + encoded + "\n" + text[closeBrace:], nil
 }
 
+// findResolutions reads the resolutions of the project itself, and where they
+// are in the text. A script or a dependency can have the same name.
 func findResolutions(text string) (map[string]string, int, int, bool, error) {
-	key := `"resolutions"`
-	i := strings.Index(text, key)
-	if i < 0 {
-		return nil, 0, 0, false, nil
+	open := strings.Index(text, "{")
+	if open < 0 {
+		return nil, 0, 0, false, fmt.Errorf("package.json is not an object")
 	}
-	rest := text[i+len(key):]
-	colon := strings.Index(rest, ":")
-	if colon < 0 {
-		return nil, 0, 0, false, fmt.Errorf("resolutions has no value")
+	start, end, ok, err := memberSpan(text, open, "resolutions")
+	if err != nil || !ok {
+		return nil, 0, 0, false, err
 	}
-	braceRel := strings.Index(rest[colon:], "{")
-	if braceRel < 0 {
+	if text[start] != '{' {
 		return nil, 0, 0, false, fmt.Errorf("resolutions is not an object")
-	}
-	start := i + len(key) + colon + braceRel
-	depth, inString, escape, end := 0, false, false, -1
-	for j := start; j < len(text); j++ {
-		char := text[j]
-		if inString {
-			if escape {
-				escape = false
-				continue
-			}
-			if char == '\\' {
-				escape = true
-				continue
-			}
-			if char == '"' {
-				inString = false
-			}
-			continue
-		}
-		switch char {
-		case '"':
-			inString = true
-		case '{':
-			depth++
-		case '}':
-			depth--
-			if depth == 0 {
-				end = j + 1
-			}
-		}
-		if end >= 0 {
-			break
-		}
-	}
-	if end < 0 {
-		return nil, 0, 0, false, fmt.Errorf("resolutions object is not closed")
 	}
 	var parsed map[string]string
 	if err := json.Unmarshal([]byte(text[start:end]), &parsed); err != nil {
