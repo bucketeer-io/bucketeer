@@ -21,6 +21,7 @@ import (
 	"fmt"
 	"os"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -84,12 +85,14 @@ func (f *fakeGoalRows) AppendRows(_ context.Context, rows []*epproto.GoalEvent) 
 	return nil, nil
 }
 
-// failingRedis fails the commands of the given keys.
+// failingRedis fails the commands of the given keys. When onlyEnv is set, the
+// events of the other environments look locked by another pod.
 type failingRedis struct {
 	redisv3.Client
 	close     func()
 	failIndex string
 	failGet   string
+	onlyEnv   string
 	mu        sync.Mutex
 	indexes   []string
 }
@@ -113,6 +116,15 @@ func (f *failingRedis) Get(key string) ([]byte, error) {
 		return nil, errRedis
 	}
 	return f.Client.Get(key)
+}
+
+func (f *failingRedis) SetNX(
+	ctx context.Context, key string, value interface{}, expiration time.Duration,
+) (bool, error) {
+	if f.onlyEnv != "" && !strings.HasPrefix(key, f.onlyEnv+":") {
+		return false, nil
+	}
+	return f.Client.SetNX(ctx, key, value, expiration)
 }
 
 func retryIndexKey(partition int) string {
@@ -488,6 +500,12 @@ func TestClusterGoalRetryIntegration(t *testing.T) {
 	}
 	pod := pods[0]
 	environmentID := fmt.Sprintf("goal-retry-it-%d", time.Now().UnixNano())
+	// The cluster can have retries of other runs, which must stay untouched
+	for _, p := range pods {
+		p.redis.onlyEnv = environmentID
+	}
+	other := pod.store(t, failedBatch(environmentID+"-other", "event-1", time.Now().Unix()-1), time.Hour)
+	t.Cleanup(func() { _ = goalretry.Delete(ctx, pod.redisClient, other) })
 	// indexed returns the events of this run that are in an index.
 	indexed := func() []goalretry.Key {
 		var keys []goalretry.Key
@@ -555,6 +573,7 @@ func TestClusterGoalRetryIntegration(t *testing.T) {
 	pod.processDueRetries(ctx, 0)
 	assert.Empty(t, indexed())
 	assert.NotContains(t, rows.ids, "expired")
+	assert.Zero(t, pod.message(t, other.String()).RetryCount)
 
 	for _, p := range pods {
 		assert.Empty(t, p.logs.All())
