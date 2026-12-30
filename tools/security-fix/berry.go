@@ -16,14 +16,14 @@ import (
 // A lockfile from yarn 2 or later ("berry") is YAML, and maps each descriptor,
 // such as "a@npm:^1.2.0", to one release. A fix moves the descriptors of the
 // vulnerable copy to the target. One whose range accepts the target only
-// changes in the lockfile, with "yarn set resolution", which takes the exact
-// release rather than the newest in the range. For any other the package.json
-// spec or a resolution is changed first. Yarn itself writes the lockfile, and
-// the result is checked against the one from before.
+// changes in the lockfile (see lockTarget). For any other the package.json
+// spec or a resolution is changed first. Yarn resolves the target release and
+// writes the lockfile, and the result is checked against the one from before.
 
 const yarnRCName = ".yarnrc.yml"
 
-// berryMinimum is the first yarn with the --mode option of yarn install.
+// berryMinimum is the first yarn with the --mode option of yarn install, which
+// the fix needs to never build a package.
 var berryMinimum = version{3, 0, 0}
 
 type berryEntry struct {
@@ -89,6 +89,24 @@ func parseBerryLock(text string) (berryLockfile, error) {
 	return lock, nil
 }
 
+// localSources are the protocols yarn fetches without running code. "exec:"
+// runs a script of the repository, and a git dependency is built from its
+// sources, both while fetching.
+var localSources = regexp.MustCompile(`^(?:npm|workspace|patch|link|portal|file):`)
+
+// remoteTarball matches a dependency that is a plain archive.
+var remoteTarball = regexp.MustCompile(`^https?://[^#]+\.(?:tgz|tar\.gz)(?:[?#].*)?$`)
+
+// runsCode names an entry yarn would run code to fetch, if there is one.
+func (l berryLockfile) runsCode() (string, bool) {
+	for _, entry := range l.entries {
+		if !localSources.MatchString(entry.source) && !remoteTarball.MatchString(entry.source) {
+			return entry.Resolution, true
+		}
+	}
+	return "", false
+}
+
 func (l berryLockfile) versions(name string) []version {
 	var out []version
 	for _, entry := range l.entries {
@@ -132,7 +150,7 @@ type berrySpec struct {
 
 type berryPlan struct {
 	moved []version
-	// locked are the descriptors "yarn set resolution" moves to the target.
+	// locked are the descriptors the lockfile maps to the target.
 	locked []string
 	// specs and resolutions are the changes to the package.json files, for
 	// ranges that do not accept the target.
@@ -212,7 +230,7 @@ func planBerryUpdate(lock berryLockfile, manifests map[string]map[string]any, na
 		if !entry.release {
 			// Such as a patch, which is made for the copy it names.
 			if installed, ok := parseVersion(entry.Version); ok && versionListed(plan.moved, installed) {
-				return berryPlan{}, fmt.Errorf("%s %s does not come from the registry as it is", name, installed)
+				return berryPlan{}, notFromRegistry(name, installed)
 			}
 			continue
 		}
@@ -239,6 +257,10 @@ func planBerryUpdate(lock berryLockfile, manifests map[string]map[string]any, na
 	}
 	plan.locked = sortedKeys(stringSetFrom(plan.locked))
 	return plan, nil
+}
+
+func notFromRegistry(name string, installed version) error {
+	return fmt.Errorf("%s %s is patched, or does not come from the registry", name, installed)
 }
 
 // widen plans the package.json changes for a descriptor whose range does not
@@ -517,6 +539,9 @@ func readBerryProject(root, cwd string) (berryProject, error) {
 	if project.lock, err = parseBerryLock(string(text)); err != nil {
 		return project, err
 	}
+	if entry, found := project.lock.runsCode(); found {
+		return project, fmt.Errorf("yarn runs code to fetch %s, which the bot does not allow", entry)
+	}
 	if project.manifests, err = berryManifests(root, cwd, project.lock); err != nil {
 		return project, err
 	}
@@ -536,6 +561,12 @@ func rawsFromBerry(pkg, installedText string, installed version, fixes []version
 	if err != nil {
 		return nil, attentionPrefix + vulnID + ": " + path + ": " + err.Error()
 	}
+	// Trivy reports a patched copy, or one from elsewhere, by its version.
+	for _, entry := range project.lock.entries {
+		if current, ok := parseVersion(entry.Version); ok && entry.pkg == pkg && !entry.release && current == installed {
+			return nil, attentionPrefix + pkg + " " + installedText + ": the bot cannot update it: " + notFromRegistry(pkg, installed).Error()
+		}
+	}
 	if !versionListed(project.lock.versions(pkg), installed) {
 		return nil, "skip " + vulnID + ": installed version " + installed.String() + " is not in " + path
 	}
@@ -552,12 +583,49 @@ func rawsFromBerry(pkg, installedText string, installed version, fixes []version
 	return found, policyNote(pkg, installedText, current, fixes, false, len(found) > 0)
 }
 
-// verifyBerryLock checks the lockfile after the fix: the format is the same,
-// every descriptor of a moved copy is gone or at the target, no other version
-// of the package came or went, and every other descriptor resolves as before.
-// The only new descriptors are of the package itself and what the target
-// release depends on.
-func verifyBerryLock(before, after berryLockfile, name string, target version, moved []version) error {
+// reach lists every descriptor the dependencies of the given entries lead to.
+// A resolution can replace the range a package asks for. The lockfile then has
+// no such descriptor, and every one of that package counts.
+func (l berryLockfile) reach(from []berryEntry) map[string]bool {
+	byDescriptor := map[string]berryEntry{}
+	byName := map[string][]string{}
+	for _, entry := range l.entries {
+		for _, descriptor := range entry.descriptors {
+			byDescriptor[descriptor] = entry
+			dep, _, _ := splitBerry(descriptor)
+			byName[dep] = append(byName[dep], descriptor)
+		}
+	}
+	reached := map[string]bool{}
+	for len(from) > 0 {
+		entry := from[len(from)-1]
+		from = from[:len(from)-1]
+		for dep, spec := range entry.Dependencies {
+			descriptors := []string{berryDescriptor(dep, spec)}
+			if _, ok := byDescriptor[descriptors[0]]; !ok {
+				descriptors = byName[dep]
+			}
+			for _, descriptor := range descriptors {
+				if !reached[descriptor] {
+					reached[descriptor] = true
+					from = append(from, byDescriptor[descriptor])
+				}
+			}
+		}
+	}
+	return reached
+}
+
+// verifyBerryLock checks the lockfile after the fix:
+//   - the format is the same;
+//   - the target is installed, no moved copy is left, and no other version of
+//     the package came or went;
+//   - every other descriptor resolves as before. The only new ones are of the
+//     package itself and what the target release depends on, and the only ones
+//     gone are of moved copies and what those depended on;
+//   - every other package asks for the same dependencies, but for the specs
+//     the plan changes.
+func verifyBerryLock(before, after berryLockfile, name string, target version, plan berryPlan) error {
 	for key, value := range before.metadata {
 		if after.metadata[key] != value {
 			return fmt.Errorf("yarn changed the format of the lockfile")
@@ -566,13 +634,13 @@ func verifyBerryLock(before, after berryLockfile, name string, target version, m
 	if !versionListed(after.versions(name), target) {
 		return fmt.Errorf("%s %s is not in the lockfile after the upgrade", name, target)
 	}
-	for _, current := range moved {
+	for _, current := range plan.moved {
 		if versionListed(after.versions(name), current) {
 			return fmt.Errorf("%s %s is still in the lockfile", name, current)
 		}
 	}
 	for _, current := range before.versions(name) {
-		if !versionListed(moved, current) && !versionListed(after.versions(name), current) {
+		if !versionListed(plan.moved, current) && !versionListed(after.versions(name), current) {
 			return fmt.Errorf("%s %s was removed from the lockfile", name, current)
 		}
 	}
@@ -581,54 +649,85 @@ func verifyBerryLock(before, after berryLockfile, name string, target version, m
 			return fmt.Errorf("%s %s was added to the lockfile", name, current)
 		}
 	}
-	wanted := map[string]string{}
+
+	fixed := name + "@npm:" + target.String()
+	var movedEntries, targetEntries []berryEntry
+	movedDescriptors := map[string]bool{}
 	for _, entry := range before.entries {
-		resolution := entry.Resolution
-		if entry.pkg == name && entry.release && versionListed(moved, entry.resolved) {
-			resolution = name + "@npm:" + target.String()
-		}
-		for _, descriptor := range entry.descriptors {
-			wanted[descriptor] = resolution
-		}
-	}
-	// What the target release brings in, through any package.
-	entries := map[string]berryEntry{}
-	for _, entry := range after.entries {
-		for _, descriptor := range entry.descriptors {
-			entries[descriptor] = entry
-		}
-	}
-	brought := map[string]bool{}
-	var walk func(entry berryEntry)
-	walk = func(entry berryEntry) {
-		for dep, spec := range entry.Dependencies {
-			descriptor := berryDescriptor(dep, spec)
-			if brought[descriptor] {
-				continue
+		if entry.pkg == name && entry.release && versionListed(plan.moved, entry.resolved) {
+			movedEntries = append(movedEntries, entry)
+			for _, descriptor := range entry.descriptors {
+				movedDescriptors[descriptor] = true
 			}
-			brought[descriptor] = true
-			walk(entries[descriptor])
 		}
 	}
+	entriesAfter := map[string]berryEntry{}
 	for _, entry := range after.entries {
-		if entry.pkg == name && entry.release && entry.resolved == target {
-			walk(entry)
+		entriesAfter[entry.Resolution] = entry
+		if entry.Resolution == fixed {
+			targetEntries = append(targetEntries, entry)
 		}
 	}
-	now := after.resolutions()
+	obsolete, brought := before.reach(movedEntries), after.reach(targetEntries)
+	was, now := before.resolutions(), after.resolutions()
+	for _, descriptor := range sortedKeys(stringSet(was)) {
+		want := was[descriptor]
+		if movedDescriptors[descriptor] {
+			want = fixed
+		}
+		got, ok := now[descriptor]
+		if !ok && !movedDescriptors[descriptor] && !obsolete[descriptor] {
+			return fmt.Errorf("%s was removed from the lockfile", descriptor)
+		}
+		if ok && got != want {
+			return fmt.Errorf("%s resolves to %s, not %s", descriptor, got, want)
+		}
+	}
 	for _, descriptor := range sortedKeys(stringSet(now)) {
-		want, known := wanted[descriptor]
+		if _, known := was[descriptor]; known {
+			continue
+		}
 		dep, _, _ := splitBerry(descriptor)
-		switch {
-		case known && now[descriptor] != want:
-			return fmt.Errorf("%s resolves to %s, not %s", descriptor, now[descriptor], want)
-		case !known && dep == name && now[descriptor] != name+"@npm:"+target.String():
-			return fmt.Errorf("%s resolves to %s, not %s", descriptor, now[descriptor], target)
-		case !known && dep != name && !brought[descriptor]:
+		if dep == name && now[descriptor] != fixed {
+			return fmt.Errorf("%s resolves to %s, not %s", descriptor, now[descriptor], fixed)
+		}
+		if dep != name && !brought[descriptor] {
 			return fmt.Errorf("%s was added to the lockfile", descriptor)
 		}
 	}
+	for _, entry := range before.entries {
+		next, ok := entriesAfter[entry.Resolution]
+		if !ok {
+			continue // Gone, which is checked by its descriptors.
+		}
+		names := stringSet(entry.Dependencies)
+		for dep := range next.Dependencies {
+			names[dep] = true
+		}
+		for _, dep := range sortedKeys(names) {
+			want, have := entry.Dependencies[dep], next.Dependencies[dep]
+			if want == have || dep == name && plan.changesSpec(entry, have) {
+				continue
+			}
+			return fmt.Errorf("%s asks for %s %q, not %q", entry.Resolution, dep, have, want)
+		}
+	}
 	return nil
+}
+
+// changesSpec tells whether the plan gives a workspace project this spec.
+func (p berryPlan) changesSpec(entry berryEntry, spec string) bool {
+	workspace, ok := entry.workspace()
+	if !ok {
+		return false
+	}
+	for _, section := range directSections {
+		planned, ok := p.specs[berrySpec{workspace, section}]
+		if ok && berryDescriptor("", planned) == berryDescriptor("", spec) {
+			return true
+		}
+	}
+	return false
 }
 
 func (p berryPlan) sortedSpecs() []berrySpec {

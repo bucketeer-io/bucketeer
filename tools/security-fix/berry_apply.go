@@ -1,10 +1,12 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 )
 
@@ -66,6 +68,87 @@ func berryEnv(base []string) []string {
 	return append(env, "YARN_RC_FILENAME="+berryRCName, "YARN_IGNORE_PATH=1", "YARN_ENABLE_IMMUTABLE_INSTALLS=false")
 }
 
+// berrySandbox is how Node.js runs yarn: with its permission model, which
+// stops yarn from starting any process. Lifecycle scripts, a git dependency
+// and an "exec:" one, which can also come with a new release, all need one.
+// Yarn unpacks archives in worker threads.
+var berrySandbox = []string{"--permission", "--allow-fs-read=*", "--allow-fs-write=*", "--allow-worker"}
+
+// berryAlias is a dependency the project has only while the target is resolved.
+const berryAlias = "bucketeer-security-fix-target"
+
+// lockHeader matches the line that starts a lockfile entry. A long one is
+// written as "? key", with the colon on the next line.
+var lockHeader = regexp.MustCompile(`^(\? )?"([^"]+)"(:?)$`)
+
+// lockTarget moves descriptors to the entry berryAlias resolved, which is the
+// target release as yarn wrote it. An entry left with none is dropped.
+func lockTarget(text, name string, target version, descriptors []string) (string, error) {
+	alias := berryAlias + "@npm:" + name + "@" + target.String()
+	moving := stringSetFrom(descriptors)
+	var out []string
+	found, skipping := false, false
+	for _, line := range strings.Split(text, "\n") {
+		if strings.HasPrefix(line, " ") || line == ":" {
+			if !skipping {
+				out = append(out, line)
+			}
+			continue
+		}
+		skipping = false
+		match := lockHeader.FindStringSubmatch(line)
+		if match == nil {
+			out = append(out, line)
+			continue
+		}
+		kept := map[string]bool{}
+		isTarget := false
+		for _, descriptor := range strings.Split(match[2], ", ") {
+			isTarget = isTarget || descriptor == alias
+			if !moving[descriptor] {
+				kept[descriptor] = true
+			}
+		}
+		if isTarget {
+			found = true
+			for descriptor := range moving {
+				kept[descriptor] = true
+			}
+		}
+		if len(kept) == 0 {
+			skipping = true
+			continue
+		}
+		out = append(out, match[1]+`"`+strings.Join(sortedKeys(kept), ", ")+`"`+match[3])
+	}
+	if !found {
+		return "", fmt.Errorf("yarn did not resolve %s %s", name, target)
+	}
+	return strings.Join(out, "\n"), nil
+}
+
+// withBerryAlias adds the alias to the dependencies of a package.json.
+func withBerryAlias(text, name string, target version) (string, error) {
+	var manifest map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(text), &manifest); err != nil {
+		return "", err
+	}
+	deps := map[string]string{}
+	if section, ok := manifest["dependencies"]; ok {
+		if err := json.Unmarshal(section, &deps); err != nil {
+			return "", err
+		}
+	}
+	deps[berryAlias] = "npm:" + name + "@" + target.String()
+	section, err := json.Marshal(deps)
+	if err != nil {
+		return "", err
+	}
+	manifest["dependencies"] = section
+	out, err := json.Marshal(manifest)
+	return string(out), err
+}
+
 func applyBerry(root, directory string, item bump) error {
 	cwd, err := insideRepo(root, modulePathJoin(root, directory))
 	if err != nil {
@@ -116,22 +199,51 @@ func applyBerry(root, directory string, item bump) error {
 	}
 	env := berryEnv(base)
 	yarn := func(args ...string) error {
-		return run(cwd, env, "node", append([]string{script}, args...)...)
+		return run(cwd, env, "node", append(append(append([]string{}, berrySandbox...), script), args...)...)
 	}
-	if len(edits) > 0 {
-		for path, text := range edits {
-			if err := os.WriteFile(path, []byte(text), 0o644); err != nil {
-				return err
-			}
+	for path, text := range edits {
+		if err := os.WriteFile(path, []byte(text), 0o644); err != nil {
+			return err
+		}
+	}
+	// Yarn resolves the target release under an alias, next to the copy it
+	// replaces, and the descriptors are then moved to that entry. "yarn set
+	// resolution" would do the same, but it always installs and builds, and
+	// "yarn up" takes the newest release instead of the target. In this mode
+	// yarn only writes the lockfile.
+	if len(plan.locked) > 0 {
+		manifestPath := filepath.Join(cwd, "package.json")
+		manifest, err := os.ReadFile(manifestPath)
+		if err != nil {
+			return err
+		}
+		withAlias, err := withBerryAlias(string(manifest), item.name, item.target)
+		if err != nil {
+			return err
+		}
+		if err := os.WriteFile(manifestPath, []byte(withAlias), 0o644); err != nil {
+			return err
 		}
 		if err := yarn("install", "--mode=update-lockfile"); err != nil {
 			return err
 		}
-	}
-	for _, descriptor := range plan.locked {
-		if err := yarn("set", "resolution", descriptor, "npm:"+item.target.String()); err != nil {
+		if err := os.WriteFile(manifestPath, manifest, 0o644); err != nil {
 			return err
 		}
+		resolved, err := os.ReadFile(lockPath)
+		if err != nil {
+			return err
+		}
+		locked, err := lockTarget(string(resolved), item.name, item.target, plan.locked)
+		if err != nil {
+			return err
+		}
+		if err := os.WriteFile(lockPath, []byte(locked), 0o644); err != nil {
+			return err
+		}
+	}
+	if err := yarn("install", "--mode=update-lockfile"); err != nil {
+		return err
 	}
 	if err := yarn("install", "--immutable", "--mode=skip-build"); err != nil {
 		return err
@@ -144,7 +256,7 @@ func applyBerry(root, directory string, item bump) error {
 	if err != nil {
 		return err
 	}
-	if err := verifyBerryLock(project.lock, after, item.name, item.target, plan.moved); err != nil {
+	if err := verifyBerryLock(project.lock, after, item.name, item.target, plan); err != nil {
 		return err
 	}
 	return onlyChanged(root, start, allowed)

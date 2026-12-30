@@ -73,7 +73,7 @@ inputs:
     description: "Print the pull requests that would be opened, without opening them"
     default: "false"
   node-version:
-    description: "Node.js version used to run yarn and pnpm"
+    description: "Node.js version used to run yarn and pnpm. Yarn 3 or later needs 22.13 or later, for the permission model"
     default: "22.18.0"
   path:
     description: >-

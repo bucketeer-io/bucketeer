@@ -179,7 +179,7 @@ func TestPlanBerryUpdate(t *testing.T) {
 
 	for desc, change := range map[string][2]string{
 		"alias":                 {`"forge@npm:^1, `, `"fork@npm:forge@^1, `},
-		"does not come from":    {"\n\"older@npm", "\n\"forge@patch:forge@npm%3A1.4.5#./a.patch\":\n  version: 1.4.5\n  resolution: \"forge@patch:forge@npm%3A1.4.5#./a.patch\"\n\n\"older@npm"},
+		"is patched":            {"\n\"older@npm", "\n\"forge@patch:forge@npm%3A1.4.5#./a.patch\":\n  version: 1.4.5\n  resolution: \"forge@patch:forge@npm%3A1.4.5#./a.patch\"\n\n\"older@npm"},
 		"no dependency selects": {"    forge: 1.4.5\n", "    forge: 1.4.4\n"},
 	} {
 		_, err := plan(t, "1.5.0", "minor", map[string]string{"yarn.lock": strings.Replace(berryTestLock, change[0], change[1], 1)})
@@ -215,6 +215,14 @@ func TestRawsFromBerry(t *testing.T) {
 		{desc: "digest", installed: "1.4.5", wantNote: "cannot check", files: map[string]string{"package.json": pinned("yarn@3.6.1+md5.00")}},
 		{desc: "workspace outside", installed: "1.4.5", wantNote: "unexpected workspace project", files: map[string]string{
 			"yarn.lock": strings.ReplaceAll(berryTestLock, "workspace:demo", "workspace:../demo")}},
+		{desc: "patched copy only", installed: "1.4.5", wantNote: attentionPrefix + "forge 1.4.5: the bot cannot update it: forge 1.4.5 is patched", files: map[string]string{
+			"yarn.lock": strings.ReplaceAll(berryTestLock, `resolution: "forge@npm:1.4.5"`, `resolution: "forge@patch:forge@npm%3A1.4.5#./a.patch"`)}},
+		{desc: "exec dependency", installed: "1.4.5", wantNote: "runs code to fetch gen@exec:./gen.js", files: map[string]string{
+			"yarn.lock": berryTestLock + "\n\"gen@exec:./gen.js\":\n  version: 0.0.0\n  resolution: \"gen@exec:./gen.js#./gen.js::hash=1\"\n"}},
+		{desc: "git dependency", installed: "1.4.5", wantNote: "runs code to fetch ms@https", files: map[string]string{
+			"yarn.lock": berryTestLock + "\n\"ms@vercel/ms#2.1.3\":\n  version: 2.1.3\n  resolution: \"ms@https://github.com/vercel/ms.git#commit=1\"\n"}},
+		{desc: "archive dependency", installed: "1.4.5", wantRaws: 1, files: map[string]string{
+			"yarn.lock": berryTestLock + "\n\"ms@https://example.com/ms.tgz\":\n  version: 2.1.3\n  resolution: \"ms@https://example.com/ms.tgz\"\n"}},
 		{desc: "broken lockfile", installed: "1.4.5", wantNote: "cannot be read", files: map[string]string{"yarn.lock": berryTestLock + "\n a: [\n"}},
 	} {
 		t.Run(tt.desc, func(t *testing.T) {
@@ -256,18 +264,28 @@ func TestVerifyBerryLock(t *testing.T) {
 	const fixed = "\"forge@npm:1.5.0, forge@npm:^1, forge@npm:^1.3.1, forge@npm:~1.5.0\":\n  version: 1.5.0\n  resolution: \"forge@npm:1.5.0\"\n  dependencies:\n    brought: ^1.0.0\n"
 	const pinned = "\"forge@npm:1.4.5\":\n  version: 1.4.5\n  resolution: \"forge@npm:1.4.5\"\n  languageName: node\n  linkType: hard\n\n"
 	const brought = "\n\"brought@npm:^1.0.0\":\n  version: 1.0.0\n  resolution: \"brought@npm:1.0.0\"\n"
-	good := strings.Replace(strings.Replace(berryTestLock, entry, fixed, 1), pinned, "", 1) + brought
+	const unrelated = "\n\"unrelated@npm:^1.0.0\":\n  version: 1.0.0\n  resolution: \"unrelated@npm:1.0.0\"\n"
+	const old = "\n\"old@npm:^1.0.0\":\n  version: 1.0.0\n  resolution: \"old@npm:1.0.0\"\n"
+	start := strings.Replace(berryTestLock, entry, entry+"  dependencies:\n    old: ^1.0.0\n", 1) + unrelated + old
+	good := strings.Replace(strings.Replace(berryTestLock, entry, fixed, 1), pinned, "", 1) + brought + unrelated + old
+	good = strings.Replace(good, "forge: ~1.4.0", "forge: ~1.5.0", 1)
+	plan := berryPlan{moved: []version{mustVersion(t, "1.4.5")}, specs: map[berrySpec]string{{"demo", "dependencies"}: "~1.5.0"}}
 	for _, tt := range []struct{ desc, after, want string }{
 		{"fixed", good, ""},
-		{"unchanged", berryTestLock, "is not in the lockfile after the upgrade"},
+		{"unchanged", start, "is not in the lockfile after the upgrade"},
 		{"one copy left", strings.Replace(berryTestLock, entry, fixed, 1) + brought, "still in the lockfile"},
 		{"another line moved", strings.ReplaceAll(good, "0.9.1", "0.9.2"), "0.9.1 was removed"},
 		{"another package moved", strings.ReplaceAll(good, "2.0.0\n  resolution: \"signer@npm:2.0.0", "2.0.1\n  resolution: \"signer@npm:2.0.1"), "signer@npm:^2.0.0 resolves to signer@npm:2.0.1"},
 		{"unrelated package added", good + strings.ReplaceAll(brought, "brought", "stray"), "stray@npm:^1.0.0 was added"},
+		{"rebound to another copy", strings.Replace(good, `forge: "npm:^1"`, "forge: ^0.9.0", 1), "signer@npm:2.0.0 asks for forge"},
+		{"unplanned spec", strings.Replace(good, "forge: ~1.5.0", "forge: ^1", 1), "app@workspace:demo asks for forge"},
+		{"dependency dropped", strings.Replace(good, "    tool: ^3.0.0\n", "", 1), "root@workspace:. asks for tool"},
+		{"unrelated package removed", strings.Replace(good, unrelated, "", 1), "unrelated@npm:^1.0.0 was removed"},
+		{"what the old copy needed removed", strings.Replace(good, old, "", 1), ""},
 		{"other format", strings.Replace(good, "version: 6", "version: 8", 1), "changed the format"},
 	} {
 		t.Run(tt.desc, func(t *testing.T) {
-			before, err := parseBerryLock(berryTestLock)
+			before, err := parseBerryLock(start)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -275,11 +293,29 @@ func TestVerifyBerryLock(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			err = verifyBerryLock(before, after, "forge", mustVersion(t, "1.5.0"), []version{mustVersion(t, "1.4.5")})
+			err = verifyBerryLock(before, after, "forge", mustVersion(t, "1.5.0"), plan)
 			if tt.want == "" && err != nil || tt.want != "" && (err == nil || !strings.Contains(err.Error(), tt.want)) {
 				t.Fatalf("%v, want %q", err, tt.want)
 			}
 		})
+	}
+}
+
+func TestLockTarget(t *testing.T) {
+	alias := berryAlias + "@npm:forge@1.5.0"
+	text := "__metadata:\n  version: 6\n\n\"" + alias + "\":\n  version: 1.5.0\n\n\"forge@npm:^1, forge@npm:^2\":\n  version: 2.0.0\n\n" +
+		"? \"forge@npm:^1.3.1, forge@npm:~1.4.0\"\n:\n  version: 1.4.5\n\n\"other@npm:^1\":\n  version: 1.0.0\n"
+	got, err := lockTarget(text, "forge", mustVersion(t, "1.5.0"), []string{"forge@npm:^1", "forge@npm:^1.3.1", "forge@npm:~1.4.0"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "__metadata:\n  version: 6\n\n\"" + alias + ", forge@npm:^1, forge@npm:^1.3.1, forge@npm:~1.4.0\":\n  version: 1.5.0\n\n\"forge@npm:^2\":\n  version: 2.0.0\n\n" +
+		"\n\"other@npm:^1\":\n  version: 1.0.0\n"
+	if got != want {
+		t.Fatalf("got:\n%s\nwant:\n%s", got, want)
+	}
+	if _, err := lockTarget(text, "forge", mustVersion(t, "1.5.1"), nil); err == nil {
+		t.Fatal("a target yarn did not resolve was accepted")
 	}
 }
 
