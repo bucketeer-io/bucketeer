@@ -43,6 +43,11 @@ const (
 	eventCountKey      = cachev3.EventCountHourKind
 	userCountKey       = cachev3.UserCountHourKind
 	defaultVariationID = "default"
+	// maxDAUUsersPerWrite limits the user IDs sent in one PFADD. While Redis
+	// refuses writes the buffer keeps growing, and a single command with all of
+	// it can become too large to be sent within the write timeout, so it would
+	// never succeed again.
+	maxDAUUsersPerWrite = 5000
 )
 
 // countKindTTLs maps each evaluation count kind to the TTL applied after
@@ -113,6 +118,11 @@ type evaluationCountEventPersister struct {
 	envLastUsedCacheMutex               sync.Mutex
 	userAttributesCacheMutex            sync.Mutex
 	dauBufferMutex                      sync.Mutex
+	// dauWriteMutex allows one DAU write at a time, so the write on shutdown
+	// also waits for the periodic one and sees the entries it puts back.
+	dauWriteMutex sync.Mutex
+	// workers tracks the running Process calls, which fill the DAU buffer.
+	workers sync.WaitGroup
 	// dailyCutover is the marker value this process tries to SETNX (unix
 	// seconds, fixed on the first attempt); dailyCutoverExists records that
 	// the marker is known to exist in Redis.
@@ -189,6 +199,8 @@ func NewEvaluationCountEventPersister(
 }
 
 func (p *evaluationCountEventPersister) Process(ctx context.Context, msgChan <-chan *puller.Message) error {
+	p.workers.Add(1)
+	defer p.workers.Done()
 	batch := make(map[string]*puller.Message)
 	ticker := time.NewTicker(time.Duration(p.evaluationCountEventPersisterConfig.FlushInterval) * time.Second)
 	defer ticker.Stop()
@@ -919,7 +931,25 @@ func (p *evaluationCountEventPersister) bufferDAU(envEvents environmentEventMap)
 	}
 }
 
+// FlushOnShutdown writes the DAU buffer one last time, after the workers
+// stopped filling it. The Pub/Sub messages were already acked, so the entries
+// left in memory are lost when the process exits.
+func (p *evaluationCountEventPersister) FlushOnShutdown(ctx context.Context) {
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		p.workers.Wait()
+		p.writeDAU()
+	}()
+	select {
+	case <-done:
+	case <-ctx.Done():
+		p.logger.Warn("DAU buffer was not completely written before shutting down", zap.Error(ctx.Err()))
+	}
+}
+
 // writeDAUCache periodically flushes the in-memory DAU buffer to Redis.
+// The last write is done by FlushOnShutdown.
 func (p *evaluationCountEventPersister) writeDAUCache(ctx context.Context) error {
 	ticker := time.NewTicker(time.Duration(p.evaluationCountEventPersisterConfig.WriteDAUInterval) * time.Second)
 	for {
@@ -933,12 +963,18 @@ func (p *evaluationCountEventPersister) writeDAUCache(ctx context.Context) error
 	}
 }
 
+// writeDAU writes the DAU buffer to Redis in chunks. It stops at the first
+// failure and puts back what was not written yet, so every cycle makes progress
+// even when the whole buffer cannot be written at once.
 func (p *evaluationCountEventPersister) writeDAU() {
+	p.dauWriteMutex.Lock()
+	defer p.dauWriteMutex.Unlock()
+
 	p.dauBufferMutex.Lock()
 	buf := p.dauBuf
 	p.dauBuf = make(dauBuffer)
 	p.dauBufferMutex.Unlock()
-	records := make([]cachev3.DAURecord, 0, len(buf))
+
 	for key, userIDSet := range buf {
 		date, err := time.Parse("20060102", key.dateStr)
 		if err != nil {
@@ -946,32 +982,56 @@ func (p *evaluationCountEventPersister) writeDAU() {
 				zap.Error(err),
 				zap.String("date", key.dateStr),
 			)
+			delete(buf, key)
 			continue
 		}
-		userIDs := make([]string, 0, len(userIDSet))
-		for uid := range userIDSet {
-			userIDs = append(userIDs, uid)
+		if err := p.writeDAUUsers(key, date, userIDSet); err != nil {
+			if !strings.Contains(err.Error(), "client is closed") {
+				p.logger.Warn("Failed to record DAU batch, will retry next cycle",
+					zap.Error(err),
+					zap.Int("recordCount", len(buf)),
+					zap.Int("userCount", len(userIDSet)),
+				)
+			}
+			// Merge the rest back so the entries are retried on the next cycle.
+			// The Pub/Sub messages were already acked, so dropping the buffer here
+			// would lose the DAU data. Re-sending already-recorded user IDs is safe
+			// because PFADD (HyperLogLog) is idempotent.
+			p.restoreDAUBuffer(buf)
+			return
 		}
-		records = append(records, cachev3.DAURecord{
+		delete(buf, key)
+	}
+}
+
+// writeDAUUsers writes the user IDs of one DAU key and removes from the set
+// the ones that were written.
+func (p *evaluationCountEventPersister) writeDAUUsers(
+	key dauBufferKey,
+	date time.Time,
+	userIDSet map[string]struct{},
+) error {
+	for len(userIDSet) > 0 {
+		userIDs := make([]string, 0, min(len(userIDSet), maxDAUUsersPerWrite))
+		for userID := range userIDSet {
+			userIDs = append(userIDs, userID)
+			if len(userIDs) == maxDAUUsersPerWrite {
+				break
+			}
+		}
+		if err := p.dauCache.RecordDAUBatch([]cachev3.DAURecord{{
 			Date:     date,
 			EnvID:    key.envID,
 			SourceID: key.sourceID,
 			UserIDs:  userIDs,
-		})
-	}
-	if err := p.dauCache.RecordDAUBatch(records); err != nil {
-		if !strings.Contains(err.Error(), "client is closed") {
-			p.logger.Warn("Failed to record DAU batch, will retry next cycle",
-				zap.Error(err),
-				zap.Int("recordCount", len(records)),
-			)
+		}}); err != nil {
+			return err
 		}
-		// Merge the buffer back so the entries are retried on the next cycle.
-		// The Pub/Sub messages were already acked, so dropping the buffer here
-		// would lose the DAU data. Re-sending already-recorded user IDs is safe
-		// because PFADD (HyperLogLog) is idempotent.
-		p.restoreDAUBuffer(buf)
+		for _, userID := range userIDs {
+			delete(userIDSet, userID)
+		}
 	}
+	return nil
 }
 
 // restoreDAUBuffer merges a previously swapped-out DAU buffer back into the
