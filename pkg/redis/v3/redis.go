@@ -953,8 +953,10 @@ func (c *client) pfMergeCluster(ctx context.Context, dest string, expiration tim
 	if len(blobs) == 0 {
 		// Nothing to merge. Keep parity with the standalone branch: PFMERGE
 		// creates dest as an empty HLL when missing, and the TTL is (re)set.
+		// dest is also passed as the source: the cluster client cannot route a
+		// PFMERGE without sources, and merging a key into itself changes nothing.
 		pipe := c.rc.TxPipeline()
-		pipe.PFMerge(ctx, dest)
+		pipe.PFMerge(ctx, dest, dest)
 		pipe.Expire(ctx, dest, expiration)
 		_, err := pipe.Exec(ctx)
 		return err
