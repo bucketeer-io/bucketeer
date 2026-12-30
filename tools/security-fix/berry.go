@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"sort"
 	"strconv"
@@ -31,6 +32,9 @@ type berryEntry struct {
 	Version      string            `yaml:"version"`
 	Resolution   string            `yaml:"resolution"`
 	Dependencies map[string]string `yaml:"dependencies"`
+	// Other is every other field, such as the peer dependencies and the
+	// checksum.
+	Other map[string]any `yaml:",inline"`
 
 	descriptors []string
 	// pkg and source are the two parts of the resolution, "a" and
@@ -704,7 +708,7 @@ func (l berryLockfile) reach(from []berryEntry) map[string]bool {
 //     package itself and what the target release depends on, and the only ones
 //     gone are of moved copies and what those depended on;
 //   - every other package asks for the same dependencies, but for the specs
-//     the plan changes.
+//     the plan changes, and nothing else about it is different.
 func verifyBerryLock(before, after berryLockfile, name string, target version, plan berryPlan) error {
 	for key, value := range before.metadata {
 		if after.metadata[key] != value {
@@ -790,6 +794,19 @@ func verifyBerryLock(before, after berryLockfile, name string, target version, p
 				continue
 			}
 			return fmt.Errorf("%s asks for %s %q, not %q", entry.Resolution, dep, have, want)
+		}
+		fields := stringSetOf(entry.Other)
+		for field := range next.Other {
+			fields[field] = true
+		}
+		for _, field := range sortedKeys(fields) {
+			want, had := entry.Other[field]
+			if field == "checksum" && !had {
+				continue // Yarn adds a missing one when it fetches the package.
+			}
+			if !reflect.DeepEqual(want, next.Other[field]) {
+				return fmt.Errorf("the %s of %s changed", field, entry.Resolution)
+			}
 		}
 	}
 	return nil

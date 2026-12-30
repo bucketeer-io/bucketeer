@@ -345,7 +345,7 @@ func TestVerifyBerryLock(t *testing.T) {
 	const fixed = "\"forge@npm:1.5.0, forge@npm:^1, forge@npm:^1.3.1, forge@npm:~1.5.0\":\n  version: 1.5.0\n  resolution: \"forge@npm:1.5.0\"\n  dependencies:\n    brought: ^1.0.0\n"
 	const pinned = "\"forge@npm:1.4.5\":\n  version: 1.4.5\n  resolution: \"forge@npm:1.4.5\"\n  languageName: node\n  linkType: hard\n\n"
 	const brought = "\n\"brought@npm:^1.0.0\":\n  version: 1.0.0\n  resolution: \"brought@npm:1.0.0\"\n"
-	const unrelated = "\n\"unrelated@npm:^1.0.0\":\n  version: 1.0.0\n  resolution: \"unrelated@npm:1.0.0\"\n"
+	const unrelated = "\n\"unrelated@npm:^1.0.0\":\n  version: 1.0.0\n  resolution: \"unrelated@npm:1.0.0\"\n  peerDependencies:\n    react: ^18\n  peerDependenciesMeta:\n    react:\n      optional: true\n  checksum: aaa\n"
 	const old = "\n\"old@npm:^1.0.0\":\n  version: 1.0.0\n  resolution: \"old@npm:1.0.0\"\n"
 	start := strings.Replace(berryTestLock, entry, entry+"  dependencies:\n    old: ^1.0.0\n", 1) + unrelated + old
 	good := strings.Replace(strings.Replace(berryTestLock, entry, fixed, 1), pinned, "", 1) + brought + unrelated + old
@@ -363,6 +363,9 @@ func TestVerifyBerryLock(t *testing.T) {
 		{"dependency dropped", strings.Replace(good, "    tool: ^3.0.0\n", "", 1), "root@workspace:. asks for tool"},
 		{"unrelated package removed", strings.Replace(good, unrelated, "", 1), "unrelated@npm:^1.0.0 was removed"},
 		{"what the old copy needed removed", strings.Replace(good, old, "", 1), ""},
+		{"peer dependency changed", strings.Replace(good, "react: ^18", "react: ^19", 1), "the peerDependencies of unrelated@npm:1.0.0 changed"},
+		{"peer dependency no longer optional", strings.Replace(good, "  peerDependenciesMeta:\n    react:\n      optional: true\n", "", 1), "the peerDependenciesMeta of unrelated@npm:1.0.0 changed"},
+		{"checksum changed", strings.Replace(good, "checksum: aaa", "checksum: bbb", 1), "the checksum of unrelated@npm:1.0.0 changed"},
 		{"other format", strings.Replace(good, "version: 6", "version: 8", 1), "changed the format"},
 	} {
 		t.Run(tt.desc, func(t *testing.T) {
