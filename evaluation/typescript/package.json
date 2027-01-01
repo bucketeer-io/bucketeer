@@ -29,9 +29,9 @@
     "murmurhash3js": "^3.0.1"
   },
   "devDependencies": {
-    "@babel/cli": "7.29.17",
-    "@babel/core": "7.29.19",
-    "@babel/preset-env": "7.29.17",
+    "@babel/cli": "7.29.20",
+    "@babel/core": "7.29.21",
+    "@babel/preset-env": "7.29.20",
     "@babel/preset-typescript": "7.29.17",
     "@eslint/js": "^9.8.0",
     "@types/node": "^22.15.35",
@@ -45,7 +45,7 @@
     "eslint-config-prettier": "9.1.2",
     "eslint-plugin-prettier": "5.5.7",
     "msw": "^2.3.5",
-    "prettier": "3.10.2",
+    "prettier": "3.10.3",
     "protoc-gen-js": "^3.21.2",
     "ts-protoc-gen": "0.15.0",
     "tsx": "^4.19.1",
