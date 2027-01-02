@@ -630,12 +630,60 @@ function arrayToRecord(arr: Array<[string, string]>): Record<string, string> {
   );
 }
 
+// YAML 1.1 boolean literals accepted by gopkg.in/yaml.v2 (used in evaluation/go).
+const YAML_V11_TRUE_VALUES = new Set([
+  'y',
+  'Y',
+  'yes',
+  'Yes',
+  'YES',
+  'true',
+  'True',
+  'TRUE',
+  'on',
+  'On',
+  'ON',
+]);
+
+const YAML_V11_FALSE_VALUES = new Set([
+  'n',
+  'N',
+  'no',
+  'No',
+  'NO',
+  'false',
+  'False',
+  'FALSE',
+  'off',
+  'Off',
+  'OFF',
+]);
+
+const yamlV11BoolType = new yaml.Type('tag:yaml.org,2002:bool', {
+  kind: 'scalar',
+  resolve: (data: unknown): boolean =>
+    typeof data === 'string' && (YAML_V11_TRUE_VALUES.has(data) || YAML_V11_FALSE_VALUES.has(data)),
+  construct: (data: unknown): boolean => typeof data === 'string' && YAML_V11_TRUE_VALUES.has(data),
+});
+
+const yamlMergeType = new yaml.Type('tag:yaml.org,2002:merge', {
+  kind: 'scalar',
+  resolve: (data: unknown): boolean => data === '<<' || data === null,
+});
+
+// Built on CORE_SCHEMA rather than DEFAULT_SCHEMA so unquoted dates and
+// timestamps stay strings (matching gopkg.in/yaml.v2 unmarshaling into
+// interface{}), while keeping YAML merge keys (<<) and YAML 1.1 booleans.
+const YAML_EVALUATION_SCHEMA = yaml.CORE_SCHEMA.extend({
+  implicit: [yamlV11BoolType, yamlMergeType],
+});
+
 /**
  * Converts a YAML string to a JSON string.
  */
 function yamlToJSON(yamlStr: string): string {
-  const data = yaml.load(yamlStr);
-  return JSON.stringify(data);
+  const data = yaml.load(yamlStr, { schema: YAML_EVALUATION_SCHEMA });
+  return JSON.stringify(data === undefined ? null : data);
 }
 
 export { Evaluator, getFeatureIDsDependsOn };

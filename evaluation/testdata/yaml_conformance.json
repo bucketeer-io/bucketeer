@@ -1,0 +1,225 @@
+{
+  "cases": [
+    {
+      "desc": "lowercase no is boolean false",
+      "yaml": "enabled: no",
+      "expected": { "enabled": false }
+    },
+    {
+      "desc": "titlecase No is boolean false",
+      "yaml": "enabled: No",
+      "expected": { "enabled": false }
+    },
+    {
+      "desc": "uppercase NO is boolean false",
+      "yaml": "enabled: NO",
+      "expected": { "enabled": false }
+    },
+    {
+      "desc": "lowercase off is boolean false",
+      "yaml": "enabled: off",
+      "expected": { "enabled": false }
+    },
+    {
+      "desc": "titlecase Off is boolean false",
+      "yaml": "enabled: Off",
+      "expected": { "enabled": false }
+    },
+    {
+      "desc": "uppercase OFF is boolean false",
+      "yaml": "enabled: OFF",
+      "expected": { "enabled": false }
+    },
+    {
+      "desc": "lowercase n is boolean false",
+      "yaml": "enabled: n",
+      "expected": { "enabled": false }
+    },
+    {
+      "desc": "uppercase N is boolean false",
+      "yaml": "enabled: N",
+      "expected": { "enabled": false }
+    },
+    {
+      "desc": "lowercase yes is boolean true",
+      "yaml": "enabled: yes",
+      "expected": { "enabled": true }
+    },
+    {
+      "desc": "titlecase Yes is boolean true",
+      "yaml": "enabled: Yes",
+      "expected": { "enabled": true }
+    },
+    {
+      "desc": "uppercase YES is boolean true",
+      "yaml": "enabled: YES",
+      "expected": { "enabled": true }
+    },
+    {
+      "desc": "lowercase on is boolean true",
+      "yaml": "enabled: on",
+      "expected": { "enabled": true }
+    },
+    {
+      "desc": "titlecase On is boolean true",
+      "yaml": "enabled: On",
+      "expected": { "enabled": true }
+    },
+    {
+      "desc": "uppercase ON is boolean true",
+      "yaml": "enabled: ON",
+      "expected": { "enabled": true }
+    },
+    {
+      "desc": "lowercase y is boolean true",
+      "yaml": "enabled: y",
+      "expected": { "enabled": true }
+    },
+    {
+      "desc": "uppercase Y is boolean true",
+      "yaml": "enabled: Y",
+      "expected": { "enabled": true }
+    },
+    {
+      "desc": "standard true and false variants remain booleans",
+      "yaml": "a: true\nb: True\nc: TRUE\nd: false\ne: False\nf: FALSE",
+      "expected": {
+        "a": true,
+        "b": true,
+        "c": true,
+        "d": false,
+        "e": false,
+        "f": false
+      }
+    },
+    {
+      "desc": "quoted yes/no/on/off stay strings",
+      "yaml": "a: \"no\"\nb: 'yes'\nc: \"off\"\nd: 'on'\ne: \"n\"\nf: 'y'",
+      "expected": {
+        "a": "no",
+        "b": "yes",
+        "c": "off",
+        "d": "on",
+        "e": "n",
+        "f": "y"
+      }
+    },
+    {
+      "desc": "non-standard casing of yes/no stays string",
+      "yaml": "a: yEs\nb: nO\nc: oFf\nd: oN",
+      "expected": {
+        "a": "yEs",
+        "b": "nO",
+        "c": "oFf",
+        "d": "oN"
+      }
+    },
+    {
+      "desc": "explicit str and bool tags match Go",
+      "yaml": "strVal: !!str yes\nboolVal: !!bool no",
+      "expected": {
+        "strVal": "yes",
+        "boolVal": false
+      }
+    },
+    {
+      "desc": "plain date stays raw string",
+      "yaml": "date: 2026-12-25",
+      "expected": { "date": "2026-12-25" }
+    },
+    {
+      "desc": "UTC timestamp stays raw string without fractional seconds added",
+      "yaml": "ts: 2026-12-25T10:30:00Z",
+      "expected": { "ts": "2026-12-25T10:30:00Z" }
+    },
+    {
+      "desc": "space-separated timestamp stays raw string",
+      "yaml": "ts: 2026-12-25 10:30:00",
+      "expected": { "ts": "2026-12-25 10:30:00" }
+    },
+    {
+      "desc": "timestamp with timezone offset preserves offset string",
+      "yaml": "ts: 2026-12-25T10:30:00+09:00",
+      "expected": { "ts": "2026-12-25T10:30:00+09:00" }
+    },
+    {
+      "desc": "date used as mapping key stays raw string",
+      "yaml": "2026-12-25: holiday",
+      "expected": { "2026-12-25": "holiday" }
+    },
+    {
+      "desc": "YAML 1.1 booleans used as mapping keys stringify to true/false",
+      "yaml": "yes: 1\nno: 2",
+      "expected": { "true": 1, "false": 2 }
+    },
+    {
+      "desc": "nested booleans, arrays, and dates",
+      "yaml": "flags:\n  - yes\n  - no\n  - off\n  - \"no\"\nschedule:\n  start: 2026-12-25\n  active: on",
+      "expected": {
+        "flags": [true, false, false, "no"],
+        "schedule": {
+          "start": "2026-12-25",
+          "active": true
+        }
+      }
+    },
+    {
+      "desc": "merge key with anchor and local override",
+      "yaml": "base: &base\n  host: localhost\n  port: 5432\nservice:\n  <<: *base\n  port: 5433",
+      "expected": {
+        "base": {
+          "host": "localhost",
+          "port": 5432
+        },
+        "service": {
+          "host": "localhost",
+          "port": 5433
+        }
+      }
+    },
+    {
+      "desc": "merge key with anchor preserves merged fields",
+      "yaml": "defaults: &defaults\n  enabled: no\n  start: 2026-12-25\nservice:\n  <<: *defaults\n  name: api",
+      "expected": {
+        "defaults": {
+          "enabled": false,
+          "start": "2026-12-25"
+        },
+        "service": {
+          "enabled": false,
+          "start": "2026-12-25",
+          "name": "api"
+        }
+      }
+    },
+    {
+      "desc": "literal merge token as scalar value stays string",
+      "yaml": "token: <<",
+      "expected": { "token": "<<" }
+    },
+    {
+      "desc": "empty YAML document converts to JSON null",
+      "yaml": "",
+      "expected": null
+    },
+    {
+      "desc": "whitespace-only YAML document converts to JSON null",
+      "yaml": "   ",
+      "expected": null
+    },
+    {
+      "desc": "comment-only YAML document converts to JSON null",
+      "yaml": "# comment only",
+      "expected": null
+    },
+    {
+      "desc": "null values in mapping",
+      "yaml": "empty:\ntilde: ~\nnullVal: null",
+      "expected": {
+        "empty": null,
+        "tilde": null,
+        "nullVal": null
+      }
+    }
+  ]
+}
