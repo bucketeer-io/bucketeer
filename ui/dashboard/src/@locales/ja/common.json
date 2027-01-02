@@ -137,11 +137,13 @@
     "push-description": "プッシュが追加または更新されたときに通知されます",
     "running-experiments": "実行中のエクスペリメント",
     "running-experiments-description": "毎日実行中のエクスペリメントがある場合に通知されます",
+    "scheduled-flag-change": "スケジュールフラグ変更",
     "segment": "ユーザーセグメント",
     "segment-description": "ユーザーセグメントが追加または更新されたときに通知されます",
     "stale-feature-flag": "使用されていないフィーチャーフラグ",
     "stale-feature-flag-description": "過去7日間評価されていないフラグがある場合に通知されます",
-    "subscription": "サブスクリプション"
+    "subscription": "サブスクリプション",
+    "team": "チーム"
   },
   "no-data": "データなし",
   "fcm": "FCM",

@@ -10,6 +10,9 @@ export const getActionText = (
   type: DomainEventType,
   isLanguageJapanese: boolean
 ) => {
+  if (type.endsWith('_APPLIED_NOW')) {
+    return isLanguageJapanese ? '即時適用' : 'applied';
+  }
   switch (type.split('_').at(-1)) {
     case 'CREATED':
       return isLanguageJapanese ? '作成' : 'created';
@@ -29,6 +32,14 @@ export const getActionText = (
       return isLanguageJapanese ? '開始' : 'started';
     case 'STOPPED':
       return isLanguageJapanese ? '停止' : 'stopped';
+    case 'CANCELLED':
+      return isLanguageJapanese ? 'キャンセル' : 'cancelled';
+    case 'EXECUTED':
+      return isLanguageJapanese ? '実行' : 'executed';
+    case 'FAILED':
+      return isLanguageJapanese ? '失敗' : 'failed';
+    case 'SKIPPED':
+      return isLanguageJapanese ? 'スキップ' : 'skipped';
     case 'UPDATED':
     default:
       return isLanguageJapanese ? '更新' : 'updated';
@@ -59,6 +70,15 @@ const isHoldoutGroupCoverageEvent = (
   (type === 'HOLDOUT_GROUP_COVERAGE_ENTRY_DISMISSED' ||
     type === 'HOLDOUT_GROUP_COVERAGE_ENTRY_RESTORED');
 
+const SCHEDULED_FLAG_CHANGE_TITLE_KEYS: Partial<
+  Record<DomainEventType, string>
+> = {
+  SCHEDULED_FLAG_CHANGE_FAILED:
+    'table:audit-log-title-scheduled-flag-change-failed',
+  SCHEDULED_FLAG_CHANGE_APPLIED_NOW:
+    'table:audit-log-title-scheduled-flag-change-applied-now'
+};
+
 // The translation key of the title of an audit log. Adding a flag to a
 // holdout group and removing one are also recorded on the flag, with the same
 // type and the entity type FEATURE; those keep the common title.
@@ -70,6 +90,9 @@ export const getAuditLogTitleKey = (
   if (!isHaveEntityData) return 'table:audit-log-title-no-entity';
   if (entityType === 'HOLDOUT_GROUP') {
     return HOLDOUT_GROUP_TITLE_KEYS[type] ?? 'table:audit-log-title';
+  }
+  if (entityType === 'SCHEDULED_FLAG_CHANGE') {
+    return SCHEDULED_FLAG_CHANGE_TITLE_KEYS[type] ?? 'table:audit-log-title';
   }
   return 'table:audit-log-title';
 };
@@ -86,25 +109,56 @@ type ParsedEntityData = {
 
 // The ID the title of an audit log links to. The entity data of a coverage
 // event of a holdout group is a dismissal, which has the ID of the group as
-// `holdout_group_id` and no `id`.
+// `holdout_group_id` and no `id`. A scheduled flag change links to its flag,
+// so its target ID is `feature_id` rather than the schedule's own `id`.
 export const resolveAuditLogEntityId = (
-  auditLog: Pick<AuditLog, 'entityId'>,
+  auditLog: Pick<AuditLog, 'entityId'> &
+    Partial<Pick<AuditLog, 'entityType' | 'event'>>,
   parsedEntityData: ParsedEntityData
-): string | undefined =>
-  parsedEntityData?.id ||
-  parsedEntityData?.holdout_group_id ||
-  auditLog.entityId ||
-  undefined;
+): string | undefined => {
+  if (auditLog.entityType === 'SCHEDULED_FLAG_CHANGE') {
+    const eventFeatureId =
+      typeof auditLog.event?.featureId === 'string'
+        ? auditLog.event.featureId
+        : '';
+    return parsedEntityData?.feature_id || eventFeatureId || undefined;
+  }
+  return (
+    parsedEntityData?.id ||
+    parsedEntityData?.holdout_group_id ||
+    auditLog.entityId ||
+    undefined
+  );
+};
 
 // The name the title of an audit log shows as its link. A coverage event of a
 // holdout group has no name of the group, so it shows the ID of the flag of
-// the entry.
+// the entry. A scheduled flag change snapshot has `feature_id` and no `name`,
+// while the domain event carries `featureName`.
 export const resolveAuditLogEntityName = (
-  auditLog: Pick<AuditLog, 'type' | 'entityType'>,
+  auditLog: Pick<AuditLog, 'type' | 'entityType'> &
+    Partial<Pick<AuditLog, 'event'>>,
   parsedEntityData: ParsedEntityData
 ): string => {
   if (isHoldoutGroupCoverageEvent(auditLog.type, auditLog.entityType)) {
     return parsedEntityData?.feature_id || '';
+  }
+  if (auditLog.entityType === 'SCHEDULED_FLAG_CHANGE') {
+    const eventFeatureName =
+      typeof auditLog.event?.featureName === 'string'
+        ? auditLog.event.featureName
+        : '';
+    const eventFeatureId =
+      typeof auditLog.event?.featureId === 'string'
+        ? auditLog.event.featureId
+        : '';
+    return (
+      parsedEntityData?.feature_name ||
+      eventFeatureName ||
+      parsedEntityData?.feature_id ||
+      eventFeatureId ||
+      ''
+    );
   }
   return parsedEntityData?.name || parsedEntityData?.feature_name || '';
 };
@@ -166,6 +220,7 @@ export const getPathName = (
     case 'AUTOOPS_RULE':
       return `/features/${id}/operations`;
     case 'FEATURE':
+    case 'SCHEDULED_FLAG_CHANGE':
       return `/features/${id}/targeting`;
     case 'ADMIN_ACCOUNT':
     case 'ACCOUNT':

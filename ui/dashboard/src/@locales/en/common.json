@@ -137,11 +137,13 @@
     "push-description": "Get notified when someone adds or updates a push",
     "running-experiments": "Running Experiments",
     "running-experiments-description": "Get notified daily of the list of running experiments",
+    "scheduled-flag-change": "Scheduled flag change",
     "segment": "User Segment",
     "segment-description": "Get notified when someone adds or updates a user segment",
     "stale-feature-flag": "Stale Feature Flag",
     "stale-feature-flag-description": "Get notified when a feature flag becomes stale",
-    "subscription": "Subscription"
+    "subscription": "Subscription",
+    "team": "Team"
   },
   "no-data": "No data",
   "fcm": "FCM",

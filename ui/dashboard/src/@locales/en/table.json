@@ -361,6 +361,8 @@
   "audit-log-title-holdout-analysis-started": "<b>{{username}}</b> started the analysis period of the {{entityType}} <highlight>{{entityName}}</highlight>",
   "audit-log-title-holdout-coverage-entry-dismissed": "<b>{{username}}</b> dismissed the coverage report entry <highlight>{{entityName}}</highlight> of a {{entityType}}",
   "audit-log-title-holdout-coverage-entry-restored": "<b>{{username}}</b> restored the coverage report entry <highlight>{{entityName}}</highlight> of a {{entityType}}",
+  "audit-log-title-scheduled-flag-change-failed": "<b>{{username}}</b> failed to execute the {{entityType}} <highlight>{{entityName}}</highlight>",
+  "audit-log-title-scheduled-flag-change-applied-now": "<b>{{username}}</b> applied the {{entityType}} <highlight>{{entityName}}</highlight> immediately",
   "copy-entry-link": "Copy entry details link",
   "show-entry": "Show entry details",
   "reason": "Reason",
