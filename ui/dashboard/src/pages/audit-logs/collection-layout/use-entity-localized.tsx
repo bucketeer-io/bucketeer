@@ -15,12 +15,15 @@ const useEntityLocalized = () => {
           return (result = t('source-type.api-key'));
         case 'HOLDOUT_GROUP':
           return (result = t('source-type.holdout-group'));
+        case 'SCHEDULED_FLAG_CHANGE':
+          return (result = t('source-type.scheduled-flag-change'));
         case 'GOAL':
         case 'EXPERIMENT':
         case 'PROJECT':
         case 'PUSH':
         case 'ACCOUNT':
         case 'SUBSCRIPTION':
+        case 'TEAM':
           return (result = t(`source-type.${entityType.toLowerCase()}`));
         case 'ENVIRONMENT':
         case 'ORGANIZATION':

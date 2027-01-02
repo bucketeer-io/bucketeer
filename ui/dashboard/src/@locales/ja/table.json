@@ -358,6 +358,8 @@
   "audit-log-title-holdout-analysis-started": "<b>{{username}}</b>が{{entityType}} <highlight>{{entityName}}</highlight>の分析期間を開始しました",
   "audit-log-title-holdout-coverage-entry-dismissed": "<b>{{username}}</b>が{{entityType}}のカバレッジレポートの項目 <highlight>{{entityName}}</highlight>を対象外にしました",
   "audit-log-title-holdout-coverage-entry-restored": "<b>{{username}}</b>が{{entityType}}のカバレッジレポートの項目 <highlight>{{entityName}}</highlight>を元に戻しました",
+  "audit-log-title-scheduled-flag-change-failed": "<b>{{username}}</b>が{{entityType}} <highlight>{{entityName}}</highlight>の実行に失敗しました",
+  "audit-log-title-scheduled-flag-change-applied-now": "<b>{{username}}</b>が{{entityType}} <highlight>{{entityName}}</highlight>を即時適用しました",
   "copy-entry-link": "エントリー詳細リンクをコピー",
   "show-entry": "エントリー詳細を表示",
   "reason": "理由",

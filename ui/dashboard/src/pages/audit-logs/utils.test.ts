@@ -1,7 +1,14 @@
+import enCommon from '@locales/en/common.json';
 import enTable from '@locales/en/table.json';
+import jaCommon from '@locales/ja/common.json';
 import jaTable from '@locales/ja/table.json';
 import { describe, expect, it } from 'vitest';
-import { AuditLog, AuditLogEditor, DomainEventType } from '@types';
+import {
+  AuditLog,
+  AuditLogEditor,
+  DomainEventEntityMap,
+  DomainEventType
+} from '@types';
 import {
   convertJSONToRender,
   fillEditorAvatars,
@@ -153,6 +160,32 @@ const HOLDOUT_GROUP_OWN_TITLE_KEYS: Partial<Record<DomainEventType, string>> = {
     'table:audit-log-title-holdout-coverage-entry-restored'
 };
 
+const SCHEDULED_FLAG_CHANGE_EVENT_TYPES: DomainEventType[] = [
+  'SCHEDULED_FLAG_CHANGE_CREATED',
+  'SCHEDULED_FLAG_CHANGE_UPDATED',
+  'SCHEDULED_FLAG_CHANGE_CANCELLED',
+  'SCHEDULED_FLAG_CHANGE_EXECUTED',
+  'SCHEDULED_FLAG_CHANGE_FAILED',
+  'SCHEDULED_FLAG_CHANGE_SKIPPED',
+  'SCHEDULED_FLAG_CHANGE_APPLIED_NOW'
+];
+
+const SCHEDULED_FLAG_CHANGE_OWN_TITLE_KEYS: Partial<
+  Record<DomainEventType, string>
+> = {
+  SCHEDULED_FLAG_CHANGE_FAILED:
+    'table:audit-log-title-scheduled-flag-change-failed',
+  SCHEDULED_FLAG_CHANGE_APPLIED_NOW:
+    'table:audit-log-title-scheduled-flag-change-applied-now'
+};
+
+describe('DomainEventEntityMap', () => {
+  it('maps TEAM and SCHEDULED_FLAG_CHANGE to their proto enum numbers', () => {
+    expect(DomainEventEntityMap.TEAM).toBe(19);
+    expect(DomainEventEntityMap.SCHEDULED_FLAG_CHANGE).toBe(20);
+  });
+});
+
 describe('getActionText', () => {
   it.each([
     ['HOLDOUT_GROUP_CREATED', 'created', '作成'],
@@ -163,6 +196,25 @@ describe('getActionText', () => {
     ['HOLDOUT_GROUP_DELETED', 'deleted', '削除']
   ] as [DomainEventType, string, string][])(
     'says what %s did to the holdout group',
+    (type, english, japanese) => {
+      expect(getActionText(type, false)).toBe(english);
+      expect(getActionText(type, true)).toBe(japanese);
+    }
+  );
+
+  it.each([
+    ['TEAM_CREATED', 'created', '作成'],
+    ['TEAM_UPDATED', 'updated', '更新'],
+    ['TEAM_DELETED', 'deleted', '削除'],
+    ['SCHEDULED_FLAG_CHANGE_CREATED', 'created', '作成'],
+    ['SCHEDULED_FLAG_CHANGE_UPDATED', 'updated', '更新'],
+    ['SCHEDULED_FLAG_CHANGE_CANCELLED', 'cancelled', 'キャンセル'],
+    ['SCHEDULED_FLAG_CHANGE_EXECUTED', 'executed', '実行'],
+    ['SCHEDULED_FLAG_CHANGE_FAILED', 'failed', '失敗'],
+    ['SCHEDULED_FLAG_CHANGE_SKIPPED', 'skipped', 'スキップ'],
+    ['SCHEDULED_FLAG_CHANGE_APPLIED_NOW', 'applied', '即時適用']
+  ] as [DomainEventType, string, string][])(
+    'says what %s did to the team or scheduled flag change',
     (type, english, japanese) => {
       expect(getActionText(type, false)).toBe(english);
       expect(getActionText(type, true)).toBe(japanese);
@@ -215,10 +267,50 @@ describe('getAuditLogTitleKey', () => {
     ).toBe('table:audit-log-title');
   });
 
+  it('uses the common title for TEAM and scheduled flag change events that fit it', () => {
+    (
+      ['TEAM_CREATED', 'TEAM_UPDATED', 'TEAM_DELETED'] as DomainEventType[]
+    ).forEach(type =>
+      expect(getAuditLogTitleKey(type, 'TEAM', true)).toBe(
+        'table:audit-log-title'
+      )
+    );
+    SCHEDULED_FLAG_CHANGE_EVENT_TYPES.filter(
+      type => !SCHEDULED_FLAG_CHANGE_OWN_TITLE_KEYS[type]
+    ).forEach(type =>
+      expect(getAuditLogTitleKey(type, 'SCHEDULED_FLAG_CHANGE', true)).toBe(
+        'table:audit-log-title'
+      )
+    );
+  });
+
+  it('uses a sentence of its own for failed and applied-now scheduled flag changes', () => {
+    Object.entries(SCHEDULED_FLAG_CHANGE_OWN_TITLE_KEYS).forEach(
+      ([type, key]) =>
+        expect(
+          getAuditLogTitleKey(
+            type as DomainEventType,
+            'SCHEDULED_FLAG_CHANGE',
+            true
+          )
+        ).toBe(key)
+    );
+  });
+
   it('uses the title without an entity when there is no entity data', () => {
     expect(
       getAuditLogTitleKey('HOLDOUT_GROUP_FEATURE_ADDED', 'HOLDOUT_GROUP', false)
     ).toBe('table:audit-log-title-no-entity');
+    expect(
+      getAuditLogTitleKey(
+        'SCHEDULED_FLAG_CHANGE_FAILED',
+        'SCHEDULED_FLAG_CHANGE',
+        false
+      )
+    ).toBe('table:audit-log-title-no-entity');
+    expect(getAuditLogTitleKey('TEAM_CREATED', 'TEAM', false)).toBe(
+      'table:audit-log-title-no-entity'
+    );
     expect(getAuditLogTitleKey('FEATURE_UPDATED', 'FEATURE', false)).toBe(
       'table:audit-log-title-no-entity'
     );
@@ -230,7 +322,10 @@ describe('getAuditLogTitleKey', () => {
     const en = enTable as Record<string, unknown>;
     const ja = jaTable as Record<string, unknown>;
 
-    Object.values(HOLDOUT_GROUP_OWN_TITLE_KEYS).forEach(titleKey => {
+    [
+      ...Object.values(HOLDOUT_GROUP_OWN_TITLE_KEYS),
+      ...Object.values(SCHEDULED_FLAG_CHANGE_OWN_TITLE_KEYS)
+    ].forEach(titleKey => {
       const key = titleKey.replace('table:', '');
       [en[key], ja[key]].forEach(text => {
         expect(typeof text).toBe('string');
@@ -242,6 +337,19 @@ describe('getAuditLogTitleKey', () => {
         expect(text).toContain('<b>{{username}}</b>');
         expect(text).toContain('<highlight>{{entityName}}</highlight>');
       });
+    });
+
+    const enSourceTypes = (
+      enCommon as unknown as { 'source-type': Record<string, unknown> }
+    )['source-type'];
+    const jaSourceTypes = (
+      jaCommon as unknown as { 'source-type': Record<string, unknown> }
+    )['source-type'];
+    ['team', 'scheduled-flag-change'].forEach(key => {
+      expect(typeof enSourceTypes[key]).toBe('string');
+      expect((enSourceTypes[key] as string).trim()).not.toBe('');
+      expect(typeof jaSourceTypes[key]).toBe('string');
+      expect((jaSourceTypes[key] as string).trim()).not.toBe('');
     });
   });
 });
@@ -289,6 +397,22 @@ describe('getPathName', () => {
       getPathName('flag-1', 'FEATURE', 'HOLDOUT_GROUP_FEATURE_ADDED')
     ).toBe('/features/flag-1/targeting');
   });
+
+  it('leads to the feature targeting page for a scheduled flag change', () => {
+    expect(
+      getPathName(
+        'flag-1',
+        'SCHEDULED_FLAG_CHANGE',
+        'SCHEDULED_FLAG_CHANGE_CREATED'
+      )
+    ).toBe('/features/flag-1/targeting');
+    expect(getPathName(undefined, 'SCHEDULED_FLAG_CHANGE')).toBeNull();
+    expect(getPathName('', 'SCHEDULED_FLAG_CHANGE')).toBeNull();
+  });
+
+  it('returns null for a team since there is no team route', () => {
+    expect(getPathName('team-1', 'TEAM', 'TEAM_CREATED')).toBeNull();
+  });
 });
 
 describe('resolveAuditLogEntityId', () => {
@@ -317,6 +441,43 @@ describe('resolveAuditLogEntityId', () => {
 
   it('has no ID when none is known', () => {
     expect(resolveAuditLogEntityId({ entityId: '' }, null)).toBeUndefined();
+  });
+
+  it('resolves the feature ID for a scheduled flag change instead of the schedule ID', () => {
+    expect(
+      resolveAuditLogEntityId(
+        { entityId: 'sfc-1', entityType: 'SCHEDULED_FLAG_CHANGE' },
+        { id: 'sfc-1', feature_id: 'flag-1' }
+      )
+    ).toBe('flag-1');
+    expect(
+      resolveAuditLogEntityId(
+        {
+          entityId: 'sfc-1',
+          entityType: 'SCHEDULED_FLAG_CHANGE',
+          event: { featureId: 'flag-2' }
+        },
+        { id: 'sfc-1' }
+      )
+    ).toBe('flag-2');
+    expect(
+      resolveAuditLogEntityId(
+        { entityId: 'sfc-1', entityType: 'SCHEDULED_FLAG_CHANGE' },
+        null
+      )
+    ).toBeUndefined();
+  });
+
+  it('resolves the ID of a team from snapshot or audit log entityId', () => {
+    expect(
+      resolveAuditLogEntityId(
+        { entityId: 'team-1', entityType: 'TEAM' },
+        { id: 'team-1', name: 'Backend' }
+      )
+    ).toBe('team-1');
+    expect(
+      resolveAuditLogEntityId({ entityId: 'team-1', entityType: 'TEAM' }, null)
+    ).toBe('team-1');
   });
 });
 
@@ -382,6 +543,52 @@ describe('resolveAuditLogEntityName', () => {
     expect(
       resolveAuditLogEntityName(
         { type: 'HOLDOUT_GROUP_DELETED', entityType: 'HOLDOUT_GROUP' },
+        null
+      )
+    ).toBe('');
+  });
+
+  it('takes the name of a team from entity data', () => {
+    expect(
+      resolveAuditLogEntityName(
+        { type: 'TEAM_CREATED', entityType: 'TEAM' },
+        { id: 'team-1', name: 'Backend' }
+      )
+    ).toBe('Backend');
+    expect(
+      resolveAuditLogEntityName(
+        { type: 'TEAM_DELETED', entityType: 'TEAM' },
+        null
+      )
+    ).toBe('');
+  });
+
+  it('resolves the flag name or ID for a scheduled flag change', () => {
+    expect(
+      resolveAuditLogEntityName(
+        {
+          type: 'SCHEDULED_FLAG_CHANGE_CREATED',
+          entityType: 'SCHEDULED_FLAG_CHANGE',
+          event: { featureId: 'flag-1', featureName: 'New checkout' }
+        },
+        { id: 'sfc-1', feature_id: 'flag-1' }
+      )
+    ).toBe('New checkout');
+    expect(
+      resolveAuditLogEntityName(
+        {
+          type: 'SCHEDULED_FLAG_CHANGE_CANCELLED',
+          entityType: 'SCHEDULED_FLAG_CHANGE'
+        },
+        { id: 'sfc-1', feature_id: 'flag-1' }
+      )
+    ).toBe('flag-1');
+    expect(
+      resolveAuditLogEntityName(
+        {
+          type: 'SCHEDULED_FLAG_CHANGE_UPDATED',
+          entityType: 'SCHEDULED_FLAG_CHANGE'
+        },
         null
       )
     ).toBe('');

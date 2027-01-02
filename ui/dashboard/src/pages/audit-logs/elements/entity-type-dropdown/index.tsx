@@ -36,12 +36,14 @@ const EntityTypeDropdown = memo(
         APIKEY,
         AUTOOPS_RULE,
         PROGRESSIVE_ROLLOUT,
+        SCHEDULED_FLAG_CHANGE,
         PUSH,
         ADMIN_SUBSCRIPTION,
         SUBSCRIPTION,
         ENVIRONMENT,
         PROJECT,
-        ORGANIZATION
+        ORGANIZATION,
+        TEAM
       } = DomainEventEntityMap;
 
       const organizationOptions = isOrganizationAdmin
@@ -57,6 +59,10 @@ const EntityTypeDropdown = memo(
             {
               labelKey: 'organization',
               value: ORGANIZATION
+            },
+            {
+              labelKey: 'source-type.team',
+              value: TEAM
             }
           ]
         : [];
@@ -97,6 +103,10 @@ const EntityTypeDropdown = memo(
         {
           labelKey: 'source-type.progressive-rollout',
           value: PROGRESSIVE_ROLLOUT
+        },
+        {
+          labelKey: 'source-type.scheduled-flag-change',
+          value: SCHEDULED_FLAG_CHANGE
         },
         {
           labelKey: 'source-type.push',
